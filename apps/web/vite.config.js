@@ -31,6 +31,9 @@ function pwaAssets() {
 export default defineConfig({
   plugins: [svelte({ preprocess: vitePreprocess() }), pwaAssets()],
   base: './',
+  // Development and preview accept local connections.
+  server: { allowedHosts: ['localhost'] },
+  preview: { allowedHosts: ['localhost'] },
   build: {
     outDir: 'dist',
     emptyOutDir: true,
