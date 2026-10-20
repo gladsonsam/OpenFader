@@ -32,7 +32,12 @@ export default defineConfig({
   plugins: [svelte({ preprocess: vitePreprocess() }), pwaAssets()],
   base: './',
   // Development and preview accept local connections.
-  server: { allowedHosts: ['localhost'] },
+  server: {
+    allowedHosts: ['localhost'],
+    proxy: {
+      '/ws': { target: 'ws://127.0.0.1:18080', ws: true },
+    },
+  },
   preview: { allowedHosts: ['localhost'] },
   build: {
     outDir: 'dist',
