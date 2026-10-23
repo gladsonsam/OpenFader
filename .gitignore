@@ -1,7 +1,23 @@
 target/
 dist/
 node_modules/
-src-tauri/target/
-src-tauri/gen/
 *.log
 .DS_Store
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+.packages
+**/build/
+**/.gradle/
+**/.kotlin/
+**/local.properties
+**/.cxx/
+
+# Flutter Rust bridge prebuilts — rebuilt in CI (deploy.yml), not tracked
+**/jniLibs/
+**/*.so
+
+# Packaged manual-build artifacts
+/artifacts/
