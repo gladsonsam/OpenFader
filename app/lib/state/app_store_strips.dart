@@ -521,6 +521,11 @@ mixin _AppStoreStrips on _AppStoreContext {
           : engine.busMuted[int.tryParse(_busId.replaceFirst('bus', ''))] ??
               false;
 
+  // An advertised control can be temporarily disabled while its readback
+  // is outstanding. The layout only omits Solo on Main when it is absent.
+  @override
+  bool get showMasterSolo => _busId != 'main' || _targetSolo(-1) != null;
+
   String _busDisplayName(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
     final name =
@@ -536,13 +541,27 @@ mixin _AppStoreStrips on _AppStoreContext {
     return 'BUS ${index + 1}';
   }
 
+  String _mainMixName(String target) {
+    if (target == 'main') return 'Main LR';
+    final family = engine.topology
+        .where((item) => item['kind'] == 'main')
+        .firstOrNull;
+    final label = family?['label'];
+    if (family?['count'] == 1 && label is String && label.trim().isNotEmpty) {
+      return label.trim();
+    }
+    final name =
+        engine.strips.where((s) => s.key == target).firstOrNull?.name.trim();
+    return name != null && name.isNotEmpty ? name : 'Main';
+  }
+
   @override
   String get masterName => _busId.startsWith('solo:')
       ? (_targetSolo(-1)?.targetLabel ?? 'SOLO')
       : _selectedSubgroup != null
           ? 'SUBGROUP ${_selectedSubgroup! + 1}'
           : _busId == 'main'
-              ? 'MAIN'
+              ? _mainMixName(_primaryMainTarget)
               : _busDisplayName(
                   int.tryParse(_busId.replaceFirst('bus', '')) ?? 0);
 
@@ -622,14 +641,16 @@ mixin _AppStoreStrips on _AppStoreContext {
   List<MixerBusRow> get busRows {
     final cached = _busRowsCache;
     if (cached != null) return cached;
+    final mainTarget = _primaryMainTarget;
     final built = List<MixerBusRow>.unmodifiable([
-      if (_primaryMainTarget.isNotEmpty) MixerBusRow(
+      if (mainTarget.isNotEmpty) MixerBusRow(
         id: 'main',
-        name: 'MAIN',
-        sub: 'LR master',
+        name: _mainMixName(mainTarget),
+        sub: 'Master output',
         muted: engine.mainMuted ?? _masterMuted,
         active: _busId == 'main',
         meter: _masterMeter,
+        role: MixerBusRole.main,
       ),
       for (final b in engine.busFaders.keys.toList()..sort())
         MixerBusRow(
@@ -639,6 +660,7 @@ mixin _AppStoreStrips on _AppStoreContext {
           muted: engine.busMuted[b] ?? false,
           active: _busId == 'bus$b',
           meter: _busMeters.putIfAbsent('bus$b', () => ValueNotifier(double.nan)),
+          role: MixerBusRole.aux,
         ),
       if (engine.capsReady)
         for (var group = 0; group < engine.subgroupCount; group++)
