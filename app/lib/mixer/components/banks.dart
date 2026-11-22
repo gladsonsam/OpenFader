@@ -46,9 +46,10 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
 }
 
 Future<void> showMixerBuses(
-    BuildContext context, MixerController controller) async {
+    BuildContext context, MixerController controller,
+    {Iterable<MixerBusRow>? entries}) async {
   final selected = await showAnchoredMenu<String>(context, [
-    for (final bus in controller.store.busRows)
+    for (final bus in entries ?? controller.store.busRows)
       PopupMenuItem(
           value: bus.id,
           height: 56,
@@ -58,9 +59,14 @@ Future<void> showMixerBuses(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                  Text(bus.name, style: mixerType(context, 16)),
+                  Text(bus.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mixerType(context, AppDesign.controlLabel)),
                   Text(bus.sub,
-                      style: mixerType(context, 12,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mixerType(context, AppDesign.caption,
                           color: ConsolePalette.of(context).mutedText)),
                 ])),
             if (bus.active)
@@ -119,22 +125,34 @@ class MixerBanks extends StatelessWidget {
             ? LayoutBuilder(builder: (context, box) {
                 final palette = ConsolePalette.of(context);
                 final outputs = controller.store.busRows;
-                final hasOutputs = outputs.isNotEmpty;
+                final currentMix =
+                    outputs.where((output) => output.active).firstOrNull;
+                final quickOutputs = outputs
+                    .where((output) =>
+                        output.role == MixerBusRole.aux ||
+                        (output.role == MixerBusRole.main && !output.active))
+                    .toList();
+                final hasOtherOutputs =
+                    outputs.any((output) => output.role == MixerBusRole.other);
+                final wantedOutputSlots =
+                    quickOutputs.length + (hasOtherOutputs ? 1 : 0);
+                final hasOutputRows = wantedOutputSlots > 0;
                 final hasGroups = count > 0;
                 final groupRows = (count + 1) ~/ 2;
                 final hasPages = controller.pageCount > 1;
                 final hasSolo = controller.hasSolo;
                 const rowHeight = AppDesign.touchTarget;
+                const mixHeight = rowHeight + AppDesign.spaceLg;
                 const headingHeight = AppDesign.spaceXl;
                 const outputPadding = AppDesign.spaceXs;
                 final headingSpace = headingHeight *
-                        (1 + (hasGroups ? 1 : 0) + (hasOutputs ? 1 : 0)) +
-                    AppDesign.spaceLg;
-                final fixedSpace = rowHeight +
+                    (1 + (hasGroups ? 1 : 0) + (hasOutputRows ? 1 : 0));
+                final fixedSpace = mixHeight +
                     (hasSolo ? rowHeight : 0) +
                     (hasPages ? rowHeight * 2 + AppDesign.spaceLg : 0) +
-                    (hasOutputs ? outputPadding * 2 : 0);
-                final compactRows = (hasGroups ? 1 : 0) + (hasOutputs ? 1 : 0);
+                    (hasOutputRows ? outputPadding * 2 : 0);
+                final compactRows =
+                    (hasGroups ? 1 : 0) + (hasOutputRows ? 1 : 0);
                 final showHeadings =
                     fixedSpace + headingSpace + compactRows * rowHeight <=
                         box.maxHeight;
@@ -143,17 +161,24 @@ class MixerBanks extends StatelessWidget {
                         (showHeadings ? headingSpace : 0)) /
                     rowHeight;
                 final groupSlots =
-                    (availableRows.floor() - (hasOutputs ? 1 : 0))
+                    (availableRows.floor() - (hasOutputRows ? 1 : 0))
                         .clamp(0, groupRows);
                 final showMoreGroups = groupSlots < groupRows && groupSlots > 0;
                 final visibleGroups =
                     ((groupSlots - (showMoreGroups ? 1 : 0)) * 2)
                         .clamp(0, count);
                 final outputSlots = (availableRows.floor() - groupSlots)
-                    .clamp(0, outputs.length);
-                final visibleOutputs = outputSlots < outputs.length
-                    ? (outputSlots - 1).clamp(0, outputs.length)
-                    : outputs.length;
+                    .clamp(0, wantedOutputSlots);
+                final showMoreOutputs =
+                    hasOtherOutputs || outputSlots < quickOutputs.length;
+                final visibleOutputs = (outputSlots - (showMoreOutputs ? 1 : 0))
+                    .clamp(0, quickOutputs.length);
+                final railOutputs = quickOutputs.take(visibleOutputs).toList();
+                final railOutputIds =
+                    railOutputs.map((output) => output.id).toSet();
+                final moreOutputs = outputs.where((output) =>
+                    !railOutputIds.contains(output.id) &&
+                    !(output.active && output.role == MixerBusRole.main));
 
                 Widget text(String label, double size,
                         {Color? color, FontWeight weight = FontWeight.w400}) =>
@@ -172,10 +197,12 @@ class MixerBanks extends StatelessWidget {
                 Widget button(String label, VoidCallback? onTap,
                         {bool active = false,
                         double size = AppDesign.controlLabel,
+                        double height = rowHeight,
+                        int maxLines = 1,
                         Color? color,
                         FontWeight weight = FontWeight.w400}) =>
                     SizedBox(
-                      height: rowHeight,
+                      height: height,
                       width: double.infinity,
                       child: Semantics(
                         selected: active,
@@ -190,10 +217,15 @@ class MixerBanks extends StatelessWidget {
                             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             visualDensity: VisualDensity.standard,
                           ),
-                          child: text(label, size,
-                              color: active ? palette.accent
-                                  : color ?? palette.mutedText,
-                              weight: weight),
+                          child: Text(label,
+                              maxLines: maxLines,
+                              textAlign: TextAlign.center,
+                              overflow: TextOverflow.ellipsis,
+                              style: mixerType(context, size,
+                                  color: active
+                                      ? palette.accent
+                                      : color ?? palette.mutedText,
+                                  weight: weight)),
                         ),
                       ),
                     );
@@ -242,34 +274,18 @@ class MixerBanks extends StatelessWidget {
                     if (showHeadings) heading('MIX'),
                     ColoredBox(
                       color: palette.background,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (showHeadings)
-                            SizedBox(
-                              height: AppDesign.spaceLg,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: AppDesign.spaceSm),
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: text(controller.master.number,
-                                      AppDesign.smallLabel,
-                                      color: controller.masterColor(palette),
-                                      weight: FontWeight.w700),
-                                ),
-                              ),
-                            ),
-                          Builder(builder: (anchor) => button(
-                              controller.master.name,
-                              hasOutputs
-                                  ? () => showMixerBuses(anchor, controller)
-                                  : null,
-                              color: palette.text,
-                              size: AppDesign.sectionTitle,
-                              weight: FontWeight.w600)),
-                        ],
-                      ),
+                      child: Builder(builder: (anchor) => button(
+                          currentMix?.name ?? controller.master.name,
+                          outputs.isNotEmpty
+                              ? () => showMixerBuses(anchor, controller)
+                              : null,
+                          height: mixHeight,
+                          maxLines: 2,
+                          color: palette.text,
+                          size: currentMix?.role == MixerBusRole.main
+                              ? AppDesign.dialogTitle
+                              : AppDesign.controlLabel,
+                          weight: FontWeight.w600)),
                     ),
                     if (outputSlots > 0) ...[
                       if (showHeadings) heading('OUTPUTS'),
@@ -283,16 +299,15 @@ class MixerBanks extends StatelessWidget {
                           padding: const EdgeInsets.symmetric(
                               vertical: outputPadding),
                           child: Column(children: [
-                            for (final output in outputs.take(visibleOutputs))
+                            for (final output in railOutputs)
                               button(output.name,
                                   () => controller.store.selectBus(output.id),
                                   active: output.active),
-                            if (visibleOutputs < outputs.length)
+                            if (showMoreOutputs)
                               Builder(builder: (anchor) => button(
-                                  visibleOutputs == 0
-                                      ? 'Select output'
-                                      : 'More outputs',
-                                  () => showMixerBuses(anchor, controller),
+                                  'More outputs',
+                                  () => showMixerBuses(anchor, controller,
+                                      entries: moreOutputs),
                                   size: AppDesign.smallLabel)),
                           ]),
                         ),

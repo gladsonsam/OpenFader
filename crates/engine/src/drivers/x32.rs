@@ -6,6 +6,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         let inventory = self.recorder_inventory().await?;
         Ok(Some(RecorderDescriptor {
             interface_names: inventory.interface_names,
+            capture_asio_driver: None,
             capture_channels: inventory.capture_channels, output_channels: inventory.output_channels,
             capture_sources: inventory.capture_sources,
             channel_names: inventory.channel_names,

@@ -19,23 +19,66 @@ pub(crate) fn recorder_device_matches(
     descriptor: &openfader_engine::drivers::RecorderDescriptor,
     device: &openfader_audio::DeviceInfo,
 ) -> bool {
+    device.input_channels == descriptor.capture_channels
+        && device.output_channels >= descriptor.output_channels
+        && device.sample_rate > 0
+        && matches_interface_name(descriptor, device)
+}
+
+fn matches_interface_name(
+    descriptor: &openfader_engine::drivers::RecorderDescriptor,
+    device: &openfader_audio::DeviceInfo,
+) -> bool {
     let words: Vec<_> = device
         .name
         .split(|c: char| !c.is_alphanumeric())
         .filter(|s| !s.is_empty())
         .map(str::to_ascii_lowercase)
         .collect();
-    device.input_channels == descriptor.capture_channels
-        && device.output_channels >= descriptor.output_channels
-        && device.sample_rate > 0
-        && descriptor.interface_names.iter().any(|name| {
-            let wanted: Vec<_> = name
-                .split(|c: char| !c.is_alphanumeric())
-                .filter(|s| !s.is_empty())
-                .map(str::to_ascii_lowercase)
-                .collect();
-            !wanted.is_empty() && words.windows(wanted.len()).any(|part| part == wanted)
+    descriptor.interface_names.iter().any(|name| {
+        let wanted: Vec<_> = name
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|s| !s.is_empty())
+            .map(str::to_ascii_lowercase)
+            .collect();
+        !wanted.is_empty() && words.windows(wanted.len()).any(|part| part == wanted)
+    })
+}
+
+fn recorder_capture_matches(
+    descriptor: &openfader_engine::drivers::RecorderDescriptor,
+    device: &openfader_audio::DeviceInfo,
+) -> bool {
+    if device.input_channels != descriptor.capture_channels || device.sample_rate == 0 {
+        return false;
+    }
+    // Model-specific names identify a capture-only endpoint. For a shared
+    // manufacturer's ASIO name, require the driver's exact duplex layout.
+    // This alias does not authorize automatic playback or routing changes.
+    matches_interface_name(descriptor, device)
+        || descriptor.capture_asio_driver.is_some_and(|name| {
+            device.output_channels == descriptor.output_channels
+                && device.name.eq_ignore_ascii_case(name)
+                && device.id.split_once(':').is_some_and(|(host, driver)| {
+                    host.eq_ignore_ascii_case("Asio") && driver.eq_ignore_ascii_case(name)
+                })
         })
+}
+
+fn capture_interface_mismatch(
+    descriptor: &openfader_engine::drivers::RecorderDescriptor,
+    device: &openfader_audio::DeviceInfo,
+) -> String {
+    if device.input_channels != descriptor.capture_channels {
+        return format!(
+            "The mixer USB patch has {} inputs. {} reports {}. Choose the mixer’s full audio interface.",
+            descriptor.capture_channels, device.name, device.input_channels
+        );
+    }
+    format!(
+        "The selected interface ({}, {} inputs and {} outputs) could not be matched to the mixer’s USB patch. Choose the mixer’s audio interface or use custom names.",
+        device.name, device.input_channels, device.output_channels
+    )
 }
 
 #[cfg(unix)]
@@ -439,7 +482,7 @@ async fn worker_with_config(
                 if let (Some(descriptor), Ok(service)) = (&recorder_descriptor, &mut service) {
                     let matches: Vec<_> = devices
                         .iter()
-                        .filter(|device| recorder_device_matches(descriptor, device))
+                        .filter(|device| recorder_capture_matches(descriptor, device))
                         .collect();
                     if matches.len() == 1
                         && service.select_discovered_device(matches[0].clone()).is_ok()
@@ -554,13 +597,14 @@ async fn worker_with_config(
                         if let Some(o) = v.as_object_mut() {
                             o.insert("available".into(), json!(true));
                             o.insert("soundcheck_mapping".into(), soundcheck_mapping.clone());
-                            let names = recorder_descriptor
+                            let mapping_descriptor = recorder_descriptor
                                 .as_ref()
                                 .filter(|descriptor| {
                                     selected.as_ref().is_some_and(|device| {
-                                        recorder_device_matches(descriptor, device)
+                                        recorder_capture_matches(descriptor, device)
                                     })
-                                })
+                                });
+                            let names = mapping_descriptor
                                 .map(|descriptor| descriptor.channel_names.clone())
                                 .unwrap_or_default();
                             let names = if client.is_some() {
@@ -570,12 +614,6 @@ async fn worker_with_config(
                             } else {
                                 names
                             };
-                            let mapping_descriptor =
-                                recorder_descriptor.as_ref().filter(|descriptor| {
-                                    selected.as_ref().is_some_and(|device| {
-                                        recorder_device_matches(descriptor, device)
-                                    })
-                                });
                             o.insert(
                                 "capture_sources".into(),
                                 json!(mapping_descriptor
@@ -600,19 +638,28 @@ async fn worker_with_config(
                                 json!(recorder_descriptor.as_ref().map(|d| &d.input_channel_names)),
                             );
                             let device_reason = recorder_descriptor.as_ref().map(|descriptor| {
-                                let count = devices.iter().filter(|device| recorder_device_matches(descriptor, device)).count();
+                                let count = devices.iter().filter(|device| recorder_capture_matches(descriptor, device)).count();
                                 if count > 1 {
                                     "Multiple matching audio interfaces were found; select the intended interface".to_owned()
                                 } else if count == 0 {
                                     "No audio interface matches the connected provider's model and channel layout".to_owned()
-                                } else if selected.as_ref().is_some_and(|device| recorder_device_matches(descriptor, device)) {
+                                } else if selected.as_ref().is_some_and(|device| recorder_capture_matches(descriptor, device)) {
                                     "The selected interface matches the connected provider's model and channel layout".to_owned()
                                 } else {
                                     "A matching interface is available; the manually selected interface was preserved".to_owned()
                                 }
                             }).or_else(|| descriptor_reason.clone());
                             o.insert("device_match_reason".into(), json!(device_reason));
-                            o.insert("channel_names_reason".into(), if !names.is_empty() { Value::Null } else { json!(descriptor_reason.as_deref().unwrap_or("Select the connected provider's matching audio interface to use its verified capture names")) });
+                            let names_reason = match (&recorder_descriptor, &selected) {
+                                (Some(descriptor), Some(device)) if mapping_descriptor.is_none() => {
+                                    Some(capture_interface_mismatch(descriptor, device))
+                                }
+                                _ if !names.is_empty() => None,
+                                _ => descriptor_reason.clone().or_else(|| {
+                                    Some("Select the mixer’s audio interface to use names from its USB patch".into())
+                                }),
+                            };
+                            o.insert("channel_names_reason".into(), json!(names_reason));
                             o.insert(
                                 "selected_device_id".into(),
                                 json!(selected.as_ref().map(|d| &d.id)),
@@ -1060,7 +1107,7 @@ async fn worker_with_config(
                                                 Err("Mixer connection unavailable".into())
                                             };
                                             match mapping {
-                                                Ok(Some(descriptor)) if recorder_device_matches(&descriptor, device) => {
+                                                Ok(Some(descriptor)) if recorder_capture_matches(&descriptor, device) => {
                                                     write_device_preference(&root, device, &[]).map(|_| {
                                                         capture_channel_names.clear();
                                                         saved_device = Some((device.clone(), Vec::new()));
@@ -1070,7 +1117,8 @@ async fn worker_with_config(
                                                         descriptor_dirty = false;
                                                     })
                                                 }
-                                                Ok(_) => Err("Auto names require the connected mixer's matching audio interface and readable USB patch".into()),
+                                                Ok(Some(descriptor)) => Err(capture_interface_mismatch(&descriptor, device)),
+                                                Ok(None) => Err("The connected mixer does not expose a readable USB patch for automatic naming.".into()),
                                                 Err(e) => Err(format!("Auto names unavailable: {e}")),
                                             }
                                         } else {
@@ -1184,7 +1232,7 @@ async fn worker_with_config(
                                                     Ok(Ok(Some(descriptor)))
                                                         if selected.as_ref().is_some_and(
                                                             |device| {
-                                                                recorder_device_matches(
+                                                                recorder_capture_matches(
                                                                     &descriptor,
                                                                     device,
                                                                 )
@@ -1526,6 +1574,49 @@ async fn worker(
 ))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_accepts_shared_asio_driver_only_with_the_exact_layout() {
+        let descriptor = openfader_engine::drivers::RecorderDescriptor {
+            interface_names: vec!["DL32S".into()],
+            capture_asio_driver: Some("Mackie ASIO Driver"),
+            capture_channels: 32,
+            output_channels: 32,
+            capture_sources: vec![],
+            channel_names: vec![],
+            capture_strip_ids: vec![],
+            input_channel_names: Default::default(),
+        };
+        let mut device = openfader_audio::DeviceInfo {
+            id: "Asio:Mackie ASIO Driver".into(),
+            name: "Mackie ASIO Driver".into(),
+            input_channels: 32,
+            output_channels: 32,
+            sample_rate: 48000,
+        };
+        assert!(recorder_capture_matches(&descriptor, &device));
+        assert!(!recorder_device_matches(&descriptor, &device));
+
+        device.output_channels = 2;
+        assert!(!recorder_capture_matches(&descriptor, &device));
+        device.output_channels = 32;
+        device.input_channels = 16;
+        assert!(!recorder_capture_matches(&descriptor, &device));
+
+        device.input_channels = 32;
+        device.id = "Wasapi:Mackie ASIO Driver".into();
+        assert!(!recorder_capture_matches(&descriptor, &device));
+        device.id = "Asio:ASIO4ALL".into();
+        device.name = "ASIO4ALL".into();
+        assert!(!recorder_capture_matches(&descriptor, &device));
+
+        device.name = "Mackie DL32S".into();
+        device.id = "CoreAudio:Fixture".into();
+        device.output_channels = 0;
+        assert!(recorder_capture_matches(&descriptor, &device));
+        assert!(!recorder_device_matches(&descriptor, &device));
+    }
+
     #[cfg(unix)]
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     #[cfg(unix)]

@@ -119,6 +119,8 @@ pub struct RecorderDescriptor {
     /// Stable physical source/tap identities; empty when capture provenance is unknown.
     pub capture_sources: Vec<String>,
     pub interface_names: Vec<String>,
+    /// Shared ASIO driver name accepted only for a matching capture layout.
+    pub capture_asio_driver: Option<&'static str>,
     pub capture_channels: u16,
     pub output_channels: u16,
     pub channel_names: Vec<String>,
@@ -1713,6 +1715,7 @@ impl_dyn_driver!(openfader_sim::SimDriver {
             // Explicit simulation-only interface labels, including the existing
             // generic multichannel backend fixture; never a hardware fallback.
             interface_names: vec!["OpenFader simulation fixture".into(), "generic".into()],
+            capture_asio_driver: None,
             capture_channels: profile.capture_channels,
             output_channels: profile.output_channels,
             capture_sources: profile.capture_sources.clone(),
@@ -2061,6 +2064,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Ok(Some(RecorderDescriptor {
             // The provider checks the actual reported model before using this layout.
             interface_names: vec![readback["model"].as_str().unwrap().into()],
+            capture_asio_driver: None,
             capture_channels: 18,
             output_channels: 18,
             capture_sources: readback["sends"].as_array().unwrap().iter().map(|s| format!("xair/{}/usb-send/source/{}/tap/{}", readback["model"].as_str().unwrap(), s["source"].as_i64().unwrap(), s["tap"].as_i64().unwrap())).collect(),
@@ -2590,6 +2594,9 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         let mapping = self.recorder_capture_mapping().await?;
         Ok(Some(RecorderDescriptor {
             interface_names: vec!["DL32S".into()],
+            // Mackie's USB driver v5.70.0 registers this ASIO display name
+            // across its supported devices. Require the DL32S layout as well.
+            capture_asio_driver: Some("Mackie ASIO Driver"),
             capture_channels: openfader_proto_dl32s::output_routing::USB_SEND_COUNT,
             output_channels: openfader_proto_dl32s::output_routing::USB_SEND_COUNT,
             channel_names: mapping.source_labels,
