@@ -209,9 +209,10 @@
     },
     "recorder_names": {
       "state": "partial",
-      "reason": "USB patch/name readback integration is present in the working tree; physical DL32S naming and manual UI verification remain unverified.",
+      "reason": "Recorder naming reads the DL32S USB patch and accepts the Mackie ASIO endpoint with an exact 32-input/32-output layout. Physical Windows input mapping and manual UI verification remain Testing needed.",
       "references": [
         "crates/engine/src/drivers.rs",
+        "crates/serve/src/recorder.rs",
         "crates/proto-dl32s/src/output_routing.rs",
         "app/lib/screens/recorder.dart"
       ]

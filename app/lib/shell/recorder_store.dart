@@ -363,7 +363,9 @@ class ShellRecorderStore extends RecorderStore {
         // Permission and command validation failures do not disconnect a
         // reachable host. The refresh below still detects a lost transport.
         if (e is IOException) _connected = false;
-        _error = 'Command $action failed: $e';
+        _error = action == 'set_capture_channel_names' && e is StateError
+            ? e.message.toString()
+            : 'Command $action failed: $e';
       } finally {
         _transferring = false;
         _notify();

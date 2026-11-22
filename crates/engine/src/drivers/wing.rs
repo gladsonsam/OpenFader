@@ -6,6 +6,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         let inventory = self.recorder_inventory().await?;
         Ok(Some(RecorderDescriptor {
             interface_names: vec!["WING".into()],
+            capture_asio_driver: None,
             capture_channels: inventory.channels, output_channels: inventory.channels,
             capture_sources: inventory.capture_sources,
             channel_names: inventory.channel_names,

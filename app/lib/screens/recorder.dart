@@ -1785,11 +1785,12 @@ class _RecorderPageState extends State<RecorderPage> {
             children: [
               Row(
                 children: [
-                  ConsoleIconButton(
+                  ConsoleButton(
                     label: 'Mixer',
+                    icon: Icons.arrow_back,
                     onPressed: widget.onMixer,
-                    child: const Icon(Icons.equalizer),
                   ),
+                  const SizedBox(width: AppDesign.spaceSm),
                   Expanded(
                     child: ConsoleText(
                       title,

@@ -419,7 +419,7 @@
       ],
       "acceptance": {
         "destinations": "Expose every advertised bus/aux/matrix/main send with actual destination labels, ranges, tap choices and stereo behaviour.",
-        "mix_selector": "Keep all accessible outputs selectable in the mixer rail or its compact output menu at short viewport heights."
+        "mix_selector": "Show the selected mix name at full rail width and keep quick rows for the primary main and advertised aux mixes. Put remaining accessible outputs under More and preserve selection at short viewport heights."
       },
       "required_evidence": [
         "unit",
@@ -485,7 +485,10 @@
       "shared_paths": [
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
-        "app/lib/mixer/components/toggle.dart"
+        "app/lib/mixer/components/strip.dart",
+        "app/lib/mixer/components/toggle.dart",
+        "app/lib/mixer/store.dart",
+        "app/lib/state/app_store_strips.dart"
       ],
       "engine_contracts": [
         "clear_solo",
@@ -503,7 +506,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "solo": "Verify solo state, clear scope and monitor controls; report unsupported monitor settings without fake success."
+        "solo": "Verify solo state, clear scope and monitor controls; report unsupported monitor settings without fake success.",
+        "main_visibility": "Hide Main Solo when its selected destination has no advertised solo control, and preserve the button during readback on a provider that advertises it."
       },
       "required_evidence": [
         "unit",
@@ -732,7 +736,7 @@
         "recorder_descriptor"
       ],
       "acceptance": {
-        "usb_names": "Name every captured track from a fresh actual USB patch on the matching interface; test remapped, duplicate, non-input and unreadable sources.",
+        "usb_names": "Name each recorded track from a fresh USB patch on the matching capture interface. Verify provider-identified ASIO driver names against the exact hardware layout, reject mismatched endpoints, and check remapped, duplicate, non-input and unreadable sources.",
         "picker": "Offer all actual input channels beyond the visible bank; exclude buses/returns/VCAs from the input picker; preserve custom labels and existing takes."
       },
       "required_evidence": [

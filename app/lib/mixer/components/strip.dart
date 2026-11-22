@@ -214,6 +214,11 @@ class _MixerStripState extends State<MixerStrip> {
               AppDesign.touchTarget - panOverhang +
                   (tallerPan ? extraPanHeight : 0);
         }
+        // Keep the shared processing and pan sizing aligned with the input
+        // strips. Give the missing main Solo row to the fader instead.
+        if (ch.master && !controller.store.showMasterSolo) {
+          visible.remove(StripElement.solo);
+        }
         final fixed = fixedHeight();
         final spacing = rowSpacing();
         final contentHeight = math.max(box.maxHeight,

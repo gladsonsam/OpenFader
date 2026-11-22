@@ -30,12 +30,15 @@ class CustomMixerView {
       {required this.id, required this.name, required this.stripKeys});
 }
 
+enum MixerBusRole { main, aux, other }
+
 class MixerBusRow {
   final String id;
   final String name;
   final String sub;
   final bool muted;
   final bool active;
+  final MixerBusRole role;
   final ValueNotifier<double> meter; // 0..1 fill fraction
 
   const MixerBusRow({
@@ -45,6 +48,7 @@ class MixerBusRow {
     required this.muted,
     required this.active,
     required this.meter,
+    this.role = MixerBusRole.other,
   });
 }
 
@@ -77,6 +81,7 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   ValueNotifier<double> get masterMeter;
   double get masterFader;
   bool get masterMuted;
+  bool get showMasterSolo;
   String get masterName;
   List<MixerBank> get banks;
   List<CustomMixerView> get customMixerViews;
