@@ -109,6 +109,18 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
       ? const Color(0xff080808)
       : const Color(0xffebebeb);
   Color get shadow => const Color(0x66000000);
+
+  // Rubber key surface (ui/controls/console_key.dart). Fills for tones are
+  // derived from existing roles; these cover the matte body and pale tone.
+  Color get keyFill => pair(0xff2b2b2b, 0xffcbd2d8);
+  Color get keyBorder => pair(0xff373737, 0xff9aa6b1);
+  Color get keyPale => const Color(0xffd8d8d4);
+  Color get onKeyPale => const Color(0xff1c1c1c);
+  Color get keyPaleEdge => const Color(0xffa6a6a1);
+  Color get keyHighlight => const Color(0x40ffffff);
+  Color get keyGrainLight => const Color(0x0fffffff);
+  Color get keyGrainDark => const Color(0x14000000);
+  Color get keyEdgeShade => const Color(0xff000000);
   Color bandColor(int band) => switch (band) {
         0 => pair(0xffa8e05f, 0xff507d12),
         1 => pair(0xff59b0c4, 0xff995000),
