@@ -3547,14 +3547,13 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         InlineFeedbackView(controller: _feedback),
-        SwitchListTile.adaptive(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Host browser app'),
-          subtitle: Text(
-            enabled
-                ? 'Browser access is enabled'
-                : 'Open OpenFader in a browser on another device',
-          ),
+        ConsolePreferenceRow(
+          label: 'Host browser app',
+          description: enabled
+              ? 'Browser access is enabled'
+              : 'Open OpenFader in a browser on another device',
+          trailing: ConsoleToggle(
+          label: 'Host browser app',
           value: enabled,
           onChanged:
               store.remotePending || !enabled && (!available || !validPort)
@@ -3568,7 +3567,7 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
                     setState(() => _portDirty = false);
                   }
                 },
-        ),
+        )),
         const SizedBox(height: 8),
         TextField(
           controller: _port,
