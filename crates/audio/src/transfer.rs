@@ -475,6 +475,7 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
 pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
+    let audio_gain = crate::take_gain::linear(&m)?;
     let capture_sources = crate::take_capture_sources(&m)?;
     let playback_sources = if m.metadata.contains_key("playback_sources") {
         Some(crate::take_playback_sources(&m)?)
@@ -519,6 +520,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         while remaining > 0 {
             let frames = remaining.min(1024) as usize;
             input.read_exact(&mut block[..frames * channels * 3])?;
+            crate::take_gain::block(&mut block[..frames * channels * 3], audio_gain);
             for (channel, output) in outputs.iter_mut().enumerate() {
                 for frame in 0..frames {
                     let offset = (frame * channels + channel) * 3;
@@ -554,6 +556,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
 pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
+    let audio_gain = crate::take_gain::linear(&m)?;
     let layout = ChannelLayout::new(m.channels)?;
     let data = m
         .frames
@@ -580,7 +583,15 @@ pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     for s in &m.segments {
         let mut f = File::open(source.join(&s.file))?;
         f.seek(SeekFrom::Start(44))?;
-        io::copy(&mut f.take(s.frames * layout.frame_bytes()), &mut out)?;
+        let mut remaining = s.frames * layout.frame_bytes();
+        let mut block = vec![0u8; 3 * 8192];
+        while remaining > 0 {
+            let count = remaining.min(block.len() as u64) as usize;
+            f.read_exact(&mut block[..count])?;
+            crate::take_gain::block(&mut block[..count], audio_gain);
+            out.write_all(&block[..count])?;
+            remaining -= count as u64;
+        }
     }
     if pad != 0 {
         out.write_all(&[0])?;
@@ -634,6 +645,7 @@ fn visit_mix(
 pub fn export_mix(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
+    let audio_gain = crate::take_gain::linear(&m)?;
     let mut peak = 0i64;
     visit_mix(source, &m, |sum| {
         peak = peak.max(sum.abs());
@@ -651,7 +663,8 @@ pub fn export_mix(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     );
     export_header(&mut out, m.sample_rate, m.frames, ChannelLayout::new(2)?, 0)?;
     visit_mix(source, &m, |sum| {
-        let sample = ((sum * 8_388_607 / divisor) as i32).to_le_bytes();
+        let sample =
+            crate::take_gain::pcm24((sum * 8_388_607 / divisor) as i32, audio_gain).to_le_bytes();
         out.write_all(&sample[..3])?;
         out.write_all(&sample[..3])
     })?;
@@ -680,6 +693,53 @@ mod tests {
         fs::create_dir(&p).unwrap();
         p
     }
+    #[test]
+    fn saved_audio_gain_affects_exports_without_rewriting_raw_pcm() {
+        let root = fixture();
+        let source = root.join("source");
+        let mut writer =
+            TakeWriter::create_with_layout(&source, 48000, 2, ChannelLayout::new(1).unwrap())
+                .unwrap();
+        writer
+            .append_interleaved(&[100_000, -100_000, 8_000_000])
+            .unwrap();
+        let mut manifest = writer.finish().unwrap();
+        let original = waveform_bytes(&source, &manifest);
+        manifest
+            .metadata
+            .insert("audio_gain_db".into(), serde_json::json!(6.020599913279624));
+        publish(&source, &manifest).unwrap();
+        let wav = root.join("boosted.wav");
+        export_wav(&source, &wav).unwrap();
+        let tracks = root.join("tracks");
+        export_tracks(&source, &tracks).unwrap();
+        let mix = root.join("mix.wav");
+        export_mix(&source, &mix).unwrap();
+        for file in [&wav, &tracks.join("track-01.wav"), &mix] {
+            let mut input = File::open(file).unwrap();
+            let info = parse(&mut input).unwrap();
+            input.seek(SeekFrom::Start(info.offset)).unwrap();
+            let mut bytes = [0u8; 3];
+            input.read_exact(&mut bytes).unwrap();
+            assert_eq!(
+                i32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0]),
+                200_000
+            );
+        }
+        let copied = root.join("native");
+        copy_take(&source, &copied).unwrap();
+        assert_eq!(waveform_bytes(&source, &manifest), original);
+        assert_eq!(
+            waveform_bytes(&copied, &read_manifest(&copied).unwrap()),
+            original
+        );
+        assert!(
+            (crate::take_gain::linear(&read_manifest(&copied).unwrap()).unwrap() - 2.0).abs()
+                < 1e-6
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[test]
     fn export_headers_cross_riff_limit_without_allocating_audio() {
         let root = fixture();

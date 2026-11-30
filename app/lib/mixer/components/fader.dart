@@ -1,15 +1,20 @@
+import 'package:flutter/gestures.dart';
+
 import '../../palette.dart';
 import '../../ui/density.dart';
+
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+
 import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
 import '../../design.dart';
 
-/// Cap-only vertical gestures coexist with horizontal channel scrolling.
-/// Travel is in local logical points, with a stable start value per gesture.
+/// Each cap owns its first pointer until release, independently of other caps.
+/// Global pointer displacement keeps travel stable while the cap itself moves.
 class MixerFader extends StatefulWidget {
   final MixerChannel channel;
   final bool compact;
@@ -18,142 +23,273 @@ class MixerFader extends StatefulWidget {
   final VoidCallback onSelect;
   final VoidCallback? onUnity;
   final VoidCallback? onTouch;
-  const MixerFader(
-      {super.key,
-      required this.channel,
-      this.compact = false,
-      this.showMeter = true,
-      required this.onPosition,
-      required this.onSelect,
-      this.onTouch,
-      required this.onUnity});
+  final void Function(int pointer, bool held)? onHeldChanged;
+  const MixerFader({
+    super.key,
+    required this.channel,
+    this.compact = false,
+    this.showMeter = true,
+    required this.onPosition,
+    required this.onSelect,
+    this.onTouch,
+    this.onHeldChanged,
+    required this.onUnity,
+  });
   @override
   State<MixerFader> createState() => _MixerFaderState();
 }
 
 class _MixerFaderState extends State<MixerFader> {
+  int? _pointer;
   double? _drag;
-  bool _held = false;
+  Offset? _origin;
+  Duration? _downAt;
+  Offset? _lastPosition;
+  double _travel = 1;
+  bool _moved = false;
+  bool _secondTap = false;
+  Duration? _lastTapUp;
+  Offset? _lastTapPosition;
+  bool get _held => _pointer != null;
 
-  void _release() => setState(() {
-        _held = false;
-        _drag = null;
-      });
+  void _endHold({bool deferNotification = false}) {
+    final pointer = _pointer;
+    final notify = widget.onHeldChanged;
+    _pointer = null;
+    _drag = null;
+    _origin = null;
+    _lastPosition = null;
+    _downAt = null;
+    if (pointer != null && notify != null) {
+      if (deferNotification) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => notify(pointer, false),
+        );
+      } else {
+        notify(pointer, false);
+      }
+    }
+  }
+
+  void _down(PointerDownEvent event, double position, double travel) {
+    if (_held || event.buttons != kPrimaryButton) return;
+    final sinceTap = _lastTapUp == null ? null : event.timeStamp - _lastTapUp!;
+    _secondTap =
+        sinceTap != null &&
+        sinceTap >= kDoubleTapMinTime &&
+        sinceTap <= kDoubleTapTimeout &&
+        _lastTapPosition != null &&
+        (event.position - _lastTapPosition!).distance <= kDoubleTapSlop;
+    _lastTapUp = null;
+    _lastTapPosition = null;
+    setState(() {
+      _pointer = event.pointer;
+      _origin = event.position;
+      _downAt = event.timeStamp;
+      _lastPosition = event.position;
+      _travel = travel;
+      _drag = position;
+      _moved = false;
+    });
+    widget.onHeldChanged?.call(event.pointer, true);
+    widget.onTouch?.call();
+    widget.onSelect();
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (event.pointer != _pointer || _origin == null) return;
+    final displacement = event.position - _origin!;
+    _moved |= displacement.distance > kDoubleTapTouchSlop / 3;
+    final delta = event.position - (_lastPosition ?? event.position);
+    _lastPosition = event.position;
+    // Clamp each movement, so reversing at an end stop responds immediately
+    // rather than requiring the finger to undo an off-track overshoot.
+    final next =
+        ((_drag ?? MixerFaderScale.fromEngine(widget.channel.fader)) -
+                delta.dy / _travel)
+            .clamp(0.0, 1.0);
+    if (next == _drag) return;
+    setState(() => _drag = next);
+    widget.onPosition(next);
+  }
+
+  void _up(PointerUpEvent event) {
+    if (event.pointer != _pointer) return;
+    final tap =
+        !_moved &&
+        _downAt != null &&
+        event.timeStamp - _downAt! <= kDoubleTapTimeout;
+    final unity = tap && _secondTap ? widget.onUnity : null;
+    if (tap && !_secondTap) {
+      _lastTapUp = event.timeStamp;
+      _lastTapPosition = event.position;
+    }
+    setState(_endHold);
+    unity?.call();
+  }
+
+  void _cancel(PointerCancelEvent event) {
+    if (event.pointer != _pointer) return;
+    _lastTapUp = null;
+    _lastTapPosition = null;
+    setState(_endHold);
+  }
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final ch = widget.channel;
-        final geometry = _FaderGeometry(
-            box.biggest, widget.compact, ConsoleDensity.of(context).largeTargets);
-        final position = _drag ?? MixerFaderScale.fromEngine(ch.fader);
-        final y = geometry.top + (1 - position) * geometry.travel;
-        // Enlarge only while held; selection keeps only its outline.
-        final scale = _held ? (widget.compact ? 1.25 : 1.4) : 1.0;
-        return Semantics(
-            label: '${ch.name} level',
-            value: ch.levelLabel,
-            hint: widget.onUnity == null
-                ? null
-                : 'Double-tap fader cap for unity',
-            increasedValue: !ch.fader.isFinite
-                ? null
-                : '${fmtDb(MixerFaderScale.toEngine(position + .01))} dB',
-            decreasedValue: !ch.fader.isFinite
-                ? null
-                : '${fmtDb(MixerFaderScale.toEngine(position - .01))} dB',
-            slider: ch.fader.isFinite,
-            onIncrease: ch.fader.isFinite
-                ? () => widget.onPosition(position + .01)
-                : null,
-            onDecrease: ch.fader.isFinite
-                ? () => widget.onPosition(position - .01)
-                : null,
-            child: Container(
-                decoration: BoxDecoration(
-                    color: ConsolePalette.of(context).well,
-                    borderRadius: BorderRadius.circular(12)),
-                foregroundDecoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                        color: ch.selected
-                            ? ConsolePalette.of(context).selectedLine
-                            : ConsolePalette.of(context).line,
-                        width: ch.selected ? 1.5 : 1)),
-                child: Stack(clipBehavior: Clip.none, children: [
-                  Positioned.fill(
-                      child: CustomPaint(
-                          painter: _ScalePainter(ConsolePalette.of(context),
-                              geometry, ch.number))),
-                  Positioned(
-                      left: box.maxWidth *
-                          (widget.compact ? 22 / 96.2 : 45 / 178.2),
-                      top: geometry.top - MixerMeter.scaleInset,
-                      width: box.maxWidth *
-                          (widget.compact ? 20 / 96.2 : 36 / 178.2),
-                      bottom: geometry.bottom,
-                      child: widget.showMeter
-                          ? MixerMeter(level: ch.meter, stereo: ch.master)
-                          : const SizedBox.shrink()),
-                  if (ch.fader.isFinite)
-                    Positioned(
-                        left: geometry.x -
-                            geometry.capWidth / 2 -
-                            geometry.touchPad,
-                        top: y - geometry.capHeight / 2 - geometry.touchPad,
-                        width: geometry.capWidth + geometry.touchPad * 2,
-                        height: geometry.capHeight + geometry.touchPad * 2,
-                        child: Tooltip(
-                            message: widget.onUnity == null
-                                ? '${ch.levelLabel} · unity reset requires an unmuted level within 12 dB of 0'
-                                : '${ch.levelLabel} · double-tap for unity',
-                            triggerMode: TooltipTriggerMode.manual,
-                            child: Listener(
-                                onPointerDown: (_) {
-                                  widget.onTouch?.call();
-                                  setState(() => _held = true);
-                                },
-                                onPointerUp: (_) => _release(),
-                                onPointerCancel: (_) => _release(),
-                                child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTapCancel: () {
-                                      if (_drag == null) _release();
-                                    },
-                                    onTap: widget.onSelect,
-                                    onDoubleTap: widget.onUnity,
-                                    onVerticalDragStart: (_) {
-                                      setState(() {
-                                        _held = true;
-                                        _drag = position;
-                                      });
-                                      widget.onSelect();
-                                    },
-                                    onVerticalDragUpdate: (d) {
-                                      final next = ((_drag ?? position) -
-                                              d.delta.dy / geometry.travel)
-                                          .clamp(0.0, 1.0);
-                                      setState(() => _drag = next);
-                                      widget.onPosition(next);
-                                    },
-                                    onVerticalDragEnd: (_) => _release(),
-                                    onVerticalDragCancel: _release,
-                                    child: Padding(
-                                        padding:
-                                            EdgeInsets.all(geometry.touchPad),
-                                        child: AnimatedScale(
-                                            scale: scale,
-                                            duration:
-                                                MediaQuery.disableAnimationsOf(
-                                                        context)
-                                                    ? Duration.zero
-                                                    : const Duration(
-                                                        milliseconds: 40),
-                                            curve: Curves.easeOutCubic,
-                                            child: CustomPaint(
-                                                painter: _CapPainter(
-                                                    palette: ConsolePalette.of(
-                                                        context))))))))),
-                ])));
-      });
+  void didUpdateWidget(covariant MixerFader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.channel.key != oldWidget.channel.key ||
+        !widget.channel.fader.isFinite) {
+      // A bank/provider change cannot redirect an existing finger to a new strip.
+      final oldNotify = oldWidget.onHeldChanged;
+      final pointer = _pointer;
+      _pointer = null;
+      _drag = null;
+      _origin = null;
+      _lastTapUp = null;
+      _lastTapPosition = null;
+      if (pointer != null && oldNotify != null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => oldNotify(pointer, false),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _endHold(deferNotification: true);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final ch = widget.channel;
+      final geometry = _FaderGeometry(
+        box.biggest,
+        widget.compact,
+        ConsoleDensity.of(context).largeTargets,
+      );
+      final position = _drag ?? MixerFaderScale.fromEngine(ch.fader);
+      final y = geometry.top + (1 - position) * geometry.travel;
+      // Enlarge only while held; selection keeps only its outline.
+      final scale = _held ? geometry.heldScale : 1.0;
+      return Semantics(
+        label: '${ch.name} level',
+        value: ch.levelLabel,
+        hint: widget.onUnity == null ? null : 'Double-tap fader cap for unity',
+        increasedValue: !ch.fader.isFinite
+            ? null
+            : '${fmtDb(MixerFaderScale.toEngine(position + .01))} dB',
+        decreasedValue: !ch.fader.isFinite
+            ? null
+            : '${fmtDb(MixerFaderScale.toEngine(position - .01))} dB',
+        slider: ch.fader.isFinite,
+          onTap: ch.fader.isFinite ? widget.onSelect : null,
+        onIncrease: ch.fader.isFinite
+            ? () {
+                widget.onSelect();
+                widget.onPosition(position + .01);
+              }
+            : null,
+        onDecrease: ch.fader.isFinite
+            ? () {
+                widget.onSelect();
+                widget.onPosition(position - .01);
+              }
+            : null,
+        child: Container(
+          decoration: BoxDecoration(
+            color: ConsolePalette.of(context).well,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: ch.selected || _held
+                  ? ConsolePalette.of(context).selectedLine
+                  : ConsolePalette.of(context).line,
+              width: ch.selected || _held ? 1.5 : 1,
+            ),
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _ScalePainter(
+                    ConsolePalette.of(context),
+                    geometry,
+                    ch.number,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: box.maxWidth * (widget.compact ? 22 / 96.2 : 45 / 178.2),
+                top: geometry.top - MixerMeter.scaleInset,
+                width: box.maxWidth * (widget.compact ? 20 / 96.2 : 36 / 178.2),
+                bottom: geometry.bottom,
+                child: widget.showMeter
+                    ? MixerMeter(level: ch.meter, stereo: ch.master)
+                    : const SizedBox.shrink(),
+              ),
+              if (ch.fader.isFinite)
+                Positioned(
+                  left: geometry.x - geometry.capWidth / 2 - geometry.touchPad,
+                  top: y - geometry.capHeight / 2 - geometry.touchPad,
+                  width: geometry.capWidth + geometry.touchPad * 2,
+                  height: geometry.capHeight + geometry.touchPad * 2,
+                  child: Tooltip(
+                    message: widget.onUnity == null
+                        ? '${ch.levelLabel} · unity reset requires an unmuted level within 12 dB of 0'
+                        : '${ch.levelLabel} · double-tap for unity',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: RawGestureDetector(
+                      gestures: {
+                        EagerGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                              EagerGestureRecognizer
+                            >(
+                              () => EagerGestureRecognizer(
+                                allowedButtonsFilter: (buttons) =>
+                                    buttons == kPrimaryButton,
+                              ),
+                              (_) {},
+                            ),
+                      },
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: (event) =>
+                            _down(event, position, geometry.travel),
+                        onPointerMove: _move,
+                        onPointerUp: _up,
+                        onPointerCancel: _cancel,
+                        child: Padding(
+                          padding: EdgeInsets.all(geometry.touchPad),
+                          child: AnimatedScale(
+                            scale: scale,
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 40),
+                            curve: Curves.easeOutCubic,
+                            child: CustomPaint(
+                              painter: _CapPainter(
+                                palette: ConsolePalette.of(context),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _FaderGeometry {
@@ -163,9 +299,9 @@ class _FaderGeometry {
   const _FaderGeometry(this.size, this.compact, this.largeTargets);
   // Keep the entire cap, including its held enlargement and touch padding,
   // inside the well even when a compact layout shortens the travel.
+  double get heldScale => compact ? 1.5 : 1.55;
   double get endClearance =>
-      math.max(
-          capHeight * (compact ? 1.25 : 1.4) / 2, capHeight / 2 + touchPad) +
+      math.max(capHeight * heldScale / 2, capHeight / 2 + touchPad) +
       AppDesign.spaceSm;
   double get top =>
       math.max(endClearance, size.height * (compact ? 38 / 534 : 65 / 647));
@@ -174,10 +310,11 @@ class _FaderGeometry {
   double get travel => math.max(1, size.height - top - bottom);
   double get x => size.width * (compact ? 57 / 96.2 : 101 / 178.2);
   double get capWidth => math.max(
-      34,
-      size.width *
-          (compact ? 54 / 96.2 : 84 / 178.2) *
-          (!compact && largeTargets ? 1.08 : 1));
+    34,
+    size.width *
+        (compact ? 54 / 96.2 : 84 / 178.2) *
+        (!compact && largeTargets ? 1.08 : 1),
+  );
   double get capHeight => capWidth;
 
   double get touchPad => largeTargets ? 10 : 6;

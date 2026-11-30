@@ -18,6 +18,10 @@ BASELINE = Path(__file__).resolve().parent / "ui_guard_baseline.json"
 EXCLUDE = ("ui/", "theme.dart", "palette.dart", "design.dart", "bridge/generated/")
 
 RULES = {
+    "fixed-toolbar-height": (
+        r"\bheight\s*:\s*(?:compact\s*\?\s*)?AppDesign\.toolbar(?:Compact)?Height\b",
+        "use ConsoleControlBar; toolbar heights are minima, controls need vertical padding",
+    ),
     "raw-button": (
         r"\b(?:TextButton|FilledButton|ElevatedButton|OutlinedButton)(?:\.icon|\.tonal|\.tonalIcon)?\(",
         "use ConsoleButton(variant:, size:)",
@@ -56,9 +60,16 @@ def scan():
     out = {}
     for p, rel in files():
         hits = {}
-        for n, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+        source = p.read_text(encoding="utf-8", errors="replace")
+        code_source = "\n".join(line.split("//", 1)[0] for line in source.splitlines())
+        for match in PATTERNS["fixed-toolbar-height"].finditer(code_source):
+            line = code_source.count("\n", 0, match.start()) + 1
+            hits.setdefault("fixed-toolbar-height", []).append((line, match.group(0)))
+        for n, line in enumerate(source.splitlines(), 1):
             code = line.split("//", 1)[0]
             for rule, pat in PATTERNS.items():
+                if rule == "fixed-toolbar-height":
+                    continue
                 for m in pat.finditer(code):
                     hits.setdefault(rule, []).append((n, m.group(0)))
         if hits:

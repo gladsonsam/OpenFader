@@ -1,6 +1,9 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
 use serde_json::{json, Value};
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use std::{
     sync::mpsc,
@@ -97,12 +100,13 @@ impl Recorder {
         backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
     ) -> Self {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<(Value, oneshot::Sender<Value>)>();
+        let worker_tx = tx.downgrade();
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(worker(root, rx, engine, backend));
+                .block_on(worker(root, rx, engine, backend, worker_tx));
         });
         Self { tx }
     }
@@ -214,14 +218,146 @@ fn write_device_preference(
     }
     result.map_err(|e| format!("Cannot save audio interface: {e}"))
 }
+
+// Monitor preferences are one versioned document beside the capture-device
+// preference. No channel layout or endpoint is inferred when restoring.
+const MONITOR_CONFIG_SCHEMA: u32 = 1;
+struct SavedMonitor {
+    /// Exact capture-interface identity the routing was reviewed against.
+    input: openfader_audio::DeviceInfo,
+    config: openfader_audio::monitor::MonitorConfig,
+}
+fn read_monitor_preference(root: &Path) -> Result<Option<SavedMonitor>, String> {
+    use std::io::Read;
+    let mut file = match std::fs::File::open(root.join("monitor-config.json")) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot read saved monitor configuration: {e}")),
+    };
+    let mut bytes = Vec::new();
+    file.by_ref()
+        .take(262145)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 262144 {
+        return Err("Saved monitor configuration is too large".into());
+    }
+    let value: Value = serde_json::from_slice(&bytes)
+        .map_err(|_| "Saved monitor configuration is invalid".to_string())?;
+    if value["schema"].as_u64() != Some(u64::from(MONITOR_CONFIG_SCHEMA)) {
+        return Err("Saved monitor configuration version is not supported".into());
+    }
+    let input: openfader_audio::DeviceInfo = serde_json::from_value(value["input_device"].clone())
+        .map_err(|_| "Saved monitor configuration is invalid".to_string())?;
+    let config: openfader_audio::monitor::MonitorConfig =
+        serde_json::from_value(value["config"].clone())
+            .map_err(|_| "Saved monitor configuration is invalid".to_string())?;
+    if input.id.is_empty()
+        || input.id.len() > 4096
+        || input.input_channels == 0
+        || input.sample_rate == 0
+        || config.schema != MONITOR_CONFIG_SCHEMA
+        || config.output_device_id.is_empty()
+        || config.output_device_id.len() > 4096
+        || config.channels.len() > 512
+    {
+        return Err("Saved monitor configuration is invalid".into());
+    }
+    Ok(Some(SavedMonitor { input, config }))
+}
+fn write_monitor_preference(
+    root: &Path,
+    input: &openfader_audio::DeviceInfo,
+    config: &openfader_audio::monitor::MonitorConfig,
+) -> Result<(), String> {
+    use std::io::Write;
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let temp = root.join(format!(
+        ".monitor-config-{}-{}.tmp",
+        std::process::id(),
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let result = (|| -> std::io::Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        serde_json::to_writer(
+            &mut file,
+            &json!({
+                "schema":MONITOR_CONFIG_SCHEMA,
+                "input_device":input,
+                "config":config,
+            }),
+        )
+        .map_err(std::io::Error::other)?;
+        file.write_all(b"\n")?;
+        file.sync_all()?;
+        std::fs::rename(&temp, root.join("monitor-config.json"))?;
+        #[cfg(unix)]
+        std::fs::File::open(root)?.sync_all()?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result.map_err(|e| format!("Cannot save monitor configuration: {e}"))
+}
+#[cfg(windows)]
+fn list_monitor_outputs(
+    helper: &Path,
+    deadline: Instant,
+) -> Result<Vec<openfader_audio::monitor::MonitorOutput>, String> {
+    use openfader_audio::process_supervisor::ProcessSupervisor;
+    let mut child =
+        ProcessSupervisor::spawn(helper, ["--list-monitor-outputs"]).map_err(|e| e.to_string())?;
+    let response = child
+        .wait_for_ready(deadline, 262144, |value| {
+            value["state"] == "MONITOR_OUTPUTS" || value["state"] == "ERROR"
+        })
+        .map_err(|e| e.to_string())?;
+    let _ = child.stop(deadline);
+    if let Some(error) = response["error"].as_str() {
+        return Err(error.to_owned());
+    }
+    serde_json::from_value(response["outputs"].clone()).map_err(|e| e.to_string())
+}
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+fn pump_monitor_scan(
+    scan: &mut Option<mpsc::Receiver<Result<Vec<openfader_audio::monitor::MonitorOutput>, String>>>,
+    outputs: &mut Vec<openfader_audio::monitor::MonitorOutput>,
+    error: &mut Option<String>,
+) {
+    let Some(receiver) = scan.as_ref() else {
+        return;
+    };
+    match receiver.try_recv() {
+        Ok(Ok(found)) => {
+            *outputs = found;
+            *error = None;
+            *scan = None;
+        }
+        Ok(Err(message)) => {
+            *scan = None;
+            *error = Some(message);
+        }
+        Err(mpsc::TryRecvError::Disconnected) => {
+            *scan = None;
+            *error = Some("monitor output scan failed".into());
+        }
+        Err(mpsc::TryRecvError::Empty) => {}
+    }
+}
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker(
     root: PathBuf,
     rx: tokio::sync::mpsc::UnboundedReceiver<(Value, oneshot::Sender<Value>)>,
     engine: std::sync::Arc<openfader_engine::Engine>,
     backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
+    tx: tokio::sync::mpsc::WeakUnboundedSender<(Value, oneshot::Sender<Value>)>,
 ) {
-    worker_with_config(root, rx, None, Some(engine), backend).await;
+    worker_with_config(root, rx, None, Some(engine), backend, Some(tx)).await;
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker_with_config(
@@ -230,6 +366,9 @@ async fn worker_with_config(
     fixture: Option<(PathBuf, openfader_audio::DeviceInfo)>,
     engine: Option<std::sync::Arc<openfader_engine::Engine>>,
     mut backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
+    // A weak sender lets the unattended monitor scheduler enqueue ordinary
+    // worker requests without keeping the actor alive after Recorder is dropped.
+    tx: Option<tokio::sync::mpsc::WeakUnboundedSender<(Value, oneshot::Sender<Value>)>>,
 ) {
     let mut soundcheck = crate::soundcheck::Soundcheck::new(
         crate::routing_transaction::RoutingTransaction::new(root.join("routing-journal.json")),
@@ -294,6 +433,41 @@ async fn worker_with_config(
     let mut client: Option<crate::capture_client::CaptureClient> = None;
     let mut capture_status: Option<Value> = None;
     let mut capture_error: Option<String> = None;
+    // Recoverable IPC failures are reported without discarding the last
+    // confirmed transport or monitor state.
+    let mut control_error: Option<String> = None;
+    // Monitor state is reported separately from the take transport. The saved
+    // config is only ever used with an exactly matching interface layout.
+    let (mut monitor_pref, mut monitor_pref_reason) = match read_monitor_preference(&root) {
+        Ok(saved) => (saved, None),
+        Err(error) => (None, Some(error)),
+    };
+    let mut monitor_status: Option<Value> = None;
+    let mut monitor_error: Option<String> = None;
+    let mut monitor_outputs: Vec<openfader_audio::monitor::MonitorOutput> = Vec::new();
+    #[cfg(not(windows))]
+    let mut monitor_outputs_error: Option<String> =
+        Some("Monitor output devices require Windows".into());
+    #[cfg(windows)]
+    let mut monitor_outputs_error: Option<String> = None;
+    let mut monitor_scan: Option<
+        mpsc::Receiver<Result<Vec<openfader_audio::monitor::MonitorOutput>, String>>,
+    > = None;
+    #[cfg(windows)]
+    let mut monitor_scan_started = false;
+    let mut monitor_pending: Option<Pending> = None;
+    // Unattended restore: retry without app polling, never duplicate the ASIO
+    // owner and never tear down a take to retry the output endpoint.
+    let mut monitor_auto = monitor_pref
+        .as_ref()
+        .is_some_and(|saved| saved.config.auto_start);
+    let mut monitor_auto_suppressed = false;
+    let mut monitor_retry_at = Instant::now();
+    let mut monitor_retry_delay = Duration::from_secs(2);
+    let mut monitor_auto_request: Option<String> = None;
+    let mut monitor_auto_seq = 0u64;
+    let mut monitor_health_at = Instant::now() + Duration::from_secs(2);
+    let mut monitor_health_seq = 0u64;
     let mut cached_backend = backend.as_ref().map(|b| (b.state(), b.available()));
     let mut soundcheck_reason = backend.as_ref().and_then(|b| b.unavailable_reason());
     let mut playback_telemetry: Option<Value> = None;
@@ -320,7 +494,95 @@ async fn worker_with_config(
         if !rx_open && backend_task.is_none() && queued_stops.is_empty() {
             break;
         }
+        let monitor_active = monitor_status
+            .as_ref()
+            .and_then(|status| status["active"].as_bool())
+            .unwrap_or(false);
+        let monitor_tick =
+            (monitor_auto && !monitor_auto_suppressed && !shutting_down && !monitor_active)
+                .then_some(monitor_retry_at);
+        // Cable or driver loss while monitoring must surface without app
+        // polling. A running helper is polled independently of the UI.
+        let monitor_health = (client.is_some() && monitor_pref.is_some() && !shutting_down)
+            .then_some(monitor_health_at);
         let (request, reply) = tokio::select! {
+            _ = async { tokio::time::sleep_until(tokio::time::Instant::from_std(monitor_health.unwrap())).await }, if monitor_health.is_some() => {
+                monitor_health_at = Instant::now() + Duration::from_secs(2);
+                monitor_health_seq = monitor_health_seq.wrapping_add(1);
+                if let Some(tx) = tx.as_ref().and_then(|tx| tx.upgrade()) {
+                    let (reply, _) = oneshot::channel();
+                    let _ = tx.send((json!({"op":"monitor_status","id":monitor_health_seq}), reply));
+                }
+                continue;
+            },
+            _ = async { tokio::time::sleep_until(tokio::time::Instant::from_std(monitor_tick.unwrap())).await }, if monitor_tick.is_some() => {
+                let now = Instant::now();
+                let mut next = now + Duration::from_millis(500);
+                if let Some(id) = monitor_auto_request.clone() {
+                    if let Some((_, response)) = requests.get(&id) {
+                        monitor_auto_request = None;
+                        if response["ok"] == true {
+                            monitor_retry_delay = Duration::from_secs(2);
+                        } else {
+                            monitor_retry_delay =
+                                (monitor_retry_delay * 2).min(Duration::from_secs(300));
+                            next = now + monitor_retry_delay;
+                        }
+                    }
+                } else if monitor_pending.is_none()
+                    && pending.is_none()
+                    && !quarantined
+                    && !root.join("routing-journal.json").exists()
+                    && !root.join("manual-routing-pending").exists()
+                    && cached_backend
+                        .as_ref()
+                        .is_none_or(|(state, _)| state.input_mode == "live")
+                {
+                    if devices.is_empty() || selected.is_none() {
+                        monitor_retry_delay =
+                            (monitor_retry_delay * 2).min(Duration::from_secs(30));
+                        next = now + monitor_retry_delay;
+                        if let Some(tx) = tx.as_ref().and_then(|tx| tx.upgrade()) {
+                            let (reply, _) = oneshot::channel();
+                            let _ = tx.send((json!({"op":"refresh_devices"}), reply));
+                        }
+                    } else if let (Some(saved), Some(device)) =
+                        (monitor_pref.as_ref(), selected.as_ref())
+                    {
+                        #[cfg(windows)]
+                        if monitor_outputs.is_empty() && monitor_outputs_error.is_some() {
+                            // Endpoint enumeration can fail transiently (for
+                            // example before the cable driver loads); retry it
+                            // on the same backoff clock as the output start.
+                            monitor_outputs_error = None;
+                            monitor_scan_started = false;
+                        }
+                        let config = &saved.config;
+                        if !same_device(&saved.input, device) {
+                            monitor_error = Some("Monitor routing was saved for a different audio interface; review and save monitoring again".into());
+                            monitor_auto = false;
+                        } else if config.channels.len() != usize::from(device.input_channels) {
+                            monitor_error = Some(
+                                "The saved monitor channel layout does not match the selected audio interface; configure monitoring again".into(),
+                            );
+                            monitor_auto = false;
+                        } else if let Some(tx) = tx.as_ref().and_then(|tx| tx.upgrade()) {
+                            monitor_auto_seq = monitor_auto_seq.wrapping_add(1);
+                            let id = format!("auto-monitor-{monitor_auto_seq}");
+                            let (reply, _) = oneshot::channel();
+                            let _ = tx.send((
+                                json!({"op":"command","command":{"request_id":id,"action":"start_monitor","args":{}}}),
+                                reply,
+                            ));
+                            monitor_auto_request = Some(id);
+                        }
+                    } else {
+                        monitor_auto = false;
+                    }
+                }
+                monitor_retry_at = next;
+                continue;
+            },
             _ = async { tokio::time::sleep_until(backend_deadline.unwrap()).await }, if backend_deadline.is_some() => {
                 backend_deadline = None;
                 backend_overdue = true;
@@ -382,6 +644,31 @@ async fn worker_with_config(
                         capture_error = Some(error.clone());
                         json!({"ok":false,"request_id":id,"error":error})
                     },
+                };
+                requests.insert(id, (cmd, response.clone()));
+                for reply in replies { let _ = reply.send(response.clone()); }
+                continue;
+            },
+            completion = async { (&mut monitor_pending.as_mut().unwrap().3).await }, if monitor_pending.is_some() => {
+                let (id, cmd, replies, _) = monitor_pending.take().unwrap();
+                let response = match completion {
+                    Ok(Ok((c, payload))) => {
+                        monitor_status = payload.get("monitor").cloned().filter(|value| !value.is_null());
+                        let error = payload["error"].as_str().map(str::to_owned);
+                        monitor_error = error.clone();
+                        // A failed output start leaves a valid, prepared helper:
+                        // retries reuse the same ASIO owner instead of reopening it.
+                        client = Some(c);
+                        match error {
+                            Some(error) => json!({"ok":false,"request_id":id,"error":format!("monitor failed: {error}")}),
+                            None => json!({"ok":true,"request_id":id,"error":null}),
+                        }
+                    }
+                    other => {
+                        let error = format!("monitor failed: {}", match other { Ok(Err(e)) => e, Err(e) => e.to_string(), _ => unreachable!() });
+                        monitor_error = Some(error.clone());
+                        json!({"ok":false,"request_id":id,"error":error})
+                    }
                 };
                 requests.insert(id, (cmd, response.clone()));
                 for reply in replies { let _ = reply.send(response.clone()); }
@@ -490,14 +777,104 @@ async fn worker_with_config(
                     "shutdown" => {
                         if backend_task.is_some()
                             || pending.is_some()
-                            || client.is_some()
+                            || monitor_pending.is_some()
                             || s.status().transport == "recording"
                             || root.join("routing-journal.json").exists()
                             || root.join("manual-routing-pending").exists()
                         {
                             json!({"ok":false,"error":"recording or routing recovery active"})
+                        } else if client.is_some() {
+                            // Quit may close a confirmed monitor-only helper, but
+                            // never guess: an unknown status cannot authorize a
+                            // terminal stop while a take might be running.
+                            let status = match &client {
+                                Some(c) => Some(c.status().await),
+                                None => None,
+                            };
+                            match status {
+                                Some(Ok(value)) if value["status"]["transport"] == "recording" => {
+                                    json!({"ok":false,"error":"recording active"})
+                                }
+                                Some(Ok(_)) => {
+                                    monitor_auto = false;
+                                    monitor_auto_suppressed = true;
+                                    generation = generation.wrapping_add(1);
+                                    let c = client.take().unwrap();
+                                    let _ = c.stop(Instant::now() + Duration::from_secs(2)).await;
+                                    monitor_status = None;
+                                    capture_status = None;
+                                    capture_error = None;
+                                    shutting_down = true;
+                                    json!({"ok":true})
+                                }
+                                Some(Err(error)) => {
+                                    json!({"ok":false,"error":format!("cannot confirm monitor stopped: {error}")})
+                                }
+                                None => json!({"ok":true}),
+                            }
                         } else {
                             shutting_down = true;
+                            json!({"ok":true})
+                        }
+                    }
+                    "monitor_status" => {
+                        if let Some(c) = &client {
+                            match c.status_soft(Instant::now() + Duration::from_secs(2)).await {
+                                Ok(v) => {
+                                    let mut status = v["status"].clone();
+                                    control_error = None;
+                                    if let Some(object) = status.as_object_mut() {
+                                        object.remove("monitor");
+                                    }
+                                    if status["error"].as_str().is_some()
+                                        && status["transport"] == "recording"
+                                    {
+                                        // Same finalization as the UI state path.
+                                        if let Some(c) = client.take() {
+                                            match c
+                                                .stop(Instant::now() + Duration::from_secs(2))
+                                                .await
+                                            {
+                                                Ok(stopped) => {
+                                                    capture_error = stopped["stop_error"]
+                                                        .as_str()
+                                                        .map(str::to_owned);
+                                                    capture_status =
+                                                        Some(stopped["status"].clone());
+                                                }
+                                                Err(e) => {
+                                                    capture_error = Some(e);
+                                                    capture_status = None;
+                                                }
+                                            }
+                                        }
+                                        monitor_status = None;
+                                    } else {
+                                        capture_status = Some(status);
+                                        monitor_status = v
+                                            .get("monitor")
+                                            .cloned()
+                                            .filter(|value| !value.is_null());
+                                    }
+                                    json!({"ok":true})
+                                }
+                                Err(e) => {
+                                    if crate::capture_client::transport_closed(&e) {
+                                        client = None;
+                                        capture_status = None;
+                                        monitor_status = None;
+                                        control_error = None;
+                                        capture_error = Some(e.clone());
+                                        json!({"ok":false,"error":e})
+                                    } else {
+                                        // Keep the session and last confirmed state;
+                                        // a later correlated status drains the late reply.
+                                        control_error = Some(e.clone());
+                                        json!({"ok":false,"error":e})
+                                    }
+                                }
+                            }
+                        } else {
                             json!({"ok":true})
                         }
                     }
@@ -511,7 +888,13 @@ async fn worker_with_config(
                         if let Some(c) = &client {
                             match c.status().await {
                                 Ok(v) => {
-                                    let status = v["status"].clone();
+                                    let mut status = v["status"].clone();
+                                    monitor_status =
+                                        v.get("monitor").cloned().filter(|value| !value.is_null());
+                                    control_error = None;
+                                    if let Some(object) = status.as_object_mut() {
+                                        object.remove("monitor");
+                                    }
                                     if status["error"].as_str().is_some()
                                         && status["transport"] == "recording"
                                     {
@@ -534,23 +917,60 @@ async fn worker_with_config(
                                                 }
                                             }
                                         }
+                                        // The terminal stop also ends monitoring.
+                                        monitor_status = None;
                                     } else {
                                         capture_status = Some(status);
                                     }
                                 }
                                 Err(e) => {
-                                    client = None;
-                                    capture_status = None;
-                                    capture_error = Some(e);
+                                    if crate::capture_client::transport_closed(&e) {
+                                        // Confirmed process exit: the session is gone.
+                                        client = None;
+                                        capture_status = None;
+                                        monitor_status = None;
+                                        control_error = None;
+                                        capture_error = Some(e);
+                                    } else {
+                                        // Recoverable IPC timeout: keep the session
+                                        // and last confirmed state for the retry path.
+                                        control_error = Some(e);
+                                    }
                                 }
                             }
                         }
+                        #[cfg(windows)]
+                        if monitor_scan.is_none()
+                            && !monitor_scan_started
+                            && monitor_outputs.is_empty()
+                            && monitor_outputs_error.is_none()
+                        {
+                            if let Some(path) = helper.clone() {
+                                let (scan_tx, scan_rx) = mpsc::channel();
+                                std::thread::spawn(move || {
+                                    let _ = scan_tx.send(list_monitor_outputs(
+                                        &path,
+                                        Instant::now() + Duration::from_secs(10),
+                                    ));
+                                });
+                                monitor_scan = Some(scan_rx);
+                                monitor_scan_started = true;
+                            } else {
+                                monitor_outputs_error = Some("capture helper unavailable".into());
+                            }
+                        }
+                        pump_monitor_scan(
+                            &mut monitor_scan,
+                            &mut monitor_outputs,
+                            &mut monitor_outputs_error,
+                        );
                         let mut v = capture_status.clone().unwrap_or_else(|| {
                             serde_json::to_value(s.status()).unwrap_or_else(|_| json!({}))
                         });
                         if let Some(e) = &capture_error {
                             v["capture_error"] = json!(e);
                         }
+                        v["control_error"] = json!(control_error);
                         if let Some(o) = v.as_object_mut() {
                             o.insert("available".into(), json!(true));
                             o.insert("soundcheck_mapping".into(), soundcheck_mapping.clone());
@@ -681,6 +1101,55 @@ async fn worker_with_config(
                             );
                             o.insert("soundcheck_pending".into(), json!(backend_task.is_some()));
                             o.insert("soundcheck_overdue".into(), json!(backend_overdue));
+                            let monitor_status = monitor_status.as_ref();
+                            let monitor_value = |key: &str, fallback: Value| {
+                                monitor_status
+                                    .and_then(|status| status.get(key))
+                                    .cloned()
+                                    .unwrap_or(fallback)
+                            };
+                            // Saved routing is only presented for the exact
+                            // interface identity it was reviewed against.
+                            let saved_for_selected = monitor_pref.as_ref().filter(|saved| {
+                                selected
+                                    .as_ref()
+                                    .is_none_or(|device| same_device(&saved.input, device))
+                            });
+                            let monitor_config_error = monitor_pref_reason.clone().or_else(|| {
+                                monitor_pref.as_ref().and_then(|saved| {
+                                    selected
+                                        .as_ref()
+                                        .filter(|device| !same_device(&saved.input, device))
+                                        .map(|_| {
+                                            "Monitor routing was saved for a different audio interface; review and save monitoring again".to_owned()
+                                        })
+                                })
+                            });
+                            o.insert(
+                                "monitor".into(),
+                                json!({
+                                    "config": saved_for_selected
+                                        .and_then(|saved| serde_json::to_value(&saved.config).ok()),
+                                    "active": monitor_value("active", json!(false)),
+                                    "error": monitor_status
+                                        .and_then(|status| status["error"].as_str().map(str::to_owned))
+                                        .or_else(|| monitor_error.clone()),
+                                    "peak_left": monitor_value("peak_left", json!(0.0)),
+                                    "peak_right": monitor_value("peak_right", json!(0.0)),
+                                    "dropped_frames": monitor_value("dropped_frames", json!(0)),
+                                    "underrun_frames": monitor_value("underrun_frames", json!(0)),
+                                    "clipped_frames": monitor_value("clipped_frames", json!(0)),
+                                    "queue_frames": monitor_value("queue_frames", json!(0)),
+                                    "drift_ppm": monitor_value("drift_ppm", json!(0.0)),
+                                }),
+                            );
+                            o.insert(
+                                "monitor_outputs".into(),
+                                serde_json::to_value(&monitor_outputs).unwrap_or(json!([])),
+                            );
+                            o.insert("monitor_outputs_error".into(), json!(monitor_outputs_error));
+                            o.insert("monitor_pending".into(), json!(monitor_pending.is_some()));
+                            o.insert("monitor_config_error".into(), json!(monitor_config_error));
                             o.insert("disk_free_bytes".into(), json!(disk_free_bytes));
                             o.insert("transfer_directory".into(), json!(root.join("transfers")));
                             o.insert("disk_space_error".into(), json!(disk_space_error));
@@ -704,6 +1173,25 @@ async fn worker_with_config(
                                             if selected.is_none() {
                                                 match s.select_discovered_device(device.clone()) {
                                                     Ok(()) => {
+                                                        match &monitor_pref {
+                                                            Some(saved)
+                                                                if same_device(
+                                                                    &saved.input,
+                                                                    &device,
+                                                                ) =>
+                                                            {
+                                                                monitor_error = None;
+                                                                monitor_auto =
+                                                                    saved.config.auto_start
+                                                                        && !monitor_auto_suppressed;
+                                                                monitor_retry_at = Instant::now();
+                                                            }
+                                                            Some(_) => {
+                                                                monitor_auto = false;
+                                                                monitor_error = Some("Monitor routing was saved for a different audio interface; review and save monitoring again".into());
+                                                            }
+                                                            None => {}
+                                                        }
                                                         selected = Some(device);
                                                         capture_channel_names = names.clone();
                                                         restore_reason = None;
@@ -830,6 +1318,13 @@ async fn worker_with_config(
                                 continue;
                             }
                             json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
+                        } else if monitor_pending.as_ref().is_some_and(|p| p.0 == id) {
+                            let p = monitor_pending.as_mut().unwrap();
+                            if p.1 == *cmd {
+                                p.2.push(reply);
+                                continue;
+                            }
+                            json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
                         } else if let Some((old, result)) = requests.get(id) {
                             if old == cmd {
                                 result.clone()
@@ -890,8 +1385,363 @@ async fn worker_with_config(
                                 continue;
                             }
                             let capture_active = pending.is_some()
+                                || monitor_pending.is_some()
                                 || client.is_some()
                                 || s.status().transport == "recording";
+                            if matches!(
+                                action,
+                                "configure_monitor"
+                                    | "start_monitor"
+                                    | "stop_monitor"
+                                    | "stop_recording"
+                            ) {
+                                let monitor_deadline = Instant::now() + Duration::from_secs(10);
+                                let outcome: Result<(), String> = match action {
+                                    "configure_monitor" => {
+                                        let prepared = (|| -> Result<Value, String> {
+                                            if quarantined {
+                                                return Err("routing recovery required before configuring monitoring".into());
+                                            }
+                                            let device = selected.as_ref().ok_or(
+                                                "select an audio interface before configuring monitoring",
+                                            )?;
+                                            let config: openfader_audio::monitor::MonitorConfig =
+                                                serde_json::from_value(args["config"].clone())
+                                                    .map_err(|_| {
+                                                        "monitor configuration is invalid"
+                                                            .to_string()
+                                                    })?;
+                                            if config.schema != MONITOR_CONFIG_SCHEMA {
+                                                return Err("monitor configuration version is not supported".into());
+                                            }
+                                            config
+                                                .validate(usize::from(device.input_channels))
+                                                .map_err(|e| e.to_string())?;
+                                            if config.channels.len()
+                                                != usize::from(device.input_channels)
+                                            {
+                                                return Err("monitor channel layout does not match the selected audio interface".into());
+                                            }
+                                            write_monitor_preference(&root, device, &config)?;
+                                            let value = serde_json::to_value(&config)
+                                                .map_err(|e| e.to_string())?;
+                                            let auto_was = monitor_pref
+                                                .as_ref()
+                                                .is_some_and(|saved| saved.config.auto_start);
+                                            if config.auto_start && !auto_was {
+                                                monitor_auto_suppressed = false;
+                                            }
+                                            monitor_auto = config.auto_start;
+                                            monitor_pref = Some(SavedMonitor {
+                                                input: device.clone(),
+                                                config,
+                                            });
+                                            monitor_pref_reason = None;
+                                            monitor_retry_at = Instant::now();
+                                            Ok(value)
+                                        })();
+                                        match prepared {
+                                            Err(error) => Err(error),
+                                            Ok(config_value) => {
+                                                // Applied only to a running monitor; configuring
+                                                // never starts or restarts the output by itself.
+                                                let active = monitor_status
+                                                    .as_ref()
+                                                    .and_then(|status| status["active"].as_bool())
+                                                    .unwrap_or(false);
+                                                match (client.as_ref(), active) {
+                                                    (Some(c), true) => c
+                                                        .configure_monitor(
+                                                            &config_value,
+                                                            monitor_deadline,
+                                                        )
+                                                        .await
+                                                        .and_then(|value| {
+                                                            monitor_status = value
+                                                                .get("monitor")
+                                                                .cloned()
+                                                                .filter(|value| !value.is_null());
+                                                            let error = value["error"]
+                                                                .as_str()
+                                                                .map(str::to_owned);
+                                                            match error {
+                                                                Some(error) => Err(error),
+                                                                None => Ok(()),
+                                                            }
+                                                        }),
+                                                    _ => Ok(()),
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "start_monitor" => {
+                                        if quarantined {
+                                            Err("routing recovery required before starting monitoring".into())
+                                        } else if root.join("manual-routing-pending").exists() {
+                                            Err("return to live before starting monitoring".into())
+                                        } else if cached_backend
+                                            .as_ref()
+                                            .is_some_and(|(state, _)| state.input_mode != "live")
+                                        {
+                                            Err("live capture must be in live mode".into())
+                                        } else if monitor_pending.is_some() {
+                                            Err("monitor starting".into())
+                                        } else if pending.is_some() {
+                                            Err("capture active".into())
+                                        } else {
+                                            let prepared = (|| -> Result<Value, String> {
+                                                let device = selected
+                                                    .as_ref()
+                                                    .ok_or("select an audio interface before starting monitoring")?;
+                                                let saved = monitor_pref
+                                                    .as_ref()
+                                                    .ok_or("no saved monitor configuration")?;
+                                                if !same_device(&saved.input, device) {
+                                                    return Err("monitor routing was saved for a different audio interface; review and save monitoring again".into());
+                                                }
+                                                let config = &saved.config;
+                                                config
+                                                    .validate(usize::from(device.input_channels))
+                                                    .map_err(|e| e.to_string())?;
+                                                if config.channels.len()
+                                                    != usize::from(device.input_channels)
+                                                {
+                                                    return Err("monitor channel layout does not match the selected audio interface".into());
+                                                }
+                                                #[cfg(windows)]
+                                                {
+                                                    if monitor_outputs.is_empty()
+                                                        && monitor_outputs_error.is_none()
+                                                    {
+                                                        if monitor_scan.is_none()
+                                                            && !monitor_scan_started
+                                                        {
+                                                            if let Some(path) = helper.clone() {
+                                                                let (scan_tx, scan_rx) =
+                                                                    mpsc::channel();
+                                                                std::thread::spawn(move || {
+                                                                    let _ = scan_tx.send(list_monitor_outputs(
+                                                                        &path,
+                                                                        Instant::now() + Duration::from_secs(10),
+                                                                    ));
+                                                                });
+                                                                monitor_scan = Some(scan_rx);
+                                                                monitor_scan_started = true;
+                                                            }
+                                                        }
+                                                        pump_monitor_scan(
+                                                            &mut monitor_scan,
+                                                            &mut monitor_outputs,
+                                                            &mut monitor_outputs_error,
+                                                        );
+                                                    }
+                                                    if monitor_outputs.is_empty()
+                                                        && monitor_outputs_error.is_none()
+                                                    {
+                                                        return Err(
+                                                            "Scanning monitor output devices"
+                                                                .into(),
+                                                        );
+                                                    }
+                                                    if !monitor_outputs.iter().any(|output| {
+                                                        output.id == config.output_device_id
+                                                    }) {
+                                                        let error = monitor_outputs_error.clone().unwrap_or_else(|| {
+                                                            "The saved monitor output device is unavailable".into()
+                                                        });
+                                                        monitor_error = Some(error.clone());
+                                                        return Err(error);
+                                                    }
+                                                }
+                                                let value = serde_json::to_value(config)
+                                                    .map_err(|e| e.to_string())?;
+                                                monitor_auto = config.auto_start;
+                                                Ok(value)
+                                            })(
+                                            );
+                                            match prepared {
+                                                Err(error) => {
+                                                    if error != "no saved monitor configuration"
+                                                        && error
+                                                            != "Scanning monitor output devices"
+                                                    {
+                                                        monitor_error = Some(error.clone());
+                                                    }
+                                                    Err(error)
+                                                }
+                                                Ok(config_value) => {
+                                                    monitor_auto_suppressed = false;
+                                                    monitor_retry_at = Instant::now();
+                                                    if let Some(c) = &client {
+                                                        match c
+                                                            .start_monitor(
+                                                                &config_value,
+                                                                monitor_deadline,
+                                                            )
+                                                            .await
+                                                        {
+                                                            Err(error) => Err(error),
+                                                            Ok(value) => {
+                                                                monitor_status = value
+                                                                    .get("monitor")
+                                                                    .cloned()
+                                                                    .filter(|value| {
+                                                                        !value.is_null()
+                                                                    });
+                                                                let error = value["error"]
+                                                                    .as_str()
+                                                                    .map(str::to_owned);
+                                                                monitor_error = error.clone();
+                                                                match error {
+                                                                    Some(error) => Err(format!(
+                                                                        "monitor failed: {error}"
+                                                                    )),
+                                                                    None => Ok(()),
+                                                                }
+                                                            }
+                                                        }
+                                                    } else if let Some(path) =
+                                                        helper.clone().filter(|path| path.is_file())
+                                                    {
+                                                        let device = selected.clone().unwrap();
+                                                        generation = generation.wrapping_add(1);
+                                                        let gen = generation;
+                                                        let prep = crate::capture_client::CaptureClient::prepare(
+                                                            path,
+                                                            device,
+                                                            root.clone(),
+                                                            gen,
+                                                            Instant::now() + Duration::from_secs(30),
+                                                        );
+                                                        let task = tokio::spawn(async move {
+                                                            let c = prep.ready().await?;
+                                                            let value = c
+                                                                .start_monitor(
+                                                                    &config_value,
+                                                                    Instant::now()
+                                                                        + Duration::from_secs(10),
+                                                                )
+                                                                .await?;
+                                                            let error = value["error"]
+                                                                .as_str()
+                                                                .map(str::to_owned);
+                                                            let monitor = value
+                                                                .get("monitor")
+                                                                .cloned()
+                                                                .unwrap_or(Value::Null);
+                                                            Ok((
+                                                                c,
+                                                                json!({"monitor":monitor,"error":error}),
+                                                            ))
+                                                        });
+                                                        monitor_pending = Some((
+                                                            id.to_owned(),
+                                                            cmd.clone(),
+                                                            vec![reply],
+                                                            task,
+                                                        ));
+                                                        continue;
+                                                    } else {
+                                                        Err("capture helper unavailable".into())
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                    "stop_monitor" => {
+                                        if let Some((id, cmd, replies, task)) =
+                                            monitor_pending.take()
+                                        {
+                                            task.abort();
+                                            let response = json!({"ok":false,"request_id":id,"error":"monitor start cancelled"});
+                                            requests.insert(id, (cmd, response.clone()));
+                                            for reply in replies {
+                                                let _ = reply.send(response.clone());
+                                            }
+                                        }
+                                        monitor_auto_suppressed = true;
+                                        let mut error = None;
+                                        if let Some(c) = &client {
+                                            match c.stop_monitor(monitor_deadline).await {
+                                                Err(failure) => error = Some(failure),
+                                                Ok(value) => {
+                                                    monitor_status = value
+                                                        .get("monitor")
+                                                        .cloned()
+                                                        .filter(|value| !value.is_null());
+                                                    error =
+                                                        value["error"].as_str().map(str::to_owned);
+                                                }
+                                            }
+                                            let recording = capture_status
+                                                .as_ref()
+                                                .and_then(|status| status["transport"].as_str())
+                                                == Some("recording");
+                                            if !recording {
+                                                generation = generation.wrapping_add(1);
+                                                let c = client.take().unwrap();
+                                                match c
+                                                    .stop(Instant::now() + Duration::from_secs(2))
+                                                    .await
+                                                {
+                                                    Ok(stopped) => {
+                                                        capture_error = stopped["stop_error"]
+                                                            .as_str()
+                                                            .map(str::to_owned);
+                                                        capture_status =
+                                                            Some(stopped["status"].clone());
+                                                    }
+                                                    Err(e) => {
+                                                        capture_status = None;
+                                                        capture_error = Some(e);
+                                                    }
+                                                }
+                                                monitor_status = None;
+                                            }
+                                        } else {
+                                            monitor_status = None;
+                                        }
+                                        monitor_error = error.clone();
+                                        match error {
+                                            Some(error) => Err(error),
+                                            None => Ok(()),
+                                        }
+                                    }
+                                    _ => {
+                                        if let Some(c) = &client {
+                                            match c.stop_recording(monitor_deadline).await {
+                                                Err(error) => Err(error),
+                                                Ok(value) => {
+                                                    if let Some(status) = value.get("status") {
+                                                        capture_status = Some(status.clone());
+                                                    }
+                                                    monitor_status = value
+                                                        .get("monitor")
+                                                        .cloned()
+                                                        .filter(|value| !value.is_null());
+                                                    let stop_error = value["stop_error"]
+                                                        .as_str()
+                                                        .map(str::to_owned);
+                                                    capture_error = stop_error.clone();
+                                                    match stop_error {
+                                                        Some(error) => Err(error),
+                                                        None => Ok(()),
+                                                    }
+                                                }
+                                            }
+                                        } else {
+                                            Ok(())
+                                        }
+                                    }
+                                };
+                                let response = match outcome {
+                                    Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
+                                    Err(e) => json!({"ok":false,"request_id":id,"error":e}),
+                                };
+                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                let _ = reply.send(response);
+                                continue;
+                            }
                             if action == "probe_output" {
                                 let idle = !capture_active
                                     && !quarantined
@@ -1002,7 +1852,10 @@ async fn worker_with_config(
                                         )
                                     })
                                     .and_then(|device| {
-                                        if pending.is_some() || client.is_some() {
+                                        if pending.is_some()
+                                            || monitor_pending.is_some()
+                                            || client.is_some()
+                                        {
                                             return Err("capture active".into());
                                         }
                                         let names = saved_device
@@ -1015,9 +1868,24 @@ async fn worker_with_config(
                                             .map_err(|e| e.to_string())?;
                                         selected = Some(device.clone());
                                         capture_channel_names = names.clone();
-                                        saved_device = Some((device, names));
+                                        saved_device = Some((device.clone(), names));
                                         restore_reason = None;
                                         descriptor_dirty = true;
+                                        // Monitor routing belongs to one exact interface
+                                        // snapshot; a different interface needs a fresh review.
+                                        match &monitor_pref {
+                                            Some(saved) if same_device(&saved.input, &device) => {
+                                                monitor_error = None;
+                                                monitor_auto = saved.config.auto_start
+                                                    && !monitor_auto_suppressed;
+                                                monitor_retry_at = Instant::now();
+                                            }
+                                            Some(_) => {
+                                                monitor_auto = false;
+                                                monitor_error = Some("Monitor routing was saved for a different audio interface; review and save monitoring again".into());
+                                            }
+                                            None => {}
+                                        }
                                         if let Some(backend) = &mut backend {
                                             backend.configure(helper.clone(), selected.clone());
                                             cached_backend =
@@ -1109,8 +1977,10 @@ async fn worker_with_config(
                                         || root.join("manual-routing-pending").exists()
                                     {
                                         Err("routing recovery required before recording".into())
-                                    } else if pending.is_some() || client.is_some() {
+                                    } else if pending.is_some() {
                                         Err("capture active".into())
+                                    } else if monitor_pending.is_some() {
+                                        Err("monitor starting".into())
                                     } else if args.get("name").is_some_and(|name| {
                                         !name.is_null()
                                             && name
@@ -1121,9 +1991,8 @@ async fn worker_with_config(
                                                 .is_none()
                                     }) {
                                         Err("invalid take name".into())
-                                    } else if let (Some(device), Some(path), Some(take)) = (
+                                    } else if let (Some(device), Some(take)) = (
                                         selected.clone(),
-                                        helper.clone().filter(|p| p.is_file()),
                                         args["take_id"].as_str(),
                                     ) {
                                         let names = match args.get("channel_names") {
@@ -1156,15 +2025,6 @@ async fn worker_with_config(
                                                 continue;
                                             }
                                         };
-                                        generation = generation.wrapping_add(1);
-                                        let gen = generation;
-                                        let prep = crate::capture_client::CaptureClient::prepare(
-                                            path,
-                                            device,
-                                            root.clone(),
-                                            gen,
-                                            Instant::now() + Duration::from_secs(30),
-                                        );
                                         // Re-read mapping at record start, rather than trusting stale
                                         // UI channel order or a cached USB patch.
                                         let (automatic_names, capture_sources) =
@@ -1215,34 +2075,84 @@ async fn worker_with_config(
                                             }
                                         });
                                         active_capture_names = names.clone().unwrap_or_default();
-                                        let take = take.to_owned();
-                                        let name = args["name"].as_str().map(str::to_owned);
-                                        let task = tokio::spawn(async move {
-                                            let c = prep.ready().await?;
-                                            let v = c
-                                                .commit_with_mapping(
+                                        if let Some(c) = &client {
+                                            // Monitor-only sessions already own the one
+                                            // ASIO stream; attach the take without reopening.
+                                            let gen = c.generation();
+                                            let name = args["name"].as_str();
+                                            match c
+                                                .commit_retained(
                                                     gen,
-                                                    &take,
-                                                    name.as_deref(),
+                                                    take,
+                                                    name,
                                                     names.as_deref(),
                                                     Some(&capture_sources),
                                                 )
-                                                .await?;
-                                            Ok((c, v["status"].clone()))
-                                        });
-                                        pending =
-                                            Some((id.to_owned(), cmd.clone(), vec![reply], task));
-                                        continue;
+                                                .await
+                                            {
+                                                Err(error) => {
+                                                    capture_error = Some(error.clone());
+                                                    Err(error)
+                                                }
+                                                Ok(value) => {
+                                                    if let Some(error) = value["error"].as_str() {
+                                                        capture_error = Some(error.to_owned());
+                                                        Err(format!("capture failed: {error}"))
+                                                    } else {
+                                                        capture_status =
+                                                            Some(value["status"].clone());
+                                                        monitor_status = value
+                                                            .get("monitor")
+                                                            .cloned()
+                                                            .filter(|value| !value.is_null());
+                                                        capture_error = None;
+                                                        Ok(())
+                                                    }
+                                                }
+                                            }
+                                        } else if let Some(path) =
+                                            helper.clone().filter(|p| p.is_file())
+                                        {
+                                            generation = generation.wrapping_add(1);
+                                            let gen = generation;
+                                            let prep = crate::capture_client::CaptureClient::prepare(
+                                                path,
+                                                device,
+                                                root.clone(),
+                                                gen,
+                                                Instant::now() + Duration::from_secs(30),
+                                            );
+                                            let take = take.to_owned();
+                                            let name =
+                                                args["name"].as_str().map(str::to_owned);
+                                            let task = tokio::spawn(async move {
+                                                let c = prep.ready().await?;
+                                                let v = c
+                                                    .commit_with_mapping(
+                                                        gen,
+                                                        &take,
+                                                        name.as_deref(),
+                                                        names.as_deref(),
+                                                        Some(&capture_sources),
+                                                    )
+                                                    .await?;
+                                                Ok((c, v["status"].clone()))
+                                            });
+                                            pending = Some((
+                                                id.to_owned(),
+                                                cmd.clone(),
+                                                vec![reply],
+                                                task,
+                                            ));
+                                            continue;
+                                        } else {
+                                            Err("capture helper and take_id required".into())
+                                        }
                                     } else {
-                                        Err("selected device, capture helper and take_id required"
-                                            .into())
+                                        Err("selected device and take_id required".into())
                                     }
                                 }
                                 "stop" => {
-                                    let capture_active = pending.is_some()
-                                        || client.is_some()
-                                        || s.status().transport == "recording";
-                                    generation = generation.wrapping_add(1);
                                     if let Some((id, cmd, replies, task)) = pending.take() {
                                         task.abort();
                                         let response = json!({"ok":false,"request_id":id,"error":"capture cancelled"});
@@ -1251,30 +2161,113 @@ async fn worker_with_config(
                                             let _ = reply.send(response.clone());
                                         }
                                     }
-                                    if let Some(c) = client.take() {
-                                        match c.stop(Instant::now() + Duration::from_secs(2)).await
-                                        {
-                                            Ok(stopped) => {
-                                                capture_error = stopped["stop_error"]
-                                                    .as_str()
-                                                    .map(str::to_owned);
-                                                capture_status = Some(stopped["status"].clone());
-                                                Ok(())
-                                            }
-                                            Err(e) => {
-                                                capture_status = None;
-                                                capture_error = Some(e.clone());
-                                                Err(e)
+                                    if let Some((id, cmd, replies, task)) = monitor_pending.take() {
+                                        task.abort();
+                                        let response = json!({"ok":false,"request_id":id,"error":"monitor start cancelled"});
+                                        requests.insert(id, (cmd, response.clone()));
+                                        for reply in replies {
+                                            let _ = reply.send(response.clone());
+                                        }
+                                    }
+                                    if let Some(c) = &client {
+                                        let mut recording = capture_status
+                                            .as_ref()
+                                            .and_then(|status| status["transport"].as_str())
+                                            == Some("recording");
+                                        if capture_status.is_none() {
+                                            // Unknown cached transport cannot authorize a
+                                            // terminal stop; confirm with the helper first.
+                                            match c.status().await {
+                                                Ok(value) => {
+                                                    recording = value["status"]["transport"]
+                                                        == "recording";
+                                                    capture_status =
+                                                        Some(value["status"].clone());
+                                                    monitor_status = value
+                                                        .get("monitor")
+                                                        .cloned()
+                                                        .filter(|value| !value.is_null());
+                                                }
+                                                Err(error) => {
+                                                    let response = json!({"ok":false,"request_id":id,"error":format!("cannot confirm capture transport: {error}")});
+                                                    requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                                    let _ = reply.send(response);
+                                                    continue;
+                                                }
                                             }
                                         }
-                                    } else if !capture_active
-                                        && backend
-                                            .as_ref()
-                                            .is_some_and(|b| b.state().input_mode != "live")
-                                    {
-                                        backend.as_mut().unwrap().command("stop", args).await
+                                        if recording {
+                                            // Stop the take; monitoring keeps the stream.
+                                            match c
+                                                .stop_recording(
+                                                    Instant::now() + Duration::from_secs(10),
+                                                )
+                                                .await
+                                            {
+                                                Ok(value) => {
+                                                    if let Some(status) = value.get("status") {
+                                                        capture_status = Some(status.clone());
+                                                    }
+                                                    monitor_status = value
+                                                        .get("monitor")
+                                                        .cloned()
+                                                        .filter(|value| !value.is_null());
+                                                    let stop_error = value["stop_error"]
+                                                        .as_str()
+                                                        .map(str::to_owned);
+                                                    capture_error = stop_error.clone();
+                                                    match stop_error {
+                                                        Some(error) => Err(error),
+                                                        None => Ok(()),
+                                                    }
+                                                }
+                                                Err(error) => {
+                                                    capture_error = Some(error.clone());
+                                                    Err(error)
+                                                }
+                                            }
+                                        } else {
+                                            // Legacy stop stays terminal for a session
+                                            // that is not recording.
+                                            monitor_auto_suppressed = monitor_pref.is_some();
+                                            generation = generation.wrapping_add(1);
+                                            let c = client.take().unwrap();
+                                            monitor_status = None;
+                                            match c
+                                                .stop(
+                                                    Instant::now() + Duration::from_secs(2),
+                                                )
+                                                .await
+                                            {
+                                                Ok(stopped) => {
+                                                    capture_error = stopped["stop_error"]
+                                                        .as_str()
+                                                        .map(str::to_owned);
+                                                    capture_status =
+                                                        Some(stopped["status"].clone());
+                                                    Ok(())
+                                                }
+                                                Err(e) => {
+                                                    capture_status = None;
+                                                    capture_error = Some(e.clone());
+                                                    Err(e)
+                                                }
+                                            }
+                                        }
                                     } else {
-                                        s.stop().map_err(|e| e.to_string())
+                                        let capture_active = pending.is_some()
+                                            || monitor_pending.is_some()
+                                            || s.status().transport == "recording";
+                                        generation = generation.wrapping_add(1);
+                                        if !capture_active
+                                            && backend
+                                                .as_ref()
+                                                .is_some_and(|b| b.state().input_mode != "live")
+                                        {
+                                            backend.as_mut().unwrap().command("stop", args).await
+                                        } else {
+                                            s.stop().map_err(|e| e.to_string())
+                                        }
                                     }
                                 }
                                 "delete_take" => {
@@ -1295,6 +2288,16 @@ async fn worker_with_config(
                                             .and_then(|take| {
                                                 s.delete_take(take).map_err(|e| e.to_string())
                                             })
+                                    }
+                                }
+                                "set_take_gain" => {
+                                    if capture_active || s.status().transport != "stopped" {
+                                        Err("stop recording, playback and monitoring before changing audio gain".into())
+                                    } else {
+                                        match (args["take_id"].as_str(), args["gain_db"].as_f64()) {
+                                            (Some(id), Some(db)) => s.set_take_gain(id, db).map_err(|e| e.to_string()),
+                                            _ => Err("take_id and gain_db required".into()),
+                                        }
                                     }
                                 }
                                 "recover_take"
@@ -1561,6 +2564,7 @@ mod tests {
             Some((helper, device)),
             None,
             backend,
+            Some(tx.downgrade()),
         ));
         (Recorder { tx }, root)
     }
@@ -1598,6 +2602,7 @@ while read line; do
  case "$line" in
  *commit*) printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"}}\n';;
  *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"recording"}}\n';;
+ *stop_recording*) printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
  *stop*) printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
  esac
 done"#,
@@ -1616,6 +2621,291 @@ done"#,
             true
         );
         assert_eq!(recorder.request(command("stop", "stop")).await["ok"], true);
+        drop(recorder);
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn session_end_window_handles_cancel_and_confirm_without_audio_device() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{WM_ENDSESSION, WM_QUERYENDSESSION};
+        let root = std::env::temp_dir().join(format!(
+            "openfader-session-test-{}",
+            getrandom::u64().unwrap()
+        ));
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(worker_with_config(
+            root.clone(),
+            rx,
+            None,
+            None,
+            None,
+            Some(tx.downgrade()),
+        ));
+        let recorder = Recorder { tx };
+        let shutdown = std::sync::Arc::new(tokio::sync::Notify::new());
+        let window =
+            crate::session_shutdown::SessionWindow::start(recorder.clone(), shutdown.clone())
+                .unwrap();
+        let window = tokio::task::spawn_blocking(move || {
+            assert_eq!(window.test_message(WM_QUERYENDSESSION, 0), 1);
+            window.test_message(WM_ENDSESSION, 0);
+            window
+        })
+        .await
+        .unwrap();
+        assert!(
+            tokio::time::timeout(Duration::from_millis(20), shutdown.notified())
+                .await
+                .is_err()
+        );
+        assert_ne!(
+            recorder.request(json!({"op":"state"})).await["error"],
+            "host shutting down"
+        );
+        tokio::task::spawn_blocking(move || {
+            assert_eq!(window.test_message(WM_QUERYENDSESSION, 0), 1);
+            window.test_message(WM_ENDSESSION, 1);
+        })
+        .await
+        .unwrap();
+        tokio::time::timeout(Duration::from_secs(2), shutdown.notified())
+            .await
+            .unwrap();
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["error"],
+            "host shutting down"
+        );
+        drop(recorder);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn session_end_finalizes_take_before_closing_helper() {
+        let (recorder, root) = fixture(
+            r#"read line
+printf '{"state":"READY","generation":1}\n'
+rec=stopped
+while read line; do
+ case "$line" in
+ *commit*) rec=recording; printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"}}\n';;
+ *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"%s"}}\n' "$rec";;
+ *stop_recording*) echo finalized >> "$(dirname "$0")/events"; rec=stopped; printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"}}\n';;
+ *stop*) echo closed >> "$(dirname "$0")/events"; printf '{"state":"STOPPED","generation":1,"status":{"transport":"stopped"}}\n'; exit 0;;
+ esac
+done"#,
+        ).await;
+        assert_eq!(
+            recorder.request(command("record", "start_recording")).await["ok"],
+            true
+        );
+        // Ordinary Quit still protects a running take; an OS session end saves it.
+        assert_eq!(
+            recorder.request(json!({"op":"shutdown"})).await["ok"],
+            false
+        );
+        crate::session_shutdown::finalize(&recorder).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(root.join("events")).unwrap(),
+            "finalized\nclosed\n"
+        );
+        drop(recorder);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn session_end_does_not_report_success_after_failed_finalization() {
+        let (recorder, root) = fixture(
+            r#"read line
+printf '{"state":"READY","generation":1}\n'
+while read line; do
+ case "$line" in
+ *commit*) printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"}}\n';;
+ *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"recording"}}\n';;
+ *stop_recording*) printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"},"stop_error":"disk sync failed"}\n';;
+ *stop*) echo closed >> "$(dirname "$0")/events"; printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
+ esac
+done"#,
+        ).await;
+        assert_eq!(
+            recorder.request(command("record", "start_recording")).await["ok"],
+            true
+        );
+        assert!(crate::session_shutdown::finalize(&recorder)
+            .await
+            .unwrap_err()
+            .contains("disk sync failed"));
+        assert!(!root.join("events").exists());
+        drop(recorder);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn monitor_session_reuses_the_stream_and_survives_stop_recording() {
+        let (recorder, root) = fixture(
+            r#"read line
+echo prepare >> "$(dirname "$0")/ops"
+printf '{"state":"READY","generation":1}\n'
+rec=stopped
+while read line; do
+ case "$line" in
+ *configure_monitor*) printf '{"state":"MONITOR","generation":1,"error":null,"monitor":{"active":false}}\n';;
+ *start_monitor*) printf '{"state":"MONITOR","generation":1,"error":null,"monitor":{"active":true}}\n';;
+ *stop_monitor*) printf '{"state":"MONITOR","generation":1,"error":null,"monitor":{"active":false}}\n';;
+ *commit*) rec=recording; printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"},"monitor":{"active":true}}\n';;
+ *stop_recording*) rec=stopped; printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
+ *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"%s"},"monitor":{"active":true}}\n' "$rec";;
+ *stop*) printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
+ esac
+done"#,
+        )
+        .await;
+        let config = json!({
+            "schema": 1,
+            "output_device_id": "cable",
+            "auto_start": false,
+            "channels": (0..18).map(|_| json!({"enabled": false, "gain_db": 0.0, "pan": 0.0})).collect::<Vec<_>>(),
+            "master_gain_db": 0.0,
+            "muted": false,
+        });
+        let configure = recorder
+            .request(json!({"op":"command","command":{"request_id":"configure","action":"configure_monitor","args":{"config":config}}}))
+            .await;
+        assert_eq!(configure["ok"], true, "{configure}");
+        let saved: Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("monitor-config.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(saved["input_device"]["id"], "fixture");
+        assert_eq!(saved["input_device"]["input_channels"], 18);
+        assert_eq!(saved["input_device"]["sample_rate"], 48000);
+        assert_eq!(saved["config"]["channels"].as_array().unwrap().len(), 18);
+        assert_eq!(
+            recorder.request(command("monitor", "start_monitor")).await["ok"],
+            true
+        );
+        let state = recorder.request(json!({"op":"state"})).await;
+        assert_eq!(state["monitor"]["active"], true);
+        assert_eq!(state["monitor"]["config"]["output_device_id"], "cable");
+        // A monitor-only helper owns the single ASIO stream; recording attaches
+        // to it instead of reporting capture active.
+        assert_eq!(
+            recorder.request(command("record", "start_recording")).await["ok"],
+            true
+        );
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["transport"],
+            "recording"
+        );
+        // Quit must not silently kill an unconfirmed recording.
+        assert_eq!(
+            recorder.request(json!({"op":"shutdown"})).await["ok"],
+            false
+        );
+        assert_eq!(recorder.request(command("stop", "stop")).await["ok"], true);
+        let state = recorder.request(json!({"op":"state"})).await;
+        assert_eq!(state["transport"], "stopped");
+        assert_eq!(state["monitor"]["active"], true);
+        let ops = std::fs::read_to_string(root.join("ops")).unwrap();
+        assert_eq!(
+            ops.lines().count(),
+            1,
+            "monitor session must not reopen ASIO"
+        );
+        assert_eq!(
+            recorder
+                .request(command("stop-monitor", "stop_monitor"))
+                .await["ok"],
+            true
+        );
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["monitor"]["active"],
+            false
+        );
+        // With monitoring confirmed stopped and no take, quit may close it.
+        assert_eq!(recorder.request(json!({"op":"shutdown"})).await["ok"], true);
+        drop(recorder);
+        let _ = std::fs::remove_dir_all(root);
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unattended_monitor_restore_starts_without_ui_polling() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(format!(
+            "openfader-monitor-auto-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        ));
+        std::fs::create_dir_all(&root).unwrap();
+        let helper = root.join("helper");
+        std::fs::write(
+            &helper,
+            r#"#!/bin/sh
+read line
+echo prepare >> "$(dirname "$0")/ops"
+printf '{"state":"READY","generation":1}\n'
+while read line; do
+ case "$line" in
+ *start_monitor*) printf '{"state":"MONITOR","generation":1,"error":null,"monitor":{"active":true}}\n';;
+ *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
+ *stop*) printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
+ esac
+done"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let device = openfader_audio::DeviceInfo {
+            id: "fixture".into(),
+            name: "Fixture interface".into(),
+            input_channels: 18,
+            output_channels: 18,
+            sample_rate: 48000,
+        };
+        std::fs::write(
+            root.join("audio-device.json"),
+            json!({"device": device, "channel_names": []}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("monitor-config.json"),
+            json!({
+                "schema": 1,
+                "input_device": device,
+                "config": {
+                    "schema": 1,
+                    "output_device_id": "cable",
+                    "auto_start": true,
+                    "channels": (0..18).map(|_| json!({"enabled": false, "gain_db": 0.0, "pan": 0.0})).collect::<Vec<_>>(),
+                    "master_gain_db": 0.0,
+                    "muted": false,
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        tokio::spawn(worker_with_config(
+            root.clone(),
+            rx,
+            Some((helper, device)),
+            None,
+            None,
+            Some(tx.downgrade()),
+        ));
+        let recorder = Recorder { tx };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let state = recorder.request(json!({"op":"state"})).await;
+            if state["monitor"]["active"] == true {
+                break;
+            }
+            assert!(Instant::now() < deadline, "monitor did not auto-start");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let ops = std::fs::read_to_string(root.join("ops")).unwrap();
+        assert_eq!(ops.lines().count(), 1);
         drop(recorder);
         let _ = std::fs::remove_dir_all(root);
     }
@@ -1703,6 +2993,7 @@ while read line; do
  case "$line" in
  *commit*) printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"}}\n';;
  *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"recording"}}\n';;
+ *stop_recording*) printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
  *stop*) printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
  esac
 done"#,
@@ -1883,6 +3174,7 @@ while read line; do
  case "$line" in
  *commit*) printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"}}\n';;
  *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"recording"}}\n';;
+ *stop_recording*) printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
  *stop*) printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
  esac
 done"#,
@@ -1936,6 +3228,7 @@ while read line; do
  case "$line" in
  *commit*) printf '{"state":"RECORDING","generation":1,"status":{"transport":"recording"}}\n';;
  *status*) printf '{"state":"STATUS","generation":1,"status":{"transport":"recording"}}\n';;
+ *stop_recording*) printf '{"state":"RECORDING_STOPPED","generation":1,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
  *stop*) printf '{"state":"STOPPED","generation":1,"status":{}}\n'; exit 0;;
  esac
 done"#,
@@ -2114,7 +3407,14 @@ done"#,
                 .as_nanos()
         ));
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        tokio::spawn(worker_with_config(root.clone(), rx, None, None, None));
+        tokio::spawn(worker_with_config(
+            root.clone(),
+            rx,
+            None,
+            None,
+            None,
+            Some(tx.downgrade()),
+        ));
         let recorder = Recorder { tx };
         let cmd =
             json!({"op":"command","command":{"request_id":"test-1","action":"stop","args":{}}});

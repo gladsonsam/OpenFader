@@ -277,6 +277,8 @@ class _MixerStripState extends State<MixerStrip> {
                                                               compact: compact,
                                                               showMeter: layout
                                                                   .showMeter,
+                                                              onHeldChanged: controller
+                                                                  .setFaderHeld,
                                                               onTouch: () =>
                                                                   onControlFocus
                                                                       ?.call(MixerReadoutControl.volume),
@@ -286,7 +288,9 @@ class _MixerStripState extends State<MixerStrip> {
                                                                         .volume);
                                                                 controller
                                                                     .setPosition(
-                                                                        ch, v);
+                                                                        ch, v,
+                                                                        selectChannel:
+                                                                            false);
                                                               },
                                                               onSelect: () {
                                                                 onControlFocus?.call(
