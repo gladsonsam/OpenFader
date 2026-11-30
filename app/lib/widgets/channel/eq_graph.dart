@@ -79,7 +79,7 @@ class EqCurvePainter extends CustomPainter {
     final sx = size.width / EqGraphGeom.w;
     final sy = size.height / EqGraphGeom.h;
     void label(String text, Offset position,
-        {Color? color, double font = 10, bool centered = false}) {
+        {Color? color, double font = AppDesign.caption, bool centered = false}) {
       final painter = TextPainter(
           text: TextSpan(
               text: text,
@@ -112,7 +112,8 @@ class EqCurvePainter extends CustomPainter {
           db == 0
               ? (Paint()..color = palette.mutedText.withValues(alpha: .35))
               : grid);
-      label(db.toStringAsFixed(0), Offset(-24, y));
+      label(db > 0 ? '+${db.toStringAsFixed(0)}' : db.toStringAsFixed(0),
+          Offset(-24, y));
     }
     for (final f in _freqTicks) {
       if (size.width < 500 && ![20, 100, 1000, 10000, 20000].contains(f)) {
@@ -138,7 +139,19 @@ class EqCurvePainter extends CustomPainter {
       }
       area.lineTo(size.width, zeroY);
       area.close();
-      canvas.drawPath(area, Paint()..color = color.withValues(alpha: .25));
+      canvas.drawPath(area, Paint()..color = color.withValues(alpha: .3));
+      final line = Path();
+      for (var i = 0; i < samples.length; i++) {
+        final x = i / (samples.length - 1) * size.width;
+        final y = EqGraphGeom.yOf(samples[i]) * sy;
+        i == 0 ? line.moveTo(x, y) : line.lineTo(x, y);
+      }
+      canvas.drawPath(
+          line,
+          Paint()
+            ..color = color.withValues(alpha: .75)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5);
     }
 
     if (eq.on) {
@@ -177,11 +190,11 @@ class EqCurvePainter extends CustomPainter {
                 right - left - gap, height),
             const Radius.circular(.7));
         canvas.drawRRect(rect,
-            Paint()..color = palette.eqPreviewFill.withValues(alpha: .28));
+            Paint()..color = palette.eqPreviewFill.withValues(alpha: .2));
         canvas.drawRRect(
             rect,
             Paint()
-              ..color = palette.rtaOutline
+              ..color = palette.rtaOutline.withValues(alpha: .5)
               ..style = PaintingStyle.stroke
               ..strokeWidth = .7);
       }
@@ -222,43 +235,29 @@ class EqCurvePainter extends CustomPainter {
                 bar * width + .5, size.height - height, width - 1, height),
             const Radius.circular(.7));
         canvas.drawRRect(rect,
-            Paint()..color = palette.eqPreviewFill.withValues(alpha: .28));
+            Paint()..color = palette.eqPreviewFill.withValues(alpha: .2));
         canvas.drawRRect(
             rect,
             Paint()
-              ..color = palette.rtaOutline
+              ..color = palette.rtaOutline.withValues(alpha: .5)
               ..style = PaintingStyle.stroke
               ..strokeWidth = .7);
       }
     }
-    // Summed curve + fill to 0 dB.
+    // Summed curve.
     if (responseDb.isNotEmpty) {
       final curve = Path();
-      final fill = Path();
-      final zeroY = EqGraphGeom.yOf(0) * sy;
       for (var i = 0; i < responseDb.length; i++) {
         final x = EqGraphGeom.w * i / (responseDb.length - 1) * sx;
         final y = EqGraphGeom.yOf(responseDb[i]) * sy;
-        if (i == 0) {
-          curve.moveTo(x, y);
-          fill.moveTo(x, zeroY);
-          fill.lineTo(x, y);
-        } else {
-          curve.lineTo(x, y);
-          fill.lineTo(x, y);
-        }
+        i == 0 ? curve.moveTo(x, y) : curve.lineTo(x, y);
       }
-      final lastX = size.width;
-      fill.lineTo(lastX, zeroY);
-      fill.close();
-      canvas.drawPath(
-          fill, Paint()..color = palette.mutedText.withValues(alpha: .12));
       canvas.drawPath(
         curve,
         Paint()
           ..color = palette.text
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 2,
+          ..strokeWidth = 3,
       );
     }
     canvas.restore();
@@ -267,6 +266,15 @@ class EqCurvePainter extends CustomPainter {
       final point = positions[band] ?? anchor;
       final color = palette.bandColor(band);
       final radius = size.width < 500 ? 15.0 : 22.0;
+      if (eq.selectedBand == band) {
+        canvas.drawCircle(
+            point,
+            radius + 8,
+            Paint()
+              ..color = palette.accent
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 2);
+      }
       canvas.drawCircle(point, radius, Paint()..color = palette.chip);
       canvas.drawCircle(
           point,
@@ -275,8 +283,8 @@ class EqCurvePainter extends CustomPainter {
             ..color = color.withValues(alpha: on ? 1 : .35)
             ..style = PaintingStyle.stroke
             ..strokeWidth = eq.selectedBand == band ? 3 : 2);
-      label(band == 0 ? 'HPF' : '$band', point,
-          color: palette.text, font: band == 0 ? 9 : 14, centered: true);
+      label(band == 0 ? 'H' : '$band', point,
+          color: palette.text, font: 14, centered: true);
     }
 
     for (final band in [
@@ -323,6 +331,9 @@ class U4EqGraph extends StatelessWidget {
   final double rtaFloorDb;
   final double rtaCeilingDb;
   final double height;
+
+  /// Draws its own panel border; false when a parent card supplies it.
+  final bool framed;
   final ValueChanged<int> onSelectBand;
   final ValueChanged<int>? onResetGain;
   final void Function(int band, double f, double g) onNode;
@@ -339,6 +350,7 @@ class U4EqGraph extends StatelessWidget {
     this.rtaFloorDb = -90,
     this.rtaCeilingDb = 0,
     this.height = 344,
+    this.framed = true,
     required this.onSelectBand,
     this.onResetGain,
     required this.onNode,
@@ -361,13 +373,15 @@ class U4EqGraph extends StatelessWidget {
             hint:
                 'Drag a band to change frequency and gain. Pinch to change bandwidth.',
             child: Container(
-                height: height,
+                height: framed ? height : null,
                 padding: const EdgeInsets.fromLTRB(28, 14, 16, 30),
-                decoration: BoxDecoration(
-                    color: ConsolePalette.of(context).panel,
-                    borderRadius: AppDesign.radius,
-                    border: Border.all(
-                        color: ConsolePalette.of(context).linePanel)),
+                decoration: framed
+                    ? BoxDecoration(
+                        color: ConsolePalette.of(context).panel,
+                        borderRadius: AppDesign.radius,
+                        border: Border.all(
+                            color: ConsolePalette.of(context).linePanel))
+                    : null,
                 child: _EqGraphGesture(
                   width: w,
                   height: h,

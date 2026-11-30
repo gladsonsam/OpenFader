@@ -40,6 +40,9 @@ abstract final class AppDesign {
   static const keyEdgeBand = 3.0;
   static const keyHairline = 1.0;
   static const keyGrainTile = 48.0;
+
+  /// Value-range bar at the foot of a value tile.
+  static const valueBarHeight = 4.0;
   static const actionCorners =
       BorderRadius.all(Radius.circular(actionRadius));
   static const actionPadding =
