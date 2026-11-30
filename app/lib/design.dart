@@ -53,11 +53,7 @@ abstract final class AppDesign {
   static const iconSize = 22.0;
   static const removeIconSize = 16.0;
   static const toggleWidth = 60.0;
-  static const toggleHeight = 36.0;
-  static const toggleThumb = 28.0;
   static const compactToggleWidth = 50.0;
-  static const compactToggleHeight = 30.0;
-  static const compactToggleThumb = 22.0;
   static const toolbarCompactHeight = 56.0;
   static const toolbarHeight = 60.0;
   static const readoutHeight = 52.0;
