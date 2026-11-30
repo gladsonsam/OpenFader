@@ -121,6 +121,18 @@ impl ProcessSupervisor {
         }
         result
     }
+    /// Read the next matching response without killing the child on a timeout.
+    /// Long-lived sessions use this so a stalled control reply cannot destroy an
+    /// active recording; the caller owns teardown.
+    pub fn read_response_cancelled(
+        &mut self,
+        deadline: Instant,
+        max_message_bytes: usize,
+        mut is_ready: impl FnMut(&serde_json::Value) -> bool,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<serde_json::Value, SupervisorError> {
+        self.read_ready(deadline, max_message_bytes, &mut is_ready, &cancelled)
+    }
     fn read_ready(
         &mut self,
         deadline: Instant,
@@ -292,6 +304,25 @@ mod tests {
         // SAFETY: status is writable and pid is the child that was just reaped.
         assert_eq!(unsafe { waitpid(pid as i32, &mut status, 1) }, -1);
         assert_eq!(io::Error::last_os_error().raw_os_error(), Some(10));
+    }
+    #[test]
+    fn non_killing_read_survives_timeout_and_correlates_late_reply() {
+        let mut child = spawn("sleep 0.2; printf '{\"state\":\"READY\",\"request_seq\":1}\\n'");
+        let start = Instant::now();
+        assert!(matches!(
+            child.read_response_cancelled(
+                start + Duration::from_millis(50),
+                128,
+                |_| true,
+                || false
+            ),
+            Err(SupervisorError::Timeout)
+        ));
+        let value = child
+            .read_response_cancelled(deadline(), 128, |_| true, || false)
+            .unwrap();
+        assert_eq!(value["state"], "READY");
+        assert!(child.stop(deadline()).unwrap().success());
     }
     #[test]
     fn timeout_kills_and_reaps() {

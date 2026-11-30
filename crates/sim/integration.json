@@ -45,7 +45,11 @@
     },
     "levels": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers.",
+      "references": [
+        "app/lib/mixer/components/fader.dart",
+        "app/lib/mixer/geometry.dart"
+      ]
     },
     "fader_law": {
       "state": "unreviewed",

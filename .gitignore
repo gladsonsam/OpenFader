@@ -43,3 +43,7 @@ scripts/flutter-mac-dev.sh
 **/OUTPUT_PROCESSING.md
 /crates/engine/README.md
 /crates/proto-wing/README.md
+
+# Python tool caches
+__pycache__/
+*.py[cod]
