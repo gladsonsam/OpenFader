@@ -74,8 +74,7 @@ class _ProcessingSlider extends StatefulWidget {
       showValue,
       compact,
       solidFill,
-      fillFromStart,
-      inlineLabel;
+      fillFromStart;
   final Widget? trailing;
   final Color? color;
   final Color? valueColor;
@@ -102,7 +101,6 @@ class _ProcessingSlider extends StatefulWidget {
       this.compact = false,
       this.solidFill = false,
       this.fillFromStart = false,
-      this.inlineLabel = false,
       this.valueColor,
       this.color});
   @override
@@ -234,20 +232,6 @@ class _ProcessingSliderState extends State<_ProcessingSlider> {
                         weight: FontWeight.w600)),
             ])));
     if (!widget.showLabel) return track;
-    if (widget.inlineLabel) {
-      return ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 44),
-          child: Row(children: [
-            ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 20),
-                child: InkWell(
-                    onTap: widget.enabled ? _focusControl : null,
-                    child: Text(widget.label,
-                        style: consoleTextStyle(context, ConsoleTextRole.sectionTitle, tone: ConsoleTextTone.muted, weight: FontWeight.w400)))),
-            const SizedBox(width: 10),
-            Expanded(child: track),
-          ]));
-    }
     // Let scaled labels occupy their own space rather than overlapping the track.
     return Column(mainAxisSize: MainAxisSize.min, children: [
       ConstrainedBox(
