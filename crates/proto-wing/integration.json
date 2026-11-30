@@ -89,7 +89,7 @@
     },
     "levels": {
       "state": "implemented",
-      "reason": "Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and simulator verification are tracked separately. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers.",
       "public_note": "Input, destination and main fader/mute controls are implemented where the provider exposes them.",
       "references": [
         "crates/proto-wing/src/driver.rs",
@@ -97,7 +97,9 @@
         "crates/engine/src/drivers/wing.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "app/lib/mixer/components/fader.dart",
+        "app/lib/mixer/geometry.dart"
       ]
     },
     "fader_law": {
