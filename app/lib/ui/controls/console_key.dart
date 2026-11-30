@@ -280,9 +280,6 @@ class ConsoleKey extends StatelessWidget {
   /// pass a smaller token so short labels keep their width.
   final double horizontalPadding;
 
-  /// Stretch the painted body to the width it is given.
-  final bool fillWidth;
-
   /// On-state fill override (for example a band colour); the label colour is
   /// derived from it. Off keys stay the neutral matte body.
   final Color? onColor;
@@ -290,7 +287,8 @@ class ConsoleKey extends StatelessWidget {
   /// Painted in place of the text label. [label] stays the spoken name.
   final Widget? glyph;
 
-  /// Fills the width its parent allows instead of wrapping its label.
+  /// Stretches the painted body to the width its parent allows instead of
+  /// wrapping its label.
   final bool expand;
 
   /// Fixed painted width; null sizes the key to its label.
@@ -315,7 +313,6 @@ class ConsoleKey extends StatelessWidget {
     this.unavailableReason,
     this.semanticLabel,
     this.horizontalPadding = AppDesign.spaceMd,
-    this.fillWidth = false,
     this.onColor,
     this.glyph,
     this.expand = false,
@@ -372,7 +369,7 @@ class ConsoleKey extends StatelessWidget {
                       foregroundColor: skin.text,
                       disabledForegroundColor: p.mutedText,
                       minimumSize: Size(
-                        width ?? (fillWidth || expand ? double.infinity : 0),
+                        width ?? (expand ? double.infinity : 0),
                         visual,
                       ),
                       maximumSize: Size(width ?? double.infinity, visual),
