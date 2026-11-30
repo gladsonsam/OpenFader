@@ -31,8 +31,12 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   bool _followRecording = true;
   double? _loopStart;
   double? _loopEnd;
-  static const laneHeight = 62.0;
-  static const rulerHeight = 36.0;
+  /// Lane height follows the allocated box between these bounds; large
+  /// targets keep every lane header at the 44 pt target.
+  static const laneMax = 62.0;
+  static const laneMinCompact = 34.0;
+  static const rulerHeight = AppDesign.touchTarget;
+  int? _selectedLane;
   final _horizontal = ScrollController(keepScrollOffset: false);
   final _vertical = ScrollController(keepScrollOffset: false);
   String? _requestKey;
@@ -333,7 +337,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final enabled = widget.store.connected && !widget.store.pending;
     final canSeek = enabled && prepared && caps['seek'] == true;
     final canLoop = enabled && prepared && caps['loop'] == true;
-    final meters = s['live_peaks'] is List ? s['live_peaks'] as List : const [];
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
         final labelWidth =
@@ -343,87 +346,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         return Container(
           decoration: BoxDecoration(
             color: p.panel,
-            border: Border.all(color: p.linePanel),
-            borderRadius: BorderRadius.zero,
+            border: Border.all(color: p.line),
+            borderRadius: AppDesign.radius,
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  children: [
-                    ConsoleText(
-                      '$laneCount tracks',
-                      tone: ConsoleTextTone.muted,
-                    ),
-                    if (_peakError != null)
-                      Tooltip(
-                        message: _peakError!,
-                        child: ConsoleButton(
-                          variant: ConsoleButtonVariant.quiet,
-                          onPressed: () => setState(() {
-                            _requestKey = null;
-                            _peakError = null;
-                          }),
-                          label: 'Retry waveform',
-                        ),
-                      ),
-                    if (recording)
-                      ConsoleIconButton(
-                        label: _followRecording
-                            ? 'Following recording · click to scroll freely'
-                            : 'Follow recording playhead',
-                        selected: _followRecording,
-                        onPressed: () => setState(
-                          () => _followRecording = !_followRecording,
-                        ),
-                        child: const Icon(Icons.follow_the_signs),
-                      ),
-                    if (laneCount > 0)
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: p.linePanel),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ConsoleIconButton(
-                              label: 'Zoom out',
-                              onPressed: _zoom > 1
-                                  ? () => _setZoom(_zoom / 2)
-                                  : null,
-                              child: const Icon(Icons.remove, size: 20),
-                            ),
-                            SizedBox(
-                              height: 16,
-                              child: VerticalDivider(
-                                width: 1,
-                                color: p.linePanel,
-                              ),
-                            ),
-                            ConsoleIconButton(
-                              label: 'Zoom in',
-                              onPressed: _zoom < 8
-                                  ? () => _setZoom(_zoom * 2)
-                                  : null,
-                              child: const Icon(Icons.add, size: 20),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (laneCount > 0 && _zoom > 1)
-                      ConsoleIconButton(
-                        label: 'Show whole take',
-                        onPressed: () => _setZoom(1),
-                        child: const Icon(Icons.fit_screen, size: 20),
-                      ),
-                  ],
-                ),
-              ),
               if (laneCount == 0)
                 Expanded(
                   child: Center(
@@ -462,6 +391,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         1.0,
                         constraints.maxWidth - labelWidth,
                       );
+                      final minLane = ConsoleDensity.of(context).largeTargets
+                          ? AppDesign.touchTarget
+                          : laneMinCompact;
+                      final laneHeight =
+                          ((constraints.maxHeight - rulerHeight) / laneCount)
+                              .clamp(minLane, laneMax)
+                              .toDouble();
                       final width = math.max(
                         viewport,
                         recording
@@ -517,100 +453,18 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                   width: labelWidth,
                                   child: Column(
                                     children: [
-                                      SizedBox(
-                                        height: rulerHeight,
-                                        child: Center(
-                                          child: ConsoleText(
-                                            'Tracks',
-                                            textAlign: TextAlign.center,
-                                            tone: ConsoleTextTone.muted,
-                                          ),
-                                        ),
-                                      ),
+                                      const SizedBox(height: rulerHeight),
                                       for (var i = 0; i < laneCount; i++)
-                                        Container(
+                                        _LaneHeader(
+                                          palette: p,
                                           height: laneHeight,
-                                          padding: const EdgeInsets.only(
-                                            right: 8,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: p.arrangementTrack,
-                                            border: Border(
-                                              top: BorderSide(color: p.line),
-                                            ),
-                                          ),
-                                          child: Stack(
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Container(
-                                                    width: 7,
-                                                    color: _channelColor(p, i),
-                                                  ),
-                                                  const SizedBox(width: 12),
-                                                  Text(
-                                                    (i + 1).toString(),
-                                                    style: TextStyle(
-                                                      color: p.mutedText,
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 8),
-                                                  Expanded(
-                                                    child: Text(
-                                                      names[i] ??
-                                                          'Channel ${i + 1}',
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: consoleTextStyle(
-                                                        context,
-                                                        ConsoleTextRole.body,
-                                                        weight: FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              Positioned(
-                                                left: 7,
-                                                right: 0,
-                                                bottom: 0,
-                                                height: 4,
-                                                child: LayoutBuilder(
-                                                  builder: (context, box) => Stack(
-                                                    children: [
-                                                      ColoredBox(
-                                                        color: p.slot,
-                                                        child: SizedBox(
-                                                          width: box.maxWidth,
-                                                          height: 4,
-                                                        ),
-                                                      ),
-                                                      SizedBox(
-                                                        width:
-                                                            box.maxWidth *
-                                                            (i < meters.length &&
-                                                                    meters[i] is num
-                                                                ? (meters[i]
-                                                                          as num)
-                                                                      .toDouble()
-                                                                      .clamp(
-                                                                        0,
-                                                                        1,
-                                                                      )
-                                                                : 0),
-                                                        height: 4,
-                                                        child: ColoredBox(
-                                                          color: _channelColor(
-                                                            p,
-                                                            i,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
+                                          index: i,
+                                          name: names[i] ?? 'Channel ${i + 1}',
+                                          color: _channelColor(p, i),
+                                          selected: _selectedLane == i,
+                                          onSelect: () => setState(
+                                            () => _selectedLane =
+                                                _selectedLane == i ? null : i,
                                           ),
                                         ),
                                     ],
@@ -742,6 +596,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                             child: CustomPaint(
                                               painter: _TimelinePainter(
                                                 palette: p,
+                                                laneHeight: laneHeight,
                                                 frames: frames,
                                                 rate: rate,
                                                 position: current,
@@ -811,15 +666,38 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             top: 0,
                             width: labelWidth,
                             height: rulerHeight,
-                            child: IgnorePointer(
-                              child: ColoredBox(
-                                color: p.panel,
-                                child: Center(
-                                  child: ConsoleText(
-                                    'Tracks',
-                                    tone: ConsoleTextTone.muted,
+                            child: ColoredBox(
+                              color: p.well,
+                              child: Row(
+                                children: [
+                                  const SizedBox(width: AppDesign.spaceMd),
+                                  if (labelWidth >= 200)
+                                    Expanded(
+                                      child: ConsoleText(
+                                        '$laneCount tracks',
+                                        role: ConsoleTextRole.caption,
+                                        tone: ConsoleTextTone.muted,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    )
+                                  else
+                                    const Spacer(),
+                                  ConsoleIconButton(
+                                    label: 'Zoom out',
+                                    onPressed: _zoom > 1
+                                        ? () => _setZoom(_zoom / 2)
+                                        : null,
+                                    child: const Icon(Icons.remove),
                                   ),
-                                ),
+                                  ConsoleIconButton(
+                                    label: 'Zoom in',
+                                    onPressed: _zoom < 8
+                                        ? () => _setZoom(_zoom * 2)
+                                        : null,
+                                    child: const Icon(Icons.add),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -852,7 +730,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                 ),
               if (laneCount > 0)
                 SizedBox(
-                  height: 56,
+                  height: ConsoleDensity.of(context).largeTargets ? 72 : 64,
                   child: LayoutBuilder(
                     builder: (context, box) {
                       final view = math.max(1.0, box.maxWidth - labelWidth);
@@ -874,48 +752,55 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         }
                       }
 
-                      return Row(
-                        children: [
-                          const SizedBox(width: 18),
-                          Text('00:00', style: TextStyle(color: p.mutedText)),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: LayoutBuilder(
-                              builder: (context, overviewBox) =>
-                                  GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTapDown: (d) => move(
-                                      d.localPosition.dx,
-                                      overviewBox.maxWidth,
-                                    ),
-                                    onHorizontalDragUpdate: (d) => move(
-                                      d.localPosition.dx,
-                                      overviewBox.maxWidth,
-                                    ),
-                                    child: SizedBox(
-                                      height: 44,
-                                      child: CustomPaint(
-                                        painter: _OverviewPainter(
-                                          p,
-                                          _overviewPeaks,
-                                          frames,
-                                          offset / total,
-                                          (view / total).clamp(0, 1),
-                                          current / frames,
-                                          laneCount,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
+                      if (_peakError != null) {
+                        return Row(
+                          children: [
+                            const SizedBox(width: AppDesign.spaceMd),
+                            Expanded(
+                              child: ConsoleText(
+                                _peakError!,
+                                role: ConsoleTextRole.caption,
+                                tone: ConsoleTextTone.warning,
+                              ),
+                            ),
+                            ConsoleButton(
+                              variant: ConsoleButtonVariant.quiet,
+                              onPressed: () => setState(() {
+                                _requestKey = null;
+                                _peakError = null;
+                              }),
+                              label: 'Retry waveform',
+                            ),
+                            const SizedBox(width: AppDesign.spaceMd),
+                          ],
+                        );
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.all(AppDesign.spaceSm),
+                        child: LayoutBuilder(
+                          builder: (context, overviewBox) => Semantics(
+                            label: 'Take overview',
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapDown: (d) =>
+                                  move(d.localPosition.dx, overviewBox.maxWidth),
+                              onHorizontalDragUpdate: (d) =>
+                                  move(d.localPosition.dx, overviewBox.maxWidth),
+                              child: CustomPaint(
+                                size: Size.infinite,
+                                painter: _OverviewPainter(
+                                  p,
+                                  _overviewPeaks,
+                                  frames,
+                                  offset / total,
+                                  (view / total).clamp(0, 1),
+                                  current / frames,
+                                  laneCount,
+                                ),
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 12),
-                          Text(
-                            '${(frames / rate ~/ 60).toString().padLeft(2, '0')}:${(frames / rate % 60).floor().toString().padLeft(2, '0')}',
-                            style: TextStyle(color: p.mutedText),
-                          ),
-                          const SizedBox(width: 18),
-                        ],
+                        ),
                       );
                     },
                   ),
@@ -945,6 +830,7 @@ class _StickyRulerPainter extends CustomPainter {
     canvas.translate(-offset, 0);
     _TimelinePainter(
       palette: palette,
+      laneHeight: 0,
       frames: frames,
       rate: rate,
       position: position,
@@ -972,6 +858,7 @@ class _StickyRulerPainter extends CustomPainter {
 class _TimelinePainter extends CustomPainter {
   const _TimelinePainter({
     required this.palette,
+    required this.laneHeight,
     required this.frames,
     required this.rate,
     required this.position,
@@ -986,6 +873,7 @@ class _TimelinePainter extends CustomPainter {
     this.loopEnd,
   });
   final ConsolePalette palette;
+  final double laneHeight;
   final Map<int, String> names;
   final String? takeName;
   final List<Color> colors;
@@ -999,9 +887,9 @@ class _TimelinePainter extends CustomPainter {
     for (var i = 0; i < colors.length; i++) {
       final y =
           _RecorderArrangementState.rulerHeight +
-          i * _RecorderArrangementState.laneHeight;
+          i * laneHeight;
       canvas.drawRect(
-        Rect.fromLTWH(0, y, size.width, 62),
+        Rect.fromLTWH(0, y, size.width, laneHeight),
         Paint()
           ..color = i.isEven
               ? palette.arrangementLane
@@ -1012,10 +900,19 @@ class _TimelinePainter extends CustomPainter {
           0.0,
           size.width,
         );
-        final rect = Rect.fromLTWH(0, y + 5, clipWidth, 52);
+        final rect = RRect.fromRectAndRadius(
+          Rect.fromLTWH(2, y + 3, math.max(0, clipWidth - 4), laneHeight - 6),
+          const Radius.circular(AppDesign.spaceXs),
+        );
         canvas.drawRRect(
-          RRect.fromRectAndRadius(rect, const Radius.circular(5)),
-          Paint()..color = colors[i].withValues(alpha: .18),
+          rect,
+          Paint()..color = colors[i].withValues(alpha: .16),
+        );
+        canvas.drawRRect(
+          rect.deflate(.5),
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..color = colors[i].withValues(alpha: .45),
         );
       }
     }
@@ -1045,7 +942,7 @@ class _TimelinePainter extends CustomPainter {
     for (var i = 0; i <= colors.length; i++) {
       final y =
           _RecorderArrangementState.rulerHeight +
-          i * _RecorderArrangementState.laneHeight;
+          i * laneHeight;
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
     final duration = frames / rate;
@@ -1075,11 +972,8 @@ class _TimelinePainter extends CustomPainter {
           .padLeft(digits == 0 ? 2 : digits + 3, '0');
       final text = TextPainter(
         text: TextSpan(
-          text: '${(seconds ~/ 60).toString().padLeft(2, '0')}:$secondsLabel',
-          style: TextStyle(
-            color: palette.recorderMuted,
-            fontSize: AppDesign.sectionTitle,
-          ),
+          text: '${seconds ~/ 60}:$secondsLabel',
+          style: AppDesign.type(AppDesign.body, color: palette.recorderMuted),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
@@ -1115,10 +1009,11 @@ class _TimelinePainter extends CustomPainter {
           final x = frame / frames * size.width;
           final y =
               _RecorderArrangementState.rulerHeight +
-              channel * _RecorderArrangementState.laneHeight +
-              _RecorderArrangementState.laneHeight / 2;
-          final top = y - (pair[1] as num).toDouble().clamp(-1, 1) * 16;
-          final bottom = y - (pair[0] as num).toDouble().clamp(-1, 1) * 16;
+              channel * laneHeight +
+              laneHeight / 2;
+          final amp = laneHeight / 2 - AppDesign.spaceSm;
+          final top = y - (pair[1] as num).toDouble().clamp(-1, 1) * amp;
+          final bottom = y - (pair[0] as num).toDouble().clamp(-1, 1) * amp;
           // A silent or very quiet bucket still needs a visible center line.
           canvas.drawLine(
             Offset(x, top),
@@ -1147,6 +1042,7 @@ class _TimelinePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TimelinePainter old) =>
       old.names != names ||
+      old.laneHeight != laneHeight ||
       old.takeName != takeName ||
       old.peaks != peaks ||
       old.palette != palette ||
@@ -1177,9 +1073,10 @@ class _OverviewPainter extends CustomPainter {
   @override
   void paint(Canvas c, Size size) {
     c.drawRRect(
-      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(6)),
-      Paint()..color = p.panel,
+      RRect.fromRectAndRadius(Offset.zero & size, AppDesign.cornerRadius),
+      Paint()..color = p.well,
     );
+    final amp = size.height / 2 - AppDesign.spaceSm;
     final paint = Paint()..color = p.meter.withValues(alpha: .55);
     for (final chunk in peaks) {
       final channels = chunk['channels'];
@@ -1214,11 +1111,11 @@ class _OverviewPainter extends CustomPainter {
           c.drawLine(
             Offset(
               x,
-              size.height / 2 - (pair[1] as num).toDouble().clamp(-1, 1) * 16,
+              size.height / 2 - (pair[1] as num).toDouble().clamp(-1, 1) * amp,
             ),
             Offset(
               x,
-              size.height / 2 - (pair[0] as num).toDouble().clamp(-1, 1) * 16,
+              size.height / 2 - (pair[0] as num).toDouble().clamp(-1, 1) * amp,
             ),
             paint,
           );
@@ -1250,4 +1147,120 @@ class _OverviewPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _OverviewPainter old) => true;
+}
+
+/// Track header: colour stripe, number, name and, for the selected track, the
+/// mute/solo keys. The recorder host has no per-track mute or solo, so those
+/// keys are shown unavailable with the reason instead of pretending to work.
+class _LaneHeader extends StatelessWidget {
+  const _LaneHeader({
+    required this.palette,
+    required this.height,
+    required this.index,
+    required this.name,
+    required this.color,
+    required this.selected,
+    required this.onSelect,
+  });
+  final ConsolePalette palette;
+  final double height;
+  final int index;
+  final String name;
+  final Color color;
+  final bool selected;
+  final VoidCallback onSelect;
+
+  static const _stripe = AppDesign.spaceXs + 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = palette;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: 'Track ${index + 1}, $name',
+      excludeSemantics: true,
+      onTap: onSelect,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onSelect,
+        child: Container(
+          height: height,
+          decoration: BoxDecoration(
+            color: selected ? p.selected : p.arrangementLane,
+            border: Border(top: BorderSide(color: p.line)),
+          ),
+          child: Row(
+            children: [
+              SizedBox(width: _stripe, child: ColoredBox(color: color)),
+              const SizedBox(width: AppDesign.spaceSm),
+              SizedBox(
+                width: AppDesign.spaceXl - AppDesign.spaceXs,
+                child: ConsoleText(
+                  '${index + 1}',
+                  role: ConsoleTextRole.minor,
+                  tone: ConsoleTextTone.subtle,
+                ),
+              ),
+              Expanded(
+                child: ConsoleText(
+                  name,
+                  role: ConsoleTextRole.body,
+                  weight: FontWeight.w600,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (selected) ...[
+                const _LaneKey(label: 'M', reason: 'Mute track'),
+                const SizedBox(width: AppDesign.spaceXs),
+                const _LaneKey(label: 'S', reason: 'Solo track'),
+              ],
+              const SizedBox(width: AppDesign.spaceSm),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Painted, non-interactive key for an action the recorder cannot perform yet.
+class _LaneKey extends StatelessWidget {
+  const _LaneKey({required this.label, required this.reason});
+  final String label, reason;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final skin = RubberKeySkin.off(p, text: p.mutedText, grain: false);
+    const keySize = Size(
+      AppDesign.keyCompactHeight,
+      AppDesign.keyCompactHeight - AppDesign.spaceSm,
+    );
+    return Semantics(
+      button: true,
+      enabled: false,
+      label: '$reason, unavailable',
+      excludeSemantics: true,
+      child: Tooltip(
+        message: '$reason is not available in the recorder yet.',
+        child: CustomPaint(
+          size: keySize,
+          painter: RubberKeyPainter(skin: skin),
+          child: SizedBox.fromSize(
+            size: keySize,
+            child: Center(
+              child: ConsoleText(
+                label,
+                role: ConsoleTextRole.minor,
+                tone: ConsoleTextTone.muted,
+                weight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
