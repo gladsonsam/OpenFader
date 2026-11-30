@@ -100,18 +100,20 @@ class _MixerRailState extends State<MixerRail> {
                   {bool on = false,
                   bool toggle = false,
                   ConsoleKeyTone tone = ConsoleKeyTone.accent,
-                  String? semanticLabel}) =>
+                  String? semanticLabel,
+                  String? unavailableReason}) =>
               SizedBox(
                   height: rowHeight,
                   child: ConsoleKey(
                       label: label,
                       semanticLabel: semanticLabel,
+                      unavailableReason: unavailableReason,
                       onPressed: onTap,
                       on: on,
                       toggle: toggle,
                       tone: tone,
                       size: keySize,
-                      fillWidth: true,
+                      expand: true,
                       horizontalPadding: AppDesign.spaceXs));
 
           Widget grid(List<Widget> keys, int cols) => Padding(
@@ -224,6 +226,7 @@ class _MixerRailState extends State<MixerRail> {
                               ? controller.store.clearSolos
                               : null,
                           tone: ConsoleKeyTone.solo,
+                          unavailableReason: 'No channel is soloed',
                           on: true)),
               ]);
         }));
