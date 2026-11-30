@@ -2,8 +2,13 @@ part of '../settings.dart';
 
 class _AppearanceDetail extends StatelessWidget {
   final SettingsStore store;
+  final DesktopIntegration? desktop;
   final void Function(String) toast;
-  const _AppearanceDetail({required this.store, required this.toast});
+  const _AppearanceDetail({
+    required this.store,
+    required this.toast,
+    this.desktop,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -11,6 +16,7 @@ class _AppearanceDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (desktop != null) _DesktopBehavior(desktop: desktop!),
         _Section(
           first: true,
           title: 'Display',
@@ -142,4 +148,53 @@ class _AppearanceDetail extends StatelessWidget {
       ],
     );
   }
+}
+
+class _DesktopBehavior extends StatefulWidget {
+  const _DesktopBehavior({required this.desktop});
+  final DesktopIntegration desktop;
+  @override
+  State<_DesktopBehavior> createState() => _DesktopBehaviorState();
+}
+
+class _DesktopBehaviorState extends State<_DesktopBehavior> {
+  @override
+  Widget build(BuildContext context) => _Section(
+    first: true,
+    title: 'Desktop behavior',
+    children: [
+      _PrefRow(
+        label: 'Close to tray',
+        trailing: _Toggle(
+          label: 'Close to tray',
+          value: widget.desktop.closeToTray,
+          onChanged: (value) async {
+            await widget.desktop.setCloseToTray(value);
+            if (mounted) setState(() {});
+          },
+        ),
+      ),
+      if (widget.desktop.startupSupported)
+        _PrefRow(
+          label: 'Start at sign-in in the tray',
+          trailing: _Toggle(
+            label: 'Start at sign-in in the tray',
+            value: widget.desktop.startAtSignIn,
+            onChanged: (value) async {
+              await widget.desktop.setStartAtSignIn(value);
+              if (mounted) setState(() {});
+            },
+          ),
+        ),
+      const ConsoleText(
+        'Use the tray menu to open OpenFader, or double-click its icon on Windows. Quit stops recording and closes the local recorder host.',
+        tone: ConsoleTextTone.muted,
+      ),
+      ConsoleButton(
+        label: 'Quit OpenFader',
+        icon: Icons.power_settings_new,
+        onPressed: widget.desktop.requestQuit,
+      ),
+    ],
+  );
 }

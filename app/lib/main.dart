@@ -15,19 +15,25 @@ import 'shell/app_router.dart';
 import 'theme.dart';
 import 'ui/console.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await PrefsService.ensureInitialized();
   } catch (error) {
     debugPrint('Preferences unavailable; using defaults: $error');
   }
-  final desktop = await DesktopIntegration.initialize();
+  final desktop = await DesktopIntegration.initialize(
+    startInTray: arguments.contains('--start-in-tray'),
+  );
   runApp(OpenfaderApp(desktop: desktop));
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
     // frame, so a previously hidden or minimized window cannot strand startup.
-    WidgetsBinding.instance.addPostFrameCallback((_) => desktop.show());
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => desktop.finishLaunch(
+        startInTray: arguments.contains('--start-in-tray'),
+      ),
+    );
   }
 }
 
@@ -50,15 +56,15 @@ class OpenfaderApp extends StatelessWidget {
           title: 'OpenFader',
           debugShowCheckedModeBanner: false,
           theme: u4Theme(
-                  brightness: Brightness.light,
-                  accent: PrefsService.instance.accent,
-                  largeTargets: PrefsService.instance.largeTargets)
-              .copyWith(visualDensity: density),
+            brightness: Brightness.light,
+            accent: PrefsService.instance.accent,
+            largeTargets: PrefsService.instance.largeTargets,
+          ).copyWith(visualDensity: density),
           darkTheme: u4Theme(
-                  brightness: Brightness.dark,
-                  accent: PrefsService.instance.accent,
-                  largeTargets: PrefsService.instance.largeTargets)
-              .copyWith(visualDensity: density),
+            brightness: Brightness.dark,
+            accent: PrefsService.instance.accent,
+            largeTargets: PrefsService.instance.largeTargets,
+          ).copyWith(visualDensity: density),
           themeMode: switch (PrefsService.instance.appearance) {
             'light' => ThemeMode.light,
             'system' => ThemeMode.system,
@@ -66,30 +72,40 @@ class OpenfaderApp extends StatelessWidget {
           },
           themeAnimationDuration: Duration.zero,
           builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-              value: Theme.of(context).brightness == Brightness.light
-                  ? SystemUiOverlayStyle.dark.copyWith(
-                      systemNavigationBarColor:
-                          Theme.of(context).scaffoldBackgroundColor)
-                  : SystemUiOverlayStyle.light.copyWith(
-                      systemNavigationBarColor:
-                          Theme.of(context).scaffoldBackgroundColor),
-              child: MediaQuery(
-                  data: MediaQuery.of(context).copyWith(
-                      textScaler:
-                          TextScaler.linear(PrefsService.instance.textScale)),
-                  child: CallbackShortcuts(
-                      bindings: {
-                        if (desktop != null)
-                          const SingleActivator(LogicalKeyboardKey.keyQ,
-                              control: true): () => desktop!.requestQuit(),
-                      },
-                      child: Listener(
-                          onPointerDown: desktop?.pointerDown,
-                          onPointerUp: desktop?.pointerEnded,
-                          onPointerCancel: desktop?.pointerEnded,
-                          child: TooltipVisibility(
-                              visible: !DesktopIntegration.supported,
-                              child: child!))))),
+            value: Theme.of(context).brightness == Brightness.light
+                ? SystemUiOverlayStyle.dark.copyWith(
+                    systemNavigationBarColor: Theme.of(context)
+                        .scaffoldBackgroundColor,
+                  )
+                : SystemUiOverlayStyle.light.copyWith(
+                    systemNavigationBarColor: Theme.of(context)
+                        .scaffoldBackgroundColor,
+                  ),
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(PrefsService.instance.textScale),
+              ),
+              child: CallbackShortcuts(
+                bindings: {
+                  if (desktop != null)
+                    const SingleActivator(
+                      LogicalKeyboardKey.keyQ,
+                      control: true,
+                    ): () =>
+                        desktop!.requestQuit(),
+                },
+                child: Listener(
+                  onPointerDown: desktop?.pointerDown,
+                  onPointerUp: desktop?.pointerEnded,
+                  onPointerCancel: desktop?.pointerEnded,
+                  child: TooltipVisibility(
+                    visible: !DesktopIntegration.supported,
+                    child: child!,
+                  ),
+                ),
+              ),
+            ),
+          ),
           home: kIsWeb
               ? BrowserConnectionGate(connected: (host) => BootGate(api: host))
               : BootGate(desktop: desktop),
@@ -121,7 +137,8 @@ class _BootGateState extends State<BootGate> {
     widget.desktop?.attach(this, () async {
       if (_boot.running) {
         throw StateError(
-            'OpenFader is still starting. Wait for startup to finish before quitting.');
+          'OpenFader is still starting. Wait for startup to finish before quitting.',
+        );
       }
       final api = _boot.api;
       if (api is HostTransport) await api.quitHost();
@@ -143,13 +160,17 @@ class _BootGateState extends State<BootGate> {
         _navigated = false;
         return;
       }
-      Navigator.of(context).pushReplacement(MaterialPageRoute(
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
           builder: (_) => AppShell(
-              desktop: widget.desktop,
-              api: api,
-              store: store,
-              initialTab: AppTab.mixer,
-              isRealEngine: _boot.isRealEngine)));
+            desktop: widget.desktop,
+            api: api,
+            store: store,
+            initialTab: AppTab.mixer,
+            isRealEngine: _boot.isRealEngine,
+          ),
+        ),
+      );
     }
   }
 
@@ -163,25 +184,31 @@ class _BootGateState extends State<BootGate> {
 
   @override
   Widget build(BuildContext context) {
-    return Stack(children: [
-      LaunchScreen(
-        controller: _boot,
-        onRetry: () {
-          _navigated = false;
-          _boot.start();
-        },
-      ),
-      if (widget.desktop != null)
-        Positioned(
+    return Stack(
+      children: [
+        LaunchScreen(
+          controller: _boot,
+          onRetry: () {
+            _navigated = false;
+            _boot.start();
+          },
+        ),
+        if (widget.desktop != null)
+          Positioned(
             top: 8,
             right: 8,
             child: Material(
-                type: MaterialType.transparency,
-                child: SafeArea(
-                    child: ConsoleButton(
-                        label: 'Quit OpenFader',
-                        variant: ConsoleButtonVariant.quiet,
-                        onPressed: () => widget.desktop!.requestQuit()))))
-    ]);
+              type: MaterialType.transparency,
+              child: SafeArea(
+                child: ConsoleButton(
+                  label: 'Quit OpenFader',
+                  variant: ConsoleButtonVariant.quiet,
+                  onPressed: () => widget.desktop!.requestQuit(),
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }

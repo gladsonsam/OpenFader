@@ -5,6 +5,8 @@ pub use capture_mapping::{
     resolve_playback_mapping, save_playback_sources, take_capture_sources, take_playback_sources,
     validate_capture_sources,
 };
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub mod monitor;
 pub mod process_supervisor;
 pub mod transfer;
 use serde::{Deserialize, Serialize};
@@ -798,3 +800,5 @@ mod waveform_tests {
         fs::remove_dir_all(root).unwrap();
     }
 }
+
+pub mod take_gain;

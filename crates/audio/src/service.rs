@@ -1,4 +1,5 @@
 use crate::{
+    monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
     read_manifest, recover, ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
 };
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -74,6 +75,42 @@ fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
     // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit.
     (u64::from(rate) * 600).min((u64::from(u32::MAX) - 36) / layout.frame_bytes())
 }
+
+#[path = "capture_session.rs"]
+mod capture_session;
+use capture_session::{
+    box_tap, monitor_status, CaptureCallback, CaptureSession, Frame, RecorderSignal, StreamSignal,
+};
+
+/// A dead input stream must make the monitor read as inactive even while the
+/// output worker is alive, and its own error must stay distinct from the
+/// monitor's error.
+fn overlay_input_failure(mut status: MonitorStatus, input: Option<&StreamSignal>) -> MonitorStatus {
+    if let Some(signal) = input {
+        if signal.failed.load(Ordering::Acquire) {
+            status.active = false;
+            let input_error = match signal.reason.load(Ordering::Acquire) {
+                1 => "input stream failed: audio callback channel layout changed".to_owned(),
+                3 => format!(
+                    "input device failed: {}",
+                    signal
+                        .native_error
+                        .lock()
+                        .unwrap()
+                        .as_deref()
+                        .unwrap_or("unknown native device error")
+                ),
+                _ => "input stream failed".to_owned(),
+            };
+            status.error = Some(match status.error.take() {
+                Some(output_error) => format!("{output_error}; {input_error}"),
+                None => input_error,
+            });
+        }
+    }
+    status
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RecorderStatus {
     pub selected_device_id: Option<String>,
@@ -87,35 +124,121 @@ pub struct RecorderStatus {
     pub error: Option<String>,
     pub capture_sample_format: Option<String>,
 }
-struct PreparedCapture {
-    stream: cpal::Stream,
-    consumer: rtrb::Consumer<[i32; MAX_CHANNELS]>,
+/// A recorder queue prepared against the live session but not yet committed.
+struct PreparedRecorder {
+    producer: rtrb::Producer<Frame>,
+    consumer: rtrb::Consumer<Frame>,
+    channels: usize,
+    rate: u32,
+    sample_format: String,
+}
+/// One take in progress. The input stream belongs to the session, not here.
+struct Recording {
     done: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
-    closing: Arc<AtomicBool>,
-    failure_reason: Arc<AtomicU32>,
-    native_error: Arc<std::sync::Mutex<Option<String>>>,
-    sample_format: String,
+    reason: Arc<AtomicU32>,
     xruns: Arc<AtomicU64>,
     frames: Arc<AtomicU64>,
     peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
+    channels: usize,
+    sample_format: String,
+    worker: JoinHandle<io::Result<TakeManifest>>,
+}
+struct CaptureWriter {
+    writer: TakeWriter,
+    consumer: rtrb::Consumer<Frame>,
+    worker_done: Arc<AtomicBool>,
+    worker_failed: Arc<AtomicBool>,
+    worker_reason: Arc<AtomicU32>,
+    worker_frames: Arc<AtomicU64>,
+    worker_peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
+    input_signal: Arc<StreamSignal>,
+    waveform_dir: PathBuf,
     rate: u32,
     channels: usize,
 }
-struct Capture {
-    stream: cpal::Stream,
-    done: Arc<AtomicBool>,
-    failed: Arc<AtomicBool>,
-    closing: Arc<AtomicBool>,
-    failure_reason: Arc<AtomicU32>,
-    native_error: Arc<std::sync::Mutex<Option<String>>>,
-    sample_format: String,
-    xruns: Arc<AtomicU64>,
-    frames: Arc<AtomicU64>,
-    peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
-    channels: usize,
-    worker: JoinHandle<io::Result<TakeManifest>>,
+impl CaptureWriter {
+    fn run(self) -> io::Result<TakeManifest> {
+        let Self {
+            mut writer,
+            mut consumer,
+            worker_done,
+            worker_failed,
+            worker_reason,
+            worker_frames,
+            worker_peaks,
+            input_signal,
+            waveform_dir,
+            rate,
+            channels,
+        } = self;
+        let mut waveform = crate::live_waveform::Writer::create(&waveform_dir, rate, channels)
+            .map_err(|e| eprintln!("live waveform unavailable: {e}"))
+            .ok();
+        let mut batch = Vec::with_capacity(channels * 1024);
+        let mut since_checkpoint = 0u64;
+        loop {
+            if input_signal.failed.load(Ordering::Acquire) {
+                worker_reason.store(3, Ordering::Release);
+                worker_failed.store(true, Ordering::Release);
+            }
+            while batch.len() < channels * 1024 {
+                match consumer.pop() {
+                    Ok(frame) => batch.extend_from_slice(&frame[..channels]),
+                    Err(_) => break,
+                }
+            }
+            if !batch.is_empty() {
+                let n = (batch.len() / channels) as u64;
+                let mut maxima = [0u32; MAX_CHANNELS];
+                for frame in batch.chunks_exact(channels) {
+                    for (max, &sample) in maxima.iter_mut().zip(frame) {
+                        *max = (*max).max(sample.unsigned_abs());
+                    }
+                }
+                for (slot, value) in worker_peaks.iter().zip(maxima) {
+                    slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
+                }
+                if let Err(e) = writer.append_interleaved(&batch) {
+                    worker_failed.store(true, Ordering::Release);
+                    return Err(e);
+                }
+                if let Some(peaks) = &mut waveform {
+                    if let Err(e) = peaks.append(&batch) {
+                        eprintln!("live waveform stopped; recording continues: {e}");
+                        waveform = None;
+                        crate::live_waveform::discard(&waveform_dir);
+                    }
+                }
+                worker_frames.fetch_add(n, Ordering::Relaxed);
+                since_checkpoint += n;
+                batch.clear();
+                if since_checkpoint >= rate as u64 * 5 {
+                    if let Err(e) = writer.checkpoint() {
+                        worker_failed.store(true, Ordering::Release);
+                        return Err(e);
+                    }
+                    since_checkpoint = 0;
+                }
+            } else if worker_done.load(Ordering::Acquire) || worker_failed.load(Ordering::Acquire) {
+                break;
+            } else {
+                thread::sleep(Duration::from_millis(2));
+            }
+        }
+        if worker_failed.load(Ordering::Acquire) {
+            writer.checkpoint()?;
+            return Err(error("capture interrupted; recover take"));
+        }
+        let result = writer.finish();
+        drop(waveform);
+        if result.is_ok() {
+            crate::live_waveform::discard(&waveform_dir);
+        }
+        result
+    }
 }
+
 struct Playback {
     stream: cpal::Stream,
     done: Arc<AtomicBool>,
@@ -269,6 +392,7 @@ fn playback_worker_inner(
     ready: Arc<AtomicBool>,
     control: Option<(mpsc::Receiver<PlaybackCommand>, Arc<AtomicU64>)>,
 ) -> io::Result<()> {
+    let audio_gain = crate::take_gain::linear(&manifest)? as f32;
     let (mut at, mut looping) = initial;
     let mut buffered = 0usize;
     let mut epoch = 0;
@@ -335,7 +459,7 @@ fn playback_worker_inner(
             for (sample, b) in samples.iter_mut().zip(bytes.as_chunks::<3>().0.iter()) {
                 let value =
                     i32::from_le_bytes([b[0], b[1], b[2], if b[2] & 128 != 0 { 255 } else { 0 }]);
-                *sample = value as f32 / 8_388_608.0;
+                *sample = (value as f32 / 8_388_608.0 * audio_gain).clamp(-1.0, 1.0);
             }
             // Fade the end of a region before wrapping, and the end of the
             // take before EOF. This avoids discontinuous sample jumps without
@@ -377,8 +501,11 @@ pub struct RecorderService {
     root: PathBuf,
     selected: Option<String>,
     take: Option<String>,
-    capture: Option<Capture>,
-    prepared: Option<PreparedCapture>,
+    capture: Option<Recording>,
+    prepared: Option<PreparedRecorder>,
+    /// Single live input stream, kept alive while recording or monitoring.
+    session: Option<CaptureSession>,
+    monitor: Option<MonitorRuntime>,
     last_error: Option<String>,
     last_frames: u64,
     last_xruns: u64,
@@ -401,6 +528,8 @@ impl RecorderService {
             take: None,
             capture: None,
             prepared: None,
+            session: None,
+            monitor: None,
             last_error: None,
             last_frames: 0,
             last_xruns: 0,
@@ -489,7 +618,12 @@ impl RecorderService {
         }
     }
     pub fn select_device(&mut self, id: &str) -> io::Result<()> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.capture.is_some()
+            || self.prepared.is_some()
+            || self.session.is_some()
+            || self.monitor.is_some()
+            || self.playback.is_some()
+        {
             return Err(error("stop transport before selecting a device"));
         }
         let d = self
@@ -502,7 +636,12 @@ impl RecorderService {
     /// Select a device from a recent enumeration performed by the caller.
     /// Opening streams still validates that the device is present.
     pub fn select_discovered_device(&mut self, d: DeviceInfo) -> io::Result<()> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.capture.is_some()
+            || self.prepared.is_some()
+            || self.session.is_some()
+            || self.monitor.is_some()
+            || self.playback.is_some()
+        {
             return Err(error("stop transport before selecting a device"));
         }
         if d.sample_rate == 0 {
@@ -518,6 +657,31 @@ impl RecorderService {
     }
     pub fn status(&self) -> RecorderStatus {
         let c = self.capture.as_ref();
+        let stream_failure = self.session.as_ref().and_then(|s| {
+            if !s.signal.failed.load(Ordering::Acquire) {
+                return None;
+            }
+            Some(match s.signal.reason.load(Ordering::Acquire) {
+                1 => "capture failed: audio callback channel layout changed; recover take".into(),
+                3 => format!(
+                    "capture device failed: {}; recover take",
+                    s.signal
+                        .native_error
+                        .lock()
+                        .unwrap()
+                        .as_deref()
+                        .unwrap_or("unknown native device error")
+                ),
+                _ => "capture failed; recover take".into(),
+            })
+        });
+        let recorder_failure = c.filter(|c| c.failed.load(Ordering::Relaxed)).map(|c| {
+            match c.reason.load(Ordering::Acquire) {
+                2 => "capture failed: capture queue overflow; recover take".into(),
+                4 => "capture failed: recorder detach unconfirmed; recover take".into(),
+                _ => "capture writer failed; recover take".into(),
+            }
+        });
         RecorderStatus {
             selected_device_id: self.selected.clone(),
             selected_take_id: self.take.clone(),
@@ -529,8 +693,6 @@ impl RecorderService {
                 !p.ended.load(Ordering::Relaxed) && !p.done.load(Ordering::Relaxed)
             }) {
                 "playing"
-            } else if self.paused && self.playback.is_none() {
-                "paused"
             } else {
                 "stopped"
             }
@@ -559,27 +721,108 @@ impl RecorderService {
                 .is_some_and(|p| p.done.load(Ordering::Relaxed))
             {
                 Some("playback device or worker failed".into())
-            } else if c.is_some_and(|c| c.failed.load(Ordering::Relaxed)) {
-                Some(match c.unwrap().failure_reason.load(Ordering::Acquire) {
-                    1 => {
-                        "capture failed: audio callback channel layout changed; recover take".into()
-                    }
-                    2 => "capture failed: capture queue overflow; recover take".into(),
-                    3 => format!(
-                        "capture device failed: {}; recover take",
-                        c.unwrap()
-                            .native_error
-                            .lock()
-                            .unwrap()
-                            .as_deref()
-                            .unwrap_or("unknown native device error")
-                    ),
-                    _ => "capture writer failed; recover take".into(),
-                })
             } else {
-                self.last_error.clone()
+                stream_failure
+                    .or(recorder_failure)
+                    .or_else(|| self.last_error.clone())
             },
         }
+    }
+
+    /// Current state of the live input monitor, or its idle default. A failed
+    /// input stream is reported even while the output worker is still alive.
+    pub fn monitor_status(&self) -> MonitorStatus {
+        overlay_input_failure(
+            monitor_status(self.monitor.as_ref()),
+            self.session.as_ref().map(|s| s.signal.as_ref()),
+        )
+    }
+
+    /// Drop a failed input stream and its output after the take is stopped.
+    fn close_failed_session(&mut self) {
+        self.monitor = None;
+        if let Some(session) = self.session.take() {
+            session.signal.closing.store(true, Ordering::Release);
+            drop(session);
+        }
+    }
+
+    /// Start (or reconfigure) the live input monitor. Uses the existing input
+    /// stream when one is already open for recording, so monitoring never
+    /// reopens the device or interrupts a take.
+    pub fn start_monitor(&mut self, config: MonitorConfig) -> io::Result<()> {
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.signal.failed.load(Ordering::Acquire))
+        {
+            if self.capture.is_some() {
+                return Err(error(
+                    "capture input failed; recover the take before starting monitoring",
+                ));
+            }
+            // No take to protect: close the dead stream and output so the
+            // retry opens a fresh device session instead of "reconfiguring" it.
+            self.close_failed_session();
+        }
+        if let Some(runtime) = &self.monitor {
+            // In-place gain/mute/routing changes must not reset the output or
+            // hide an error from an active take.
+            if runtime.configure(&config)? {
+                return Ok(());
+            }
+            // The output identity changed: restart the output worker only.
+            self.stop_monitor()?;
+        }
+        if self.session.is_none() {
+            self.open_session_with(|_| {})?;
+        }
+        let (channels, rate) = {
+            let session = self
+                .session
+                .as_ref()
+                .ok_or_else(|| error("capture session unavailable"))?;
+            (session.channels, session.rate)
+        };
+        let (runtime, tap) = MonitorRuntime::start(config, channels, rate)?;
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| error("capture session unavailable"))?;
+        // The callback must be running before it can acknowledge the attach.
+        // Any frames before the tap is attached are safely discarded.
+        if let Err(e) = session.play() {
+            drop(runtime);
+            return Err(error(e));
+        }
+        if let Err(e) = session.attach_monitor(box_tap(tap)) {
+            session.detach_monitor().ok();
+            drop(runtime);
+            return Err(e);
+        }
+        self.monitor = Some(runtime);
+        if self.capture.is_none()
+            && self
+                .session
+                .as_ref()
+                .is_none_or(|s| !s.signal.failed.load(Ordering::Acquire))
+        {
+            self.last_error = None;
+        }
+        Ok(())
+    }
+
+    /// Stop monitoring only. Recording and the shared input stream continue.
+    pub fn stop_monitor(&mut self) -> io::Result<()> {
+        if self.monitor.take().is_none() {
+            return Ok(());
+        }
+        if let Some(session) = &mut self.session {
+            // A stalled callback may still own the tap. Report it rather than
+            // stacking replacements; recording remains unaffected.
+            session.detach_monitor()?;
+        }
+        Ok(())
     }
     pub fn takes(&self) -> io::Result<Vec<(String, TakeManifest)>> {
         let mut out = Vec::new();
@@ -592,6 +835,31 @@ impl RecorderService {
             }
         }
         Ok(out)
+    }
+    pub fn set_take_gain(&mut self, id: &str, db: f64) -> io::Result<()> {
+        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+            return Err(error(
+                "stop recording, playback and monitoring before changing audio gain",
+            ));
+        }
+        valid_id(id)?;
+        let db = crate::take_gain::validate_db(db)?;
+        let _guard = crate::playback_guard(&self.root)?;
+        let dir = self.root.join(id);
+        crate::transfer::reject_link(&dir)?;
+        crate::transfer::reject_link(&dir.join("manifest.json"))?;
+        let temporary = dir.join("manifest.tmp");
+        if temporary.symlink_metadata().is_ok() {
+            crate::transfer::reject_link(&temporary)?;
+        }
+        let mut manifest = read_manifest(&dir)?;
+        if !manifest.complete {
+            return Err(error("recover the take before changing audio gain"));
+        }
+        manifest
+            .metadata
+            .insert("audio_gain_db".into(), serde_json::json!(db));
+        crate::publish(&dir, &manifest)
     }
     pub fn delete_take(&mut self, id: &str) -> io::Result<()> {
         if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
@@ -664,24 +932,19 @@ impl RecorderService {
         crate::publish(&dir, &manifest)?;
         Ok(manifest)
     }
-    /// Open a stopped input stream without creating any take files.
-    /// This operation may block in the native driver and must run in an owned helper.
-    pub fn prepare_capture(&mut self) -> io::Result<()> {
-        self.prepare_capture_with(|_| {})
-    }
-    pub fn prepare_capture_with(&mut self, mut progress: impl FnMut(&str)) -> io::Result<()> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
-            return Err(error("transport active"));
-        }
+    /// Build the single input stream shared by recording and monitoring.
+    /// This may block in the native driver and runs on the owning helper.
+    fn open_session_with(&mut self, mut progress: impl FnMut(&str)) -> io::Result<()> {
         let selected = self
             .selected
             .as_ref()
-            .ok_or_else(|| error("select a device first"))?;
+            .ok_or_else(|| error("select a device first"))?
+            .clone();
         progress("enumerating_input_device");
         let device = Self::host()?
             .devices()
             .map_err(error)?
-            .find(|d| d.id().is_ok_and(|i| i.to_string() == *selected))
+            .find(|d| d.id().is_ok_and(|i| i.to_string() == selected))
             .ok_or_else(|| error("selected device disconnected"))?;
         progress("reading_input_configuration");
         let default = device.default_input_config().map_err(error)?;
@@ -717,53 +980,34 @@ impl RecorderService {
             })?;
         let sample_format = supported.sample_format();
         let config = supported.with_sample_rate(rate).config();
-        let (mut producer, consumer) =
-            rtrb::RingBuffer::<[i32; MAX_CHANNELS]>::new(rate as usize * 4);
-        let done = Arc::new(AtomicBool::new(false));
-        let failed = Arc::new(AtomicBool::new(false));
-        let xruns = Arc::new(AtomicU64::new(0));
-        let frames = Arc::new(AtomicU64::new(0));
-        let peaks = Arc::new(std::array::from_fn(|_| AtomicU32::new(0)));
-        let failure_reason = Arc::new(AtomicU32::new(0));
-        let native_error = Arc::new(std::sync::Mutex::new(None));
-        let closing = Arc::new(AtomicBool::new(false));
-        let cb_closing = closing.clone();
-        let err_closing = closing.clone();
-        let cb_reason = failure_reason.clone();
-        let err_reason = failure_reason.clone();
-        let err_detail = native_error.clone();
-        let cb_failed = failed.clone();
-        let cb_xruns = xruns.clone();
-        let err_failed = failed.clone();
+
+        let (control_tx, control_rx) = rtrb::RingBuffer::new(8);
+        let (retired_tx, retired_rx) = rtrb::RingBuffer::new(8);
+        let signal = Arc::new(StreamSignal {
+            closing: Arc::new(AtomicBool::new(false)),
+            failed: Arc::new(AtomicBool::new(false)),
+            reason: Arc::new(AtomicU32::new(0)),
+            native_error: Arc::new(std::sync::Mutex::new(None)),
+        });
+        let mut callback = CaptureCallback {
+            channels: channels as usize,
+            control_rx,
+            retired_tx,
+            signal: signal.clone(),
+            recorder: None,
+            monitor: None,
+            pending_retired: None,
+        };
+        let err_closing = signal.closing.clone();
+        let err_reason = signal.reason.clone();
+        let err_failed = signal.failed.clone();
+        let err_detail = signal.native_error.clone();
         macro_rules! build_input {
             ($sample:ty) => {
                 device
                     .build_input_stream(
                         config,
-                        move |data: &[$sample], _| {
-                            if cb_closing.load(Ordering::Acquire)
-                                || cb_failed.load(Ordering::Relaxed)
-                            {
-                                return;
-                            }
-                            if !data.len().is_multiple_of(channels as usize) {
-                                cb_reason.store(1, Ordering::Release);
-                                cb_failed.store(true, Ordering::Release);
-                                return;
-                            }
-                            for chunk in data.chunks_exact(channels as usize) {
-                                let mut frame = [0; MAX_CHANNELS];
-                                for (dst, &v) in frame.iter_mut().zip(chunk) {
-                                    *dst = capture_sample(v);
-                                }
-                                if producer.push(frame).is_err() {
-                                    cb_xruns.fetch_add(1, Ordering::Relaxed);
-                                    cb_reason.store(2, Ordering::Release);
-                                    cb_failed.store(true, Ordering::Release);
-                                    break;
-                                }
-                            }
-                        },
+                        move |data: &[$sample], _| callback.process(data),
                         move |e| {
                             if err_closing.load(Ordering::Acquire) {
                                 return;
@@ -780,20 +1024,52 @@ impl RecorderService {
         progress("building_input_stream");
         let stream = pcm_stream!(sample_format, build_input)?;
         let sample_format = format!("{sample_format:?}");
-        self.prepared = Some(PreparedCapture {
+        self.session = Some(CaptureSession::new(
             stream,
-            consumer,
-            done,
-            failed,
-            closing,
-            failure_reason,
-            native_error,
-            sample_format,
-            xruns,
-            frames,
-            peaks,
+            signal,
+            channels as usize,
             rate,
-            channels: channels as usize,
+            sample_format,
+            control_tx,
+            retired_rx,
+        ));
+        Ok(())
+    }
+
+    /// Prepare a recorder queue. Reuses an existing live input stream, so a
+    /// monitor-only session never reopens the device when recording starts.
+    /// This operation may block in the native driver in an owned helper.
+    pub fn prepare_capture(&mut self) -> io::Result<()> {
+        self.prepare_capture_with(|_| {})
+    }
+    pub fn prepare_capture_with(&mut self, mut progress: impl FnMut(&str)) -> io::Result<()> {
+        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+            return Err(error("transport active"));
+        }
+        if self.session.is_none() {
+            self.open_session_with(&mut progress)?;
+        }
+        let (producer, consumer) = {
+            let session = self
+                .session
+                .as_ref()
+                .ok_or_else(|| error("capture session unavailable"))?;
+            rtrb::RingBuffer::<Frame>::new(session.rate as usize * 4)
+        };
+        let (rate, channels, sample_format) = {
+            let session = self.session.as_ref().expect("session opened above");
+            (
+                session.rate,
+                session.channels,
+                session.sample_format.clone(),
+            )
+        };
+        self.prepared = Some(PreparedRecorder {
+            producer,
+            consumer,
+            channels,
+            rate,
+            sample_format,
         });
         Ok(())
     }
@@ -832,20 +1108,12 @@ impl RecorderService {
         let names = crate::validate_channel_names(channel_names, channels as u16)?;
         valid_id(id)?;
         let name = name.map(crate::validate_take_name).transpose()?;
-        let PreparedCapture {
-            stream,
-            mut consumer,
-            done,
-            failed,
-            closing,
-            failure_reason,
-            native_error,
-            sample_format,
-            xruns,
-            frames,
-            peaks,
-            rate,
+        let PreparedRecorder {
+            producer,
+            consumer,
             channels,
+            rate,
+            sample_format,
         } = self
             .prepared
             .take()
@@ -865,97 +1133,81 @@ impl RecorderService {
             },
         )?;
         writer.set_capture_sources(&self.capture_sources)?;
+        let done = Arc::new(AtomicBool::new(false));
+        let failed = Arc::new(AtomicBool::new(false));
+        let reason = Arc::new(AtomicU32::new(0));
+        let xruns = Arc::new(AtomicU64::new(0));
+        let frames = Arc::new(AtomicU64::new(0));
+        let peaks = Arc::new(std::array::from_fn(|_| AtomicU32::new(0)));
         let worker_done = done.clone();
         let worker_failed = failed.clone();
         let worker_frames = frames.clone();
         let worker_peaks = peaks.clone();
         let waveform_dir = self.root.join(id);
+        let input_signal = self
+            .session
+            .as_ref()
+            .ok_or_else(|| error("capture session unavailable"))?
+            .signal
+            .clone();
+        let worker_reason = reason.clone();
         let worker = thread::spawn(move || {
-            let mut waveform = crate::live_waveform::Writer::create(&waveform_dir, rate, channels)
-                .map_err(|e| eprintln!("live waveform unavailable: {e}"))
-                .ok();
-            let mut batch = Vec::with_capacity(channels * 1024);
-            let mut since_checkpoint = 0u64;
-            loop {
-                while batch.len() < channels * 1024 {
-                    match consumer.pop() {
-                        Ok(frame) => batch.extend_from_slice(&frame[..channels]),
-                        Err(_) => break,
-                    }
-                }
-                if !batch.is_empty() {
-                    let n = (batch.len() / channels) as u64;
-                    let mut maxima = [0u32; MAX_CHANNELS];
-                    for frame in batch.chunks_exact(channels) {
-                        for (max, &sample) in maxima.iter_mut().zip(frame) {
-                            *max = (*max).max(sample.unsigned_abs());
-                        }
-                    }
-                    for (slot, value) in worker_peaks.iter().zip(maxima) {
-                        slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
-                    }
-                    if let Err(e) = writer.append_interleaved(&batch) {
-                        worker_failed.store(true, Ordering::Release);
-                        return Err(e);
-                    }
-                    if let Some(peaks) = &mut waveform {
-                        if let Err(e) = peaks.append(&batch) {
-                            eprintln!("live waveform stopped; recording continues: {e}");
-                            waveform = None;
-                            crate::live_waveform::discard(&waveform_dir);
-                        }
-                    }
-                    worker_frames.fetch_add(n, Ordering::Relaxed);
-                    since_checkpoint += n;
-                    batch.clear();
-                    if since_checkpoint >= rate as u64 * 5 {
-                        if let Err(e) = writer.checkpoint() {
-                            worker_failed.store(true, Ordering::Release);
-                            return Err(e);
-                        }
-                        since_checkpoint = 0;
-                    }
-                } else if worker_done.load(Ordering::Acquire)
-                    || worker_failed.load(Ordering::Acquire)
-                {
-                    break;
-                } else {
-                    thread::sleep(Duration::from_millis(2));
-                }
+            CaptureWriter {
+                writer,
+                consumer,
+                worker_done,
+                worker_failed,
+                worker_reason,
+                worker_frames,
+                worker_peaks,
+                input_signal,
+                waveform_dir,
+                rate,
+                channels,
             }
-            if worker_failed.load(Ordering::Acquire) {
-                writer.checkpoint()?;
-                return Err(error("capture interrupted; recover take"));
-            }
-            let result = writer.finish();
-            drop(waveform);
-            if result.is_ok() {
-                crate::live_waveform::discard(&waveform_dir);
-            }
-            result
+            .run()
         });
         progress("starting_input_stream");
-        if let Err(e) = stream.play() {
+        let session = self
+            .session
+            .as_mut()
+            .ok_or_else(|| error("capture session unavailable"))?;
+        // Start the callback first: a stopped stream cannot acknowledge the
+        // attach command. Frames before the recorder is attached are dropped.
+        if let Err(e) = session.play() {
+            failed.store(true, Ordering::Release);
+            reason.store(4, Ordering::Release);
             done.store(true, Ordering::Release);
-            drop(stream);
             let _ = worker.join();
             return Err(error(e));
+        }
+        if let Err(e) = session.attach_recorder(
+            producer,
+            RecorderSignal {
+                failed: failed.clone(),
+                reason: reason.clone(),
+                xruns: xruns.clone(),
+            },
+        ) {
+            session.detach_recorder().ok();
+            failed.store(true, Ordering::Release);
+            reason.store(4, Ordering::Release);
+            done.store(true, Ordering::Release);
+            let _ = worker.join();
+            return Err(e);
         }
         self.take = Some(id.to_owned());
         self.rate = Some(rate);
         self.last_error = None;
-        self.capture = Some(Capture {
-            stream,
+        self.capture = Some(Recording {
             done,
             failed,
-            closing,
-            failure_reason,
-            native_error,
-            sample_format,
+            reason,
             xruns,
             frames,
             peaks,
             channels,
+            sample_format,
             worker,
         });
         Ok(())
@@ -981,6 +1233,49 @@ impl RecorderService {
         valid_id(id)?;
         self.prepare_capture()?;
         self.commit_capture(id)
+    }
+
+    /// Finish the current take without closing the shared input stream or
+    /// stopping the monitor. A following `start_recording` reuses the stream.
+    pub fn stop_recording(&mut self) -> io::Result<()> {
+        // A prepared-but-uncommitted queue was never attached to the callback.
+        self.prepared = None;
+        let failure = self
+            .capture
+            .as_ref()
+            .filter(|c| c.failed.load(Ordering::Acquire) && c.reason.load(Ordering::Acquire) != 0)
+            .and_then(|_| self.status().error);
+        let Some(c) = self.capture.take() else {
+            return Ok(());
+        };
+        if let Some(message) = failure {
+            self.last_error = Some(message);
+        }
+        if let Some(session) = &mut self.session {
+            if let Err(e) = session.detach_recorder() {
+                // Never publish a complete take if the callback still owns a
+                // producer that could write after the worker has finished.
+                c.failed.store(true, Ordering::Release);
+                c.reason.store(4, Ordering::Release);
+                // The stream's control state is unconfirmed. Reopen only after
+                // this take is closed, rather than presenting a live monitor.
+                session.signal.reason.store(4, Ordering::Release);
+                session.signal.failed.store(true, Ordering::Release);
+                self.last_error = Some(e.to_string());
+            }
+        }
+        c.done.store(true, Ordering::Release);
+        let result = c
+            .worker
+            .join()
+            .map_err(|_| error("capture worker panicked"))?;
+        self.last_frames = c.frames.load(Ordering::Relaxed);
+        self.last_xruns = c.xruns.load(Ordering::Relaxed);
+        if let Err(e) = result {
+            self.last_error.get_or_insert_with(|| e.to_string());
+            return Err(e);
+        }
+        Ok(())
     }
 
     fn stop_playback(&mut self) -> io::Result<()> {
@@ -1290,6 +1585,9 @@ impl RecorderService {
         if self.capture.is_some() || self.prepared.is_some() {
             return Err(error("transport active"));
         }
+        if self.session.is_some() || self.monitor.is_some() {
+            return Err(error("stop capture and monitoring before playback"));
+        }
         let id = self.take.as_ref().ok_or_else(|| error("no take loaded"))?;
         let dir = self.root.join(id);
         let manifest = read_manifest(&dir)?;
@@ -1437,39 +1735,24 @@ impl RecorderService {
         self.paused = false;
         Ok(())
     }
+    /// Close every transport: finish the take, stop the monitor, stop playback
+    /// and drop the shared input stream.
     pub fn stop(&mut self) -> io::Result<()> {
-        if let Some(prepared) = self.prepared.take() {
-            prepared.closing.store(true, Ordering::Release);
-            drop(prepared);
-        }
-        self.stop_playback()?;
+        let record_result = self.stop_recording();
+        let monitor_result = self.stop_monitor();
+        let playback_result = self.stop_playback();
+        self.prepared = None;
         self.paused = false;
         self.position = 0;
-        let capture_failure = self
-            .capture
-            .as_ref()
-            .filter(|c| {
-                c.failed.load(Ordering::Acquire) && c.failure_reason.load(Ordering::Acquire) != 0
-            })
-            .and_then(|_| self.status().error);
-        if let Some(c) = self.capture.take() {
-            // Prevent intentional stream teardown from being reported as a
-            // device fault. The writer drains only after callbacks have ended.
-            c.closing.store(true, Ordering::Release);
-            drop(c.stream);
-            c.done.store(true, Ordering::Release);
-            let result = c
-                .worker
-                .join()
-                .map_err(|_| error("capture worker panicked"))?;
-            self.last_frames = c.frames.load(Ordering::Relaxed);
-            self.last_xruns = c.xruns.load(Ordering::Relaxed);
-            if let Err(e) = result {
-                self.last_error = capture_failure.or_else(|| Some(e.to_string()));
-                return Err(e);
-            }
+        if let Some(session) = self.session.take() {
+            // Mark teardown before dropping so the error callback cannot
+            // report an intentional stream close as a device failure.
+            session.signal.closing.store(true, Ordering::Release);
+            drop(session);
         }
-        Ok(())
+        record_result?;
+        monitor_result?;
+        playback_result
     }
 }
 impl Drop for RecorderService {
@@ -1519,6 +1802,56 @@ mod tests {
             NEXT.fetch_add(1, Ordering::Relaxed)
         ))
     }
+    #[test]
+    fn native_input_failure_keeps_queued_pcm_but_never_completes_the_take() {
+        for channels in [2, 32] {
+            let dir = root();
+            let writer =
+                TakeWriter::create(&dir, 48000, 1024, ChannelLayout::new(channels).unwrap())
+                    .unwrap();
+            let (mut producer, consumer) = rtrb::RingBuffer::new(8);
+            let mut frame = [0; MAX_CHANNELS];
+            for (i, value) in frame[..channels as usize].iter_mut().enumerate() {
+                *value = (i as i32 + 1) * 123;
+            }
+            producer.push(frame).unwrap();
+            producer.push(frame).unwrap();
+            let failed = Arc::new(AtomicBool::new(false));
+            let input = Arc::new(StreamSignal {
+                closing: Arc::new(AtomicBool::new(false)),
+                failed: Arc::new(AtomicBool::new(true)),
+                reason: Arc::new(AtomicU32::new(3)),
+                native_error: Arc::new(std::sync::Mutex::new(Some("device unplugged".into()))),
+            });
+            let result = CaptureWriter {
+                writer,
+                consumer,
+                worker_done: Arc::new(AtomicBool::new(true)),
+                worker_failed: failed.clone(),
+                worker_reason: Arc::new(AtomicU32::new(0)),
+                worker_frames: Arc::new(AtomicU64::new(0)),
+                worker_peaks: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
+                input_signal: input,
+                waveform_dir: dir.clone(),
+                rate: 48000,
+                channels: channels as usize,
+            }
+            .run();
+            assert!(result.is_err());
+            assert!(failed.load(Ordering::Acquire));
+            let manifest = read_manifest(&dir).unwrap();
+            assert!(!manifest.complete);
+            assert_eq!(manifest.frames, 2);
+            let pcm = fs::read(dir.join(&manifest.segments[0].file)).unwrap();
+            let expected: Vec<u8> = frame[..channels as usize]
+                .iter()
+                .flat_map(|v| v.to_le_bytes()[..3].to_vec())
+                .collect();
+            assert_eq!(&pcm[crate::HEADER_BYTES as usize..], expected.repeat(2));
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
     #[test]
     fn take_recovery_requires_idle_playback_and_preserves_checkpoint() {
         let root = root();
@@ -1759,6 +2092,68 @@ mod tests {
             .unwrap();
         assert!(service.set_playback_mask(vec![true; 18]).is_err());
         assert!(service.set_playback_mask(vec![true; 32]).is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn input_failure_overlays_monitor_status_without_hiding_output_error() {
+        let signal = super::StreamSignal {
+            closing: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            failed: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+            reason: Arc::new(std::sync::atomic::AtomicU32::new(3)),
+            native_error: Arc::new(std::sync::Mutex::new(Some("ASIO device gone".into()))),
+        };
+        let status = super::MonitorStatus {
+            active: true,
+            error: Some("endpoint stopped".into()),
+            ..super::MonitorStatus::default()
+        };
+        let overlaid = super::overlay_input_failure(status, Some(&signal));
+        assert!(!overlaid.active);
+        let text = overlaid.error.unwrap();
+        assert!(text.contains("endpoint stopped"));
+        assert!(text.contains("input device failed: ASIO device gone"));
+
+        let healthy = super::StreamSignal {
+            failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            ..signal
+        };
+        let ok = super::overlay_input_failure(super::MonitorStatus::default(), Some(&healthy));
+        assert!(!ok.active);
+        assert!(ok.error.is_none());
+    }
+
+    #[test]
+    fn idle_monitor_and_recording_stops_are_noops() {
+        let root = root();
+        let mut service = RecorderService::new(&root).unwrap();
+        assert!(!service.monitor_status().active);
+        assert!(service.stop_recording().is_ok());
+        assert!(service.stop_monitor().is_ok());
+        assert_eq!(service.status().transport, "stopped");
+        assert!(service.stop().is_ok());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn capture_sources_follow_selected_input_layout_while_idle() {
+        let root = root();
+        let mut service = RecorderService::new(&root).unwrap();
+        service
+            .select_discovered_device(DeviceInfo {
+                id: "test".into(),
+                name: "test".into(),
+                input_channels: 2,
+                output_channels: 2,
+                sample_rate: 48_000,
+            })
+            .unwrap();
+        assert!(service.set_capture_sources(vec!["input:a".into()]).is_err());
+        service
+            .set_capture_sources(vec!["input:a".into(), "input:b".into()])
+            .unwrap();
+        // No device is opened, so this stays legal while only monitoring.
+        assert!(service.session.is_none());
         fs::remove_dir_all(root).unwrap();
     }
     #[test]

@@ -18,8 +18,10 @@ abstract final class AppDesign {
   static const space2xl = 32.0;
   static const pagePadding = EdgeInsets.all(spaceLg);
   static const panelPadding = EdgeInsets.all(spaceMd);
-  static const controlPadding =
-      EdgeInsets.symmetric(horizontal: spaceMd, vertical: 10);
+  static const controlPadding = EdgeInsets.symmetric(
+    horizontal: spaceMd,
+    vertical: 10,
+  );
   static const fieldPadding = EdgeInsets.all(spaceMd);
 
   static const touchTarget = 44.0;
@@ -33,10 +35,11 @@ abstract final class AppDesign {
   static const actionLargeHeight = 38.0;
   static const actionHeroHeight = controlHeight;
   static const actionRadius = 8.0;
-  static const actionCorners =
-      BorderRadius.all(Radius.circular(actionRadius));
-  static const actionPadding =
-      EdgeInsets.symmetric(horizontal: spaceMd, vertical: spaceXs);
+  static const actionCorners = BorderRadius.all(Radius.circular(actionRadius));
+  static const actionPadding = EdgeInsets.symmetric(
+    horizontal: spaceMd,
+    vertical: spaceXs,
+  );
   static const settingsRowHeight = 68.0;
   static const compactSettingsRowHeight = 64.0;
   static const controlSize = Size(touchTarget, touchTarget);
@@ -48,8 +51,10 @@ abstract final class AppDesign {
   static const compactToggleWidth = 50.0;
   static const compactToggleHeight = 30.0;
   static const compactToggleThumb = 22.0;
-  static const toolbarCompactHeight = 56.0;
-  static const toolbarHeight = 60.0;
+  static const controlBarMinHeight = touchTarget + 2 * spaceSm;
+
+  static const toolbarCompactHeight = 64.0;
+  static const toolbarHeight = 68.0;
   static const readoutHeight = 52.0;
   static const panelRadius = 10.0;
   static const fieldRadius = 8.0;
@@ -78,20 +83,32 @@ abstract final class AppDesign {
   static const phoneBreakpoint = 700.0;
   static const compactToolbarBreakpoint = 800.0;
   static const settingsSidebarBreakpoint = 900.0;
-  static const menuConstraints =
-      BoxConstraints(minWidth: 224, maxWidth: 320, maxHeight: 400);
-  static const selectMenuConstraints =
-      BoxConstraints(minWidth: 180, maxWidth: 320, maxHeight: 400);
+  static const recorderTitleBreakpoint = 360.0;
+  static const recorderTimecodeWidth = 128.0;
+  static const recorderCompactTimecodeWidth = 104.0;
+  static const menuConstraints = BoxConstraints(
+    minWidth: 224,
+    maxWidth: 320,
+    maxHeight: 400,
+  );
+  static const selectMenuConstraints = BoxConstraints(
+    minWidth: 180,
+    maxWidth: 320,
+    maxHeight: 400,
+  );
   static const selectMaxWidth = 260.0;
   static const compactSelectMaxWidth = 174.0;
   static const feedbackDuration = Duration(milliseconds: 40);
 
-  static TextStyle type(double size,
-          {Color? color, FontWeight weight = FontWeight.w400}) =>
-      TextStyle(
-          fontFamily: font,
-          height: 1.15,
-          fontSize: size,
-          color: color,
-          fontWeight: weight);
+  static TextStyle type(
+    double size, {
+    Color? color,
+    FontWeight weight = FontWeight.w400,
+  }) => TextStyle(
+    fontFamily: font,
+    height: 1.15,
+    fontSize: size,
+    color: color,
+    fontWeight: weight,
+  );
 }

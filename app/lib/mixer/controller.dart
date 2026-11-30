@@ -75,6 +75,18 @@ class MixerChannel {
 class MixerController extends ChangeNotifier {
   final AppStore store;
   String? _selectedKey;
+  final _heldFaderPointers = <int>{};
+  final faderTouchActive = ValueNotifier<bool>(false);
+
+  void setFaderHeld(int pointer, bool held) {
+    if (_disposed) return;
+    if (held) {
+      _heldFaderPointers.add(pointer);
+    } else {
+      _heldFaderPointers.remove(pointer);
+    }
+    faderTouchActive.value = _heldFaderPointers.isNotEmpty;
+  }
 
   /// Readout focus is independent of strip selection. Focus changes rebuild
   /// only the toolbar; control writes retain their existing store behavior.
@@ -675,8 +687,11 @@ class MixerController extends ChangeNotifier {
     if (selectionChanged) notifyListeners();
   }
 
-  void setPosition(MixerChannel ch, double position) {
-    select(ch);
+  void setPosition(MixerChannel ch, double position,
+      {bool selectChannel = true}) {
+    // A cap selects on pointer-down. Two fingers must not alternate global
+    // selection (and rebuild every strip) on every movement event.
+    if (selectChannel) select(ch);
     final value = MixerFaderScale.toEngine(position);
     if (ch.master) {
       store.setMasterFader(value);
@@ -930,6 +945,7 @@ class MixerController extends ChangeNotifier {
     store.removeListener(_changed);
     PrefsService.instance.removeListener(_layersChanged);
     readoutFocus.dispose();
+    faderTouchActive.dispose();
     super.dispose();
   }
 }

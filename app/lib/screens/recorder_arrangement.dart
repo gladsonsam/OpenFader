@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 
 import '../ui/console.dart';
 import 'recorder.dart';
@@ -14,11 +16,17 @@ class RecorderArrangement extends StatefulWidget {
     required this.previewTakeId,
     required this.onLoopSelection,
     this.takeName,
+    this.enlargeWaveforms = false,
+    this.fitRequest = 0,
+    this.zoomRequest = 0,
+    this.followRequest = 0,
     this.loopStartFrame,
     this.loopEndFrame,
   });
   final void Function(int start, int end, int total) onLoopSelection;
   final String? takeName;
+  final bool enlargeWaveforms;
+  final int fitRequest, zoomRequest, followRequest;
   final int? loopStartFrame, loopEndFrame;
   final RecorderStore store;
   final String? previewTakeId;
@@ -27,7 +35,10 @@ class RecorderArrangement extends StatefulWidget {
 }
 
 class _RecorderArrangementState extends State<RecorderArrangement> {
+  static const _maxZoom = 256.0;
   double _zoom = 1;
+  bool _trackpadNavigation = false;
+  Offset _trackpadFocus = Offset.zero;
   bool _followRecording = true;
   double? _loopStart;
   double? _loopEnd;
@@ -72,9 +83,12 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final points = _touches.values.toList();
     final focus = (points[0] + points[1]) / 2;
     final next = (_pinchZoom * (points[0] - points[1]).distance / _pinchSpan)
-        .clamp(1.0, 8.0);
+        .clamp(1.0, _maxZoom);
     final revision = ++_gestureRevision;
-    setState(() => _zoom = next);
+    setState(() {
+      _zoom = next;
+      _followRecording = false;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
         return;
@@ -103,6 +117,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   @override
   void didUpdateWidget(covariant RecorderArrangement oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.fitRequest != widget.fitRequest) {
+      _setZoom(1);
+    }
+    if (oldWidget.zoomRequest != widget.zoomRequest) {
+      _setZoom(_zoom * math.pow(2, widget.zoomRequest - oldWidget.zoomRequest));
+    }
+    if (oldWidget.followRequest != widget.followRequest) {
+      _followRecording = true;
+    }
     if (oldWidget.loopStartFrame != widget.loopStartFrame ||
         oldWidget.loopEndFrame != widget.loopEndFrame) {
       _loopStart = _loopEnd = null;
@@ -124,6 +147,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       });
       _touches.clear();
       _touchNavigation = false;
+      _trackpadNavigation = false;
+      _zoom = 1;
       _gestureRevision++;
     }
   }
@@ -132,23 +157,108 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     if (mounted) setState(() {});
   }
 
-  void _setZoom(double value) {
-    final next = value.clamp(1.0, 8.0);
+  void _setZoom(double value, {double? focusX}) {
+    final next = value.clamp(1.0, _maxZoom);
     if (next == _zoom) return;
+    final revision = ++_gestureRevision;
+    final focus =
+        focusX ??
+        (_horizontal.hasClients
+            ? _horizontal.position.viewportDimension / 2
+            : 0);
     final anchor = _horizontal.hasClients
-        ? (_horizontal.offset + _horizontal.position.viewportDimension / 2) /
+        ? (_horizontal.offset + focus) /
               (_horizontal.position.maxScrollExtent +
                   _horizontal.position.viewportDimension)
         : 0.0;
-    setState(() => _zoom = next);
+    setState(() {
+      _zoom = next;
+      _followRecording = false;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_horizontal.hasClients) return;
+      if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
+        return;
+      }
       final position = _horizontal.position;
       final target = next == 1
           ? 0.0
           : anchor * (position.maxScrollExtent + position.viewportDimension) -
-                position.viewportDimension / 2;
+                focus;
       _horizontal.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+    });
+  }
+
+  Widget _wheelSurface(Widget child) =>
+      Listener(onPointerSignal: _wheel, child: child);
+
+  void _wheel(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_horizontal.hasClients) return;
+    final keys = HardwareKeyboard.instance;
+    final zoom = keys.isControlPressed || keys.isMetaPressed;
+    if (!zoom && !keys.isShiftPressed) {
+      if (_followRecording) setState(() => _followRecording = false);
+      return;
+    }
+    GestureBinding.instance.pointerSignalResolver.register(event, (resolved) {
+      final wheel = resolved as PointerScrollEvent;
+      final delta = wheel.scrollDelta.dy != 0
+          ? wheel.scrollDelta.dy
+          : wheel.scrollDelta.dx;
+      if (!zoom) {
+        setState(() => _followRecording = false);
+        _horizontal.jumpTo(
+          (_horizontal.offset + delta).clamp(
+            0.0,
+            _horizontal.position.maxScrollExtent,
+          ),
+        );
+        return;
+      }
+      _setZoom(
+        _zoom * math.exp((-delta * .004).clamp(-1.0, 1.0)),
+        focusX: wheel.localPosition.dx - _horizontal.offset,
+      );
+    });
+  }
+
+  void _trackpadStart(PointerPanZoomStartEvent event) {
+    if (!_horizontal.hasClients) return;
+    final position = _horizontal.position;
+    _trackpadFocus = event.localPosition;
+    _pinchZoom = _zoom;
+    _pinchAnchor =
+        (position.pixels + _trackpadFocus.dx) /
+        (position.maxScrollExtent + position.viewportDimension);
+    setState(() {
+      _trackpadNavigation = true;
+      _followRecording = false;
+    });
+  }
+
+  void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
+    if (!_trackpadNavigation) return;
+    final revision = ++_gestureRevision;
+    setState(() => _zoom = (_pinchZoom * event.scale).clamp(1.0, _maxZoom));
+    if (_vertical.hasClients) {
+      _vertical.jumpTo(
+        (_vertical.offset - event.panDelta.dy).clamp(
+          0.0,
+          _vertical.position.maxScrollExtent,
+        ),
+      );
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
+        return;
+      }
+      final position = _horizontal.position;
+      _horizontal.jumpTo(
+        (_pinchAnchor *
+                    (position.maxScrollExtent + position.viewportDimension) -
+                _trackpadFocus.dx -
+                event.pan.dx)
+            .clamp(0.0, position.maxScrollExtent),
+      );
     });
   }
 
@@ -336,10 +446,10 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final meters = s['live_peaks'] is List ? s['live_peaks'] as List : const [];
     return LayoutBuilder(
       builder: (context, arrangementConstraints) {
-        final labelWidth =
-            arrangementConstraints.maxWidth < AppDesign.narrowBreakpoint
-            ? 120.0
-            : 220.0;
+        final labelWidth = (arrangementConstraints.maxWidth * .2).clamp(
+          96.0,
+          220.0,
+        );
         return Container(
           decoration: BoxDecoration(
             color: p.panel,
@@ -349,81 +459,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Wrap(
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 8,
-                  children: [
-                    ConsoleText(
-                      '$laneCount tracks',
-                      tone: ConsoleTextTone.muted,
-                    ),
-                    if (_peakError != null)
-                      Tooltip(
-                        message: _peakError!,
-                        child: ConsoleButton(
-                          variant: ConsoleButtonVariant.quiet,
-                          onPressed: () => setState(() {
-                            _requestKey = null;
-                            _peakError = null;
-                          }),
-                          label: 'Retry waveform',
-                        ),
-                      ),
-                    if (recording)
-                      ConsoleIconButton(
-                        label: _followRecording
-                            ? 'Following recording · click to scroll freely'
-                            : 'Follow recording playhead',
-                        selected: _followRecording,
-                        onPressed: () => setState(
-                          () => _followRecording = !_followRecording,
-                        ),
-                        child: const Icon(Icons.follow_the_signs),
-                      ),
-                    if (laneCount > 0)
-                      Container(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: p.linePanel),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            ConsoleIconButton(
-                              label: 'Zoom out',
-                              onPressed: _zoom > 1
-                                  ? () => _setZoom(_zoom / 2)
-                                  : null,
-                              child: const Icon(Icons.remove, size: 20),
-                            ),
-                            SizedBox(
-                              height: 16,
-                              child: VerticalDivider(
-                                width: 1,
-                                color: p.linePanel,
-                              ),
-                            ),
-                            ConsoleIconButton(
-                              label: 'Zoom in',
-                              onPressed: _zoom < 8
-                                  ? () => _setZoom(_zoom * 2)
-                                  : null,
-                              child: const Icon(Icons.add, size: 20),
-                            ),
-                          ],
-                        ),
-                      ),
-                    if (laneCount > 0 && _zoom > 1)
-                      ConsoleIconButton(
-                        label: 'Show whole take',
-                        onPressed: () => _setZoom(1),
-                        child: const Icon(Icons.fit_screen, size: 20),
-                      ),
-                  ],
-                ),
-              ),
               if (laneCount == 0)
                 Expanded(
                   child: Center(
@@ -462,12 +497,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         1.0,
                         constraints.maxWidth - labelWidth,
                       );
-                      final width = math.max(
-                        viewport,
-                        recording
-                            ? frames / rate / 30 * viewport * _zoom
-                            : viewport * _zoom,
-                      );
+                      final width = math.max(viewport, viewport * _zoom);
                       _requestVisible(
                         recording
                             ? s['selected_take_id'] as String?
@@ -506,7 +536,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         children: [
                           SingleChildScrollView(
                             controller: _vertical,
-                            physics: _touchNavigation && _touches.isNotEmpty
+                            physics:
+                                _trackpadNavigation ||
+                                    _touchNavigation && _touches.isNotEmpty
                                 ? const NeverScrollableScrollPhysics()
                                 : null,
                             scrollDirection: Axis.vertical,
@@ -628,6 +660,11 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                       return false;
                                     },
                                     child: Listener(
+                                      onPointerPanZoomStart: _trackpadStart,
+                                      onPointerPanZoomUpdate: _trackpadUpdate,
+                                      onPointerPanZoomEnd: (_) => setState(
+                                        () => _trackpadNavigation = false,
+                                      ),
                                       onPointerDown: (event) {
                                         if (_touches.isEmpty) {
                                           _touchNavigation = false;
@@ -652,8 +689,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                           _releaseTouch(event.pointer),
                                       child: SingleChildScrollView(
                                         physics:
-                                            _touchNavigation &&
-                                                _touches.isNotEmpty
+                                            _trackpadNavigation ||
+                                                _touchNavigation &&
+                                                    _touches.isNotEmpty
                                             ? const NeverScrollableScrollPhysics()
                                             : null,
                                         controller: _horizontal,
@@ -739,62 +777,73 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                                     }
                                                   }
                                                 : null,
-                                            child: CustomPaint(
-                                              painter: _TimelinePainter(
-                                                palette: p,
-                                                frames: frames,
-                                                rate: rate,
-                                                position: current,
-                                                visibleStart:
-                                                    (_horizontal.hasClients
-                                                        ? _horizontal.offset
-                                                        : 0) /
-                                                    width,
-                                                visibleEnd:
-                                                    ((_horizontal.hasClients
-                                                            ? _horizontal.offset
-                                                            : 0) +
-                                                        viewport) /
-                                                    width,
-                                                clipFrames: recording
-                                                    ? recordedFrames.toDouble()
-                                                    : take == null
-                                                    ? 0
-                                                    : frames,
-                                                peaks: _peaks,
-                                                names: names,
-                                                takeName:
-                                                    widget.takeName ??
-                                                    (recording
-                                                        ? 'Recording'
-                                                        : take == null
-                                                        ? null
-                                                        : ((take['name']
-                                                                          is String &&
-                                                                      (take['name']
-                                                                              as String)
-                                                                          .trim()
-                                                                          .isNotEmpty)
-                                                                  ? take['name']
-                                                                  : 'Take ${widget.store.takes.indexOf(take) + 1}')
-                                                              .toString()),
-                                                colors: List.generate(
-                                                  laneCount,
-                                                  (i) => _channelColor(p, i),
+                                            child: _wheelSurface(
+                                              CustomPaint(
+                                                painter: _TimelinePainter(
+                                                  palette: p,
+                                                  frames: frames,
+                                                  rate: rate,
+                                                  position: current,
+                                                  visibleStart:
+                                                      (_horizontal.hasClients
+                                                          ? _horizontal.offset
+                                                          : 0) /
+                                                      width,
+                                                  visibleEnd:
+                                                      ((_horizontal.hasClients
+                                                              ? _horizontal
+                                                                    .offset
+                                                              : 0) +
+                                                          viewport) /
+                                                      width,
+                                                  clipFrames: recording
+                                                      ? recordedFrames
+                                                            .toDouble()
+                                                      : take == null
+                                                      ? 0
+                                                      : frames,
+                                                  waveformGain:
+                                                      widget.enlargeWaveforms
+                                                      ? math
+                                                            .pow(10, 24 / 20)
+                                                            .toDouble()
+                                                      : 1,
+                                                  peaks: _peaks,
+                                                  names: names,
+                                                  takeName:
+                                                      widget.takeName ??
+                                                      (recording
+                                                          ? 'Recording'
+                                                          : take == null
+                                                          ? null
+                                                          : ((take['name']
+                                                                            is String &&
+                                                                        (take['name']
+                                                                                as String)
+                                                                            .trim()
+                                                                            .isNotEmpty)
+                                                                    ? take['name']
+                                                                    : 'Take ${widget.store.takes.indexOf(take) + 1}')
+                                                                .toString()),
+                                                  colors: List.generate(
+                                                    laneCount,
+                                                    (i) => _channelColor(p, i),
+                                                  ),
+                                                  loopStart:
+                                                      _loopStart ??
+                                                      (widget.loopStartFrame ==
+                                                              null
+                                                          ? null
+                                                          : widget.loopStartFrame! /
+                                                                frames),
+                                                  loopEnd:
+                                                      _loopEnd ??
+                                                      (widget.loopEndFrame ==
+                                                              null
+                                                          ? null
+                                                          : widget.loopEndFrame! /
+                                                                frames),
                                                 ),
-                                                loopStart:
-                                                    _loopStart ??
-                                                    (widget.loopStartFrame ==
-                                                            null
-                                                        ? null
-                                                        : widget.loopStartFrame! /
-                                                              frames),
-                                                loopEnd:
-                                                    _loopEnd ??
-                                                    (widget.loopEndFrame == null
-                                                        ? null
-                                                        : widget.loopEndFrame! /
-                                                              frames),
                                               ),
                                             ),
                                           ),
@@ -806,6 +855,22 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               ],
                             ),
                           ),
+                          if (_peakError != null)
+                            Positioned(
+                              top: rulerHeight + 8,
+                              right: 8,
+                              child: Tooltip(
+                                message: _peakError!,
+                                child: ConsoleButton(
+                                  label: 'Retry waveform',
+                                  icon: Icons.refresh,
+                                  onPressed: () => setState(() {
+                                    _requestKey = null;
+                                    _peakError = null;
+                                  }),
+                                ),
+                              ),
+                            ),
                           Positioned(
                             left: 0,
                             top: 0,
@@ -856,13 +921,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                   child: LayoutBuilder(
                     builder: (context, box) {
                       final view = math.max(1.0, box.maxWidth - labelWidth);
-                      final total = recording
-                          ? math.max(view, frames / rate / 30 * view * _zoom)
-                          : view * _zoom;
+                      final total = view * _zoom;
                       final offset = _horizontal.hasClients
                           ? _horizontal.offset
                           : 0.0;
                       void move(double x, double overviewWidth) {
+                        if (_followRecording) {
+                          setState(() => _followRecording = false);
+                        }
                         if (_horizontal.hasClients) {
                           _horizontal.jumpTo(
                             (x / math.max(1, overviewWidth) * total - view / 2)
@@ -877,7 +943,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       return Row(
                         children: [
                           const SizedBox(width: 18),
-                          Text('00:00', style: TextStyle(color: p.mutedText)),
+                          const Tooltip(
+                            message: 'Tap or drag the overview to move through the take.',
+                            child: ConsoleText(
+                              'Overview',
+                              tone: ConsoleTextTone.muted,
+                            ),
+                          ),
                           const SizedBox(width: 12),
                           Expanded(
                             child: LayoutBuilder(
@@ -903,6 +975,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                           (view / total).clamp(0, 1),
                                           current / frames,
                                           laneCount,
+                                          widget.enlargeWaveforms
+                                              ? math.pow(10, 24 / 20).toDouble()
+                                              : 1,
                                         ),
                                       ),
                                     ),
@@ -984,6 +1059,7 @@ class _TimelinePainter extends CustomPainter {
     required this.colors,
     this.loopStart,
     this.loopEnd,
+    this.waveformGain = 1,
   });
   final ConsolePalette palette;
   final Map<int, String> names;
@@ -991,6 +1067,7 @@ class _TimelinePainter extends CustomPainter {
   final List<Color> colors;
   final double frames, rate, position, clipFrames, visibleStart, visibleEnd;
   final double? loopStart, loopEnd;
+  final double waveformGain;
   final List<Map<String, dynamic>> peaks;
   @override
   void paint(Canvas canvas, Size size) {
@@ -1117,8 +1194,12 @@ class _TimelinePainter extends CustomPainter {
               _RecorderArrangementState.rulerHeight +
               channel * _RecorderArrangementState.laneHeight +
               _RecorderArrangementState.laneHeight / 2;
-          final top = y - (pair[1] as num).toDouble().clamp(-1, 1) * 16;
-          final bottom = y - (pair[0] as num).toDouble().clamp(-1, 1) * 16;
+          final top =
+              y -
+              ((pair[1] as num).toDouble() * waveformGain).clamp(-1, 1) * 16;
+          final bottom =
+              y -
+              ((pair[0] as num).toDouble() * waveformGain).clamp(-1, 1) * 16;
           // A silent or very quiet bucket still needs a visible center line.
           canvas.drawLine(
             Offset(x, top),
@@ -1149,6 +1230,7 @@ class _TimelinePainter extends CustomPainter {
       old.names != names ||
       old.takeName != takeName ||
       old.peaks != peaks ||
+      old.waveformGain != waveformGain ||
       old.palette != palette ||
       old.frames != frames ||
       old.rate != rate ||
@@ -1169,11 +1251,13 @@ class _OverviewPainter extends CustomPainter {
     this.viewport,
     this.position,
     this.laneCount,
+    this.waveformGain,
   );
   final ConsolePalette p;
   final List<Map<String, dynamic>> peaks;
   final double frames, offset, viewport, position;
   final int laneCount;
+  final double waveformGain;
   @override
   void paint(Canvas c, Size size) {
     c.drawRRect(
@@ -1214,11 +1298,15 @@ class _OverviewPainter extends CustomPainter {
           c.drawLine(
             Offset(
               x,
-              size.height / 2 - (pair[1] as num).toDouble().clamp(-1, 1) * 16,
+              size.height / 2 -
+                  ((pair[1] as num).toDouble() * waveformGain).clamp(-1, 1) *
+                      16,
             ),
             Offset(
               x,
-              size.height / 2 - (pair[0] as num).toDouble().clamp(-1, 1) * 16,
+              size.height / 2 -
+                  ((pair[0] as num).toDouble() * waveformGain).clamp(-1, 1) *
+                      16,
             ),
             paint,
           );

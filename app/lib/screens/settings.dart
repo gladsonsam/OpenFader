@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+
 import '../widgets/inline_feedback.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -23,6 +24,7 @@ import '../mixer/components/layers.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/strip_layout.dart';
 import '../ui/console.dart';
+import '../desktop/desktop_integration.dart';
 
 part 'settings/navigation.dart';
 part 'settings/section_widgets.dart';
@@ -61,7 +63,9 @@ abstract class SettingsStore extends ChangeNotifier {
   int get controlAccessEpoch;
   bool mixerSetupControlIsCurrent(DestinationControlVm control);
   Future<String?> setMixerSetupControl(
-      DestinationControlVm control, double value);
+    DestinationControlVm control,
+    double value,
+  );
 
   /// Live channel catalog for the custom-layers editor (master excluded).
   List<({String key, String name})> get layerChannelOptions;
@@ -85,6 +89,7 @@ abstract class SettingsStore extends ChangeNotifier {
 }
 
 class U4SettingsPage extends StatefulWidget {
+  final DesktopIntegration? desktop;
   final SettingsStore store;
   final SettingsSection? initialSection;
   final VoidCallback onClose;
@@ -95,6 +100,7 @@ class U4SettingsPage extends StatefulWidget {
   const U4SettingsPage({
     super.key,
     this.initialSection,
+    this.desktop,
     required this.store,
     required this.onClose,
     required this.onOpenMixer,
@@ -135,8 +141,13 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     required Future<void> Function() onConfirm,
   }) async {
     final accessEpoch = widget.store.accessLimits.controlAccessEpoch;
-    final ok = await showConsoleConfirmation(context,
-        title: title, message: body, confirmLabel: action, danger: true);
+    final ok = await showConsoleConfirmation(
+      context,
+      title: title,
+      message: body,
+      confirmLabel: action,
+      danger: true,
+    );
     if (ok == true) {
       try {
         if (widget.store.accessLimits.controlAccessEpoch != accessEpoch) {
@@ -160,21 +171,21 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       resizeToAvoidBottomInset: false,
       body: SafeArea(
         child: InlineFeedbackScope(
-            expand: true,
-            controller: _feedback,
-            builder: (context) => ListenableBuilder(
-                  listenable: widget.store,
-                  builder: (context, _) {
-                    final page = wide
-                        ? _tablet()
-                        : ConsolePageReveal(
-                            token: _page ?? 'overview',
-                            child: _page == null
-                                ? _overviewList()
-                                : _subpage(_page!));
-                    return page;
-                  },
-                )),
+          expand: true,
+          controller: _feedback,
+          builder: (context) => ListenableBuilder(
+            listenable: widget.store,
+            builder: (context, _) {
+              final page = wide
+                  ? _tablet()
+                  : ConsolePageReveal(
+                      token: _page ?? 'overview',
+                      child: _page == null ? _overviewList() : _subpage(_page!),
+                    );
+              return page;
+            },
+          ),
+        ),
       ),
     );
   }
@@ -183,20 +194,28 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     if (widget.embedded) {
       if (title == 'Settings') return const SizedBox.shrink();
       return SizedBox(
-          height: 52,
-          child: Row(children: [
+        height: 52,
+        child: Row(
+          children: [
             ConsoleIconButton(
-                label: 'Settings',
-                onPressed: () => setState(() => _page = null),
-                child: const Icon(Icons.chevron_left)),
+              label: 'Settings',
+              onPressed: () => setState(() => _page = null),
+              child: const Icon(Icons.chevron_left),
+            ),
             Expanded(
-                child: Text(title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                        fontSize: AppDesign.sectionTitle,
-                        fontWeight: FontWeight.w600))),
-          ]));
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: AppDesign.sectionTitle,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
     }
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
@@ -266,12 +285,16 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               _Sidebar(
-                  active: _sel,
-                  onSelect: (s) => setState(() => _sel = s),
-                  onHome: widget.onHome),
+                active: _sel,
+                onSelect: (s) => setState(() => _sel = s),
+                onHome: widget.onHome,
+              ),
               Expanded(
-                  child: ConsolePageReveal(
-                      token: _sel, child: _detailScroll(_sel, wide: true))),
+                child: ConsolePageReveal(
+                  token: _sel,
+                  child: _detailScroll(_sel, wide: true),
+                ),
+              ),
             ],
           ),
         ),
@@ -379,31 +402,32 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         switch (s) {
           SettingsSection.mixer => _MixerSetupDetail(store: widget.store),
           SettingsSection.connections => _ConnectionsDetail(
-              store: widget.store,
-              toast: _showFeedback,
-              confirm: _confirm,
-            ),
+            store: widget.store,
+            toast: _showFeedback,
+            confirm: _confirm,
+          ),
           SettingsSection.mixes => _MixesDetail(
-              store: widget.store,
-              toast: _showFeedback,
-              confirm: _confirm,
-              onOpenMixer: widget.onOpenMixer,
-            ),
+            store: widget.store,
+            toast: _showFeedback,
+            confirm: _confirm,
+            onOpenMixer: widget.onOpenMixer,
+          ),
           SettingsSection.access => AccessLimitsDetail(
-              store: widget.store.accessLimits,
-            ),
+            store: widget.store.accessLimits,
+          ),
           SettingsSection.data => _DataDetail(
-              store: widget.store,
-              toast: _showFeedback,
-              confirm: _confirm,
-            ),
+            store: widget.store,
+            toast: _showFeedback,
+            confirm: _confirm,
+          ),
           SettingsSection.appearance => _AppearanceDetail(
-              store: widget.store,
-              toast: _showFeedback,
-            ),
+            desktop: widget.desktop,
+            store: widget.store,
+            toast: _showFeedback,
+          ),
           SettingsSection.about => Expanded(
-              child: _AboutDetail(store: widget.store, toast: _showFeedback),
-            ),
+            child: _AboutDetail(store: widget.store, toast: _showFeedback),
+          ),
         },
       ],
     );

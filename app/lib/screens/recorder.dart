@@ -16,6 +16,7 @@ import '../core/native_library_store.dart';
 
 import '../ui/console.dart';
 import 'recorder_arrangement.dart';
+import 'recorder_monitor.dart';
 
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
@@ -527,6 +528,10 @@ class _RecorderPageState extends State<RecorderPage> {
   Object? _loopTake;
   String? _previewTakeId;
   bool _startingPlay = false;
+  bool _enlargeWaveforms = false;
+  int _fitTimelineRequest = 0,
+      _zoomTimelineRequest = 0,
+      _followTimelineRequest = 0;
 
   Map<String, dynamic> _snapshotLinks = {};
   Map<String, String> _importNames = {};
@@ -923,11 +928,11 @@ class _RecorderPageState extends State<RecorderPage> {
         allowedExtensions: ['wav'],
       )).firstOrNull?.path;
     } else {
-      selected = await FilePicker.getDirectoryPath(
+      selected = (await FilePicker.pickDirectory(
         dialogTitle: importing
             ? 'Choose take folder'
             : 'Choose export destination',
-      );
+      ))?.toFilePath();
     }
     if (!mounted || selected == null) return;
     setState(() {
@@ -1746,160 +1751,190 @@ class _RecorderPageState extends State<RecorderPage> {
           !recovery;
       final canExport = take?['complete'] == true && _localTransferAvailable;
       final liveStopped = s['input_mode'] == 'live' && transport == 'stopped';
-      final headerActions = Wrap(
-        spacing: AppDesign.spaceSm,
-        runSpacing: AppDesign.spaceXs,
-        children: [
-          ConsoleButton(
-            label: 'Browse takes',
-            icon: Icons.folder_open_outlined,
-            onPressed: store.pending ? null : () => _browseTakes(previewId),
-          ),
-          ConsoleButton(
-            label: 'Audio setup',
-            icon: Icons.usb,
-            onPressed: () => _showSetup(context, store),
-          ),
-          if (canExport)
-            ConsoleButton(
-              label: 'Export',
-              icon: Icons.file_download_outlined,
-              onPressed:
-                  store.connected &&
-                      liveStopped &&
-                      !store.pending &&
-                      !_transferBusy
-                  ? () => _transferTake(
-                      importing: false,
-                      takeId: take!['id'] as String,
-                    )
-                  : null,
-            ),
-        ],
-      );
-      final header = LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow = constraints.maxWidth < AppDesign.narrowBreakpoint;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  ConsoleIconButton(
-                    label: 'Mixer',
-                    onPressed: widget.onMixer,
-                    child: const Icon(Icons.equalizer),
-                  ),
-                  Expanded(
-                    child: ConsoleText(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      role: ConsoleTextRole.sectionTitle,
-                    ),
-                  ),
-                  if (!narrow) headerActions,
-                  PopupMenuButton<String>(
-                    tooltip: 'Recorder actions',
-                    onSelected: (action) {
-                      switch (action) {
-                        case 'new':
-                          _newTake();
-                        case 'clear_loop':
-                          if (take != null && prepared && enabled) {
-                            _clearLoop(take);
-                          }
-                        case 'delete':
-                          if (take != null) {
-                            _deleteTake(
-                              store,
-                              take['id'] as String,
-                              _takeName(take),
-                            );
-                          }
-                        case 'details':
-                          if (take != null) _inspectTake(take);
-                        case 'snapshot':
-                          if (take != null) _linkSnapshot(take['id'] as String);
-                        case 'recall':
-                          if (take != null && _safeToRecall) {
-                            _offerSnapshotRecall(take['id'] as String);
-                          }
-                        case 'unlink':
-                          if (take != null) {
-                            _unlinkSnapshot(take['id'] as String);
-                          }
-                        case 'fx':
-                          widget.onFx();
-                        case 'settings':
-                          widget.onSettings();
-                        case 'tools':
-                          widget.onTools();
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'new',
-                        enabled: _canPrepare,
-                        child: const Text('New take'),
-                      ),
-                      if (prepared &&
-                          caps['loop'] == true &&
-                          (s['loop_enabled'] == true ||
-                              (_loopTake == previewId && _loopStart != null)))
-                        PopupMenuItem(
-                          value: 'clear_loop',
-                          enabled: enabled,
-                          child: const Text('Clear loop'),
-                        ),
-                      if (take != null)
-                        PopupMenuItem(
-                          value: 'delete',
-                          enabled: _canPrepare && !_transferBusy,
-                          child: const Text('Delete take…'),
-                        ),
-                      if (take?['complete'] == true) ...[
-                        const PopupMenuItem(
-                          value: 'details',
-                          child: Text('Take details'),
-                        ),
-                        PopupMenuItem(
-                          value: 'snapshot',
-                          enabled: enabled && !recording && !soundcheck,
-                          child: const Text('Link mixer snapshot'),
-                        ),
-                        if (_snapshotLinks.containsKey(take?['id'])) ...[
-                          PopupMenuItem(
-                            value: 'recall',
-                            enabled: _safeToRecall,
-                            child: const Text('Recall linked snapshot…'),
-                          ),
-                          const PopupMenuItem(
-                            value: 'unlink',
-                            child: Text('Remove snapshot link'),
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                ],
+      Future<void> adjustGain() async {
+        if (take == null) return;
+        final gain = await showConsoleSelection<double>(
+          context,
+          title: 'Take gain · playback and WAV export',
+          options: [
+            for (final db in [-24, -12, -6, 0, 6, 12, 18, 24, 30, 36])
+              ConsoleSelectionOption(
+                label: '${db > 0 ? '+' : ''}$db dB',
+                detail: 'Raw recording stays unchanged. High gain can clip.',
+                value: db.toDouble(),
               ),
-              if (narrow)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceSm,
-                  ),
-                  child: headerActions,
-                ),
-            ],
-          );
+          ],
+        );
+        if (!mounted || gain == null) return;
+        await store.command('set_take_gain', {
+          'take_id': take['id'],
+          'gain_db': gain,
+        });
+        if (store.error != null) _fail(store.error!);
+      }
+
+      void openAudioSetup() => _showSetup(
+        context,
+        store,
+        onGain:
+            take?['complete'] == true &&
+                store.connected &&
+                liveStopped &&
+                !store.pending &&
+                !_transferBusy
+            ? adjustGain
+            : null,
+        gainTakeId: take?['id'] as String?,
+        gainDb: take?['complete'] == true
+            ? (take?['manifest'] is Map
+                  ? (take!['manifest'] as Map)['audio_gain_db'] as num? ?? 0
+                  : 0)
+            : null,
+      );
+      final takeMenu = PopupMenuButton<String>(
+        tooltip: 'Recorder actions',
+        onSelected: (action) {
+          switch (action) {
+            case 'fit':
+              setState(() => _fitTimelineRequest++);
+            case 'zoom_in':
+              setState(() => _zoomTimelineRequest++);
+            case 'zoom_out':
+              setState(() => _zoomTimelineRequest--);
+            case 'waveforms':
+              setState(() => _enlargeWaveforms = !_enlargeWaveforms);
+            case 'follow':
+              setState(() => _followTimelineRequest++);
+            case 'setup':
+              openAudioSetup();
+            case 'loop':
+              if (prepared && caps['loop'] == true && take != null) {
+                _setLoop(take);
+              }
+            case 'takes':
+              _browseTakes(previewId);
+            case 'play':
+              _playSelected(previewId);
+            case 'new':
+              _newTake();
+            case 'export':
+              if (take != null) {
+                _transferTake(importing: false, takeId: take['id'] as String);
+              }
+            case 'monitor':
+              showRecorderMonitor(context, store);
+            case 'clear_loop':
+              if (take != null && prepared && enabled) {
+                _clearLoop(take);
+              }
+            case 'delete':
+              if (take != null) {
+                _deleteTake(store, take['id'] as String, _takeName(take));
+              }
+            case 'details':
+              if (take != null) _inspectTake(take);
+            case 'snapshot':
+              if (take != null) _linkSnapshot(take['id'] as String);
+            case 'recall':
+              if (take != null && _safeToRecall) {
+                _offerSnapshotRecall(take['id'] as String);
+              }
+            case 'unlink':
+              if (take != null) {
+                _unlinkSnapshot(take['id'] as String);
+              }
+            case 'fx':
+              widget.onFx();
+            case 'settings':
+              widget.onSettings();
+            case 'tools':
+              widget.onTools();
+          }
         },
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            enabled: false,
+            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
+          const PopupMenuItem(value: 'setup', child: Text('Audio setup…')),
+          const PopupMenuItem(value: 'takes', child: Text('Browse takes…')),
+          PopupMenuItem(
+            value: 'new',
+            enabled: _canPrepare,
+            child: const Text('New take'),
+          ),
+          if (take?['complete'] == true && !recording && !recovery)
+            const PopupMenuItem(value: 'play', child: Text('Play take…')),
+          if (canExport)
+            PopupMenuItem(
+              value: 'export',
+              enabled:
+                  store.connected &&
+                  liveStopped &&
+                  !store.pending &&
+                  !_transferBusy,
+              child: const Text('Export take…'),
+            ),
+          if (take?['complete'] == true)
+            const PopupMenuItem(value: 'details', child: Text('Take details')),
+          if (take != null)
+            PopupMenuItem(
+              value: 'delete',
+              enabled: _canPrepare && !_transferBusy,
+              child: const Text('Delete take…'),
+            ),
+          const PopupMenuDivider(),
+          const PopupMenuItem(value: 'fit', child: Text('Show whole take')),
+          const PopupMenuItem(value: 'zoom_in', child: Text('Zoom in')),
+          const PopupMenuItem(value: 'zoom_out', child: Text('Zoom out')),
+          CheckedPopupMenuItem(
+            value: 'waveforms',
+            checked: _enlargeWaveforms,
+            child: const Text('Enlarge quiet waveforms'),
+          ),
+          if (recording)
+            const PopupMenuItem(
+              value: 'follow',
+              child: Text('Follow recording'),
+            ),
+          if (prepared && caps['loop'] == true)
+            const PopupMenuItem(value: 'loop', child: Text('Set loop…')),
+          if (prepared &&
+              caps['loop'] == true &&
+              (s['loop_enabled'] == true ||
+                  (_loopTake == previewId && _loopStart != null)))
+            PopupMenuItem(
+              value: 'clear_loop',
+              enabled: enabled,
+              child: const Text('Clear loop'),
+            ),
+          if (take?['complete'] == true) ...[
+            const PopupMenuDivider(),
+            PopupMenuItem(
+              value: 'snapshot',
+              enabled: enabled && !recording && !soundcheck,
+              child: const Text('Link mixer snapshot'),
+            ),
+            if (_snapshotLinks.containsKey(take?['id'])) ...[
+              PopupMenuItem(
+                value: 'recall',
+                enabled: _safeToRecall,
+                child: const Text('Recall linked snapshot…'),
+              ),
+              const PopupMenuItem(
+                value: 'unlink',
+                child: Text('Remove snapshot link'),
+              ),
+            ],
+          ],
+        ],
       );
       final canRecord =
           _canPrepare &&
           caps['recording'] == true &&
           !_startingRecord &&
-          (device == null || (device['input_channels'] as num? ?? 0) > 0) &&
+          device != null &&
+          (device['input_channels'] as num? ?? 0) > 0 &&
           (_draftId == null || _draftDeviceId == s['selected_device_id']);
       final canPlay =
           enabled &&
@@ -1910,8 +1945,6 @@ class _RecorderPageState extends State<RecorderPage> {
           (take?['complete'] == true || soundcheck);
       final canSeek =
           enabled && prepared && caps['seek'] == true && take != null;
-      final canLoop =
-          enabled && prepared && caps['loop'] == true && take != null;
       final position = _clock(
         recording
             ? s['recorded_frames']
@@ -1920,132 +1953,155 @@ class _RecorderPageState extends State<RecorderPage> {
             : 0,
         rate,
       );
-      final transportLabel = recording
-          ? 'Recording'
-          : soundcheck
-          ? switch (transport) {
-              'playing' => 'Playing',
-              'paused' => 'Paused',
-              _ => 'Stopped',
-            }
-          : null;
       final recordAction = ConsoleButton(
-        label: recording ? 'Stop recording' : 'Record',
-        icon: recording ? Icons.stop : Icons.fiber_manual_record,
-        variant: recording
-            ? ConsoleButtonVariant.danger
-            : ConsoleButtonVariant.secondary,
-        onPressed: recording
-            ? (store.pending ? null : () => store.command('stop'))
-            : canRecord
-            ? _record
-            : null,
-      );
-      final transportControls = Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: AppDesign.spaceMd,
-        runSpacing: AppDesign.spaceSm,
-        children: [
-          if (!recovery)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppDesign.spaceSm,
-              runSpacing: AppDesign.spaceXs,
-              children: [
-                if (!recording)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 110),
-                    child: ConsoleButton(
-                      label: _startingPlay
-                          ? 'Preparing…'
-                          : transport == 'playing'
-                          ? 'Pause'
-                          : transport == 'paused'
-                          ? 'Resume'
-                          : soundcheck
-                          ? 'Play'
-                          : 'Play take',
-                      icon: transport == 'playing'
-                          ? Icons.pause
-                          : Icons.play_arrow,
-                      variant: ConsoleButtonVariant.primary,
-                      onPressed: canPlay
-                          ? () => _playSelected(previewId)
-                          : null,
-                    ),
-                  ),
-                if (soundcheck)
-                  ConsoleIconButton(
-                    label: 'Stop playback',
-                    onPressed: enabled ? () => store.command('stop') : null,
-                    child: const Icon(Icons.stop),
-                  ),
-                if (!soundcheck) recordAction,
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      position,
-                      style: TextStyle(
-                        color: recording ? p.meterRed : p.text,
-                        fontFamily: 'Barlow Condensed',
-                        fontSize: AppDesign.entryValue,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    if (transportLabel != null)
-                      ConsoleText(
-                        transportLabel,
-                        role: ConsoleTextRole.caption,
-                        tone: ConsoleTextTone.muted,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          if (soundcheck || recovery && !manualRestore)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppDesign.spaceSm,
-              runSpacing: AppDesign.spaceXs,
-              children: [
-                if (prepared) ...[
-                  ConsoleButton(
-                    label: 'Go to time',
-                    onPressed: canSeek ? () => _goToTime(take) : null,
-                  ),
-                  ConsoleButton(
-                    icon: Icons.repeat,
-                    label: 'Loop range',
-                    onPressed: canLoop ? () => _setLoop(take) : null,
-                  ),
-                ],
-                ConsoleButton(
-                  label: 'Return to live',
-                  onPressed: enabled ? _returnLive : null,
-                ),
-              ],
-            ),
-        ],
+        label: 'Record new take',
+        icon: Icons.fiber_manual_record,
+        onPressed: canRecord ? _record : null,
       );
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            color: p.recorderSurface,
-            padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-            child: header,
-          ),
-          if (!empty && !manualRestore)
-            Container(
-              color: p.recorderBar,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceLg,
-                vertical: AppDesign.spaceSm,
-              ),
-              child: transportControls,
+          ConsoleControlBar(
+            decoration: BoxDecoration(color: p.recorderBar),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final compact =
+                    constraints.maxWidth < AppDesign.phoneBreakpoint;
+                final showTitle =
+                    constraints.maxWidth >= AppDesign.recorderTitleBreakpoint;
+                final setupLabel = soundcheck || recovery
+                    ? 'Live inputs'
+                    : 'Audio setup';
+                final setupAction = soundcheck || recovery
+                    ? (enabled ? _returnLive : null)
+                    : openAudioSetup;
+                final recordCallback = recording
+                    ? (store.pending ? null : () => store.command('stop'))
+                    : canRecord
+                    ? _record
+                    : null;
+                final recordLabel = recording
+                    ? 'Stop recording'
+                    : device == null
+                    ? 'Choose an interface in Audio setup before recording'
+                    : 'Record';
+                return Row(
+                  children: [
+                    if (showTitle)
+                      Expanded(
+                        child: ConsoleButton(
+                          label: title,
+                          variant: ConsoleButtonVariant.quiet,
+                          padding: ConsoleButtonPadding.tight,
+                          alignment: MainAxisAlignment.start,
+                          trailing: const Icon(Icons.expand_more, size: 16),
+                          onPressed: store.pending
+                              ? null
+                              : () => _browseTakes(previewId),
+                        ),
+                      ),
+                    if (!showTitle) const Spacer(),
+                    ConsoleButton(
+                      label: compact
+                          ? (soundcheck || recovery ? 'Live' : 'Setup')
+                          : setupLabel,
+                      icon: compact ? null : Icons.tune,
+                      variant: device == null && !soundcheck && !recovery
+                          ? ConsoleButtonVariant.primary
+                          : ConsoleButtonVariant.secondary,
+                      onPressed: setupAction,
+                    ),
+                    const SizedBox(width: AppDesign.spaceSm),
+                    if (soundcheck) ...[
+                      ConsoleIconButton(
+                        label: transport == 'playing' ? 'Pause' : 'Play',
+                        onPressed: canPlay
+                            ? () => _playSelected(previewId)
+                            : null,
+                        child: Icon(
+                          transport == 'playing'
+                              ? Icons.pause
+                              : Icons.play_arrow,
+                        ),
+                      ),
+                      ConsoleIconButton(
+                        label: 'Stop playback',
+                        onPressed: enabled ? () => store.command('stop') : null,
+                        child: const Icon(Icons.stop),
+                      ),
+                    ] else if (compact)
+                      ConsoleIconButton(
+                        label: recordLabel,
+                        filled: true,
+                        selected: recording,
+                        onPressed: recordCallback,
+                        child: Icon(
+                          recording ? Icons.stop : Icons.fiber_manual_record,
+                          color: canRecord || recording
+                              ? p.meterRed
+                              : p.mutedText,
+                        ),
+                      )
+                    else
+                      ConsoleButton(
+                        label: recording ? 'Stop' : 'Record',
+                        onPressed: recordCallback,
+                        variant: recording
+                            ? ConsoleButtonVariant.destructive
+                            : ConsoleButtonVariant.secondary,
+                        leading: Icon(
+                          recording ? Icons.stop : Icons.fiber_manual_record,
+                          color: recording
+                              ? p.text
+                              : canRecord
+                              ? p.meterRed
+                              : p.mutedText,
+                        ),
+                      ),
+                    const SizedBox(width: AppDesign.spaceSm),
+                    Tooltip(
+                      message: canSeek
+                          ? 'Go to time'
+                          : recording
+                          ? 'Recording time'
+                          : 'Position',
+                      child: InkWell(
+                        onTap: canSeek ? () => _goToTime(take) : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 8,
+                          ),
+                          child: SizedBox(
+                            width: compact
+                                ? AppDesign.recorderCompactTimecodeWidth
+                                : AppDesign.recorderTimecodeWidth,
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                position,
+                                style: TextStyle(
+                                  color: recording ? p.meterRed : p.text,
+                                  fontFamily: 'Barlow Condensed',
+                                  fontSize: compact
+                                      ? AppDesign.sectionTitle
+                                      : AppDesign.entryValue,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    takeMenu,
+                  ],
+                );
+              },
             ),
+          ),
           _notice(_problem, ConsoleTextTone.warning),
           _notice(_feedback, ConsoleTextTone.normal),
           if (_transferBusy)
@@ -2063,22 +2119,19 @@ class _RecorderPageState extends State<RecorderPage> {
                 ],
               ),
             ),
-          if (recordReason != null &&
-              !empty &&
-              !soundcheck &&
-              !recording &&
-              !recovery &&
-              store.connected &&
-              !store.pending)
+          if (prepared && (caps['seek'] != true || caps['loop'] != true))
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(
-                'Recording · $recordReason',
-                style: consoleTextStyle(
-                  context,
-                  ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
-                ),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceLg,
+              ),
+              child: ConsoleText(
+                caps['seek'] != true && caps['loop'] != true
+                    ? 'Seeking and looping are unavailable for this playback session.'
+                    : caps['seek'] != true
+                    ? 'Seeking is unavailable for this playback session.'
+                    : 'Looping is unavailable for this playback session.',
+                role: ConsoleTextRole.caption,
+                tone: ConsoleTextTone.muted,
               ),
             ),
           if (prepared && (caps['seek'] != true || caps['loop'] != true))
@@ -2111,6 +2164,7 @@ class _RecorderPageState extends State<RecorderPage> {
           if (!store.connected ||
               store.error != null ||
               s['error'] != null ||
+              s['control_error'] != null ||
               s['capture_error'] != null)
             ValueListenableBuilder<String?>(
               valueListenable: _problem,
@@ -2119,7 +2173,9 @@ class _RecorderPageState extends State<RecorderPage> {
                     ? 'Recorder host unavailable. Check that it is running on '
                           'the recorder computer.'
                     : store.error ??
-                          (s['capture_error'] != null
+                          (s['control_error'] != null
+                              ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
+                              : s['capture_error'] != null
                               ? 'Recording problem: ${s['capture_error']}'
                               : 'Recorder host error: ${s['error']}');
                 // Action failures already quote the host error beside the action.
@@ -2258,6 +2314,10 @@ class _RecorderPageState extends State<RecorderPage> {
                 ? _emptyWorkspace(recordReason, recordAction)
                 : RecorderArrangement(
                     store: store,
+                    enlargeWaveforms: _enlargeWaveforms,
+                    fitRequest: _fitTimelineRequest,
+                    zoomRequest: _zoomTimelineRequest,
+                    followRequest: _followTimelineRequest,
                     previewTakeId: previewId,
                     takeName:
                         _draftName ?? (take != null ? _takeName(take) : null),
@@ -2314,7 +2374,7 @@ class _RecorderPageState extends State<RecorderPage> {
             if (recordReason != null && store.connected) ...[
               const SizedBox(height: AppDesign.spaceSm),
               ConsoleText(
-                'Recording · $recordReason',
+                recordReason,
                 role: ConsoleTextRole.caption,
                 tone: ConsoleTextTone.muted,
               ),
@@ -2406,7 +2466,13 @@ class _RecorderPageState extends State<RecorderPage> {
     });
   }
 
-  static void _showSetup(BuildContext context, RecorderStore store) {
+  static void _showSetup(
+    BuildContext context,
+    RecorderStore store, {
+    VoidCallback? onGain,
+    num? gainDb,
+    String? gainTakeId,
+  }) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2417,6 +2483,13 @@ class _RecorderPageState extends State<RecorderPage> {
         builder: (context, _) {
           final p = ConsolePalette.of(context);
           final s = store.state;
+          final gainTake = store.takes
+              .where((take) => take['id'] == gainTakeId)
+              .firstOrNull;
+          final gainManifest = gainTake?['manifest'];
+          final currentGainDb = gainManifest is Map
+              ? gainManifest['audio_gain_db'] as num? ?? 0
+              : gainDb;
           final selectedDevice = s['selected_device_id'];
           final enabled =
               store.connected && !store.pending && s['available'] == true;
@@ -2579,7 +2652,7 @@ class _RecorderPageState extends State<RecorderPage> {
                             )
                           : null,
                       icon: Icons.account_tree_outlined,
-                      label: 'Recording input names',
+                      label: 'Link channels & input names',
                     ),
                     // One line: the host's reason when automatic names are
                     // unavailable, otherwise the current naming source.
@@ -2595,6 +2668,27 @@ class _RecorderPageState extends State<RecorderPage> {
                       tone: ConsoleTextTone.muted,
                     ),
                   ],
+                  const SizedBox(height: AppDesign.spaceMd),
+                  if (gainDb != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: ConsoleText(
+                              'Take gain',
+                              role: ConsoleTextRole.sectionTitle,
+                            ),
+                          ),
+                          ConsoleButton(
+                            label: '$currentGainDb dB',
+                            icon: Icons.volume_up,
+                            onPressed: canSelect ? onGain : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  RecorderMonitorPanel(store: store),
                   if (s['device_restore_reason'] != null) ...[
                     const SizedBox(height: AppDesign.spaceSm),
                     ConsoleText(
