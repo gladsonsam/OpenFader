@@ -254,7 +254,8 @@ class MixerFaderCell extends StatelessWidget {
       master: ch.master,
       meter: ch.meter,
       params: ch.params,
-      eqPreview: ch.eqPreview);
+      eqPreview: ch.eqPreview,
+      eqBands: ch.eqBands);
 }
 
 class _FaderGeometry {

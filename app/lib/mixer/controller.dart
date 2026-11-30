@@ -47,6 +47,9 @@ class MixerChannel {
   final ValueListenable<double> meter;
   final Map<String, Object> params;
   final List<double>? eqPreview;
+
+  /// Per-band preview contributions (0 = high-pass), for colouring.
+  final List<({int band, List<double> response})>? eqBands;
   const MixerChannel(
       {required this.key,
       required this.name,
@@ -64,7 +67,8 @@ class MixerChannel {
       required this.master,
       required this.meter,
       required this.params,
-      this.eqPreview});
+      this.eqPreview,
+      this.eqBands});
   String get levelLabel => '${fmtDb(fader)} dB';
 
   bool get showsArtwork => icon.selection.kind != ChannelIconKind.none;
@@ -376,6 +380,7 @@ class MixerController extends ChangeNotifier {
       master: false,
       meter: store.meterOf(s.ch),
       eqPreview: store.eqPreviewFor(s.ch),
+      eqBands: store.eqPreviewBandsFor(s.ch),
       params: Map.unmodifiable({
         ...?store.engine.params[s.ch],
         // Gain edits are optimistic; engine snapshots lag behind the drag.
@@ -436,6 +441,7 @@ class MixerController extends ChangeNotifier {
         master: true,
         meter: store.masterMeter,
         eqPreview: strip == null ? null : store.eqPreviewFor(strip.ch),
+        eqBands: strip == null ? null : store.eqPreviewBandsFor(strip.ch),
         params: strip == null
             ? const {}
             : Map.unmodifiable(store.engine.params[strip.ch] ?? const {}));
