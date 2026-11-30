@@ -565,7 +565,7 @@ class _InputTab extends StatelessWidget {
             if (store.sends.isNotEmpty) const SizedBox(height: 12),
           ],
           for (var i = 0; i < store.sends.length; i++) ...[
-            if (i > 0) const SizedBox(height: 10),
+            if (i > 0) const SizedBox(height: AppDesign.spaceXs),
             _InputSendSurface(
                 child: _ProcessingSend(
                     store: store,
@@ -689,13 +689,7 @@ class _InputSendSurface extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return DecoratedBox(
-        decoration: BoxDecoration(
-            color: palette.panel,
-            border: Border.all(color: palette.linePanel),
-            borderRadius: AppDesign.radius),
-        child: Padding(padding: const EdgeInsets.all(10), child: child));
+    return child;
   }
 }
 
