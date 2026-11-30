@@ -9,6 +9,7 @@ import 'geometry.dart';
 import '../settings/prefs.dart';
 import 'components/banks.dart';
 import 'components/layers.dart';
+import 'components/rail.dart';
 import 'components/strip.dart';
 import 'components/toolbar.dart';
 
@@ -195,14 +196,15 @@ class _MixerPageState extends State<MixerPage> {
                       ? (_draftChannels ?? const <MixerChannel>[])
                       : controller.channels;
                   final railWidth = sideRail
-                      ? MixerGeometry.railWidth(constraints.maxWidth)
+                      ? MixerGeometry.mixerRailWidth(constraints.maxWidth)
                       : 0.0;
                   final stripWidth = MixerGeometry.stripWidth(
                       constraints.maxWidth,
                       mobile,
                       controller.isCustomLayerActive
                           ? controller.effectivePageSize
-                          : 8);
+                          : 8,
+                      sideRail ? railWidth : null);
                   // Edit mode carries a drag handle, the strip name and the
                   // options control. Two touch targets plus an inset hold all
                   // three; a third target only consumed width on short windows.
@@ -485,9 +487,7 @@ class _MixerPageState extends State<MixerPage> {
                                   if (sideRail)
                                     SizedBox(
                                         width: railWidth,
-                                        child: MixerBanks(
-                                            controller: controller,
-                                            vertical: true)),
+                                        child: MixerRail(controller: controller)),
                                 ])),
                             if (!sideRail && !mobile)
                               MixerBanks(

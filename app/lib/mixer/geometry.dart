@@ -33,13 +33,17 @@ class MixerGeometry {
   double get nameText => x(phone ? 17 : 26);
   double target(double visual) => math.max(44, visual);
   static double stripWidth(double availableWidth, bool phone,
-          [int count = 8]) =>
+          [int count = 8, double? rail]) =>
       phone
           ? availableWidth * 104.2 / 466 * 8 / count.clamp(4, 12)
           : math.min(
               120,
-              (availableWidth - railWidth(availableWidth)) /
+              (availableWidth - (rail ?? railWidth(availableWidth))) /
                   (count.clamp(4, 12) + 1));
+  /// The mixer's own rail carries Mute groups, Layers and Outputs keys, so it
+  /// keeps a wider floor than the shared [railWidth].
+  static double mixerRailWidth(double availableWidth) =>
+      math.max(112, availableWidth * 93 / 1823);
   static double railWidth(double availableWidth) =>
       math.max(88, availableWidth * 93 / 1823);
 }

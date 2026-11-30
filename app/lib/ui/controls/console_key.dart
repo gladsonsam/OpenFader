@@ -244,6 +244,13 @@ class ConsoleKey extends StatelessWidget {
 
   /// Overrides the spoken name (defaults to [label]).
   final String? semanticLabel;
+
+  /// Horizontal label padding; defaults to [AppDesign.spaceMd]. Narrow rails
+  /// pass a smaller token so short labels keep their width.
+  final double horizontalPadding;
+
+  /// Stretch the painted body to the width it is given.
+  final bool fillWidth;
   const ConsoleKey({
     super.key,
     required this.label,
@@ -256,6 +263,8 @@ class ConsoleKey extends StatelessWidget {
     this.icon,
     this.unavailableReason,
     this.semanticLabel,
+    this.horizontalPadding = AppDesign.spaceMd,
+    this.fillWidth = false,
   });
 
   @override
@@ -286,10 +295,10 @@ class ConsoleKey extends StatelessWidget {
                               backgroundColor: Colors.transparent,
                               foregroundColor: skin.text,
                               disabledForegroundColor: p.mutedText,
-                              minimumSize: Size(0, visual),
+                              minimumSize: Size(fillWidth ? double.infinity : 0, visual),
                               maximumSize: Size.fromHeight(visual),
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: AppDesign.spaceMd),
+                              padding: EdgeInsets.symmetric(
+                                  horizontal: horizontalPadding),
                               tapTargetSize: MaterialTapTargetSize.padded,
                               shape: const RoundedRectangleBorder(
                                   borderRadius: AppDesign.actionCorners),

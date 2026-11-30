@@ -729,7 +729,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             if (_tab != AppTab.recorder) _workspaceToolbar(),
             if (widget.api is HostTransport && _tab != AppTab.recorder)
               _recorderBanner(),
-            if (_tab != AppTab.recorder)
+            // The mixer carries per-channel colour bars on its own strips.
+            if (_tab != AppTab.recorder && _tab != AppTab.mixer)
               Container(
                   height: narrow ? 6 : 8,
                   color: _mixer.masterColor(ConsolePalette.of(context))),
