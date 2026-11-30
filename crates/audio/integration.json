@@ -14,7 +14,19 @@
     "crates/audio/src/capture_mapping.rs",
     "crates/audio/src/service.rs",
     "crates/serve/src/coordinator_backend.rs",
-    "crates/serve/src/soundcheck_transport.rs"
+    "crates/serve/src/soundcheck_transport.rs",
+    "crates/serve/src/session_shutdown.rs",
+    "app/lib/screens/recorder_monitor.dart",
+    "crates/audio/src/monitor.rs",
+    "crates/audio/src/capture_session.rs",
+    "crates/serve/src/capture_client.rs",
+    "crates/audio/src/take_gain.rs",
+    "app/lib/desktop/desktop_integration_native.dart",
+    "app/lib/boot/desktop_host_native.dart",
+    "app/lib/main.dart",
+    "app/lib/screens/settings/appearance.dart",
+    "app/windows/runner/flutter_window.cpp",
+    "app/windows/runner/main.cpp"
   ],
   "source_globs": [
     "crates/audio/src/**/*.rs"
@@ -24,64 +36,136 @@
       "id": "host-macos",
       "name": "macOS / Core Audio",
       "model_state": "host platform",
-      "public_status": "Device dependent"
+      "public_status": "Device dependent",
+      "overrides": {
+        "input_monitoring": {
+          "state": "blocked",
+          "reason": "No native monitor-output backend is implemented for this host platform. The host returns a visible Windows/WASAPI requirement; existing recording remains independent.",
+          "references": [
+            "crates/audio/src/monitor.rs",
+            "crates/audio/src/capture_session.rs",
+            "crates/audio/src/service.rs",
+            "crates/audio/src/bin/openfader-capture-helper.rs",
+            "crates/serve/src/capture_client.rs",
+            "crates/serve/src/recorder.rs",
+            "scripts/mixer-lab/input-monitoring-implementation.md",
+            "app/lib/screens/recorder_monitor.dart",
+            "app/lib/screens/recorder.dart",
+            "app/lib/shell/recorder_store.dart"
+          ]
+        }
+      }
     },
     {
       "id": "host-windows",
       "name": "Windows / ASIO",
       "model_state": "host platform",
-      "public_status": "Device dependent"
+      "public_status": "Device dependent",
+      "overrides": {
+        "input_monitoring": {
+          "state": "partial",
+          "reason": "Windows ASIO capture fanout, WASAPI shared-mode stereo monitoring and unattended host lifecycle are implemented and cross-built. Acceptance remains incomplete: physical ASIO/VB-Cable timing/soak and both required iOS simulators are Testing needed.",
+          "references": [
+            "crates/audio/src/monitor.rs",
+            "crates/audio/src/capture_session.rs",
+            "crates/audio/src/service.rs",
+            "crates/audio/src/bin/openfader-capture-helper.rs",
+            "crates/serve/src/capture_client.rs",
+            "crates/serve/src/recorder.rs",
+            "scripts/mixer-lab/input-monitoring-implementation.md",
+            "app/lib/screens/recorder_monitor.dart",
+            "app/lib/screens/recorder.dart",
+            "app/lib/shell/recorder_store.dart"
+          ]
+        },
+        "recording": {
+          "state": "partial",
+          "reason": "Multichannel capture is implemented. Host-owned Windows session-end finalization is covered by lifecycle fixtures and a native synthetic-message test on Windows. A real shutdown/sign-out during capture and both required iOS simulators remain Testing needed; forced termination still relies on checkpoint recovery.",
+          "references": [
+            "crates/audio/src/service.rs",
+            "crates/audio/src/lib.rs",
+            "crates/serve/src/recorder.rs",
+            "crates/serve/src/session_shutdown.rs"
+          ]
+        }
+      }
     },
     {
       "id": "host-linux",
       "name": "Linux / ALSA",
       "model_state": "host platform",
-      "public_status": "Device dependent"
+      "public_status": "Device dependent",
+      "overrides": {
+        "input_monitoring": {
+          "state": "blocked",
+          "reason": "No native monitor-output backend is implemented for this host platform. The host returns a visible Windows/WASAPI requirement; existing recording remains independent.",
+          "references": [
+            "crates/audio/src/monitor.rs",
+            "crates/audio/src/capture_session.rs",
+            "crates/audio/src/service.rs",
+            "crates/audio/src/bin/openfader-capture-helper.rs",
+            "crates/serve/src/capture_client.rs",
+            "crates/serve/src/recorder.rs",
+            "scripts/mixer-lab/input-monitoring-implementation.md",
+            "app/lib/screens/recorder_monitor.dart",
+            "app/lib/screens/recorder.dart",
+            "app/lib/shell/recorder_store.dart"
+          ]
+        }
+      }
     }
   ],
   "features": {
     "recording": {
       "state": "implemented",
-      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification.",
+      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Windows session-end finalization is implemented in the host and covered by helper lifecycle fixtures. Real Windows shutdown/sign-out, physical audio timing, OS interfaces and both iOS simulators still require verification. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
+        "crates/serve/src/session_shutdown.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/audio/src/take_gain.rs"
       ]
     },
     "take_browser": {
       "state": "implemented",
-      "reason": "The recorder workspace exposes take browsing and local import. The browser identifies the open take and shows a separate export action. OS/audio-device verification is separate.",
+      "reason": "The recorder workspace exposes take browsing and local import. The browser identifies the open take and shows a separate export action. OS/audio-device verification is separate. The recorder workspace exposes take browsing and local import. The browser identifies the open take and shows a separate export action. Waveform inspection offers a labeled display-only 24 dB gain; recording, playback and export levels remain unchanged. OS/audio-device and both iOS simulator verification remain separate. Timeline navigation supports pointer-anchored Ctrl/Cmd-scroll, touchscreen/native trackpad pinch and pan, fit-take and labeled controls. iPad/iPhone gesture checks remain Testing needed. Recorder toolbar is reorganized into take identity, icon transport, and compact timeline view controls; take gain is in Audio setup and secondary actions use menus. Desktop render checks do not replace required iOS simulator evidence. Setup/Record is the primary flow; the shared ConsoleControlBar owns vertical insets and uses minimum rather than fixed heights. Extra back navigation and redundant setup instructions are removed. Required simulator evidence remains pending. The normal header is now two non-wrapping rows including shell navigation, with a fixed-order take/setup/record/time/menu row and compact label collapse. The track-count/zoom-factor row is removed; view commands are in the single menu. iOS verification remains Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/screens/recorder_arrangement.dart",
+        "app/lib/shell/recorder_store.dart",
+        "app/lib/mixer/components/toolbar.dart",
+        "app/lib/shell/app_router.dart",
+        "app/lib/ui/layout/console_control_bar.dart"
       ]
     },
     "export_tracks": {
       "state": "implemented",
-      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification.",
+      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and both iOS simulators still require verification. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/audio/src/take_gain.rs"
       ]
     },
     "export_mix": {
       "state": "implemented",
-      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate.",
+      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/audio/src/take_gain.rs"
       ]
     },
     "import_takes": {
@@ -97,7 +181,7 @@
     },
     "manual_soundcheck": {
       "state": "implemented",
-      "reason": "The recorder exposes rate-compatible output selection, explicit track assignment with inline feedback, and visible transport and return-to-live actions. Physical audio timing, OS interfaces and manual UI verification still require verification.",
+      "reason": "The recorder exposes rate-compatible output selection, explicit track assignment with inline feedback, and visible transport and return-to-live actions. Physical audio timing, OS interfaces and manual UI verification still require verification. The recorder exposes rate-compatible output selection, explicit track assignment with inline feedback, and visible transport and return-to-live actions. Physical audio timing, OS interfaces and both iOS simulators still require verification.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
@@ -127,6 +211,28 @@
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
         "app/lib/shell/recorder_store.dart"
+      ]
+    },
+    "input_monitoring": {
+      "state": "partial",
+      "reason": "One persistent input stream feeds independent raw recording and monitoring queues. Stereo routing, smoothed gain/pan/mute, asynchronous drift-corrected Windows WASAPI output, exact-device persistence, unattended restore/retry and injected UI are implemented. Physical Windows ASIO/VB-Cable soak and both required iOS simulators remain Testing needed; no native macOS/Linux monitor-output backend is implemented. Saved desktop close-to-tray, Windows sign-in-to-tray, double-click activation and explicit local-host cleanup on Quit are implemented. Real Windows startup/tray/Task Manager and simulator acceptance remain Testing needed.",
+      "references": [
+        "crates/audio/src/monitor.rs",
+        "crates/audio/src/capture_session.rs",
+        "crates/audio/src/service.rs",
+        "crates/audio/src/bin/openfader-capture-helper.rs",
+        "crates/serve/src/capture_client.rs",
+        "crates/serve/src/recorder.rs",
+        "scripts/mixer-lab/input-monitoring-implementation.md",
+        "app/lib/screens/recorder_monitor.dart",
+        "app/lib/screens/recorder.dart",
+        "app/lib/shell/recorder_store.dart",
+        "app/lib/desktop/desktop_integration_native.dart",
+        "app/lib/boot/desktop_host_native.dart",
+        "app/lib/main.dart",
+        "app/lib/screens/settings/appearance.dart",
+        "app/windows/runner/flutter_window.cpp",
+        "app/windows/runner/main.cpp"
       ]
     }
   },

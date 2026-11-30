@@ -969,6 +969,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ],
         ),
       AppTab.settings => U4SettingsPage(
+          desktop: widget.desktop,
           initialSection: _settingsSection,
           embedded: true,
           store: _settings,

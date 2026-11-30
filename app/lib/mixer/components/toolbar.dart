@@ -184,11 +184,10 @@ class MixerToolbar extends StatelessWidget {
                                       : const SizedBox.shrink()),
                         ])));
         });
-    return Container(
-        height:
+    return ConsoleControlBar(
+        minHeight:
             compact ? AppDesign.toolbarCompactHeight : AppDesign.toolbarHeight,
-        padding: EdgeInsets.symmetric(
-            horizontal: compact ? 6 : 10, vertical: AppDesign.spaceXs),
+        horizontalPadding: compact ? 6 : 10,
         decoration: BoxDecoration(
             color: ConsolePalette.of(context).background,
             border: Border(

@@ -23,8 +23,11 @@ UninstallDisplayIcon={app}\openfader.exe
 Source: "..\app\build\windows\x64\runner\Release\openfader-update-helper.exe"; Flags: dontcopy noencryption
 Source: "..\app\build\windows\x64\runner\Release\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+[Tasks]
+Name: "startup"; Description: "Start OpenFader when I sign in"; Flags: unchecked
 [Icons]
 Name: "{group}\OpenFader"; Filename: "{app}\openfader.exe"
+Name: "{userstartup}\OpenFader"; Filename: "{app}\openfader.exe"; Parameters: "--start-in-tray"; Tasks: startup
 
 [Run]
 Filename: "{app}\openfader.exe"; Description: "Open OpenFader"; Flags: nowait postinstall skipifsilent; Check: WasRunning

@@ -470,17 +470,22 @@ class _MixerPageState extends State<MixerPage> {
                                                           PointerDeviceKind
                                                               .trackpad
                                                         }),
-                                                    child: ListView.builder(
-                                                        controller: _scroll,
-                                                        scrollDirection:
-                                                            Axis.horizontal,
-                                                        itemExtent: stripWidth,
-                                                        itemCount:
-                                                            channels.length,
-                                                        itemBuilder:
-                                                            (context, i) =>
-                                                                strip(channels[
-                                                                    i])))),
+                                                    child: ValueListenableBuilder<bool>(
+                                                        valueListenable: controller
+                                                            .faderTouchActive,
+                                                        builder: (context, held, _) =>
+                                                            ListView.builder(
+                                                                physics: held
+                                                                    ? const NeverScrollableScrollPhysics()
+                                                                    : null,
+                                                                controller: _scroll,
+                                                                scrollDirection:
+                                                                    Axis.horizontal,
+                                                                itemExtent: stripWidth,
+                                                                itemCount:
+                                                                    channels.length,
+                                                                itemBuilder: (context, i) =>
+                                                                    strip(channels[i]))))),
                                   SizedBox(
                                       width: stripWidth,
                                       child: strip(controller.master)),

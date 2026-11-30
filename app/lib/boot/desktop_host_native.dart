@@ -22,11 +22,13 @@ class DesktopHost implements HostTransport {
   static String get _directory => Platform.isMacOS
       ? '${Platform.environment['HOME']}/Library/Application Support/OpenFader/Recorder'
       : Platform.isLinux
-          ? '${(Platform.environment['XDG_DATA_HOME']?.startsWith('/') ?? false) ? Platform.environment['XDG_DATA_HOME'] : '${Platform.environment['HOME']}/.local/share'}/OpenFader/Recorder'
-          : '${Platform.environment['LOCALAPPDATA']}\\OpenFader\\Recorder';
+      ? '${(Platform.environment['XDG_DATA_HOME']?.startsWith('/') ?? false) ? Platform.environment['XDG_DATA_HOME'] : '${Platform.environment['HOME']}/.local/share'}/OpenFader/Recorder'
+      : '${Platform.environment['LOCALAPPDATA']}\\OpenFader\\Recorder';
 
-  static Future<bool> _privatePath(String path,
-      {required bool directory}) async {
+  static Future<bool> _privatePath(
+    String path, {
+    required bool directory,
+  }) async {
     final type = await FileSystemEntity.type(path, followLinks: false);
     if (type !=
         (directory
@@ -35,13 +37,16 @@ class DesktopHost implements HostTransport {
       return false;
     }
     if (Platform.isMacOS || Platform.isLinux) {
-      final stat = await Process.run('/usr/bin/stat',
-          Platform.isMacOS ? ['-f', '%u %Lp', path] : ['-c', '%u %a', path]);
+      final stat = await Process.run(
+        '/usr/bin/stat',
+        Platform.isMacOS ? ['-f', '%u %Lp', path] : ['-c', '%u %a', path],
+      );
       final user = await Process.run('/usr/bin/id', ['-u']);
       if (stat.exitCode != 0 || user.exitCode != 0) return false;
       final fields = '${stat.stdout}'.trim().split(' ');
-      final mode =
-          fields.length == 2 ? int.tryParse(fields[1], radix: 8) : null;
+      final mode = fields.length == 2
+          ? int.tryParse(fields[1], radix: 8)
+          : null;
       return fields.length == 2 &&
           fields[0] == '${user.stdout}'.trim() &&
           mode != null &&
@@ -53,8 +58,10 @@ class DesktopHost implements HostTransport {
     const script =
         r'''$ErrorActionPreference='Stop'; $a=Get-Acl -LiteralPath $env:OPENFADER_DESCRIPTOR_PATH; $u=[System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; if ($a.Owner -ne (New-Object System.Security.Principal.SecurityIdentifier($u)).Translate([System.Security.Principal.NTAccount]).Value -or !$a.AreAccessRulesProtected) { exit 1 }; foreach($r in $a.Access) { $sid=$r.IdentityReference.Translate([System.Security.Principal.SecurityIdentifier]).Value; if($r.IsInherited -or ($r.AccessControlType -eq 'Allow' -and $sid -ne $u -and $sid -ne 'S-1-5-18')) { exit 1 } }''';
     final result = await Process.run(
-        'powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script],
-        environment: {'OPENFADER_DESCRIPTOR_PATH': path});
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      environment: {'OPENFADER_DESCRIPTOR_PATH': path},
+    );
     return result.exitCode == 0;
   }
 
@@ -84,8 +91,11 @@ class DesktopHost implements HostTransport {
           uri.hasFragment) {
         return null;
       }
-      final host = DesktopHost._(uri, descriptor['token'] as String,
-          descriptor['instance_id'] as String);
+      final host = DesktopHost._(
+        uri,
+        descriptor['token'] as String,
+        descriptor['instance_id'] as String,
+      );
       final identity = await host._request('host');
       if (identity['version'] != 1 ||
           identity['instance_id'] != host.instanceId) {
@@ -97,15 +107,46 @@ class DesktopHost implements HostTransport {
     }
   }
 
+  /// Discover only: explicit Quit must never launch a replacement server.
+  static Future<void> shutdownExisting() async {
+    final host = await _discover();
+    if (host == null) return;
+    final state = await host.recorderRequest('state');
+    if (state['input_mode'] != 'live' || state['soundcheck_pending'] == true) {
+      throw StateError(
+        'Return the local recorder to live mode before quitting.',
+      );
+    }
+    if (state['transport'] == 'recording') {
+      final result = await host.recorderRequest(
+        'command',
+        body: {
+          'request_id': 'quit-${DateTime.now().microsecondsSinceEpoch}',
+          'action': 'stop',
+          'args': <String, dynamic>{},
+        },
+        timeout: const Duration(seconds: 30),
+      );
+      if (result['ok'] != true) {
+        throw StateError(
+          '${result['error'] ?? "Could not finalize recording"}',
+        );
+      }
+    }
+    await host.quitHost();
+  }
+
   static Future<DesktopHost> start() async {
     var host = await _discover();
     if (host != null) return host;
-    final executable = Platform.environment['OPENFADER_SERVE_PATH'] ??
+    final executable =
+        Platform.environment['OPENFADER_SERVE_PATH'] ??
         (Platform.isMacOS || Platform.isLinux
             ? '${File(Platform.resolvedExecutable).parent.path}/openfader-serve'
             : '${File(Platform.resolvedExecutable).parent.path}\\openfader-serve.exe');
-    final process = await Process.start(executable, ['--desktop-host'],
-        mode: ProcessStartMode.detached);
+    final process = await Process.start(executable, [
+      '--desktop-host',
+    ], mode: ProcessStartMode.detached);
     // A competing launch can win the host lock. Discovery, not child exit,
     // determines whether startup succeeded.
     for (var i = 0; i < 100; i++) {
@@ -114,11 +155,14 @@ class DesktopHost implements HostTransport {
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     throw StateError(
-        'Could not discover a secure recorder host (launch PID ${process.pid}).');
+      'Could not discover a secure recorder host (launch PID ${process.pid}).',
+    );
   }
 
-  Future<Map<String, dynamic>> _request(String path,
-      {bool post = false}) async {
+  Future<Map<String, dynamic>> _request(
+    String path, {
+    bool post = false,
+  }) async {
     final client = HttpClient();
     try {
       final uri = endpoint.resolve('/api/recorder/v1/$path');
@@ -129,8 +173,9 @@ class DesktopHost implements HostTransport {
         request.headers.contentType = ContentType.json;
         request.write('{}');
       }
-      final response =
-          await request.close().timeout(const Duration(seconds: 3));
+      final response = await request.close().timeout(
+        const Duration(seconds: 3),
+      );
       final text = await utf8.decoder
           .bind(response)
           .join()
@@ -139,7 +184,8 @@ class DesktopHost implements HostTransport {
       if (value is! Map) throw const FormatException('Invalid host response');
       if (response.statusCode != 200 || (post && value['ok'] != true)) {
         throw StateError(
-            '${value['error'] ?? 'Host returned HTTP ${response.statusCode}'}');
+          '${value['error'] ?? 'Host returned HTTP ${response.statusCode}'}',
+        );
       }
       return Map<String, dynamic>.from(value);
     } finally {
@@ -151,9 +197,11 @@ class DesktopHost implements HostTransport {
   bool get supportsAdministration => true;
 
   @override
-  Future<Map<String, dynamic>> recorderRequest(String path,
-      {Map<String, dynamic>? body,
-      Duration timeout = const Duration(seconds: 4)}) async {
+  Future<Map<String, dynamic>> recorderRequest(
+    String path, {
+    Map<String, dynamic>? body,
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
     final client = HttpClient();
     try {
       final uri = endpoint.resolve('/api/recorder/v1/$path');
@@ -170,7 +218,8 @@ class DesktopHost implements HostTransport {
       final text = await utf8.decoder.bind(response).join().timeout(timeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
-            'Recorder host returned HTTP ${response.statusCode}: $text');
+          'Recorder host returned HTTP ${response.statusCode}: $text',
+        );
       }
       final value = jsonDecode(text);
       if (value is! Map) {
@@ -182,8 +231,10 @@ class DesktopHost implements HostTransport {
     }
   }
 
-  Future<Map<String, dynamic>> remoteAdminRequest(String path,
-      {Map<String, dynamic>? body}) async {
+  Future<Map<String, dynamic>> remoteAdminRequest(
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
     final client = HttpClient();
     try {
       final uri = endpoint.resolve('/api/remote/v1/$path');
@@ -195,15 +246,17 @@ class DesktopHost implements HostTransport {
         request.headers.contentType = ContentType.json;
         request.write(jsonEncode(body));
       }
-      final response =
-          await request.close().timeout(const Duration(seconds: 4));
+      final response = await request.close().timeout(
+        const Duration(seconds: 4),
+      );
       final text = await utf8.decoder
           .bind(response)
           .join()
           .timeout(const Duration(seconds: 4));
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
-            'Remote administration HTTP ${response.statusCode}: $text');
+          'Remote administration HTTP ${response.statusCode}: $text',
+        );
       }
       final value = jsonDecode(text);
       if (value is! Map) {
@@ -223,6 +276,30 @@ class DesktopHost implements HostTransport {
       // Finish a connection already in flight before shutting down its host.
       await _connecting;
       await _request('shutdown', post: true);
+      try {
+        await _socket?.close().timeout(const Duration(seconds: 2));
+      } on TimeoutException {
+        // Shutdown is already acknowledged; the listener check below remains
+        // authoritative even if a WebSocket close handshake stalls.
+      }
+      _socket = null;
+      // Wait for our authenticated host to release its listener. Do not use
+      // start()/reconnect or kill processes by their shared executable name.
+      final deadline = DateTime.now().add(const Duration(seconds: 12));
+      while (DateTime.now().isBefore(deadline)) {
+        try {
+          final socket = await Socket.connect(
+            endpoint.host,
+            endpoint.port,
+            timeout: const Duration(milliseconds: 300),
+          );
+          socket.destroy();
+        } on SocketException {
+          return;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+      }
+      throw StateError('The local recorder host did not finish shutting down.');
     } catch (_) {
       _stopping = false;
       rethrow;
@@ -250,17 +327,21 @@ class DesktopHost implements HostTransport {
 
   Future<void> _openSocket() async {
     final socket = await WebSocket.connect(
-            endpoint.replace(scheme: 'ws', path: '/ws').toString(),
-            headers: {HttpHeaders.authorizationHeader: 'Bearer $token'})
-        .timeout(const Duration(seconds: 3));
+      endpoint.replace(scheme: 'ws', path: '/ws').toString(),
+      headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
+    ).timeout(const Duration(seconds: 3));
     _socket = socket;
-    socket.listen((data) {
-      if (data is String) _events.add(data);
-    }, onDone: () {
-      if (identical(_socket, socket)) _socket = null;
-    }, onError: (_) {
-      if (identical(_socket, socket)) _socket = null;
-    });
+    socket.listen(
+      (data) {
+        if (data is String) _events.add(data);
+      },
+      onDone: () {
+        if (identical(_socket, socket)) _socket = null;
+      },
+      onError: (_) {
+        if (identical(_socket, socket)) _socket = null;
+      },
+    );
     socket.add(Cmds.hello(false));
   }
 

@@ -13,6 +13,7 @@ import 'package:tray_manager/tray_manager.dart' as tray;
 import 'package:window_manager/window_manager.dart';
 
 import '../ui/console.dart';
+import '../boot/desktop_host.dart';
 
 /// Process-owned window/tray integration. Hiding never disposes the shell or
 /// changes its connection, recorder, or polling cadence.
@@ -40,8 +41,54 @@ class DesktopIntegration {
   DBusClient? _bus;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   bool _linuxTrayHost = false;
+  bool _deferMaximize = false;
+  bool get closeToTray => _prefs?.getBool('desktop.closeToTray') ?? true;
+  bool get startupSupported => Platform.isWindows;
+  bool startAtSignIn = false;
 
-  static Future<DesktopIntegration?> initialize() async {
+  Future<void> setCloseToTray(bool enabled) async {
+    if (_prefs == null ||
+        !await _prefs!.setBool('desktop.closeToTray', enabled)) {
+      throw StateError('Could not save close-to-tray preference');
+    }
+  }
+
+  Future<void> setStartAtSignIn(bool enabled) async {
+    if (!startupSupported) {
+      throw UnsupportedError('Sign-in startup is available on Windows.');
+    }
+    final result = await Process.run(
+      'powershell.exe',
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-Command',
+        r"$ErrorActionPreference='Stop'; $p=Join-Path ([Environment]::GetFolderPath('Startup')) 'OpenFader.lnk'; if($env:OPENFADER_STARTUP_ENABLE -eq '1') { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($p); $s.TargetPath=$env:OPENFADER_EXECUTABLE; $s.WorkingDirectory=Split-Path -Parent $env:OPENFADER_EXECUTABLE; $s.Arguments='--start-in-tray'; $s.Save() } elseif(Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p }",
+      ],
+      environment: {
+        'OPENFADER_STARTUP_ENABLE': enabled ? '1' : '0',
+        'OPENFADER_EXECUTABLE': Platform.resolvedExecutable,
+      },
+    );
+    if (result.exitCode != 0) {
+      throw StateError(
+        'Could not update Windows sign-in startup: ${result.stderr}',
+      );
+    }
+    startAtSignIn = enabled;
+  }
+
+  Future<void> finishLaunch({required bool startInTray}) async {
+    if (startInTray) {
+      await _hide();
+    } else {
+      await show();
+    }
+  }
+
+  static Future<DesktopIntegration?> initialize({
+    bool startInTray = false,
+  }) async {
     if (!supported) return null;
     final desktop = DesktopIntegration._();
     _native.setMethodCallHandler((call) async {
@@ -56,27 +103,43 @@ class DesktopIntegration {
       desktop._windowListener = window.addListener(desktop._onWindowEvent);
       desktop._windowReady = true;
       desktop._prefs = await SharedPreferences.getInstance();
+      desktop._deferMaximize =
+          startInTray &&
+          (desktop._prefs?.getBool('desktop.window.maximized') ?? false);
       desktop._restoreBounds();
+      if (Platform.isWindows) {
+        final startup = Platform.environment['APPDATA'];
+        desktop.startAtSignIn =
+            startup != null &&
+            await File(
+              '$startup\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\OpenFader.lnk',
+            ).exists();
+        if (desktop.startAtSignIn) await desktop.setStartAtSignIn(true);
+      }
     } catch (error) {
       debugPrint('Desktop window integration unavailable: $error');
     }
     if (desktop._windowReady) {
       try {
-        final icon =
-            tray.TrayIcon.createWithIdentifier('com.openfader.openfader');
+        final icon = tray.TrayIcon.createWithIdentifier(
+          'com.openfader.openfader',
+        );
         if (icon == null) throw StateError('Native tray unavailable');
         desktop._trayIcon = icon;
-        final image = tray.ImageAsset.fromAsset(Platform.isWindows
-            ? 'assets/brand/open-fader-tray.ico'
-            : 'assets/brand/open-fader-logo-32.png');
+        final image = tray.ImageAsset.fromAsset(
+          Platform.isWindows
+              ? 'assets/brand/open-fader-tray.ico'
+              : 'assets/brand/open-fader-logo-32.png',
+        );
         if (image == null) throw StateError('Tray image unavailable');
         icon.icon = image;
         icon.setTooltip('OpenFader');
         icon.addListener((event) {
-          if (event is tray.TrayIconClickedEvent) {
-            Platform.isMacOS
-                ? desktop._openTrayMenu()
-                : unawaited(desktop.show());
+          if (event is tray.TrayIconDoubleClickedEvent) {
+            unawaited(desktop.show());
+          } else if (event is tray.TrayIconClickedEvent) {
+            if (Platform.isMacOS) desktop._openTrayMenu();
+            if (Platform.isLinux) unawaited(desktop.show());
           }
         });
         icon.setContextMenuTrigger(tray.ContextMenuTrigger.rightClicked);
@@ -113,42 +176,46 @@ class DesktopIntegration {
   }
 
   Future<void> _updateMenu() {
-    return _menuUpdate = _menuUpdate.then((_) async {
-      if (!_trayReady) return;
-      final statusItem = _statusItem;
-      if (statusItem != null) {
-        statusItem.label = _status;
-        return;
-      }
-      final menu = tray.Menu.create();
-      if (menu == null) throw StateError('Native tray menu unavailable');
-      _trayMenu = menu;
-      void add(String label, Future<void> Function()? action) {
-        final item = tray.MenuItem.createWithLabelAndType(
-            label, tray.MenuItemType.normal);
-        if (item == null) throw StateError('Native tray item unavailable');
-        item.isEnabled = action != null;
-        if (action != null) {
-          item.addListener((event) {
-            if (event is tray.MenuItemClickedEvent) unawaited(action());
-          });
-        } else {
-          _statusItem = item;
-        }
-        menu.addItem(item);
-      }
+    return _menuUpdate = _menuUpdate
+        .then((_) async {
+          if (!_trayReady) return;
+          final statusItem = _statusItem;
+          if (statusItem != null) {
+            statusItem.label = _status;
+            return;
+          }
+          final menu = tray.Menu.create();
+          if (menu == null) throw StateError('Native tray menu unavailable');
+          _trayMenu = menu;
+          void add(String label, Future<void> Function()? action) {
+            final item = tray.MenuItem.createWithLabelAndType(
+              label,
+              tray.MenuItemType.normal,
+            );
+            if (item == null) throw StateError('Native tray item unavailable');
+            item.isEnabled = action != null;
+            if (action != null) {
+              item.addListener((event) {
+                if (event is tray.MenuItemClickedEvent) unawaited(action());
+              });
+            } else {
+              _statusItem = item;
+            }
+            menu.addItem(item);
+          }
 
-      add('Show OpenFader', show);
-      add('Hide to tray', _hide);
-      add(_status, null);
-      menu.addSeparator();
-      add('Quit OpenFader', requestQuit);
-      _trayIcon!.setContextMenu(menu);
-    }).catchError((Object error) {
-      _trayReady = false;
-      debugPrint('Tray menu unavailable: $error');
-      if (_hidden) unawaited(show());
-    });
+          add('Show OpenFader', show);
+          add('Hide to tray', _hide);
+          add(_status, null);
+          menu.addSeparator();
+          add('Quit OpenFader', requestQuit);
+          _trayIcon!.setContextMenu(menu);
+        })
+        .catchError((Object error) {
+          _trayReady = false;
+          debugPrint('Tray menu unavailable: $error');
+          if (_hidden) unawaited(show());
+        });
   }
 
   void _disposeTray() {
@@ -165,15 +232,19 @@ class DesktopIntegration {
   Future<void> _watchLinuxTray() async {
     try {
       final bus = _bus = DBusClient.session();
-      final watcher = DBusRemoteObject(bus,
-          name: 'org.kde.StatusNotifierWatcher',
-          path: DBusObjectPath('/StatusNotifierWatcher'));
+      final watcher = DBusRemoteObject(
+        bus,
+        name: 'org.kde.StatusNotifierWatcher',
+        path: DBusObjectPath('/StatusNotifierWatcher'),
+      );
       Future<void> refresh() async {
         var available = false;
         try {
           final value = await watcher
-              .getProperty('org.kde.StatusNotifierWatcher',
-                  'IsStatusNotifierHostRegistered')
+              .getProperty(
+                'org.kde.StatusNotifierWatcher',
+                'IsStatusNotifierHostRegistered',
+              )
               .timeout(const Duration(seconds: 2));
           available = value.asBoolean();
         } catch (_) {
@@ -184,16 +255,25 @@ class DesktopIntegration {
       }
 
       void changed(dynamic _) => unawaited(refresh());
-      _subscriptions.add(watcher.propertiesChanged
-          .listen(changed, onError: (Object _) => changed(null)));
-      _subscriptions.add(DBusSignalStream(bus,
-              sender: 'org.kde.StatusNotifierWatcher',
-              path: DBusObjectPath('/StatusNotifierWatcher'),
-              interface: 'org.kde.StatusNotifierWatcher')
-          .listen(changed, onError: (Object _) => changed(null)));
-      _subscriptions.add(bus.nameOwnerChanged.listen((event) {
-        if (event.name == 'org.kde.StatusNotifierWatcher') changed(null);
-      }, onError: (Object _) => changed(null)));
+      _subscriptions.add(
+        watcher.propertiesChanged.listen(
+          changed,
+          onError: (Object _) => changed(null),
+        ),
+      );
+      _subscriptions.add(
+        DBusSignalStream(
+          bus,
+          sender: 'org.kde.StatusNotifierWatcher',
+          path: DBusObjectPath('/StatusNotifierWatcher'),
+          interface: 'org.kde.StatusNotifierWatcher',
+        ).listen(changed, onError: (Object _) => changed(null)),
+      );
+      _subscriptions.add(
+        bus.nameOwnerChanged.listen((event) {
+          if (event.name == 'org.kde.StatusNotifierWatcher') changed(null);
+        }, onError: (Object _) => changed(null)),
+      );
       await refresh();
     } catch (error) {
       _linuxTrayHost = false;
@@ -215,6 +295,10 @@ class DesktopIntegration {
     if (!_windowReady || _restoring) return;
     _restoring = true;
     try {
+      if (_deferMaximize) {
+        _deferMaximize = false;
+        _window!.maximize();
+      }
       _window!.show();
       if (_window!.isMinimized) _window!.restore();
       _window!.focus();
@@ -258,6 +342,9 @@ class DesktopIntegration {
       _cancelPointers();
       final prepare = _prepareQuit;
       if (prepare == null || !await prepare()) return;
+      // The shell may be using Work offline while a previously launched local
+      // recorder host is still alive. Explicit Quit owns that host too.
+      await DesktopHost.shutdownExisting();
       shutdownPrepared = true;
       await _saveBounds();
       try {
@@ -300,18 +387,21 @@ class DesktopIntegration {
       }
       final context = navigatorKey.currentContext;
       if (context != null && context.mounted) {
-        await showConsoleDialog<void>(context,
-            builder: (context) => ConsoleDialog(
-                  title: 'Could not quit OpenFader',
-                  message: '$error',
-                  actions: [
-                    ConsoleButton(
-                        label: 'OK',
-                        variant: ConsoleButtonVariant.primary,
-                        size: ConsoleButtonSize.regular,
-                        onPressed: () => Navigator.pop(context)),
-                  ],
-                ));
+        await showConsoleDialog<void>(
+          context,
+          builder: (context) => ConsoleDialog(
+            title: 'Could not quit OpenFader',
+            message: '$error',
+            actions: [
+              ConsoleButton(
+                label: 'OK',
+                variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        );
       }
     } finally {
       _quitting = false;
@@ -343,18 +433,24 @@ class DesktopIntegration {
       previous = Rect.fromLTWH(values[0]!, values[1]!, values[2]!, values[3]!);
     }
     final area = areas.firstWhere(
-        (r) => previous != null && r.contains(previous.topLeft),
-        orElse: () => areas.first);
+      (r) => previous != null && r.contains(previous.topLeft),
+      orElse: () => areas.first,
+    );
     final minSize = Size(math.min(720, area.width), math.min(560, area.height));
     final width = (previous?.width ?? 1280).clamp(minSize.width, area.width);
     final height = (previous?.height ?? 800).clamp(minSize.height, area.height);
-    final x = (previous?.left ?? area.center.dx - width / 2)
-        .clamp(area.left, area.right - width);
-    final y = (previous?.top ?? area.center.dy - height / 2)
-        .clamp(area.top, area.bottom - height);
+    final x = (previous?.left ?? area.center.dx - width / 2).clamp(
+      area.left,
+      area.right - width,
+    );
+    final y = (previous?.top ?? area.center.dy - height / 2).clamp(
+      area.top,
+      area.bottom - height,
+    );
     _window!.minimumSize = minSize.toNative();
     _window!.bounds = Rect.fromLTWH(x, y, width, height).toNative();
-    if (_prefs?.getBool('desktop.window.maximized') == true) {
+    if (!_deferMaximize &&
+        _prefs?.getBool('desktop.window.maximized') == true) {
       _window!.maximize();
     }
   }
@@ -365,6 +461,7 @@ class DesktopIntegration {
   }
 
   Future<void> _saveBounds() async {
+    if (_deferMaximize) return;
     _boundsDebounce?.cancel();
     final prefs = _prefs;
     if (!_windowReady || prefs == null) return;
@@ -377,10 +474,14 @@ class DesktopIntegration {
       if (maximized) return;
       final rect = _window!.bounds.toRect();
       await prefs.setStringList(
-          'desktop.window.bounds',
-          [rect.left, rect.top, rect.width, rect.height]
-              .map((v) => '$v')
-              .toList());
+        'desktop.window.bounds',
+        [
+          rect.left,
+          rect.top,
+          rect.width,
+          rect.height,
+        ].map((v) => '$v').toList(),
+      );
     } catch (error) {
       debugPrint('Could not save desktop window: $error');
     }
@@ -391,15 +492,15 @@ class DesktopIntegration {
       case WindowCloseRequestedEvent():
         // Title-bar close and window-manager shortcuts share the guarded path.
         event.request.cancel();
-        unawaited(Platform.isLinux ? requestQuit() : _hide());
+        unawaited(closeToTray ? _hide() : requestQuit());
       case WindowBlurredEvent():
         _cancelPointers();
       case WindowFocusedEvent():
         _hidden = false;
       case WindowMovedEvent() ||
-            WindowResizedEvent() ||
-            WindowMaximizedEvent() ||
-            WindowRestoredEvent():
+          WindowResizedEvent() ||
+          WindowMaximizedEvent() ||
+          WindowRestoredEvent():
         _scheduleBoundsSave();
       default:
         break;

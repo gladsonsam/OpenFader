@@ -134,10 +134,16 @@ impl X32Driver {
     ) -> anyhow::Result<Value> {
         let console_revision = self.console_epoch.load(Ordering::Acquire);
         let ids = fields(strip, processor)?;
-        let link = if crate::link::STEREO_PAIRS.iter().any(|pair| pair.contains(&strip.0)) {
+        let link = if crate::link::STEREO_PAIRS
+            .iter()
+            .any(|pair| pair.contains(&strip.0))
+        {
             let mapping = crate::link::link_mapping(strip)?;
             let (value, revision) = read(session, generation, &mapping).await?;
-            ensure!(value == ParamValue::Bool(false), "Processor requires a verified unlinked stereo pair");
+            ensure!(
+                value == ParamValue::Bool(false),
+                "Processor requires a verified unlinked stereo pair"
+            );
             Some((mapping, revision))
         } else {
             None
@@ -150,8 +156,10 @@ impl X32Driver {
         }
         if let Some((mapping, revision)) = &link {
             let (after, after_revision) = read(session, generation, mapping).await?;
-            ensure!(after == ParamValue::Bool(false) && after_revision == *revision,
-                "Stereo link changed during processor capture");
+            ensure!(
+                after == ParamValue::Bool(false) && after_revision == *revision,
+                "Stereo link changed during processor capture"
+            );
         }
         self.ensure_current(session)?;
         {
@@ -171,18 +179,31 @@ impl X32Driver {
                 );
             }
             if let Some((mapping, revision)) = &link {
-                ensure!(observed.get(&(generation, mapping.path.clone()))
-                    .is_some_and(|entry| entry.revision == *revision),
-                    "Stereo link changed during processor capture");
+                ensure!(
+                    observed
+                        .get(&(generation, mapping.path.clone()))
+                        .is_some_and(|entry| entry.revision == *revision),
+                    "Stereo link changed during processor capture"
+                );
             }
         }
         ensure!(
             self.console_epoch.load(Ordering::Acquire) == console_revision,
             "Console controls changed during processor capture"
         );
-        let links = link.map(|(mapping, revision)| vec![json!({"value":false,"revision":revision,"native":mapping.path})]).unwrap_or_default();
-        let link_mode = if links.is_empty() { "non_linkable" } else { "unlinked" };
-        Ok(json!({"provider":"x32","generation":generation,"console_revision":console_revision,"ch":strip.0,"processor":processor,"domain":domain(&ids),"rows":rows,"links":links,"link_mode":link_mode}))
+        let links = link
+            .map(|(mapping, revision)| {
+                vec![json!({"value":false,"revision":revision,"native":mapping.path})]
+            })
+            .unwrap_or_default();
+        let link_mode = if links.is_empty() {
+            "non_linkable"
+        } else {
+            "unlinked"
+        };
+        Ok(
+            json!({"provider":"x32","generation":generation,"console_revision":console_revision,"ch":strip.0,"processor":processor,"domain":domain(&ids),"rows":rows,"links":links,"link_mode":link_mode}),
+        )
     }
 
     pub(crate) async fn guarded_input_processor(
