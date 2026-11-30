@@ -16,51 +16,55 @@ class _ProcessingButton extends StatelessWidget {
       this.fontSize = AppDesign.body,
       this.onTap});
   @override
-  Widget build(BuildContext context) => Semantics(
-      button: true,
-      enabled: enabled ?? onTap != null,
-      selected: active,
-      label: semanticsLabel ?? label,
-      child: InkWell(
-          onTap: onTap,
-          borderRadius: AppDesign.radius,
-          child: Container(
-              constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-              padding: AppDesign.controlPadding,
-              decoration: BoxDecoration(
-                  color: active
-                      ? ConsolePalette.of(context).processingSelected
-                      : ConsolePalette.of(context).chip,
-                  borderRadius: AppDesign.radius,
-                  border: Border.all(
-                      color: active
-                          ? ConsolePalette.of(context)
-                              .accent
-                              .withValues(alpha: .27)
-                          : ConsolePalette.of(context).linePanel)),
-              child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: detail == null
-                      ? CrossAxisAlignment.center
-                      : CrossAxisAlignment.start,
-                  children: [
-                    Text(label,
-                        style: AppDesign.type(fontSize,
-                            color: active
-                                ? ConsolePalette.of(context).accent
-                                : !(enabled ?? onTap != null)
-                                    ? ConsolePalette.of(context).mutedText
-                                    : ConsolePalette.of(context).text,
-                            weight: FontWeight.w600)),
-                    if (detail != null) ...[
-                      const SizedBox(height: 3),
-                      Text(detail!,
-                          style: AppDesign.type(AppDesign.body, color: active
-                                  ? ConsolePalette.of(context).accent
-                                  : ConsolePalette.of(context).mutedText))
-                    ]
-                  ]))));
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final usable = enabled ?? onTap != null;
+    if (detail == null) {
+      return ConsoleKey(
+          label: label,
+          semanticLabel: semanticsLabel,
+          toggle: active,
+          on: active,
+          tone: ConsoleKeyTone.accent,
+          onPressed: usable ? onTap : null);
+    }
+    final skin = active
+        ? RubberKeySkin.filled(p, p.accent, p.onAccent)
+        : RubberKeySkin.off(p);
+    final text = active
+        ? p.onAccent
+        : usable
+            ? p.text
+            : p.mutedText;
+    return Semantics(
+        button: true,
+        enabled: usable,
+        selected: active,
+        label: semanticsLabel ?? label,
+        child: InkWell(
+            onTap: onTap,
+            borderRadius: AppDesign.actionCorners,
+            child: CustomPaint(
+                painter: RubberKeyPainter(skin: skin),
+                child: Container(
+                    constraints: const BoxConstraints(
+                        minWidth: AppDesign.touchTarget,
+                        minHeight: AppDesign.touchTarget),
+                    padding: AppDesign.controlPadding,
+                    child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(label,
+                              style: AppDesign.type(fontSize,
+                                  color: text, weight: FontWeight.w600)),
+                          const SizedBox(height: AppDesign.spaceXs),
+                          Text(detail!,
+                              style: AppDesign.type(AppDesign.body,
+                                  color: active ? p.onAccent : p.mutedText)),
+                        ])))));
+  }
 }
 
 // Focus-aware sliders hand typed entry to the page's topbar.
