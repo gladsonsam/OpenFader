@@ -414,7 +414,12 @@ class _EqPainter extends CustomPainter {
     mixerBox(c, Offset.zero & s, palette.eqBg);
     final zeroY = s.height / 2;
     final values = response;
-    if (values == null || values.length < 2) return;
+    if (values == null || values.length < 2) {
+      // No response to draw: only the 0 dB baseline, muted.
+      c.drawLine(Offset(0, zeroY), Offset(s.width, zeroY),
+          Paint()..color = palette.mutedText.withValues(alpha: .35));
+      return;
+    }
     // One tinted area per active band, so the preview reads like the EQ
     // page. No grid lines: a flat response is just the curve at zero.
     final contributions = bands;
