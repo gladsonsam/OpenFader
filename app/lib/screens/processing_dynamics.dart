@@ -470,8 +470,7 @@ class _DynamicsGeometry {
   double get height => size.height * (compact ? 408 / 570 : 440 / 620);
   double x(double db) => left + (db + 80) / 80 * width;
   double y(double db) => top - db.clamp(-80, 0) / 80 * height;
-  double get handleRadius =>
-      compact ? 21.0 : (size.width * 48 / 1280).clamp(22.0, 48.0);
+  double get handleRadius => graphNodeBaseRadius(compact: compact);
   Offset anchor(ChannelDynVm d, String prop) => switch (prop) {
         'thr' =>
           Offset(x(d.thr), y(d.thr + (d.kind == DynKind.comp ? d.makeup : 0))),
@@ -484,7 +483,7 @@ class _DynamicsGeometry {
   Offset node(ChannelDynVm d, String prop) {
     final point = anchor(d, prop);
     if (d.kind != DynKind.comp || prop != 'thr') return point;
-    final spacing = math.max(52.0, handleRadius * 2 + 8);
+    final spacing = math.max(52.0, AppDesign.graphNodeHitRadius * 2 - 4);
     var x = point.dx;
     for (final other in ['ratio', 'makeup']) {
       final fixed = anchor(d, other);
@@ -542,6 +541,16 @@ class _DynamicsGraph extends StatefulWidget {
 class _DynamicsGraphState extends State<_DynamicsGraph> {
   double? _drag;
   int? _pointer;
+  // Last touched handle (focus ring) and the handle held right now.
+  final ValueNotifier<String?> _held = ValueNotifier<String?>(null);
+  String? _focused;
+
+  @override
+  void dispose() {
+    _held.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final size = Size(
@@ -564,15 +573,17 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                           widget.output,
                           widget.measured,
                           widget.compact,
-                          ConsolePalette.of(context)))),
+                          ConsolePalette.of(context),
+                          _held,
+                          _focused))),
               for (final prop in geom.handles(widget.dyn))
                 Positioned(
-                    left: (geom.node(widget.dyn, prop).dx - 22)
-                        .clamp(0, size.width - 44),
-                    top: (geom.node(widget.dyn, prop).dy - 22)
-                        .clamp(0, size.height - 44),
-                    width: 44,
-                    height: 44,
+                    left: (geom.node(widget.dyn, prop).dx - AppDesign.graphNodeHitRadius)
+                        .clamp(0, size.width - AppDesign.graphNodeHitRadius * 2),
+                    top: (geom.node(widget.dyn, prop).dy - AppDesign.graphNodeHitRadius)
+                        .clamp(0, size.height - AppDesign.graphNodeHitRadius * 2),
+                    width: AppDesign.graphNodeHitRadius * 2,
+                    height: AppDesign.graphNodeHitRadius * 2,
                     child: Semantics(
                         slider: true,
                         label: switch (prop) {
@@ -597,10 +608,13 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                   if (_pointer != null) {
                                     _pointer = null;
                                     _drag = null;
+                                    _held.value = null;
                                     return;
                                   }
                                   _pointer = event.pointer;
                                   widget.onFocus(prop);
+                                  _held.value = prop;
+                                  setState(() => _focused = prop);
                                   _drag = switch (prop) {
                                     'thr' => widget.dyn.thr,
                                     'ratio' => widget.dyn.ratio,
@@ -632,11 +646,13 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                   if (_pointer == event.pointer) {
                                     _pointer = null;
                                     _drag = null;
+                                    _held.value = null;
                                   }
                                 },
                                 onCancel: (_) {
                                   _pointer = null;
                                   _drag = null;
+                                  _held.value = null;
                                 },
                                 child: const SizedBox.expand()))),
             ]));
@@ -648,8 +664,11 @@ class _DynamicsPainter extends CustomPainter {
   final ChannelDynVm dyn;
   final double? level, reduction, output;
   final bool measured, compact;
-  const _DynamicsPainter(this.dyn, this.level, this.reduction, this.output,
-      this.measured, this.compact, this.palette);
+  final ValueListenable<String?> held;
+  final String? focused;
+  _DynamicsPainter(this.dyn, this.level, this.reduction, this.output,
+      this.measured, this.compact, this.palette, this.held, this.focused)
+      : super(repaint: held);
   @override
   void paint(Canvas canvas, Size size) {
     final g = _DynamicsGeometry(size, compact);
@@ -722,7 +741,6 @@ class _DynamicsPainter extends CustomPainter {
           ..style = PaintingStyle.stroke);
     for (final prop in g.handles(dyn)) {
       final p = g.node(dyn, prop);
-      final r = g.handleRadius;
       final anchor = g.anchor(dyn, prop);
       if ((anchor - p).distance > 1) {
         canvas.drawLine(
@@ -732,17 +750,19 @@ class _DynamicsPainter extends CustomPainter {
               ..color = palette.scaleTick
               ..strokeWidth = 1);
       }
-      canvas.drawCircle(p, r, Paint()..color = palette.chip);
-      canvas.drawCircle(
-          p,
-          r,
-          Paint()
-            ..color = palette.accent
-            ..strokeWidth = 2
-            ..style = PaintingStyle.stroke);
-      text(switch (prop) { 'thr' => 'T', 'ratio' || 'range' => 'R', _ => 'G' },
-          p,
-          color: palette.text, font: compact ? 17 : r * .8);
+      paintGraphNode(canvas, palette, p,
+          label: switch (prop) {
+            'thr' => 'T',
+            'ratio' || 'range' => 'R',
+            _ => 'G'
+          },
+          ringColor: palette.accent,
+          compact: compact,
+          state: held.value == prop
+              ? GraphNodeState.held
+              : focused == prop
+                  ? GraphNodeState.focused
+                  : GraphNodeState.rest);
     }
     // No synthetic detector: missing GR also leaves derived OUT unavailable.
     final out = measured
@@ -790,7 +810,9 @@ class _DynamicsPainter extends CustomPainter {
       old.output != output ||
       old.measured != measured ||
       old.reduction != reduction ||
-      old.compact != compact;
+      old.compact != compact ||
+      old.held != held ||
+      old.focused != focused;
 }
 
 class _EqPreviewPainter extends CustomPainter {
