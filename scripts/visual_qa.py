@@ -358,6 +358,8 @@ def main():
             )
         )
 
+        if not args.offline:
+            time.sleep(max(args.boot_wait, args.settle))
         if args.offline:
             # The Connections front door puts Work offline near the lower edge,
             # centred. The staged boot must reach that screen before it is a
@@ -378,6 +380,25 @@ def main():
         if args.click:
             resize(display, window_id, args.sizes[0], args.settle)
         for spec in args.click:
+            # Additive step verbs: shot:NAME captures the current window,
+            # size:WxH resizes it, key:NAME sends a key press.
+            if spec.startswith("shot:"):
+                shot = out / f"{spec[5:]}.png"
+                capture(display, window_id, shot)
+                print(f"visual_qa: {shot}")
+                continue
+            if spec.startswith("size:"):
+                width, height = parse_sizes(spec[5:])[0]
+                resize(display, window_id, (width, height), args.settle)
+                continue
+            if spec.startswith("key:"):
+                subprocess.run(
+                    ["xdotool", "key", spec[4:]],
+                    env={"DISPLAY": display},
+                    check=True,
+                )
+                time.sleep(args.settle)
+                continue
             parts = [float(part) for part in spec.split(",")]
             geometry = window_geometry(display, window_id)
             click(
@@ -418,6 +439,12 @@ def main():
             except ProcessLookupError:
                 pass
         log.close()
+        # The desktop host detaches from the app's process group; stop the one
+        # that belongs to this bundle so repeated captures do not pile up.
+        subprocess.run(
+            ["pkill", "-f", f"{bundle}/openfader-serve"],
+            check=False,
+        )
         try:
             os.killpg(xvfb.pid, signal.SIGTERM)
         except ProcessLookupError:
