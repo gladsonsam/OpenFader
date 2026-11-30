@@ -1,5 +1,8 @@
 //! Isolated capture-helper client. All process I/O runs on one dedicated thread.
-use openfader_audio::{process_supervisor::ProcessSupervisor, DeviceInfo};
+use openfader_audio::{
+    process_supervisor::{ProcessSupervisor, SupervisorError},
+    DeviceInfo,
+};
 use serde_json::{json, Value};
 use std::{
     path::PathBuf,
@@ -14,11 +17,22 @@ use tokio::sync::oneshot;
 // A full set of bounded input labels may exceed a telemetry-sized message.
 const MAX_MESSAGE: usize = 512 * 1024;
 const OP_TIMEOUT: Duration = Duration::from_secs(2);
+const IPC_CLOSED: &str = "capture transport closed";
+const IPC_TIMEOUT: &str = "capture transport timeout";
+pub fn transport_closed(error: &str) -> bool {
+    error.starts_with(IPC_CLOSED)
+}
+pub fn transport_recoverable(error: &str) -> bool {
+    error.starts_with(IPC_TIMEOUT)
+}
 type Reply = oneshot::Sender<Result<Value, String>>;
 struct Request {
     value: Value,
     state: &'static str,
     deadline: Instant,
+    /// A monitor or retained-session failure must never kill the helper that
+    /// may still be recording. Legacy capture and stop requests stay terminal.
+    terminal: bool,
     reply: Reply,
 }
 
@@ -48,13 +62,15 @@ impl CaptureClient {
             let run = || -> Result<(), String> {
                 let mut child = ProcessSupervisor::spawn(helper, std::iter::empty::<&str>())
                     .map_err(|e| e.to_string())?;
-                let prepare =
-                    json!({"op":"prepare", "device":device, "root":root, "generation":generation});
-                let result = exchange(&mut child, &prepare, "READY", generation, deadline, &flag);
+                let prepare = json!({"op":"prepare", "device":device, "root":root, "generation":generation, "request_seq":0u64});
+                let result = exchange(
+                    &mut child, &prepare, "READY", generation, deadline, &flag, true,
+                );
                 let ok = result.is_ok();
                 if ready_tx.send(result).is_err() || !ok {
                     return Ok(());
                 }
+                let mut sequence = 0u64;
                 loop {
                     let request = match rx.recv_timeout(Duration::from_millis(20)) {
                         Ok(request) => request,
@@ -66,15 +82,24 @@ impl CaptureClient {
                     if flag.load(Ordering::Acquire) {
                         break;
                     }
+                    sequence = sequence.wrapping_add(1);
+                    let mut value = request.value;
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("request_seq".into(), json!(sequence));
+                    }
                     let result = exchange(
                         &mut child,
-                        &request.value,
+                        &value,
                         request.state,
                         generation,
                         request.deadline,
                         &flag,
+                        false,
                     );
-                    let terminal = result.is_err() || request.state == "STOPPED";
+                    // A soft failure replies with its error and keeps the helper
+                    // owned; only terminal operations end the session.
+                    let terminal = (result.is_err() && request.terminal)
+                        || request.state == "STOPPED" && result.is_ok();
                     if request.state == "STOPPED" && result.is_ok() {
                         let _ = child.stop(request.deadline);
                     }
@@ -104,6 +129,17 @@ impl CaptureClient {
         state: &'static str,
         deadline: Instant,
     ) -> Result<Value, String> {
+        self.request_kind(value, state, deadline, true).await
+    }
+    /// Soft requests keep the helper alive: a helper-side failure comes back as
+    /// a value with an `error` field instead of terminating the session.
+    async fn request_kind(
+        &self,
+        value: Value,
+        state: &'static str,
+        deadline: Instant,
+        terminal: bool,
+    ) -> Result<Value, String> {
         if self.cancelled.load(Ordering::Acquire) {
             return Err("capture cancelled or terminated".into());
         }
@@ -113,6 +149,7 @@ impl CaptureClient {
                 value,
                 state,
                 deadline,
+                terminal,
                 reply,
             })
             .map_err(|e| e.to_string())?;
@@ -149,21 +186,119 @@ impl CaptureClient {
         channel_names: Option<&[String]>,
         capture_sources: Option<&[String]>,
     ) -> Result<Value, String> {
-        if generation != self.generation {
-            return Err("stale generation".into());
-        }
-        self.request(
-            json!({"op":"commit", "generation":generation, "take_id":take_id, "name":name, "channel_names":channel_names, "capture_sources":capture_sources}),
-            "RECORDING",
-            Instant::now() + Duration::from_secs(10),
+        self.commit_value(
+            generation,
+            take_id,
+            name,
+            channel_names,
+            capture_sources,
+            true,
         )
         .await
     }
+    /// Start a take on a helper that is already streaming for monitoring. A
+    /// failed start must not tear down the live monitor session.
+    pub async fn commit_retained(
+        &self,
+        generation: u64,
+        take_id: &str,
+        name: Option<&str>,
+        channel_names: Option<&[String]>,
+        capture_sources: Option<&[String]>,
+    ) -> Result<Value, String> {
+        self.commit_value(
+            generation,
+            take_id,
+            name,
+            channel_names,
+            capture_sources,
+            false,
+        )
+        .await
+    }
+    async fn commit_value(
+        &self,
+        generation: u64,
+        take_id: &str,
+        name: Option<&str>,
+        channel_names: Option<&[String]>,
+        capture_sources: Option<&[String]>,
+        terminal: bool,
+    ) -> Result<Value, String> {
+        if generation != self.generation {
+            return Err("stale generation".into());
+        }
+        self.request_kind(
+            json!({"op":"commit", "generation":generation, "take_id":take_id, "name":name, "channel_names":channel_names, "capture_sources":capture_sources}),
+            "RECORDING",
+            Instant::now() + Duration::from_secs(10),
+            terminal,
+        )
+        .await
+        .and_then(|value| match value["error"].as_str() {
+            Some(error) => Err(format!("capture commit: {error}")),
+            None => Ok(value),
+        })
+    }
+    /// The helper exists for monitoring, so every monitor operation is soft.
+    pub async fn configure_monitor(
+        &self,
+        config: &Value,
+        deadline: Instant,
+    ) -> Result<Value, String> {
+        self.monitor_request(
+            json!({"op":"configure_monitor", "generation":self.generation, "config":config}),
+            deadline,
+        )
+        .await
+    }
+    pub async fn start_monitor(&self, config: &Value, deadline: Instant) -> Result<Value, String> {
+        self.monitor_request(
+            json!({"op":"start_monitor", "generation":self.generation, "config":config}),
+            deadline,
+        )
+        .await
+    }
+    pub async fn stop_monitor(&self, deadline: Instant) -> Result<Value, String> {
+        self.monitor_request(
+            json!({"op":"stop_monitor", "generation":self.generation}),
+            deadline,
+        )
+        .await
+    }
+    async fn monitor_request(&self, value: Value, deadline: Instant) -> Result<Value, String> {
+        self.request_kind(value, "MONITOR", deadline, false).await
+    }
+    /// Stop the take but keep the live input stream and monitor output.
+    pub async fn stop_recording(&self, deadline: Instant) -> Result<Value, String> {
+        self.request_kind(
+            json!({"op":"stop_recording", "generation":self.generation}),
+            "RECORDING_STOPPED",
+            deadline,
+            false,
+        )
+        .await
+    }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
     pub async fn status(&self) -> Result<Value, String> {
-        self.request(
+        self.request_kind(
             json!({"op":"status", "generation":self.generation}),
             "STATUS",
             Instant::now() + OP_TIMEOUT,
+            false,
+        )
+        .await
+    }
+    /// Status for the background health timer. A timeout must not terminate a
+    /// session that may still be recording; the caller keeps last known state.
+    pub async fn status_soft(&self, deadline: Instant) -> Result<Value, String> {
+        self.request_kind(
+            json!({"op":"status", "generation":self.generation}),
+            "STATUS",
+            deadline,
+            false,
         )
         .await
     }
@@ -208,38 +343,57 @@ fn exchange(
     generation: u64,
     deadline: Instant,
     cancelled: &AtomicBool,
+    kill_on_error: bool,
 ) -> Result<Value, String> {
+    let sequence = value["request_seq"].as_u64().unwrap_or(0);
     if cancelled.load(Ordering::Acquire) || Instant::now() >= deadline {
-        return Err("capture cancelled or deadline expired".into());
+        return Err(format!(
+            "{IPC_TIMEOUT}: capture cancelled or deadline expired"
+        ));
     }
     if serde_json::to_vec(value).map_err(|e| e.to_string())?.len() > MAX_MESSAGE {
         return Err("capture command exceeds limit".into());
     }
-    child.send(value).map_err(|e| e.to_string())?;
+    child
+        .send(value)
+        .map_err(|e| format!("{IPC_CLOSED}: capture send: {e}"))?;
     let mut stage = "waiting_for_helper_response".to_owned();
-    let response = child
-        .wait_for_ready_cancelled(
-            deadline,
-            MAX_MESSAGE,
-            |value| {
-                if value["state"] == "PROGRESS" {
-                    stage = value["stage"]
-                        .as_str()
-                        .unwrap_or("unknown_stage")
-                        .to_owned();
-                    false
-                } else {
-                    true
-                }
-            },
-            || cancelled.load(Ordering::Acquire),
-        )
-        .map_err(|e| {
-            format!(
-                "capture {} at {stage}: {e}",
-                value["op"].as_str().unwrap_or("operation")
-            )
-        })?;
+    let ready = |value: &Value| {
+        // Responses to an abandoned request are drained here so a late
+        // monitor reply can never be mistaken for the next operation.
+        if let Some(seq) = value["request_seq"].as_u64() {
+            if seq != sequence {
+                return false;
+            }
+        }
+        if value["state"] == "PROGRESS" {
+            stage = value["stage"]
+                .as_str()
+                .unwrap_or("unknown_stage")
+                .to_owned();
+            false
+        } else {
+            true
+        }
+    };
+    let response = if kill_on_error {
+        child.wait_for_ready_cancelled(deadline, MAX_MESSAGE, ready, || {
+            cancelled.load(Ordering::Acquire)
+        })
+    } else {
+        child.read_response_cancelled(deadline, MAX_MESSAGE, ready, || {
+            cancelled.load(Ordering::Acquire)
+        })
+    }
+    .map_err(|e| {
+        let op = value["op"].as_str().unwrap_or("operation");
+        match e {
+            SupervisorError::Timeout => format!("{IPC_TIMEOUT}: capture {op} at {stage}"),
+            // EOF, broken pipe, cancellation and malformed transport are not
+            // recoverable for this stream; the caller may confirm teardown.
+            _ => format!("{IPC_CLOSED}: capture {op} at {stage}: {e}"),
+        }
+    })?;
     if response["state"] == "ERROR" {
         return Err(format!(
             "capture {} at {stage}: {}",
@@ -306,6 +460,121 @@ done"#,
             "RECORDING"
         );
         assert_eq!(client.status().await.unwrap()["state"], "STATUS");
+        assert_eq!(
+            client
+                .stop(Instant::now() + Duration::from_secs(2))
+                .await
+                .unwrap()["state"],
+            "STOPPED"
+        );
+        fs::remove_file(path).unwrap();
+    }
+    #[tokio::test]
+    async fn monitor_and_retained_failures_keep_the_helper_alive() {
+        let path = fixture(
+            r#"read line
+printf '{"state":"READY","generation":7}\n'
+while read line; do
+ case "$line" in
+ *start_monitor*) printf '{"state":"MONITOR","generation":7,"error":"output device unavailable","monitor":{"active":false}}\n';;
+ *stop_monitor*) printf '{"state":"MONITOR","generation":7,"error":null,"monitor":{"active":false}}\n';;
+ *stop_recording*) printf '{"state":"RECORDING_STOPPED","generation":7,"status":{"transport":"stopped"},"monitor":{"active":true}}\n';;
+ *commit*) printf '{"state":"RECORDING","generation":7,"error":"take already open","status":{}}\n';;
+ *status*) printf '{"state":"STATUS","generation":7,"status":{"transport":"recording"},"monitor":{"active":true}}\n';;
+ *stop*) printf '{"state":"STOPPED","generation":7,"status":{}}\n'; exit 0;;
+ esac
+done"#,
+        );
+        let client = prepare(path.clone(), Instant::now() + Duration::from_secs(2))
+            .ready()
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let failed = client.start_monitor(&json!({}), deadline).await.unwrap();
+        assert_eq!(failed["error"], "output device unavailable");
+        let failed_take = client.commit_retained(7, "take", None, None, None).await;
+        assert!(failed_take.unwrap_err().contains("take already open"));
+        let status = client.status().await.unwrap();
+        assert_eq!(status["status"]["transport"], "recording");
+        let stopped = client.stop_recording(deadline).await.unwrap();
+        assert_eq!(stopped["state"], "RECORDING_STOPPED");
+        assert_eq!(stopped["monitor"]["active"], true);
+        assert_eq!(
+            client.stop_monitor(deadline).await.unwrap()["error"],
+            Value::Null
+        );
+        assert_eq!(client.status().await.unwrap()["state"], "STATUS");
+        assert_eq!(
+            client
+                .stop(Instant::now() + Duration::from_secs(2))
+                .await
+                .unwrap()["state"],
+            "STOPPED"
+        );
+        fs::remove_file(path).unwrap();
+    }
+    #[tokio::test]
+    async fn stale_sequenced_replies_are_drained_not_misattributed() {
+        let path = fixture(
+            r#"read line
+printf '{"state":"READY","generation":7,"request_seq":0}\n'
+while read line; do
+ seq=$(printf '%s' "$line" | sed -n 's/.*"request_seq":\([0-9]*\).*/\1/p')
+ case "$line" in
+ *status*)
+   printf '{"state":"STATUS","generation":7,"request_seq":999,"status":{"transport":"stale"}}\n'
+   printf '{"state":"MONITOR","generation":7,"request_seq":998,"error":"stale monitor"}\n'
+   printf '{"state":"STATUS","generation":7,"request_seq":%s,"status":{"transport":"recording"}}\n' "$seq";;
+ *stop*) printf '{"state":"STOPPED","generation":7,"request_seq":%s,"status":{}}\n' "$seq"; exit 0;;
+ esac
+done"#,
+        );
+        let client = prepare(path.clone(), Instant::now() + Duration::from_secs(2))
+            .ready()
+            .await
+            .unwrap();
+        let status = client.status().await.unwrap();
+        assert_eq!(status["status"]["transport"], "recording");
+        assert_eq!(
+            client
+                .stop(Instant::now() + Duration::from_secs(2))
+                .await
+                .unwrap()["state"],
+            "STOPPED"
+        );
+        fs::remove_file(path).unwrap();
+    }
+    #[tokio::test]
+    async fn stalled_status_does_not_kill_a_recording_helper() {
+        let path = fixture(
+            r#"read line
+printf '{"state":"READY","generation":7,"request_seq":0}\n'
+read line
+seq=$(printf '%s' "$line" | sed -n 's/.*"request_seq":\([0-9]*\).*/\1/p')
+sleep 0.3
+printf '{"state":"STATUS","generation":7,"request_seq":%s,"status":{"transport":"stale"}}\n' "$seq"
+read line
+seq=$(printf '%s' "$line" | sed -n 's/.*"request_seq":\([0-9]*\).*/\1/p')
+printf '{"state":"STATUS","generation":7,"request_seq":%s,"status":{"transport":"recording"}}\n' "$seq"
+read line
+seq=$(printf '%s' "$line" | sed -n 's/.*"request_seq":\([0-9]*\).*/\1/p')
+printf '{"state":"STOPPED","generation":7,"request_seq":%s,"status":{}}\n' "$seq"
+exit 0"#,
+        );
+        let client = prepare(path.clone(), Instant::now() + Duration::from_secs(2))
+            .ready()
+            .await
+            .unwrap();
+        let stalled = client
+            .status_soft(Instant::now() + Duration::from_millis(100))
+            .await
+            .unwrap_err();
+        assert!(transport_recoverable(&stalled), "{stalled}");
+        let status = client
+            .status_soft(Instant::now() + Duration::from_secs(2))
+            .await
+            .unwrap();
+        assert_eq!(status["status"]["transport"], "recording");
         assert_eq!(
             client
                 .stop(Instant::now() + Duration::from_secs(2))

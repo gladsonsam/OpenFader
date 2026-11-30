@@ -16,6 +16,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import '../mixer/geometry.dart';
 
 import '../engine.dart';
@@ -85,13 +86,14 @@ class AppShell extends StatefulWidget {
 
   final bool isRealEngine;
 
-  const AppShell(
-      {super.key,
-      this.desktop,
-      required this.api,
-      required this.store,
-      this.initialTab = AppTab.mixer,
-      required this.isRealEngine});
+  const AppShell({
+    super.key,
+    this.desktop,
+    required this.api,
+    required this.store,
+    this.initialTab = AppTab.mixer,
+    required this.isRealEngine,
+  });
 
   @override
   State<AppShell> createState() => _AppShellState();
@@ -168,7 +170,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _tab = widget.initialTab;
     _syncChannelFocus();
     widget.store.addListener(_syncChannelFocus);
-    _showStart = widget.api is! RemoteHost &&
+    _showStart =
+        widget.api is! RemoteHost &&
         PrefsService.instance.startupDest != 'last';
     _mixer = MixerController(widget.store);
     _conn = ShellConnectionStore(widget.store);
@@ -204,11 +207,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _updateDesktopStatus() {
     final engine = widget.store.engine;
     final recorder = _recorder.state['transport'];
-    widget.desktop?.updateStatus([
-      engine.connected ? 'Connected · ${engine.driver}' : 'Disconnected',
-      if (recorder == 'recording') 'Recording',
-      if (recorder == 'playing') 'Playing',
-    ].join(' · '));
+    widget.desktop?.updateStatus(
+      [
+        engine.connected ? 'Connected · ${engine.driver}' : 'Disconnected',
+        if (recorder == 'recording') 'Recording',
+        if (recorder == 'playing') 'Playing',
+      ].join(' · '),
+    );
   }
 
   Future<bool> _prepareDesktopQuit() async {
@@ -217,7 +222,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (api is HostTransport && api.supportsAdministration) {
         if (_recorder.pending) {
           throw StateError(
-              'Wait for the recorder operation to finish before quitting.');
+            'Wait for the recorder operation to finish before quitting.',
+          );
         }
         // Read the host directly: the window may have been hidden for hours,
         // or a paired client may have started recording since the last frame.
@@ -227,16 +233,18 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             (state['input_mode'] == 'recovery_required' &&
                 state['manual_routing'] != true)) {
           throw StateError(
-              'Return the recorder to live mode and resolve pending routing recovery before quitting.');
+            'Return the recorder to live mode and resolve pending routing recovery before quitting.',
+          );
         }
         if (state['manual_routing'] == true) {
           if (!mounted) return false;
-          final stop = await showConsoleConfirmation(context,
-              title: 'Stop manual soundcheck?',
-              message:
-                  'Playback will stop. You will then need to restore the mixer’s live input routing before quitting.',
-              confirmLabel: 'Stop output',
-              danger: true);
+          final stop = await showConsoleConfirmation(
+            context,
+            title: 'Stop manual soundcheck?',
+            message: 'Playback will stop. You will then need to restore the mixer’s live input routing before quitting.',
+            confirmLabel: 'Stop output',
+            danger: true,
+          );
           if (!stop || !mounted) return false;
           await _recorder.command('stop_manual_output');
           if (_recorder.error != null) throw StateError(_recorder.error!);
@@ -245,14 +253,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             throw StateError('Playback output could not be confirmed stopped.');
           }
           if (!mounted) return false;
-          final restored = await showConsoleConfirmation(context,
-              title: 'Restore live inputs',
-              message:
-                  'Playback is stopped. Restore physical live routing on the mixer, then confirm. OpenFader does not change mixer routing in manual mode.',
-              confirmLabel: 'Live routing restored');
+          final restored = await showConsoleConfirmation(
+            context,
+            title: 'Restore live inputs',
+            message: 'Playback is stopped. Restore physical live routing on the mixer, then confirm. OpenFader does not change mixer routing in manual mode.',
+            confirmLabel: 'Live routing restored',
+          );
           if (!restored || !mounted) return false;
-          await _recorder
-              .command('return_manual_live', {'routing_restored': true});
+          await _recorder.command('return_manual_live', {
+            'routing_restored': true,
+          });
           if (_recorder.error != null) throw StateError(_recorder.error!);
           state = await api.recorderRequest('state');
           if (state['manual_routing'] == true) {
@@ -260,21 +270,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           }
         }
         final transport = state['transport'];
-        final needsStop = transport == 'recording' ||
+        final needsStop =
+            transport == 'recording' ||
             transport == 'playing' ||
             transport == 'paused';
         final soundcheck = state['input_mode'] == 'soundcheck';
         if (needsStop || soundcheck) {
           if (!mounted) return false;
-          final confirmed = await showConsoleConfirmation(context,
-              title: transport == 'recording'
-                  ? 'Stop recording and quit?'
-                  : 'Stop recorder and quit?',
-              message: transport == 'recording'
-                  ? 'The recording will be stopped and the take finalized before OpenFader quits.'
-                  : 'Playback will stop and the mixer will return to live inputs before OpenFader quits.',
-              confirmLabel: 'Stop and quit',
-              danger: true);
+          final confirmed = await showConsoleConfirmation(
+            context,
+            title: transport == 'recording'
+                ? 'Stop recording and quit?'
+                : 'Stop recorder and quit?',
+            message: transport == 'recording'
+                ? 'The recording will be stopped and the take finalized before OpenFader quits.'
+                : 'Playback will stop and the mixer will return to live inputs before OpenFader quits.',
+            confirmLabel: 'Stop and quit',
+            danger: true,
+          );
           if (!confirmed || !mounted) return false;
           await _recorder.command('stop');
           if (_recorder.error != null) throw StateError(_recorder.error!);
@@ -290,8 +303,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _shellLoop?.cancel();
         _resumeVerdict?.cancel();
         if (!await _recorder.quitHost()) {
-          throw StateError(_recorder.error ??
-              'The recorder host could not confirm shutdown.');
+          throw StateError(
+            _recorder.error ?? 'The recorder host could not confirm shutdown.',
+          );
         }
       } else {
         _desktopQuitting = true;
@@ -309,18 +323,21 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _desktopQuitting = false;
       _restartLoop();
       if (mounted) {
-        await showConsoleDialog<void>(context,
-            builder: (context) => ConsoleDialog(
-                  title: 'OpenFader is still running',
-                  message: '$error',
-                  actions: [
-                    ConsoleButton(
-                        label: 'OK',
-                        variant: ConsoleButtonVariant.primary,
-                        size: ConsoleButtonSize.regular,
-                        onPressed: () => Navigator.pop(context))
-                  ],
-                ));
+        await showConsoleDialog<void>(
+          context,
+          builder: (context) => ConsoleDialog(
+            title: 'OpenFader is still running',
+            message: '$error',
+            actions: [
+              ConsoleButton(
+                label: 'OK',
+                variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+        );
       }
       return false;
     }
@@ -391,8 +408,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final gen = ++_resumeGen;
     final resumeWall = _resumeWallMs;
     _resumeVerdict?.cancel();
-    _resumeVerdict = Timer(const Duration(milliseconds: 800),
-        () => _verdictResume(gen, host, resumeWall));
+    _resumeVerdict = Timer(
+      const Duration(milliseconds: 800),
+      () => _verdictResume(gen, host, resumeWall),
+    );
   }
 
   Future<void> _verdictResume(int gen, String host, double resumeWall) async {
@@ -483,34 +502,43 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     try {
       final endpoint = RemoteHost.parseAddress(address);
       final prefs = await SharedPreferences.getInstance();
-      final server = await RemoteHost.inspect(address,
-          trustedFingerprint: prefs.getString(RemoteHost.pinKey(endpoint)));
+      final server = await RemoteHost.inspect(
+        address,
+        trustedFingerprint: prefs.getString(RemoteHost.pinKey(endpoint)),
+      );
       if (!mounted) return;
       if (server.identityChanged) {
-        final trust = await showConsoleDialog<bool>(context,
-            builder: (context) => ConsoleDialog(
-                  title: 'Server identity changed',
-                  content: SelectableText(
-                      'The server at ${server.endpoint.host} has a different TLS identity. Verify that you are connecting to the intended server before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}'),
-                  actions: [
-                    ConsoleButton(
-                        label: 'Cancel',
-                        variant: ConsoleButtonVariant.quiet,
-                        size: ConsoleButtonSize.regular,
-                        onPressed: () => Navigator.pop(context, false)),
-                    ConsoleButton(
-                        label: 'Trust this server',
-                        variant: ConsoleButtonVariant.destructive,
-                        size: ConsoleButtonSize.regular,
-                        onPressed: () => Navigator.pop(context, true)),
-                  ],
-                ));
+        final trust = await showConsoleDialog<bool>(
+          context,
+          builder: (context) => ConsoleDialog(
+            title: 'Server identity changed',
+            content: SelectableText(
+              'The server at ${server.endpoint.host} has a different TLS identity. Verify that you are connecting to the intended server before continuing.\n\nPrevious: ${server.previousFingerprint}\n\nCurrent: ${server.fingerprint}',
+            ),
+            actions: [
+              ConsoleButton(
+                label: 'Cancel',
+                variant: ConsoleButtonVariant.quiet,
+                size: ConsoleButtonSize.regular,
+                onPressed: () => Navigator.pop(context, false),
+              ),
+              ConsoleButton(
+                label: 'Trust this server',
+                variant: ConsoleButtonVariant.destructive,
+                size: ConsoleButtonSize.regular,
+                onPressed: () => Navigator.pop(context, true),
+              ),
+            ],
+          ),
+        );
         if (trust != true || !mounted) return;
       }
       host = await _authenticateServer(server);
       if (host == null) return;
       if (!await prefs.setString(
-          RemoteHost.pinKey(endpoint), server.fingerprint)) {
+        RemoteHost.pinKey(endpoint),
+        server.fingerprint,
+      )) {
         throw StateError('Could not save server identity');
       }
       final id = await host.boot();
@@ -528,22 +556,30 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final prefsService = PrefsService.instance;
       if (prefsService.rememberRecents) {
         await RecentMixers.instance.remember(
-            'OpenFader server', endpoint.toString(),
-            driver: MixerType.server.driver);
+          'OpenFader server',
+          endpoint.toString(),
+          driver: MixerType.server.driver,
+        );
       }
       await RecentMixers.rememberLastConnection(
-          endpoint.toString(), MixerType.server.driver);
+        endpoint.toString(),
+        MixerType.server.driver,
+      );
       await prefsService.setLastMixerAddr(endpoint.toString());
       await prefsService.setReconnectArmed(true);
       if (!mounted) return;
       _shellLoop?.cancel();
-      await Navigator.of(context).push(MaterialPageRoute<void>(
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
           builder: (_) =>
-              AppShell(api: host!, store: remoteStore!, isRealEngine: true)));
+              AppShell(api: host!, store: remoteStore!, isRealEngine: true),
+        ),
+      );
     } catch (error) {
       if (mounted) {
-        setState(() =>
-            _serverConnectionError = 'Could not connect to server: $error');
+        setState(
+          () => _serverConnectionError = 'Could not connect to server: $error',
+        );
       }
     } finally {
       remoteStore?.dispose();
@@ -555,77 +591,92 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Future<RemoteHost?> _authenticateServer(RemoteServer server) async {
     if (!server.passwordRequired) {
-      return RemoteHost.connect(server,
-          trustIdentityChange: server.identityChanged);
+      return RemoteHost.connect(
+        server,
+        trustIdentityChange: server.identityChanged,
+      );
     }
     final password = TextEditingController();
     var pending = false;
     String? error;
     try {
-      return await showConsoleDialog<RemoteHost>(context,
-          barrierDismissible: false,
-          builder: (dialogContext) =>
-              StatefulBuilder(builder: (context, update) {
-                Future<void> connect() async {
-                  if (pending) return;
-                  update(() {
-                    pending = true;
-                    error = null;
-                  });
-                  try {
-                    final host = await RemoteHost.connect(server,
-                        password: password.text,
-                        trustIdentityChange: server.identityChanged);
-                    if (dialogContext.mounted) {
-                      Navigator.pop(dialogContext, host);
-                    } else {
-                      await host.disconnect();
-                    }
-                  } catch (failure) {
-                    if (dialogContext.mounted) {
-                      update(() {
-                        error = failure.toString();
-                        pending = false;
-                      });
-                    }
-                  }
+      return await showConsoleDialog<RemoteHost>(
+        context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (context, update) {
+            Future<void> connect() async {
+              if (pending) return;
+              update(() {
+                pending = true;
+                error = null;
+              });
+              try {
+                final host = await RemoteHost.connect(
+                  server,
+                  password: password.text,
+                  trustIdentityChange: server.identityChanged,
+                );
+                if (dialogContext.mounted) {
+                  Navigator.pop(dialogContext, host);
+                } else {
+                  await host.disconnect();
                 }
+              } catch (failure) {
+                if (dialogContext.mounted) {
+                  update(() {
+                    error = failure.toString();
+                    pending = false;
+                  });
+                }
+              }
+            }
 
-                return PopScope(
-                    canPop: !pending,
-                    child: ConsoleDialog(
-                      title: 'Server password',
-                      content:
-                          Column(mainAxisSize: MainAxisSize.min, children: [
-                        Text('Enter the password for ${server.endpoint.host}.'),
-                        TextField(
-                            controller: password,
-                            autofocus: true,
-                            obscureText: true,
-                            enabled: !pending,
-                            enableSuggestions: false,
-                            autocorrect: false,
-                            textInputAction: TextInputAction.go,
-                            decoration: InputDecoration(
-                                labelText: 'Password', errorText: error),
-                            onSubmitted: (_) => connect()),
-                      ]),
-                      actions: [
-                        ConsoleButton(
-                            label: 'Cancel',
-                            variant: ConsoleButtonVariant.quiet,
-                            size: ConsoleButtonSize.regular,
-                            onPressed: pending
-                                ? null
-                                : () => Navigator.pop(dialogContext)),
-                        ConsoleButton(
-                            label: pending ? 'Connecting…' : 'Connect',
-                            variant: ConsoleButtonVariant.primary,
-                            size: ConsoleButtonSize.regular,
-                            onPressed: pending ? null : connect),
-                      ],
-                    ));
-              }));
+            return PopScope(
+              canPop: !pending,
+              child: ConsoleDialog(
+                title: 'Server password',
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('Enter the password for ${server.endpoint.host}.'),
+                    TextField(
+                      controller: password,
+                      autofocus: true,
+                      obscureText: true,
+                      enabled: !pending,
+                      enableSuggestions: false,
+                      autocorrect: false,
+                      textInputAction: TextInputAction.go,
+                      decoration: InputDecoration(
+                        labelText: 'Password',
+                        errorText: error,
+                      ),
+                      onSubmitted: (_) => connect(),
+                    ),
+                  ],
+                ),
+                actions: [
+                  ConsoleButton(
+                    label: 'Cancel',
+                    variant: ConsoleButtonVariant.quiet,
+                    size: ConsoleButtonSize.regular,
+                    onPressed: pending
+                        ? null
+                        : () => Navigator.pop(dialogContext),
+                  ),
+                  ConsoleButton(
+                    label: pending ? 'Connecting…' : 'Connect',
+                    variant: ConsoleButtonVariant.primary,
+                    size: ConsoleButtonSize.regular,
+                    onPressed: pending ? null : connect,
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      );
     } finally {
       password.dispose();
     }
@@ -717,15 +768,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         final narrow =
             MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
         return U4Shell(
-          header: Column(mainAxisSize: MainAxisSize.min, children: [
-            if (_tab != AppTab.recorder) _workspaceToolbar(),
-            if (widget.api is HostTransport && _tab != AppTab.recorder)
-              _recorderBanner(),
-            if (_tab != AppTab.recorder)
-              Container(
+          header: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _workspaceToolbar(),
+              if (widget.api is HostTransport && _tab != AppTab.recorder)
+                _recorderBanner(),
+              if (_tab != AppTab.recorder)
+                Container(
                   height: narrow ? 6 : 8,
-                  color: _mixer.masterColor(ConsolePalette.of(context))),
-          ]),
+                  color: _mixer.masterColor(ConsolePalette.of(context)),
+                ),
+            ],
+          ),
           bottomSafeArea:
               _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
           child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
@@ -735,35 +790,54 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Widget _recorderBanner() => ListenableBuilder(
-      listenable: _recorder,
-      builder: (context, _) {
-        final state = _recorder.state;
-        final mode = '${state['input_mode']}';
-        final recording = state['transport'] == 'recording';
-        final recovery = mode.contains('recovery');
-        if (!recording && mode != 'soundcheck' && !recovery) {
-          return const SizedBox.shrink();
-        }
-        return Row(children: [
+    listenable: _recorder,
+    builder: (context, _) {
+      final state = _recorder.state;
+      final mode = '${state['input_mode']}';
+      final recording = state['transport'] == 'recording';
+      final recovery = mode.contains('recovery');
+      if (!recording && mode != 'soundcheck' && !recovery) {
+        return const SizedBox.shrink();
+      }
+      return Row(
+        children: [
           const SizedBox(width: 12),
-          Icon(recording ? Icons.fiber_manual_record : Icons.play_arrow,
-              size: 16,
-              color: recording ? ConsolePalette.of(context).meterRed : ConsolePalette.of(context).accent),
+          Icon(
+            recording ? Icons.fiber_manual_record : Icons.play_arrow,
+            size: 16,
+            color: recording
+                ? ConsolePalette.of(context).meterRed
+                : ConsolePalette.of(context).accent,
+          ),
           const SizedBox(width: 8),
-          Expanded(child: Text(recording ? 'Recording' : recovery ? 'Routing recovery' : 'Playback')),
+          Expanded(
+            child: Text(
+              recording
+                  ? 'Recording'
+                  : recovery
+                  ? 'Routing recovery'
+                  : 'Playback',
+            ),
+          ),
           if (!recording)
             ConsoleIconButton(
-                label: 'Return to live inputs',
-                onPressed: _recorder.pending ? null : state['manual_routing'] == true || recovery
-                    ? () => _go(AppTab.recorder)
-                    : () => _recorder.command('return_live'),
-                child: const Icon(Icons.input)),
+              label: 'Return to live inputs',
+              onPressed: _recorder.pending
+                  ? null
+                  : state['manual_routing'] == true || recovery
+                  ? () => _go(AppTab.recorder)
+                  : () => _recorder.command('return_live'),
+              child: const Icon(Icons.input),
+            ),
           ConsoleIconButton(
-              label: 'Open recorder',
-              onPressed: () => _go(AppTab.recorder),
-              child: const Icon(Icons.audio_file_outlined)),
-        ]);
-      });
+            label: 'Open recorder',
+            onPressed: () => _go(AppTab.recorder),
+            child: const Icon(Icons.audio_file_outlined),
+          ),
+        ],
+      );
+    },
+  );
 
   void _channelTool(ChannelTool t) {
     switch (t) {
@@ -777,22 +851,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _go(AppTab.routing);
       case ChannelTool.layout:
         showMixerLayout(
-            context,
-            _mixer,
-            (d) => _go(switch (d) {
-                  MixerDestination.meters => AppTab.meters,
-                  MixerDestination.channel => AppTab.channel,
-                  MixerDestination.scenes => AppTab.scenes,
-                  MixerDestination.fx => AppTab.fx,
-                  MixerDestination.routing => AppTab.routing,
-                  MixerDestination.connect => AppTab.connect,
-                  MixerDestination.settings => AppTab.settings,
-                  MixerDestination.debug => AppTab.debug,
-                }),
-            locked: widget.store.locked,
-            onLock: () => widget.store.locked
-                ? widget.store.cmdUnlock()
-                : widget.store.cmdLock());
+          context,
+          _mixer,
+          (d) => _go(switch (d) {
+            MixerDestination.meters => AppTab.meters,
+            MixerDestination.channel => AppTab.channel,
+            MixerDestination.scenes => AppTab.scenes,
+            MixerDestination.fx => AppTab.fx,
+            MixerDestination.routing => AppTab.routing,
+            MixerDestination.connect => AppTab.connect,
+            MixerDestination.settings => AppTab.settings,
+            MixerDestination.debug => AppTab.debug,
+          }),
+          locked: widget.store.locked,
+          onLock: () => widget.store.locked
+              ? widget.store.cmdUnlock()
+              : widget.store.cmdLock(),
+        );
     }
   }
 
@@ -809,69 +884,81 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       });
 
   Widget _workspaceToolbar() => ListenableBuilder(
-      listenable: Listenable.merge([_mixer, _fx, _fxReadout, _channelFocus]),
-      builder: (context, _) {
-        final compact = MediaQuery.sizeOf(context).width <
-            AppDesign.compactToolbarBreakpoint;
-        final store = widget.store;
-        Widget? readout;
-        if (_tab == AppTab.fx) {
-          final data =
-              _fxReadoutSession == _fx.controlSession ? _fxReadout.value : null;
-          readout = SelectedControlReadout(
-              data: data ??
-                  const SelectedControlReadoutData(
-                      target: 'FX', label: 'Select a control', value: '-'),
-              compact: compact,
-              connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
-              onConnection: () => _go(AppTab.connect));
-        } else if (_tab == AppTab.channel &&
-            store.outputProcessingTarget == null) {
-          readout = ChannelToolbar(
-              key: ValueKey((store.stripKey, store.bank, store.engine.driver)),
-              store: store,
-              compact: compact,
-              embedded: true,
-              controlFocus: _channelFocus,
-              onHome: () => _go(AppTab.mixer),
-              onTool: _channelTool,
-              onLock: () => store.locked ? store.cmdUnlock() : store.cmdLock(),
-              trailing: _mixer.demo
-                  ? null
-                  : ConsoleButton(
-                      label: _mixer.connectionDisplayName,
-                      variant: ConsoleButtonVariant.quiet,
-                      size: compact
-                          ? ConsoleButtonSize.dense
-                          : ConsoleButtonSize.compact,
-                      accent: ConsolePalette.of(context).mutedText,
-                      alignment: MainAxisAlignment.end,
-                      padding: ConsoleButtonPadding.none,
-                      onPressed: () => _go(AppTab.connect)));
-        }
-        return MixerToolbar(
-            controller: _mixer,
-            compact: compact,
-            pageTitle: _tab == AppTab.mixer
-                ? null
-                : _tab == AppTab.channel && store.outputProcessingTarget != null
-                    ? 'Output processing'
-                    : _tab.label,
-            onNavigate: _navigateMixer,
-            onHome: () => _tab == AppTab.mixer
-                ? _openConnectionsHome()
-                : _go(AppTab.mixer),
-            homeLabel:
-                _tab == AppTab.mixer ? 'Back to Connections' : 'Back to Mixer',
-            onOpenTools: () => _go(AppTab.home),
-            readoutContent: readout);
-      });
+    listenable: Listenable.merge([_mixer, _fx, _fxReadout, _channelFocus]),
+    builder: (context, _) {
+      final compact =
+          MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
+      final store = widget.store;
+      Widget? readout;
+      if (_tab == AppTab.fx) {
+        final data = _fxReadoutSession == _fx.controlSession
+            ? _fxReadout.value
+            : null;
+        readout = SelectedControlReadout(
+          data:
+              data ??
+              const SelectedControlReadoutData(
+                target: 'FX',
+                label: 'Select a control',
+                value: '-',
+              ),
+          compact: compact,
+          connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
+          onConnection: () => _go(AppTab.connect),
+        );
+      } else if (_tab == AppTab.channel &&
+          store.outputProcessingTarget == null) {
+        readout = ChannelToolbar(
+          key: ValueKey((store.stripKey, store.bank, store.engine.driver)),
+          store: store,
+          compact: compact,
+          embedded: true,
+          controlFocus: _channelFocus,
+          onHome: () => _go(AppTab.mixer),
+          onTool: _channelTool,
+          onLock: () => store.locked ? store.cmdUnlock() : store.cmdLock(),
+          trailing: _mixer.demo
+              ? null
+              : ConsoleButton(
+                  label: _mixer.connectionDisplayName,
+                  variant: ConsoleButtonVariant.quiet,
+                  size: compact
+                      ? ConsoleButtonSize.dense
+                      : ConsoleButtonSize.compact,
+                  accent: ConsolePalette.of(context).mutedText,
+                  alignment: MainAxisAlignment.end,
+                  padding: ConsoleButtonPadding.none,
+                  onPressed: () => _go(AppTab.connect),
+                ),
+        );
+      }
+      return MixerToolbar(
+        showReadout: _tab != AppTab.recorder,
+        controller: _mixer,
+        compact: compact,
+        pageTitle: _tab == AppTab.mixer
+            ? null
+            : _tab == AppTab.channel && store.outputProcessingTarget != null
+            ? 'Output processing'
+            : _tab.label,
+        onNavigate: _navigateMixer,
+        onHome: () =>
+            _tab == AppTab.mixer ? _openConnectionsHome() : _go(AppTab.mixer),
+        homeLabel: _tab == AppTab.mixer
+            ? 'Back to Connections'
+            : 'Back to Mixer',
+        onOpenTools: () => _go(AppTab.home),
+        readoutContent: readout,
+      );
+    },
+  );
 
   Widget _mixerPage() => MixerPage(
-      controller: _mixer,
-      embedded: true,
-      onHome: () => _openConnectionsHome(),
-      onNavigate: _navigateMixer);
+    controller: _mixer,
+    embedded: true,
+    onHome: () => _openConnectionsHome(),
+    onNavigate: _navigateMixer,
+  );
 
   Widget _pageFor(AppTab t, AppStore store) =>
       KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
@@ -879,166 +966,211 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _pageContent(AppTab t, AppStore store) {
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
       return Center(
-          child: Padding(
-        padding: const EdgeInsets.all(24),
-        child: Text(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
             'Scenes and shows are unavailable while local access limits are active. Bulk recalls can change restricted controls.',
             style: TextStyle(
-                color: ConsolePalette.of(context).text, fontSize: AppDesign.sectionTitle)),
-      ));
+              color: ConsolePalette.of(context).text,
+              fontSize: AppDesign.sectionTitle,
+            ),
+          ),
+        ),
+      );
     }
     if (!store.engine.connected &&
         store.engine.driver != 'sim' &&
         store.engine.linkState != 'offline' &&
         {AppTab.mixer, AppTab.channel, AppTab.fx, AppTab.routing}.contains(t)) {
       return Center(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('Mixer disconnected',
-            style: TextStyle(
-                color: ConsolePalette.of(context).text, fontSize: AppDesign.sectionTitle)),
-        ConsoleButton(
-            label: 'Reconnect mixer',
-            variant: ConsoleButtonVariant.quiet,
-            onPressed: () => _go(AppTab.connect)),
-      ]));
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Mixer disconnected',
+              style: TextStyle(
+                color: ConsolePalette.of(context).text,
+                fontSize: AppDesign.sectionTitle,
+              ),
+            ),
+            ConsoleButton(
+              label: 'Reconnect mixer',
+              variant: ConsoleButtonVariant.quiet,
+              onPressed: () => _go(AppTab.connect),
+            ),
+          ],
+        ),
+      );
     }
     return switch (t) {
       AppTab.home => WorkspaceHome(
-          serverError: widget.api is RemoteHost ? store.transportError : '',
-          onReloadServer:
-              widget.api is RemoteHost && kIsWeb ? reloadBrowserSession : null,
-          onLeaveServer: widget.api is RemoteHost ? _leaveServer : null,
-          leaveServerLabel: kIsWeb ? 'Sign out' : 'Disconnect server',
-          onQuit: widget.desktop?.requestQuit,
-          onMixer: () => _go(AppTab.mixer),
-          onConnections: () => _openConnectionsHome(),
-          onConsoleControls: () => _go(AppTab.consoleControls),
-          onRecorder:
-              (widget.api is HostTransport) ? () => _go(AppTab.recorder) : null,
-          onNavigate: _navigateMixer,
-          onLayout: (anchor) => showMixerLayout(anchor, _mixer, _navigateMixer,
-              locked: widget.store.locked,
-              onLock: () => widget.store.locked
-                  ? widget.store.cmdUnlock()
-                  : widget.store.cmdLock())),
+        serverError: widget.api is RemoteHost ? store.transportError : '',
+        onReloadServer: widget.api is RemoteHost && kIsWeb
+            ? reloadBrowserSession
+            : null,
+        onLeaveServer: widget.api is RemoteHost ? _leaveServer : null,
+        leaveServerLabel: kIsWeb ? 'Sign out' : 'Disconnect server',
+        onQuit: widget.desktop?.requestQuit,
+        onMixer: () => _go(AppTab.mixer),
+        onConnections: () => _openConnectionsHome(),
+        onConsoleControls: () => _go(AppTab.consoleControls),
+        onRecorder: (widget.api is HostTransport)
+            ? () => _go(AppTab.recorder)
+            : null,
+        onNavigate: _navigateMixer,
+        onLayout: (anchor) => showMixerLayout(
+          anchor,
+          _mixer,
+          _navigateMixer,
+          locked: widget.store.locked,
+          onLock: () => widget.store.locked
+              ? widget.store.cmdUnlock()
+              : widget.store.cmdLock(),
+        ),
+      ),
       AppTab.mixer => _mixerPage(),
       AppTab.recorder => RecorderPage(
-          store: _recorder,
-          nativeStore: _scenes,
-          onMixer: () => _go(AppTab.mixer),
-          onFx: () => _go(AppTab.fx),
-          onSettings: () => _go(AppTab.settings),
-          onTools: () => _go(AppTab.home),
-          mixerName: _mixer.demo ? '' : _mixer.connectionDisplayName),
-      AppTab.meters =>
-        U4MetersPage(store: store, onClose: () => _go(AppTab.mixer)),
-      AppTab.channel => store.outputProcessingTarget != null
-          ? OutputProcessingPage(
-              store: store, onClose: () => _go(AppTab.mixer), embedded: true)
-          : ChannelPage(
-              key: ValueKey(
-                  (store.bank, store.engine.driver, store.connectionEpoch)),
-              stripKey: store.stripKey,
-              store: store,
-              mixerControls: _processingMixerControls(),
-              controlFocus: _channelFocus,
-              onChannelStep: _mixer.moveProcessingSelection),
+        store: _recorder,
+        nativeStore: _scenes,
+        onMixer: () => _go(AppTab.mixer),
+        onFx: () => _go(AppTab.fx),
+        onSettings: () => _go(AppTab.settings),
+        onTools: () => _go(AppTab.home),
+        mixerName: _mixer.demo ? '' : _mixer.connectionDisplayName,
+      ),
+      AppTab.meters => U4MetersPage(
+        store: store,
+        onClose: () => _go(AppTab.mixer),
+      ),
+      AppTab.channel =>
+        store.outputProcessingTarget != null
+            ? OutputProcessingPage(
+                store: store,
+                onClose: () => _go(AppTab.mixer),
+                embedded: true,
+              )
+            : ChannelPage(
+                key: ValueKey((
+                  store.bank,
+                  store.engine.driver,
+                  store.connectionEpoch,
+                )),
+                stripKey: store.stripKey,
+                store: store,
+                mixerControls: _processingMixerControls(),
+                controlFocus: _channelFocus,
+                onChannelStep: _mixer.moveProcessingSelection,
+              ),
       AppTab.scenes => U4ScenesPage(store: _scenes),
       AppTab.fx => U4FxPage(
-          store: _fx,
-          onReadout: (readout) {
-            if (!mounted || _tab != AppTab.fx) return;
-            _fxReadoutSession = _fx.controlSession;
-            _fxReadout.value = readout;
-          }),
+        store: _fx,
+        onReadout: (readout) {
+          if (!mounted || _tab != AppTab.fx) return;
+          _fxReadoutSession = _fx.controlSession;
+          _fxReadout.value = readout;
+        },
+      ),
       AppTab.routing => U4RoutingPage(store: _routing),
       AppTab.connect => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!widget.isRealEngine) const _EngineTagBanner(isReal: false),
-            Expanded(
-                child: U4ConnectionPage(
-                    store: _conn, onOpenDebug: () => _go(AppTab.debug))),
-          ],
-        ),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (!widget.isRealEngine) const _EngineTagBanner(isReal: false),
+          Expanded(
+            child: U4ConnectionPage(
+              store: _conn,
+              onOpenDebug: () => _go(AppTab.debug),
+            ),
+          ),
+        ],
+      ),
       AppTab.settings => U4SettingsPage(
-          initialSection: _settingsSection,
-          embedded: true,
-          store: _settings,
-          onClose: () {
-            _settingsSection = null;
-            _go(_prevTab);
-          },
-          onHome: () {
-            _settingsSection = null;
-            _openConnectionsHome(canReturn: !_showStart);
-          },
-          onOpenMixer: () {
-            _showStart = false;
-            _conn.connectSim();
-            _go(AppTab.mixer);
-          }),
+        desktop: widget.desktop,
+        initialSection: _settingsSection,
+        embedded: true,
+        store: _settings,
+        onClose: () {
+          _settingsSection = null;
+          _go(_prevTab);
+        },
+        onHome: () {
+          _settingsSection = null;
+          _openConnectionsHome(canReturn: !_showStart);
+        },
+        onOpenMixer: () {
+          _showStart = false;
+          _conn.connectSim();
+          _go(AppTab.mixer);
+        },
+      ),
       AppTab.debug => U4DebugPage(store: _debug),
       AppTab.consoleControls => ConsoleControlsPage(store: _consoleControls),
     };
   }
 
-  Widget _processingMixerControls() => LayoutBuilder(builder: (context, box) {
-        final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
-        return ListenableBuilder(
-            listenable: _mixer,
-            builder: (context, _) {
-              final selected = _mixer.selectedProcessing;
-              Widget strip(MixerChannel ch) {
-                final pan = ch.master || ch.channel == null
-                    ? null
-                    : _mixer.panNoteOf(ch.channel!);
-                final panFocus = pan == null
-                    ? null
-                    : ChannelFocus(
-                        title: 'Pan',
-                        label: 'L/R',
-                        text: () => panText(pan.value),
-                        entryText: () => (pan.value * 100).toStringAsFixed(0),
-                        valueListenable: pan,
-                        min: -100,
-                        max: 100,
-                        apply: (v) => _mixer.setPan(ch, v / 100));
-                return MixerStrip(
-                    channel: ch,
-                    controller: _mixer,
-                    identityChannel:
-                        ch.master ? _mixer.masterIdentityChannel : null,
-                    onControlFocus: (control) {
-                      // Null restores the toolbar's live per-strip fader readout.
-                      _channelFocus.value =
-                          control == MixerReadoutControl.pan ? panFocus : null;
-                    },
-                    compact: !wide,
-                    onOpen: () {});
-              }
+  Widget _processingMixerControls() => LayoutBuilder(
+    builder: (context, box) {
+      final wide =
+          MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+      return ListenableBuilder(
+        listenable: _mixer,
+        builder: (context, _) {
+          final selected = _mixer.selectedProcessing;
+          Widget strip(MixerChannel ch) {
+            final pan = ch.master || ch.channel == null
+                ? null
+                : _mixer.panNoteOf(ch.channel!);
+            final panFocus = pan == null
+                ? null
+                : ChannelFocus(
+                    title: 'Pan',
+                    label: 'L/R',
+                    text: () => panText(pan.value),
+                    entryText: () => (pan.value * 100).toStringAsFixed(0),
+                    valueListenable: pan,
+                    min: -100,
+                    max: 100,
+                    apply: (v) => _mixer.setPan(ch, v / 100),
+                  );
+            return MixerStrip(
+              channel: ch,
+              controller: _mixer,
+              identityChannel: ch.master ? _mixer.masterIdentityChannel : null,
+              onControlFocus: (control) {
+                // Null restores the toolbar's live per-strip fader readout.
+                _channelFocus.value = control == MixerReadoutControl.pan
+                    ? panFocus
+                    : null;
+              },
+              compact: !wide,
+              onOpen: () {},
+            );
+          }
 
-              if (!wide) {
-                return selected == null
+          if (!wide) {
+            return selected == null ? const SizedBox.shrink() : strip(selected);
+          }
+          final screen =
+              MediaQuery.sizeOf(context).width -
+              MediaQuery.paddingOf(context).horizontal;
+          final railWidth = MixerGeometry.railWidth(screen);
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: selected == null
                     ? const SizedBox.shrink()
-                    : strip(selected);
-              }
-              final screen = MediaQuery.sizeOf(context).width -
-                  MediaQuery.paddingOf(context).horizontal;
-              final railWidth = MixerGeometry.railWidth(screen);
-              return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Expanded(
-                        child: selected == null
-                            ? const SizedBox.shrink()
-                            : strip(selected)),
-                    SizedBox(
-                        width: railWidth,
-                        child: MixerBanks(controller: _mixer, vertical: true)),
-                  ]);
-            });
-      });
+                    : strip(selected),
+              ),
+              SizedBox(
+                width: railWidth,
+                child: MixerBanks(controller: _mixer, vertical: true),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
 }
 
 // Backend banner: the boot-time verdict stays loud on the Link tab.
@@ -1058,32 +1190,36 @@ class _EngineTagBanner extends StatelessWidget {
             ? ConsolePalette.of(context).successContainer
             : ConsolePalette.of(context).errorContainer,
         border: Border(
-            bottom: BorderSide(
-                color: isReal
-                    ? ConsolePalette.of(context).meterGreen
-                    : ConsolePalette.of(context).meterRed)),
+          bottom: BorderSide(
+            color: isReal
+                ? ConsolePalette.of(context).meterGreen
+                : ConsolePalette.of(context).meterRed,
+          ),
+        ),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            isReal
-                ? 'ENGINE: embedded openfader-engine (real)'
-                : 'ENGINE: FAKE sim fallback - native lib missing, desk impossible',
+            isReal ? 'ENGINE: embedded openfader-engine (real)' : 'ENGINE: FAKE sim fallback - native lib missing, desk impossible',
             style: TextStyle(
-                color: isReal
-                    ? ConsolePalette.of(context).onSuccessContainer
-                    : ConsolePalette.of(context).onErrorContainer,
-                fontSize: AppDesign.smallLabel,
-                fontWeight: FontWeight.w700),
+              color: isReal
+                  ? ConsolePalette.of(context).onSuccessContainer
+                  : ConsolePalette.of(context).onErrorContainer,
+              fontSize: AppDesign.smallLabel,
+              fontWeight: FontWeight.w700,
+            ),
           ),
           if (err != null && err.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(top: 2),
-              child: Text('FFI: $err',
-                  style: TextStyle(
-                      color: ConsolePalette.of(context).onErrorContainer,
-                      fontSize: AppDesign.minorText)),
+              child: Text(
+                'FFI: $err',
+                style: TextStyle(
+                  color: ConsolePalette.of(context).onErrorContainer,
+                  fontSize: AppDesign.minorText,
+                ),
+              ),
             ),
         ],
       ),
