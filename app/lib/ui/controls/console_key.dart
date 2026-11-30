@@ -34,7 +34,10 @@ enum ConsoleKeyTone {
 /// [AppDesign.touchTarget] tall around it.
 enum ConsoleKeySize {
   compact(AppDesign.keyCompactHeight),
-  regular(AppDesign.keyRegularHeight);
+  regular(AppDesign.keyRegularHeight),
+
+  /// Primary transport key (Record/Stop): taller body, larger label.
+  hero(AppDesign.keyRegularHeight + AppDesign.spaceLg);
 
   final double height;
   const ConsoleKeySize(this.height);
@@ -51,50 +54,64 @@ class RubberKeySkin {
   final Color highlight;
   final Color grainLight, grainDark;
   final bool grain;
-  const RubberKeySkin(
-      {required this.fill,
-      required this.text,
-      this.edge,
-      this.border,
-      required this.highlight,
-      required this.grainLight,
-      required this.grainDark,
-      this.grain = true});
+  const RubberKeySkin({
+    required this.fill,
+    required this.text,
+    this.edge,
+    this.border,
+    required this.highlight,
+    required this.grainLight,
+    required this.grainDark,
+    this.grain = true,
+  });
 
   /// Matte off body.
-  factory RubberKeySkin.off(ConsolePalette p,
-          {Color? border, Color? text, bool grain = true}) =>
-      RubberKeySkin(
-          fill: p.keyFill,
-          text: text ?? p.text,
-          border: border ?? p.keyBorder,
-          highlight: p.keyHighlight,
-          grainLight: p.keyGrainLight,
-          grainDark: p.keyGrainDark,
-          grain: grain);
+  factory RubberKeySkin.off(
+    ConsolePalette p, {
+    Color? border,
+    Color? text,
+    bool grain = true,
+  }) => RubberKeySkin(
+    fill: p.keyFill,
+    text: text ?? p.text,
+    border: border ?? p.keyBorder,
+    highlight: p.keyHighlight,
+    grainLight: p.keyGrainLight,
+    grainDark: p.keyGrainDark,
+    grain: grain,
+  );
 
   /// Solid on body of any [fill]; the base edge is a darker shade of it.
-  factory RubberKeySkin.filled(ConsolePalette p, Color fill, Color text,
-          {Color? edge}) =>
-      RubberKeySkin(
-          fill: fill,
-          text: text,
-          edge: edge ?? Color.lerp(fill, p.keyEdgeShade, .4),
-          highlight: p.keyHighlight,
-          grainLight: p.keyGrainLight,
-          grainDark: p.keyGrainDark);
+  factory RubberKeySkin.filled(
+    ConsolePalette p,
+    Color fill,
+    Color text, {
+    Color? edge,
+  }) => RubberKeySkin(
+    fill: fill,
+    text: text,
+    edge: edge ?? Color.lerp(fill, p.keyEdgeShade, .4),
+    highlight: p.keyHighlight,
+    grainLight: p.keyGrainLight,
+    grainDark: p.keyGrainDark,
+  );
 
-  factory RubberKeySkin.resolve(ConsolePalette p,
-      {ConsoleKeyTone tone = ConsoleKeyTone.neutral, bool on = false}) {
+  factory RubberKeySkin.resolve(
+    ConsolePalette p, {
+    ConsoleKeyTone tone = ConsoleKeyTone.neutral,
+    bool on = false,
+  }) {
     if (!on) return RubberKeySkin.off(p);
     return switch (tone) {
       ConsoleKeyTone.neutral || ConsoleKeyTone.pale => RubberKeySkin.filled(
-          p, p.keyPale, p.onKeyPale,
-          edge: p.keyPaleEdge),
-      ConsoleKeyTone.accent =>
-        RubberKeySkin.filled(p, p.accent, p.onAccent),
-      ConsoleKeyTone.danger || ConsoleKeyTone.mute =>
-        RubberKeySkin.filled(p, p.mute, p.onDanger),
+        p,
+        p.keyPale,
+        p.onKeyPale,
+        edge: p.keyPaleEdge,
+      ),
+      ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accent, p.onAccent),
+      ConsoleKeyTone.danger ||
+      ConsoleKeyTone.mute => RubberKeySkin.filled(p, p.mute, p.onDanger),
       ConsoleKeyTone.solo => RubberKeySkin.filled(p, p.solo, p.onSolo),
     };
   }
@@ -114,8 +131,16 @@ class RubberKeySkin {
       other.grainDark == grainDark &&
       other.grain == grain;
   @override
-  int get hashCode => Object.hash(fill, text, edge, border, highlight,
-      grainLight, grainDark, grain);
+  int get hashCode => Object.hash(
+    fill,
+    text,
+    edge,
+    border,
+    highlight,
+    grainLight,
+    grainDark,
+    grain,
+  );
 }
 
 /// Deterministic noise offsets for one grain tile, built once.
@@ -137,10 +162,11 @@ class RubberKeyPainter extends CustomPainter {
   final RubberKeySkin skin;
   final BorderRadius radius;
   final bool pressed;
-  const RubberKeyPainter(
-      {required this.skin,
-      this.radius = AppDesign.actionCorners,
-      this.pressed = false});
+  const RubberKeyPainter({
+    required this.skin,
+    this.radius = AppDesign.actionCorners,
+    this.pressed = false,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -161,20 +187,22 @@ class RubberKeyPainter extends CustomPainter {
     if (raised) {
       final r = radius.topLeft.x;
       canvas.drawLine(
-          Offset(r, AppDesign.keyHairline / 2),
-          Offset(size.width - r, AppDesign.keyHairline / 2),
-          Paint()
-            ..color = skin.highlight
-            ..strokeWidth = AppDesign.keyHairline);
+        Offset(r, AppDesign.keyHairline / 2),
+        Offset(size.width - r, AppDesign.keyHairline / 2),
+        Paint()
+          ..color = skin.highlight
+          ..strokeWidth = AppDesign.keyHairline,
+      );
     }
     canvas.restore();
     if (skin.border != null) {
       canvas.drawRRect(
-          body.deflate(AppDesign.keyHairline / 2),
-          Paint()
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = AppDesign.keyHairline
-            ..color = skin.border!);
+        body.deflate(AppDesign.keyHairline / 2),
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = AppDesign.keyHairline
+          ..color = skin.border!,
+      );
     }
   }
 
@@ -209,17 +237,20 @@ class RubberKeyPainter extends CustomPainter {
 /// the button is disabled). Use with `TextButton`; pair with a transparent
 /// `backgroundColor` and `foregroundColor: skin.text`.
 Widget Function(BuildContext, Set<WidgetState>, Widget?) rubberBackground(
-        RubberKeySkin skin,
-        {RubberKeySkin? disabledSkin,
-        BorderRadius radius = AppDesign.actionCorners}) =>
+  RubberKeySkin skin, {
+  RubberKeySkin? disabledSkin,
+  BorderRadius radius = AppDesign.actionCorners,
+}) =>
     (context, states, child) => CustomPaint(
-        painter: RubberKeyPainter(
-            skin: states.contains(WidgetState.disabled) && disabledSkin != null
-                ? disabledSkin
-                : skin,
-            radius: radius,
-            pressed: states.contains(WidgetState.pressed)),
-        child: child);
+      painter: RubberKeyPainter(
+        skin: states.contains(WidgetState.disabled) && disabledSkin != null
+            ? disabledSkin
+            : skin,
+        radius: radius,
+        pressed: states.contains(WidgetState.pressed),
+      ),
+      child: child,
+    );
 
 /// Rubber key: a momentary or toggle action with a matte body. Off keys are
 /// neutral; when [on], the key fills with [tone] and shows a darker base edge.
@@ -251,6 +282,7 @@ class ConsoleKey extends StatelessWidget {
 
   /// Stretch the painted body to the width it is given.
   final bool fillWidth;
+
   /// On-state fill override (for example a band colour); the label colour is
   /// derived from it. Off keys stay the neutral matte body.
   final Color? onColor;
@@ -260,6 +292,16 @@ class ConsoleKey extends StatelessWidget {
 
   /// Fills the width its parent allows instead of wrapping its label.
   final bool expand;
+
+  /// Fixed painted width; null sizes the key to its label.
+  final double? width;
+
+  /// Label/icon colour overriding the tone's (for example a red Record label).
+  final Color? foreground;
+
+  /// Widget after the label, such as a drop-down arrow. With [width] set the
+  /// label and trailing widget are spread to the key's ends.
+  final Widget? trailing;
   const ConsoleKey({
     super.key,
     required this.label,
@@ -277,71 +319,126 @@ class ConsoleKey extends StatelessWidget {
     this.onColor,
     this.glyph,
     this.expand = false,
+    this.width,
+    this.foreground,
+    this.trailing,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final skin = on && onColor != null
+    var skin = on && onColor != null
         ? RubberKeySkin.filled(p, onColor!, p.inkOn(onColor!))
         : RubberKeySkin.resolve(p, tone: tone, on: on);
+    if (foreground != null) {
+      skin = on
+          ? RubberKeySkin(
+              fill: skin.fill,
+              text: foreground!,
+              edge: skin.edge,
+              border: skin.border,
+              highlight: skin.highlight,
+              grainLight: skin.grainLight,
+              grainDark: skin.grainDark,
+              grain: skin.grain,
+            )
+          : RubberKeySkin.off(p, text: foreground);
+    }
     final visual = height ?? size.height;
     final name = semanticLabel ?? label;
     final reason = onPressed == null ? unavailableReason : null;
     return Semantics(
-        button: true,
-        container: true,
-        excludeSemantics: true,
-        enabled: onPressed != null,
-        onTap: onPressed,
-        toggled: toggle ? on : null,
-        label: reason == null ? name : '$name, $reason',
-        child: Tooltip(
-            message: reason ?? '',
-            child: ConsolePressFeedback(
-                enabled: onPressed != null,
-                child: SizedBox(
-                    height: math.max(AppDesign.touchTarget, visual),
-                    child: Center(
-                        child: TextButton(
-                            onPressed: onPressed,
-                            style: TextButton.styleFrom(
-                              backgroundColor: Colors.transparent,
-                              foregroundColor: skin.text,
-                              disabledForegroundColor: p.mutedText,
-                              minimumSize: Size(
-                                  fillWidth || expand ? double.infinity : 0,
-                                  visual),
-                              maximumSize: Size.fromHeight(visual),
-                              padding: EdgeInsets.symmetric(
-                                  horizontal: horizontalPadding),
-                              tapTargetSize: MaterialTapTargetSize.padded,
-                              shape: const RoundedRectangleBorder(
-                                  borderRadius: AppDesign.actionCorners),
-                              textStyle: AppDesign.type(
-                                  AppDesign.controlLabel,
-                                  weight: FontWeight.w600),
-                            ).copyWith(
-                                animationDuration:
-                                    MediaQuery.disableAnimationsOf(context)
-                                        ? Duration.zero
-                                        : ConsoleMotion.state,
-                                backgroundBuilder: rubberBackground(skin,
-                                    disabledSkin: skin.disabled(p))),
-                            child: ExcludeSemantics(
-                                child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                  if (icon != null) ...[
-                                    Icon(icon, size: AppDesign.removeIconSize),
-                                    const SizedBox(width: AppDesign.spaceSm),
-                                  ],
-                                  Flexible(
-                                      child: glyph ??
-                                          Text(label,
-                                              maxLines: 1,
-                                              overflow:
-                                                  TextOverflow.ellipsis)),
-                                ]))))))));
+      button: true,
+      container: true,
+      excludeSemantics: true,
+      enabled: onPressed != null,
+      onTap: onPressed,
+      toggled: toggle ? on : null,
+      label: reason == null ? name : '$name, $reason',
+      child: Tooltip(
+        message: reason ?? '',
+        child: ConsolePressFeedback(
+          enabled: onPressed != null,
+          child: SizedBox(
+            width: width,
+            height: math.max(AppDesign.touchTarget, visual),
+            child: Center(
+              widthFactor: width == null ? 1 : null,
+              child: TextButton(
+                onPressed: onPressed,
+                style:
+                    TextButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      foregroundColor: skin.text,
+                      disabledForegroundColor: p.mutedText,
+                      minimumSize: Size(
+                        width ?? (fillWidth || expand ? double.infinity : 0),
+                        visual,
+                      ),
+                      maximumSize: Size(width ?? double.infinity, visual),
+                      padding: EdgeInsets.symmetric(
+                        horizontal: horizontalPadding,
+                      ),
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: AppDesign.actionCorners,
+                      ),
+                      textStyle: AppDesign.type(
+                        size == ConsoleKeySize.hero
+                            ? AppDesign.entryValue
+                            : AppDesign.controlLabel,
+                        weight: FontWeight.w600,
+                      ),
+                    ).copyWith(
+                      animationDuration: MediaQuery.disableAnimationsOf(context)
+                          ? Duration.zero
+                          : ConsoleMotion.state,
+                      backgroundBuilder: rubberBackground(
+                        skin,
+                        disabledSkin: skin.disabled(p),
+                      ),
+                    ),
+                child: ExcludeSemantics(
+                  child: Row(
+                    mainAxisSize: width == null
+                        ? MainAxisSize.min
+                        : MainAxisSize.max,
+                    mainAxisAlignment: trailing == null
+                        ? MainAxisAlignment.center
+                        : MainAxisAlignment.spaceBetween,
+                    children: [
+                      Flexible(
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (icon != null) ...[
+                              Icon(icon, size: AppDesign.removeIconSize),
+                              const SizedBox(width: AppDesign.spaceSm),
+                            ],
+                            Flexible(
+                              child:
+                                  glyph ??
+                                  Text(
+                                    label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (trailing != null) ...[
+                        const SizedBox(width: AppDesign.spaceSm),
+                        trailing!,
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
