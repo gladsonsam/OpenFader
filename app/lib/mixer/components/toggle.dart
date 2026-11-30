@@ -33,7 +33,7 @@ class MixerToggleCell extends StatelessWidget {
     final isMaster = ch.master;
     final chIndex = ch.channel;
     final fontSize = visualHeight >= AppDesign.actionLargeHeight
-        ? AppDesign.controlLabel
+        ? AppDesign.rowLabel
         : AppDesign.body;
     switch (kind) {
       case MixerToggleKind.mute:

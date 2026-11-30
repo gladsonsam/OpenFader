@@ -155,7 +155,8 @@ class _MixerFaderState extends State<MixerFader> {
                                             child: CustomPaint(
                                                 painter: _CapPainter(
                                                     palette: ConsolePalette.of(
-                                                        context))))))))),
+                                                        context),
+                                                    pale: ch.master)))))))),
                 ])));
       });
 }
@@ -313,7 +314,7 @@ class _ScalePainter extends CustomPainter {
           : g.top + (1 - MixerFaderScale.positionForDb(mark.$1)) * g.travel;
       final x = s.width * (g.compact ? 66 / 96.2 : 127 / 178.2);
       final label = mark.$2;
-      final fontSize = s.width * (g.compact ? 11 / 96.2 : 14 / 178.2);
+      const fontSize = AppDesign.minorText;
       final labelTop = y - fontSize * .575;
       if (label == 'U') {
         // Barlow has no hollow-circle glyph. Paint the unity ring so a web
@@ -347,13 +348,18 @@ class _ScalePainter extends CustomPainter {
 
 class _CapPainter extends CustomPainter {
   final ConsolePalette palette;
-  const _CapPainter({required this.palette});
+
+  /// Master cap: pale neutral body with dark grip and line.
+  final bool pale;
+  const _CapPainter({required this.palette, this.pale = false});
   @override
   void paint(Canvas c, Size s) {
+    final grip = pale ? palette.panGrip : palette.capGrip;
+    final gripLight = pale ? palette.keyHighlight : palette.capGripLight;
     // Ribbed grip zones frame the position line.
-    mixerBox(c, Offset.zero & s, palette.cap,
+    mixerBox(c, Offset.zero & s, pale ? palette.keyPale : palette.cap,
         radius: math.min(AppDesign.actionRadius, s.width * .18),
-        border: palette.capBorder);
+        border: pale ? palette.keyPaleEdge : palette.capBorder);
     // Ribbed grips: repeating dark slits across the top and bottom zones.
     // All insets are proportional so the small phone cap keeps the same
     // look as the large tablet one (design: 14px inset on an 84px cap).
@@ -364,12 +370,12 @@ class _CapPainter extends CustomPainter {
       final top = zone == 0 ? ribTop : s.height - ribTop - 2 * ribGap - 3;
       for (var row = 0; row < 3; row++) {
         mixerBox(c, Rect.fromLTWH(ix, top + row * ribGap, s.width - 2 * ix, 2),
-            palette.capGrip,
+            grip,
             radius: 1);
         mixerBox(
             c,
             Rect.fromLTWH(ix, top + row * ribGap + 2, s.width - 2 * ix, 1),
-            palette.capGripLight,
+            gripLight,
             radius: 1);
       }
     }
@@ -377,10 +383,11 @@ class _CapPainter extends CustomPainter {
     mixerBox(
         c,
         Rect.fromLTWH(ix, s.height / 2 - lineH / 2, s.width - 2 * ix, lineH),
-        palette.faderAccent,
+        pale ? palette.onKeyPale : palette.faderAccent,
         radius: 3);
   }
 
   @override
-  bool shouldRepaint(_CapPainter old) => old.palette != palette;
+  bool shouldRepaint(_CapPainter old) =>
+      old.palette != palette || old.pale != pale;
 }
