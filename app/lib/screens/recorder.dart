@@ -16,6 +16,9 @@ import '../core/native_library_store.dart';
 
 import '../ui/console.dart';
 import 'recorder_arrangement.dart';
+import 'recorder_header.dart';
+import 'recorder_levels.dart';
+import 'recorder_takes.dart';
 
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
@@ -527,6 +530,9 @@ class _RecorderPageState extends State<RecorderPage> {
   Object? _loopTake;
   String? _previewTakeId;
   bool _startingPlay = false;
+
+  /// Record is the default view; Playback shows the open take's arrangement.
+  bool _playbackView = false;
 
   Map<String, dynamic> _snapshotLinks = {};
   Map<String, String> _importNames = {};
@@ -1402,20 +1408,6 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  static String _time(dynamic frames, dynamic rate) {
-    final seconds = (frames is num && rate is num && rate > 0)
-        ? (frames / rate).floor()
-        : 0;
-    return '${(seconds ~/ 3600).toString().padLeft(2, '0')}:${((seconds ~/ 60) % 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}';
-  }
-
-  static String _clock(dynamic frames, dynamic rate) {
-    final hundredths = frames is num && rate is num && rate > 0
-        ? (frames * 100 / rate).floor() % 100
-        : 0;
-    return '${_time(frames, rate)}.${hundredths.toString().padLeft(2, '0')}';
-  }
-
   static String _takeDate(dynamic id) {
     final match = RegExp(r'^take-(\d+)').firstMatch('$id');
     final micros = int.tryParse(match?.group(1) ?? '');
@@ -1664,10 +1656,262 @@ class _RecorderPageState extends State<RecorderPage> {
               ),
       );
 
+  /// Width of the Record / Stop key and of the transport keys in playback.
+  static const double _recordKeyWidth = 220;
+  static const double _modeKeyWidth = 120;
+  static const double _transportKeyWidth = 112;
+  static const double _pickerKeyWidth = 240;
+  static const double _soundcheckKeyWidth = 160;
+  static const double _toolsKeyWidth = 100;
+
+  static String _hms(dynamic frames, dynamic rate) {
+    final seconds = (frames is num && rate is num && rate > 0)
+        ? (frames / rate).floor()
+        : 0;
+    final h = seconds ~/ 3600;
+    return '$h:${((seconds ~/ 60) % 60).toString().padLeft(2, '0')}:'
+        '${(seconds % 60).toString().padLeft(2, '0')}';
+  }
+
+  /// 24-bit WAV segments: bytes per second of capture for [channels] at [rate].
+  static String? _remaining(dynamic freeBytes, int channels, dynamic rate) {
+    if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
+      return null;
+    }
+    final seconds = freeBytes / (channels * rate * 3);
+    final minutes = (seconds / 60).floor();
+    if (minutes >= 60 * 100) return '100+ h';
+    return minutes >= 60
+        ? '${minutes ~/ 60} h ${(minutes % 60).toString().padLeft(2, '0')} m'
+        : '$minutes m';
+  }
+
+  PopupMenuItem<String> _menuItem(
+    String value,
+    String label, {
+    bool enabled = true,
+    String? reason,
+  }) => PopupMenuItem<String>(
+    value: value,
+    enabled: enabled,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label),
+        if (!enabled && reason != null)
+          ConsoleText(
+            reason,
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
+          ),
+      ],
+    ),
+  );
+
+  Future<void> _openTakes(String? currentId) async {
+    final s = store.state;
+    final live = s['input_mode'] == 'live' && s['transport'] == 'stopped';
+    final transfer = !kIsWeb && store.canAdminRemote && _localTransferAvailable;
+    final canLink =
+        store.canAdminRemote &&
+        !store.pending &&
+        live &&
+        widget.nativeStore.nativeWritable;
+    final choice = await showRecorderTakes(
+      context,
+      store: store,
+      currentId: currentId,
+      nameOf: _takeName,
+      dateOf: (take) => _takeDate(take['id']).replaceFirst(' · ', ''),
+      durationOf: (take) => _hms(take['duration_frames'], take['sample_rate']),
+      reasons: RecorderTakeReasons(
+        open: store.pending
+            ? 'Waiting for the recorder…'
+            : s['transport'] == 'recording'
+            ? 'Recording continues. Stop recording to open another take.'
+            : !live
+            ? 'Return to live inputs and stop playback to open another take.'
+            : null,
+        importTake: !transfer
+            ? 'Import and export are available on the recorder computer.'
+            : _transferBusy || !live || store.pending
+            ? 'Return to live inputs to import.'
+            : null,
+        export: !transfer
+            ? 'Import and export are available on the recorder computer.'
+            : _transferBusy || !live || store.pending
+            ? 'Return to live inputs to export.'
+            : null,
+        linkSnapshot: canLink
+            ? null
+            : 'Linking needs the local recorder and a writable mixer connection.',
+        recover: _canPrepare && store.canAdminRemote
+            ? null
+            : 'Recovery needs the local recorder with live inputs.',
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final id = choice.id;
+    switch (choice.action) {
+      case RecorderTakeAction.open:
+        if (id == null) return;
+        // Switching the viewed take never changes active playback or routing.
+        if (store.state['input_mode'] != 'live' ||
+            store.state['transport'] != 'stopped' ||
+            store.pending) {
+          _fail('Return to live inputs before opening another take.');
+          return;
+        }
+        setState(() {
+          _playbackView = true;
+          _previewTakeId = id;
+          _draftId = _draftName = _draftDeviceId = null;
+          _loopStart = _loopEnd = null;
+          _loopTake = null;
+        });
+      case RecorderTakeAction.importTake:
+        await _transferTake(importing: true);
+      case RecorderTakeAction.export:
+        if (id != null) await _transferTake(importing: false, takeId: id);
+      case RecorderTakeAction.linkSnapshot:
+        if (id != null) await _linkSnapshot(id);
+      case RecorderTakeAction.recover:
+        if (id != null) await _recoverTake(id);
+    }
+  }
+
+  Future<void> _openTools(
+    BuildContext anchor, {
+    required Map<String, dynamic>? take,
+    required bool prepared,
+    required bool enabled,
+    required bool recording,
+    required bool soundcheck,
+    required bool recovery,
+    required bool manualRestore,
+    required bool canSeek,
+    required bool canLoop,
+    required bool hasLoop,
+    required bool canExport,
+  }) async {
+    final complete = take?['complete'] == true;
+    final linked = take != null && _snapshotLinks.containsKey(take['id']);
+    final action = await showAnchoredMenu<String>(anchor, [
+      _menuItem(
+        'new',
+        'New take',
+        enabled: _canPrepare,
+        reason: 'Return to live inputs and stop first.',
+      ),
+      _menuItem(
+        'setup',
+        'Audio setup',
+        enabled: !recording,
+        reason: 'Stop recording first.',
+      ),
+      if (take != null && !recording) ...[
+        if (complete) _menuItem('details', 'Take details'),
+        if (prepared) ...[
+          _menuItem(
+            'goto',
+            'Go to time',
+            enabled: canSeek,
+            reason: 'Seeking is unavailable for this playback session.',
+          ),
+          _menuItem(
+            'loop',
+            'Loop range',
+            enabled: canLoop,
+            reason: 'Looping is unavailable for this playback session.',
+          ),
+          if (hasLoop)
+            _menuItem('clear_loop', 'Clear loop', enabled: enabled),
+        ],
+        if (complete) ...[
+          _menuItem(
+            'export',
+            'Export take',
+            enabled: canExport,
+            reason: 'Needs the recorder computer with live inputs.',
+          ),
+          _menuItem(
+            'snapshot',
+            'Link mixer snapshot',
+            enabled: enabled && !recording && !soundcheck,
+            reason: 'Needs live inputs and a writable mixer connection.',
+          ),
+          if (linked) ...[
+            _menuItem(
+              'recall',
+              'Recall linked snapshot…',
+              enabled: _safeToRecall,
+              reason: 'Needs live inputs and a verified mixer.',
+            ),
+            _menuItem('unlink', 'Remove snapshot link'),
+          ],
+        ],
+        _menuItem(
+          'delete',
+          'Delete take…',
+          enabled: _canPrepare && !_transferBusy,
+          reason: 'Return to live inputs and stop first.',
+        ),
+      ],
+      if ((soundcheck || recovery) && !manualRestore)
+        _menuItem('return', 'Return to live', enabled: enabled),
+      const PopupMenuDivider(),
+      _menuItem('mixer', 'Mixer'),
+      _menuItem('fx', 'Effects'),
+      _menuItem('settings', 'Settings'),
+      _menuItem('tools', 'Workspace tools'),
+    ]);
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'new':
+        await _newTake();
+      case 'setup':
+        _showSetup(context, store);
+      case 'details':
+        if (take != null) await _inspectTake(take);
+      case 'goto':
+        if (take != null) await _goToTime(take);
+      case 'loop':
+        if (take != null) await _setLoop(take);
+      case 'clear_loop':
+        if (take != null) await _clearLoop(take);
+      case 'export':
+        if (take != null) {
+          await _transferTake(importing: false, takeId: take['id'] as String);
+        }
+      case 'snapshot':
+        if (take != null) await _linkSnapshot(take['id'] as String);
+      case 'recall':
+        if (take != null) await _offerSnapshotRecall(take['id'] as String);
+      case 'unlink':
+        if (take != null) await _unlinkSnapshot(take['id'] as String);
+      case 'delete':
+        if (take != null) {
+          await _deleteTake(store, take['id'] as String, _takeName(take));
+        }
+      case 'return':
+        await _returnLive();
+      case 'mixer':
+        widget.onMixer();
+      case 'fx':
+        widget.onFx();
+      case 'settings':
+        widget.onSettings();
+      case 'tools':
+        widget.onTools();
+    }
+  }
+
   Widget _workspace(BuildContext context) => ListenableBuilder(
     listenable: store,
     builder: (context, _) {
       final p = ConsolePalette.of(context);
+      final large = ConsoleDensity.of(context).largeTargets;
       final s = store.state;
       final transport = '${s['transport'] ?? 'stopped'}';
       final mode = '${s['input_mode'] ?? 'live'}';
@@ -1676,6 +1920,10 @@ class _RecorderPageState extends State<RecorderPage> {
       // The restore panel owns the only return action while manual routing is out.
       final manualRestore = recovery && s['manual_routing'] == true;
       final recording = transport == 'recording';
+      // Recording-first: the Record view is the default. Playback is the
+      // arrangement for the open take; soundcheck and recovery imply it.
+      final playbackView =
+          !recording && (soundcheck || recovery || _playbackView);
       final selectedTake = s['selected_take_id'];
       if (recording && selectedTake is String) {
         _capturePreviewId = selectedTake;
@@ -1690,7 +1938,7 @@ class _RecorderPageState extends State<RecorderPage> {
         ..sort((a, b) => _takeTimestamp(b).compareTo(_takeTimestamp(a)));
       final previewId = recording || soundcheck
           ? selectedTake as String?
-          : _draftId != null
+          : _draftId != null && !playbackView
           ? null
           : _previewTakeId ??
                 (completed.any((t) => t['id'] == selectedTake)
@@ -1708,10 +1956,7 @@ class _RecorderPageState extends State<RecorderPage> {
           .firstOrNull;
       final rate = recording
           ? s['sample_rate']
-          : take?['sample_rate'] ?? s['sample_rate'];
-      final title = recording
-          ? (take != null ? _takeName(take) : _draftName ?? 'Recording')
-          : _draftName ?? (take != null ? _takeName(take) : 'Recorder');
+          : take?['sample_rate'] ?? s['sample_rate'] ?? device?['sample_rate'];
       final recordReason = !store.connected
           ? 'Recorder computer unavailable. Reconnect to continue.'
           : s['available'] != true
@@ -1738,164 +1983,14 @@ class _RecorderPageState extends State<RecorderPage> {
         color: p.panel,
         child: child,
       );
-      final empty =
-          take == null &&
-          _draftId == null &&
-          !recording &&
-          !soundcheck &&
-          !recovery;
-      final canExport = take?['complete'] == true && _localTransferAvailable;
-      final liveStopped = s['input_mode'] == 'live' && transport == 'stopped';
-      final headerActions = Wrap(
-        spacing: AppDesign.spaceSm,
-        runSpacing: AppDesign.spaceXs,
-        children: [
-          ConsoleButton(
-            label: 'Browse takes',
-            icon: Icons.folder_open_outlined,
-            onPressed: store.pending ? null : () => _browseTakes(previewId),
-          ),
-          ConsoleButton(
-            label: 'Audio setup',
-            icon: Icons.usb,
-            onPressed: () => _showSetup(context, store),
-          ),
-          if (canExport)
-            ConsoleButton(
-              label: 'Export',
-              icon: Icons.file_download_outlined,
-              onPressed:
-                  store.connected &&
-                      liveStopped &&
-                      !store.pending &&
-                      !_transferBusy
-                  ? () => _transferTake(
-                      importing: false,
-                      takeId: take!['id'] as String,
-                    )
-                  : null,
-            ),
-        ],
-      );
-      final header = LayoutBuilder(
-        builder: (context, constraints) {
-          final narrow = constraints.maxWidth < AppDesign.narrowBreakpoint;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  ConsoleButton(
-                    label: 'Mixer',
-                    icon: Icons.arrow_back,
-                    onPressed: widget.onMixer,
-                  ),
-                  const SizedBox(width: AppDesign.spaceSm),
-                  Expanded(
-                    child: ConsoleText(
-                      title,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      role: ConsoleTextRole.sectionTitle,
-                    ),
-                  ),
-                  if (!narrow) headerActions,
-                  PopupMenuButton<String>(
-                    tooltip: 'Recorder actions',
-                    onSelected: (action) {
-                      switch (action) {
-                        case 'new':
-                          _newTake();
-                        case 'clear_loop':
-                          if (take != null && prepared && enabled) {
-                            _clearLoop(take);
-                          }
-                        case 'delete':
-                          if (take != null) {
-                            _deleteTake(
-                              store,
-                              take['id'] as String,
-                              _takeName(take),
-                            );
-                          }
-                        case 'details':
-                          if (take != null) _inspectTake(take);
-                        case 'snapshot':
-                          if (take != null) _linkSnapshot(take['id'] as String);
-                        case 'recall':
-                          if (take != null && _safeToRecall) {
-                            _offerSnapshotRecall(take['id'] as String);
-                          }
-                        case 'unlink':
-                          if (take != null) {
-                            _unlinkSnapshot(take['id'] as String);
-                          }
-                        case 'fx':
-                          widget.onFx();
-                        case 'settings':
-                          widget.onSettings();
-                        case 'tools':
-                          widget.onTools();
-                      }
-                    },
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'new',
-                        enabled: _canPrepare,
-                        child: const Text('New take'),
-                      ),
-                      if (prepared &&
-                          caps['loop'] == true &&
-                          (s['loop_enabled'] == true ||
-                              (_loopTake == previewId && _loopStart != null)))
-                        PopupMenuItem(
-                          value: 'clear_loop',
-                          enabled: enabled,
-                          child: const Text('Clear loop'),
-                        ),
-                      if (take != null)
-                        PopupMenuItem(
-                          value: 'delete',
-                          enabled: _canPrepare && !_transferBusy,
-                          child: const Text('Delete take…'),
-                        ),
-                      if (take?['complete'] == true) ...[
-                        const PopupMenuItem(
-                          value: 'details',
-                          child: Text('Take details'),
-                        ),
-                        PopupMenuItem(
-                          value: 'snapshot',
-                          enabled: enabled && !recording && !soundcheck,
-                          child: const Text('Link mixer snapshot'),
-                        ),
-                        if (_snapshotLinks.containsKey(take?['id'])) ...[
-                          PopupMenuItem(
-                            value: 'recall',
-                            enabled: _safeToRecall,
-                            child: const Text('Recall linked snapshot…'),
-                          ),
-                          const PopupMenuItem(
-                            value: 'unlink',
-                            child: Text('Remove snapshot link'),
-                          ),
-                        ],
-                      ],
-                    ],
-                  ),
-                ],
-              ),
-              if (narrow)
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceSm,
-                  ),
-                  child: headerActions,
-                ),
-            ],
-          );
-        },
-      );
+      final canExport =
+          take?['complete'] == true &&
+          _localTransferAvailable &&
+          store.connected &&
+          s['input_mode'] == 'live' &&
+          transport == 'stopped' &&
+          !store.pending &&
+          !_transferBusy;
       final canRecord =
           _canPrepare &&
           caps['recording'] == true &&
@@ -1913,176 +2008,361 @@ class _RecorderPageState extends State<RecorderPage> {
           enabled && prepared && caps['seek'] == true && take != null;
       final canLoop =
           enabled && prepared && caps['loop'] == true && take != null;
-      final position = _clock(
-        recording
-            ? s['recorded_frames']
-            : prepared
-            ? s['position_frames']
-            : 0,
-        rate,
-      );
-      final transportLabel = recording
-          ? 'Recording'
-          : soundcheck
-          ? switch (transport) {
-              'playing' => 'Playing',
-              'paused' => 'Paused',
-              _ => 'Stopped',
-            }
+      final hasLoop =
+          prepared &&
+          caps['loop'] == true &&
+          (s['loop_enabled'] == true ||
+              (_loopTake == previewId && _loopStart != null));
+      final playReason = !store.connected
+          ? 'Recorder computer unavailable. Reconnect to continue.'
+          : recovery
+          ? 'Resolve routing recovery first.'
+          : store.pending || _startingPlay
+          ? 'Waiting for the recorder…'
+          : _transferBusy
+          ? 'Wait for the transfer to finish.'
+          : s['available'] != true
+          ? '${s['unavailable_reason'] ?? 'Recorder unavailable.'}'
+          : take?['complete'] != true && !soundcheck
+          ? 'Open a saved take first.'
           : null;
-      final recordAction = ConsoleButton(
-        label: recording ? 'Stop recording' : 'Record',
-        icon: recording ? Icons.stop : Icons.fiber_manual_record,
-        variant: recording
-            ? ConsoleButtonVariant.danger
-            : ConsoleButtonVariant.secondary,
-        onPressed: recording
-            ? (store.pending ? null : () => store.command('stop'))
-            : canRecord
-            ? _record
-            : null,
+
+      // Channel layout for the Record view comes from the host, never from a
+      // mixer model: the capture interface's input count and capture names.
+      final peaks = s['live_peaks'] is List ? s['live_peaks'] as List : const [];
+      final deviceInputs = (device?['input_channels'] as num?)?.toInt() ?? 0;
+      final stateChannels = recorderChannelCount(s);
+      final channels = (recording
+              ? (stateChannels > 0 ? stateChannels : peaks.length)
+              : (deviceInputs > 0 ? deviceInputs : stateChannels))
+          .clamp(0, 64);
+      final captureNames = s['capture_channel_names'] is List &&
+              (s['capture_channel_names'] as List).isNotEmpty
+          ? s['capture_channel_names']
+          : s['channel_names'];
+      final names = recorderChannelNames({'channel_names': captureNames});
+      final takeNumber = store.takes.length + 1;
+      final recordTitle = recording
+          ? (take != null ? _takeName(take) : _draftName ?? 'Recording')
+          : _draftName ?? 'Take $takeNumber';
+      final kHz = rate is num && rate > 0
+          ? '${(rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1)} kHz'
+          : null;
+      final format = [
+        if (recording) 'Recording' else 'Ready',
+        ?kHz,
+        '24-bit',
+        if (channels > 0) '$channels ch',
+      ].join(' · ');
+      final remaining = _remaining(
+        s['disk_free_bytes'],
+        channels,
+        s['sample_rate'] ?? device?['sample_rate'],
       );
-      final transportControls = Wrap(
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: AppDesign.spaceMd,
-        runSpacing: AppDesign.spaceSm,
+      final heroKeyHeight = large
+          ? ConsoleKeySize.hero.height
+          : ConsoleKeySize.regular.height + AppDesign.spaceSm;
+
+      final home = ConsoleIconButton(
+        label: 'Mixer',
+        filled: true,
+        onPressed: widget.onMixer,
+        child: const Icon(Icons.home_outlined),
+      );
+      final modeKeys = Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          if (!recovery)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppDesign.spaceSm,
-              runSpacing: AppDesign.spaceXs,
-              children: [
-                if (!recording)
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(minWidth: 110),
-                    child: ConsoleButton(
-                      label: _startingPlay
-                          ? 'Preparing…'
-                          : transport == 'playing'
-                          ? 'Pause'
-                          : transport == 'paused'
-                          ? 'Resume'
-                          : soundcheck
-                          ? 'Play'
-                          : 'Play take',
-                      icon: transport == 'playing'
-                          ? Icons.pause
-                          : Icons.play_arrow,
-                      variant: ConsoleButtonVariant.primary,
-                      onPressed: canPlay
-                          ? () => _playSelected(previewId)
-                          : null,
-                    ),
-                  ),
-                if (soundcheck)
-                  ConsoleIconButton(
-                    label: 'Stop playback',
-                    onPressed: enabled ? () => store.command('stop') : null,
-                    child: const Icon(Icons.stop),
-                  ),
-                if (!soundcheck) recordAction,
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      position,
-                      style: TextStyle(
-                        color: recording ? p.meterRed : p.text,
-                        fontFamily: 'Barlow Condensed',
-                        fontSize: AppDesign.entryValue,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                    if (transportLabel != null)
-                      ConsoleText(
-                        transportLabel,
-                        role: ConsoleTextRole.caption,
-                        tone: ConsoleTextTone.muted,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          if (soundcheck || recovery && !manualRestore)
-            Wrap(
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: AppDesign.spaceSm,
-              runSpacing: AppDesign.spaceXs,
-              children: [
-                if (prepared) ...[
-                  ConsoleButton(
-                    label: 'Go to time',
-                    onPressed: canSeek ? () => _goToTime(take) : null,
-                  ),
-                  ConsoleButton(
-                    icon: Icons.repeat,
-                    label: 'Loop range',
-                    onPressed: canLoop ? () => _setLoop(take) : null,
-                  ),
-                ],
-                ConsoleButton(
-                  label: 'Return to live',
-                  onPressed: enabled ? _returnLive : null,
-                ),
-              ],
-            ),
+          ConsoleKey(
+            label: 'Record',
+            toggle: true,
+            on: !playbackView,
+            foreground: p.mute,
+            width: _modeKeyWidth,
+            onPressed: !playbackView
+                ? () {}
+                : soundcheck || recovery
+                ? null
+                : () => setState(() => _playbackView = false),
+            unavailableReason: 'Return to live inputs to record.',
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+          ConsoleKey(
+            label: 'Playback',
+            toggle: true,
+            on: playbackView,
+            width: _modeKeyWidth,
+            onPressed: playbackView
+                ? () {}
+                : recording
+                ? null
+                : () => setState(() => _playbackView = true),
+            unavailableReason: 'Stop recording to open playback.',
+          ),
         ],
       );
+      final tools = Builder(
+        builder: (anchor) => ConsoleButton(
+          label: 'Tools',
+          accent: p.accent,
+          size: ConsoleButtonSize.large,
+          onPressed: () => _openTools(
+            anchor,
+            take: take,
+            prepared: prepared,
+            enabled: enabled,
+            recording: recording,
+            soundcheck: soundcheck,
+            recovery: recovery,
+            manualRestore: manualRestore,
+            canSeek: canSeek,
+            canLoop: canLoop,
+            hasLoop: hasLoop,
+            canExport: canExport,
+          ),
+        ),
+      );
+
+      final Widget header;
+      if (!playbackView) {
+        header = RecorderHeaderBar(
+          lead: Row(mainAxisSize: MainAxisSize.min, children: [
+            home,
+            const SizedBox(width: AppDesign.spaceSm),
+            modeKeys,
+          ]),
+          info: RecorderTitle(title: recordTitle, detail: format),
+          clock: RecorderClockWell(
+            hero: true,
+            text: _hms(recording ? s['recorded_frames'] : 0, rate),
+            danger: recording,
+            dim: !recording,
+          ),
+          actions: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ConsoleText(
+                    remaining ?? '—',
+                    role: ConsoleTextRole.sectionTitle,
+                  ),
+                  ConsoleText(
+                    remaining == null ? 'disk space unknown' : 'left on disk',
+                    role: ConsoleTextRole.caption,
+                    tone: ConsoleTextTone.muted,
+                  ),
+                ],
+              ),
+              const SizedBox(width: AppDesign.spaceLg),
+              ConsoleKey(
+                label: '',
+                semanticLabel: 'Add marker',
+                icon: Icons.flag_outlined,
+                width: AppDesign.touchTarget + AppDesign.spaceXl,
+                height: heroKeyHeight,
+                onPressed: null,
+                unavailableReason:
+                    'Markers are not supported by the recorder host yet.',
+              ),
+              const SizedBox(width: AppDesign.spaceSm),
+              recording
+                  ? ConsoleKey(
+                      label: 'Stop',
+                      icon: Icons.stop,
+                      size: ConsoleKeySize.hero,
+                      height: heroKeyHeight,
+                      tone: ConsoleKeyTone.danger,
+                      on: true,
+                      width: _recordKeyWidth,
+                      onPressed: store.pending
+                          ? null
+                          : () => store.command('stop'),
+                      unavailableReason: 'Waiting for the recorder…',
+                    )
+                  : ConsoleKey(
+                      label: 'Record',
+                      icon: Icons.fiber_manual_record,
+                      size: ConsoleKeySize.hero,
+                      height: heroKeyHeight,
+                      foreground: p.mute,
+                      width: _recordKeyWidth,
+                      onPressed: canRecord ? _record : null,
+                      unavailableReason: recordReason,
+                    ),
+            ],
+          ),
+          tools: SizedBox(width: _toolsKeyWidth, child: tools),
+        );
+      } else {
+        final playLabel = _startingPlay
+            ? 'Preparing…'
+            : transport == 'playing'
+            ? 'Pause'
+            : transport == 'paused'
+            ? 'Resume'
+            : 'Play';
+        final duration = take == null
+            ? null
+            : _hms(take['duration_frames'], take['sample_rate']);
+        header = RecorderHeaderBar(
+          clockFlex: 2,
+          lead: Row(mainAxisSize: MainAxisSize.min, children: [
+            home,
+            const SizedBox(width: AppDesign.spaceSm),
+            modeKeys,
+          ]),
+          clock: Row(
+            children: [
+              ConsoleKey(
+                label: playLabel,
+                icon: transport == 'playing' ? Icons.pause : Icons.play_arrow,
+                tone: ConsoleKeyTone.accent,
+                on: transport == 'playing',
+                width: _transportKeyWidth,
+                onPressed: canPlay ? () => _playSelected(previewId) : null,
+                unavailableReason: playReason,
+              ),
+              if (soundcheck) ...[
+                const SizedBox(width: AppDesign.spaceSm),
+                ConsoleKey(
+                  label: '',
+                  semanticLabel: 'Stop playback',
+                  icon: Icons.stop,
+                  width: AppDesign.touchTarget + AppDesign.spaceSm,
+                  onPressed: enabled ? () => store.command('stop') : null,
+                  unavailableReason: 'Waiting for the recorder…',
+                ),
+              ],
+              const SizedBox(width: AppDesign.spaceSm),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 200),
+                  child: RecorderClockWell(
+                    text: _hms(prepared ? s['position_frames'] : 0, rate),
+                    dim: !prepared,
+                  ),
+                ),
+              ),
+              if (duration != null) ...[
+                const SizedBox(width: AppDesign.spaceMd),
+                ConsoleText(
+                  'of $duration',
+                  role: ConsoleTextRole.body,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                ),
+              ],
+            ],
+          ),
+          actions: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              ConsoleKey(
+                label: take != null ? _takeName(take) : 'Takes',
+                semanticLabel: 'Choose take',
+                icon: Icons.format_list_bulleted,
+                trailing: const Icon(Icons.expand_more, size: AppDesign.iconSize),
+                width: _pickerKeyWidth,
+                onPressed: store.pending ? null : () => _openTakes(previewId),
+                unavailableReason: 'Waiting for the recorder…',
+              ),
+              const SizedBox(width: AppDesign.spaceSm),
+              ConsoleKey(
+                label: 'Soundcheck',
+                icon: Icons.tune,
+                toggle: true,
+                on: soundcheck,
+                tone: ConsoleKeyTone.accent,
+                width: _soundcheckKeyWidth,
+                onPressed: soundcheck
+                    ? (enabled && !manualRestore ? _returnLive : null)
+                    : canPlay
+                    ? () => _playSelected(previewId)
+                    : null,
+                unavailableReason: soundcheck
+                    ? 'Waiting for the recorder…'
+                    : playReason,
+              ),
+            ],
+          ),
+          tools: SizedBox(width: _toolsKeyWidth, child: tools),
+        );
+      }
+
+      final Widget body;
+      if (!playbackView) {
+        final note = recordReason != null && !recording && store.connected
+            ? 'Recording · $recordReason'
+            : !recording
+            ? 'Input levels show while recording.'
+            : null;
+        body = Padding(
+          padding: const EdgeInsets.all(AppDesign.spaceMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: RecorderLevels(
+                  store: store,
+                  channels: channels,
+                  names: names,
+                  recording: recording,
+                ),
+              ),
+              const SizedBox(height: AppDesign.spaceSm),
+              RecorderStatusBar(
+                device: device != null
+                    ? 'Input · ${device['name']}'
+                    : 'No audio interface',
+                note: note,
+                dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
+              ),
+            ],
+          ),
+        );
+      } else if (take == null && !soundcheck && !recovery) {
+        body = _emptyWorkspace(store.connected ? recordReason : null);
+      } else {
+        body = RecorderArrangement(
+          store: store,
+          previewTakeId: previewId,
+          takeName: _draftName ?? (take != null ? _takeName(take) : null),
+          loopStartFrame: _loopTake == previewId ? _loopStart : null,
+          loopEndFrame: _loopTake == previewId ? _loopEnd : null,
+          onLoopSelection: (start, end, total) => setState(() {
+            _loopStart = start;
+            _loopEnd = end;
+            _loopTake = store.state['selected_take_id'];
+          }),
+        );
+      }
+
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Container(
-            color: p.recorderSurface,
-            padding: const EdgeInsets.fromLTRB(8, 12, 8, 8),
-            child: header,
-          ),
-          if (!empty && !manualRestore)
-            Container(
-              color: p.recorderBar,
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceLg,
-                vertical: AppDesign.spaceSm,
-              ),
-              child: transportControls,
-            ),
+          header,
           _notice(_problem, ConsoleTextTone.warning),
           _notice(_feedback, ConsoleTextTone.normal),
           if (_transferBusy)
             Padding(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(AppDesign.spaceMd),
               child: Row(
                 children: [
                   const SizedBox(
-                    width: 18,
-                    height: 18,
+                    width: AppDesign.iconSize,
+                    height: AppDesign.iconSize,
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(child: Text(_transferLabel ?? 'Transferring take…')),
+                  const SizedBox(width: AppDesign.spaceMd),
+                  Expanded(
+                    child: ConsoleText(_transferLabel ?? 'Transferring take…'),
+                  ),
                 ],
               ),
             ),
-          if (recordReason != null &&
-              !empty &&
-              !soundcheck &&
-              !recording &&
-              !recovery &&
-              store.connected &&
-              !store.pending)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-              child: Text(
-                'Recording · $recordReason',
-                style: consoleTextStyle(
-                  context,
-                  ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
-                ),
-              ),
-            ),
-          if (prepared && (caps['seek'] != true || caps['loop'] != true))
+          if (playbackView && prepared && (caps['seek'] != true || caps['loop'] != true))
             Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppDesign.spaceLg,
@@ -2097,16 +2377,15 @@ class _RecorderPageState extends State<RecorderPage> {
                 tone: ConsoleTextTone.muted,
               ),
             ),
-          if ((s['xruns'] as num? ?? 0) > 0)
+          if (playbackView && (s['xruns'] as num? ?? 0) > 0)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: Text(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceLg,
+              ),
+              child: ConsoleText(
                 'Audio dropouts: ${s['xruns']}',
-                style: consoleTextStyle(
-                  context,
-                  ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.warning,
-                ),
+                role: ConsoleTextRole.caption,
+                tone: ConsoleTextTone.warning,
               ),
             ),
           if (!store.connected ||
@@ -2172,111 +2451,91 @@ class _RecorderPageState extends State<RecorderPage> {
               child: SingleChildScrollView(
                 child: Column(
                   children: [
-                    if (recovery) ...[
-                      panel(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            ConsoleText(
-                              'Routing recovery required',
-                              role: ConsoleTextRole.sectionTitle,
-                              tone: ConsoleTextTone.warning,
-                              weight: FontWeight.bold,
-                            ),
-                            const SizedBox(height: 8),
-                            const ConsoleText(
-                              'Mixer routing changed for playback was not confirmed '
-                              'as restored. Recording is blocked until recovery completes.',
-                            ),
-                            const SizedBox(height: 12),
-                            ConsoleButton(
-                              variant: ConsoleButtonVariant.primary,
-                              onPressed: enabled && transport == 'stopped'
-                                  ? () async {
-                                      final confirmed =
-                                          await showConsoleConfirmation(
-                                            context,
-                                            title: 'Rebind recovery?',
-                                            message:
-                                                'Confirm this is the same physical mixer. Its current '
-                                                'routing is checked against the journal; nothing is changed.',
-                                            confirmLabel:
-                                                'Confirm mixer and rebind',
-                                          );
-                                      if (confirmed) {
-                                        await store.command('rebind_recovery');
-                                        if (mounted && store.error != null) {
-                                          _fail(
-                                            'Rebind failed: ${store.error}',
-                                          );
-                                        }
-                                      }
-                                    }
-                                  : null,
-                              label: 'Rebind recovery',
-                            ),
-                            const SizedBox(height: 8),
-                            ConsoleButton(
-                              onPressed: enabled && transport == 'stopped'
-                                  ? () async {
-                                      final confirmed =
-                                          await showConsoleConfirmation(
-                                            context,
-                                            title: 'Keep current routing?',
-                                            message:
-                                                'Use after restoring the mixer yourself. The host checks '
-                                                'routing matches the original, then archives the journal. '
-                                                'Nothing is changed.',
-                                            confirmLabel:
-                                                'Keep routing and archive',
-                                          );
-                                      if (confirmed) {
-                                        await store.command(
-                                          'accept_current_routing',
-                                          {'accept_current': true},
+                    panel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          ConsoleText(
+                            'Routing recovery required',
+                            role: ConsoleTextRole.sectionTitle,
+                            tone: ConsoleTextTone.warning,
+                            weight: FontWeight.bold,
+                          ),
+                          const SizedBox(height: 8),
+                          const ConsoleText(
+                            'Mixer routing changed for playback was not confirmed '
+                            'as restored. Recording is blocked until recovery completes.',
+                          ),
+                          const SizedBox(height: 12),
+                          ConsoleButton(
+                            variant: ConsoleButtonVariant.primary,
+                            onPressed: enabled && transport == 'stopped'
+                                ? () async {
+                                    final confirmed =
+                                        await showConsoleConfirmation(
+                                          context,
+                                          title: 'Rebind recovery?',
+                                          message:
+                                              'Confirm this is the same physical mixer. Its current '
+                                              'routing is checked against the journal; nothing is changed.',
+                                          confirmLabel:
+                                              'Confirm mixer and rebind',
                                         );
-                                        if (mounted && store.error != null) {
-                                          _fail(
-                                            'Routing does not match yet: ${store.error}',
-                                          );
-                                        }
+                                    if (confirmed) {
+                                      await store.command('rebind_recovery');
+                                      if (mounted && store.error != null) {
+                                        _fail('Rebind failed: ${store.error}');
                                       }
                                     }
-                                  : null,
-                              label: 'Accept current routing and archive',
-                            ),
-                          ],
-                        ),
+                                  }
+                                : null,
+                            label: 'Rebind recovery',
+                          ),
+                          const SizedBox(height: 8),
+                          ConsoleButton(
+                            onPressed: enabled && transport == 'stopped'
+                                ? () async {
+                                    final confirmed =
+                                        await showConsoleConfirmation(
+                                          context,
+                                          title: 'Keep current routing?',
+                                          message:
+                                              'Use after restoring the mixer yourself. The host checks '
+                                              'routing matches the original, then archives the journal. '
+                                              'Nothing is changed.',
+                                          confirmLabel:
+                                              'Keep routing and archive',
+                                        );
+                                    if (confirmed) {
+                                      await store.command(
+                                        'accept_current_routing',
+                                        {'accept_current': true},
+                                      );
+                                      if (mounted && store.error != null) {
+                                        _fail(
+                                          'Routing does not match yet: ${store.error}',
+                                        );
+                                      }
+                                    }
+                                  }
+                                : null,
+                            label: 'Accept current routing and archive',
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 16),
-                    ],
+                    ),
+                    const SizedBox(height: 16),
                   ],
                 ),
               ),
             ),
-          Expanded(
-            child: empty
-                ? _emptyWorkspace(recordReason, recordAction)
-                : RecorderArrangement(
-                    store: store,
-                    previewTakeId: previewId,
-                    takeName:
-                        _draftName ?? (take != null ? _takeName(take) : null),
-                    loopStartFrame: _loopTake == previewId ? _loopStart : null,
-                    loopEndFrame: _loopTake == previewId ? _loopEnd : null,
-                    onLoopSelection: (start, end, total) => setState(() {
-                      _loopStart = start;
-                      _loopEnd = end;
-                      _loopTake = store.state['selected_take_id'];
-                    }),
-                  ),
-          ),
+          Expanded(child: body),
         ],
       );
     },
   );
 
-  Widget _emptyWorkspace(String? recordReason, Widget recordAction) => Align(
+  Widget _emptyWorkspace(String? recordReason) => Align(
     alignment: const Alignment(0, -.35),
     child: SingleChildScrollView(
       padding: const EdgeInsets.all(AppDesign.spaceXl),
@@ -2290,8 +2549,8 @@ class _RecorderPageState extends State<RecorderPage> {
             const SizedBox(height: AppDesign.spaceSm),
             ConsoleText(
               _localTransferAvailable
-                  ? 'Import audio for playback or record a new take.'
-                  : 'Choose a saved take in Browse takes. Import is available on the recorder computer.',
+                  ? 'Import audio for playback or choose a saved take.'
+                  : 'Choose a saved take. Import is available on the recorder computer.',
               tone: ConsoleTextTone.muted,
             ),
             const SizedBox(height: AppDesign.spaceLg),
@@ -2299,27 +2558,25 @@ class _RecorderPageState extends State<RecorderPage> {
               spacing: AppDesign.spaceSm,
               runSpacing: AppDesign.spaceXs,
               children: [
+                ConsoleKey(
+                  label: 'Takes',
+                  icon: Icons.format_list_bulleted,
+                  tone: ConsoleKeyTone.accent,
+                  on: true,
+                  onPressed: store.pending ? null : () => _openTakes(null),
+                  unavailableReason: 'Waiting for the recorder…',
+                ),
                 if (_localTransferAvailable)
-                  ConsoleButton(
+                  ConsoleKey(
                     label: 'Import take',
                     icon: Icons.file_upload_outlined,
-                    size: ConsoleButtonSize.regular,
-                    variant: ConsoleButtonVariant.primary,
                     onPressed: _canPrepare
                         ? () => _transferTake(importing: true)
                         : null,
+                    unavailableReason: 'Return to live inputs to import.',
                   ),
-                recordAction,
               ],
             ),
-            if (recordReason != null && store.connected) ...[
-              const SizedBox(height: AppDesign.spaceSm),
-              ConsoleText(
-                'Recording · $recordReason',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
-            ],
           ],
         ),
       ),
@@ -2359,51 +2616,6 @@ class _RecorderPageState extends State<RecorderPage> {
         _loopStart = null;
         _loopEnd = null;
       }
-    });
-  }
-
-  Future<void> _browseTakes(String? previewTakeId) async {
-    if (store.pending) return;
-    final id = await showModalBottomSheet<String>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 880),
-      builder: (context) => _TakeBrowser(
-        store: store,
-        previewTakeId: previewTakeId,
-        nameOf: _takeName,
-        dateOf: (take) => _takeDate(take['id']).replaceFirst(' · ', ''),
-        durationOf: (take) =>
-            _time(take['duration_frames'], take['sample_rate']),
-        onImport: _transferBusy
-            ? null
-            : () async {
-                Navigator.pop(context);
-                await _transferTake(importing: true);
-              },
-        onRecover: _canPrepare && store.canAdminRemote ? _recoverTake : null,
-        onExport: _localTransferAvailable && !_transferBusy
-            ? (id) async {
-                Navigator.pop(context);
-                await _transferTake(importing: false, takeId: id);
-              }
-            : null,
-      ),
-    );
-    if (!mounted || id == null) return;
-    // Switching the viewed take never changes active playback or mixer routing.
-    if (store.state['input_mode'] != 'live' ||
-        store.state['transport'] != 'stopped' ||
-        store.pending) {
-      _fail('Return to live inputs before opening another take.');
-      return;
-    }
-    setState(() {
-      _previewTakeId = id;
-      _draftId = _draftName = _draftDeviceId = null;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
     });
   }
 
@@ -3113,240 +3325,6 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
             label: _preparing ? 'Preparing…' : 'Create take',
           ),
         ],
-      );
-    },
-  );
-}
-
-class _TakeBrowser extends StatefulWidget {
-  const _TakeBrowser({
-    required this.store,
-    required this.nameOf,
-    required this.previewTakeId,
-    required this.dateOf,
-    required this.durationOf,
-    this.onImport,
-    this.onRecover,
-    this.onExport,
-  });
-  final RecorderStore store;
-  final String? previewTakeId;
-  final String Function(Map<String, dynamic>) nameOf, dateOf, durationOf;
-  final Future<void> Function()? onImport;
-  final Future<void> Function(String)? onRecover;
-  final Future<void> Function(String)? onExport;
-  @override
-  State<_TakeBrowser> createState() => _TakeBrowserState();
-}
-
-class _TakeBrowserState extends State<_TakeBrowser> {
-  String _query = '', _sort = 'newest';
-  int _timestamp(Map<String, dynamic> t) =>
-      int.tryParse(
-        RegExp(r'^take-(\d+)').firstMatch('${t['id']}')?.group(1) ?? '',
-      ) ??
-      0;
-  @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.store,
-    builder: (context, _) {
-      final p = ConsolePalette.of(context);
-      final store = widget.store;
-      final takes = store.takes
-          .where(
-            (t) => '${widget.nameOf(t)} ${widget.dateOf(t)} ${t['id']}'
-                .toLowerCase()
-                .contains(_query),
-          )
-          .toList();
-      takes.sort(
-        (a, b) => _sort == 'name'
-            ? widget
-                  .nameOf(a)
-                  .toLowerCase()
-                  .compareTo(widget.nameOf(b).toLowerCase())
-            : _sort == 'oldest'
-            ? _timestamp(a).compareTo(_timestamp(b))
-            : _timestamp(b).compareTo(_timestamp(a)),
-      );
-      final canOpen =
-          store.state['input_mode'] == 'live' &&
-          store.state['transport'] == 'stopped' &&
-          !store.pending;
-      final canTransfer =
-          !kIsWeb &&
-          store.canAdminRemote &&
-          (Platform.isMacOS || Platform.isWindows || Platform.isLinux);
-      return SizedBox(
-        height: MediaQuery.sizeOf(context).height * .85,
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: const ConsoleText(
-                        'Browse takes',
-                        role: ConsoleTextRole.sheetTitle,
-                      ),
-                    ),
-                    ConsoleIconButton(
-                      label: 'Close takes',
-                      onPressed: () => Navigator.pop(context),
-                      child: const Icon(Icons.close),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  onChanged: (v) =>
-                      setState(() => _query = v.trim().toLowerCase()),
-                  decoration: const InputDecoration(
-                    hintText: 'Search takes',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButton<String>(
-                        value: _sort,
-                        isExpanded: true,
-                        items: const [
-                          DropdownMenuItem(
-                            value: 'newest',
-                            child: Text('Newest first'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'oldest',
-                            child: Text('Oldest first'),
-                          ),
-                          DropdownMenuItem(value: 'name', child: Text('Name')),
-                        ],
-                        onChanged: (v) {
-                          if (v != null) setState(() => _sort = v);
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    if (canTransfer)
-                      ConsoleButton(
-                        label: 'Import take',
-                        icon: Icons.file_upload_outlined,
-                        onPressed: canOpen ? widget.onImport : null,
-                      ),
-                  ],
-                ),
-                if (!canOpen)
-                  Text(
-                    store.state['transport'] == 'recording'
-                        ? 'Recording continues. Stop recording to open another take.'
-                        : 'Return to live inputs and stop playback to open another take.',
-                    style: TextStyle(color: p.amber),
-                  ),
-                if (!canTransfer)
-                  Text(
-                    'Import and export are available on the recorder computer.',
-                    style: TextStyle(color: p.mutedText),
-                  ),
-                const SizedBox(height: 8),
-                Expanded(
-                  child: takes.isEmpty
-                      ? Center(
-                          child: Text(
-                            _query.isEmpty
-                                ? canTransfer
-                                      ? 'No saved takes. Import a take to play it here.'
-                                      : 'No saved takes on the recorder computer.'
-                                : 'No takes match your search.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: p.mutedText),
-                          ),
-                        )
-                      : ListView.separated(
-                          itemCount: takes.length,
-                          separatorBuilder: (context, index) =>
-                              Divider(color: p.linePanel, height: 1),
-                          itemBuilder: (context, index) {
-                            final take = takes[index];
-                            final complete = take['complete'] == true;
-                            final date = widget.dateOf(take);
-                            return ListTile(
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 4,
-                                vertical: 6,
-                              ),
-                              leading: Icon(
-                                complete
-                                    ? Icons.audio_file_outlined
-                                    : Icons.warning_amber_rounded,
-                                color: complete ? p.mutedText : p.amber,
-                              ),
-                              title: Text(
-                                widget.nameOf(take),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              subtitle: Text(
-                                '${widget.durationOf(take)} · ${recorderChannelCount(take)} tracks${date.isEmpty ? '' : ' · $date'}${complete ? '' : ' · Recovery needed'}',
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              selected: take['id'] == widget.previewTakeId,
-                              onTap: complete && canOpen
-                                  ? () => Navigator.pop(
-                                      context,
-                                      take['id'] as String,
-                                    )
-                                  : null,
-                              trailing: complete
-                                  ? (canTransfer
-                                        ? ConsoleIconButton(
-                                            label:
-                                                'Export ${widget.nameOf(take)}',
-                                            onPressed:
-                                                canOpen &&
-                                                    widget.onExport != null
-                                                ? () => widget.onExport!(
-                                                    take['id'] as String,
-                                                  )
-                                                : null,
-                                            child: const Icon(
-                                              Icons.file_download_outlined,
-                                            ),
-                                          )
-                                        : Icon(
-                                            Icons.chevron_right,
-                                            color: p.mutedText,
-                                          ))
-                                  : widget.onRecover != null
-                                  ? ConsoleButton(
-                                      variant: ConsoleButtonVariant.quiet,
-                                      onPressed: canOpen
-                                          ? () => widget.onRecover!(
-                                              take['id'] as String,
-                                            )
-                                          : null,
-                                      label: 'Recover',
-                                    )
-                                  : null,
-                            );
-                          },
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
       );
     },
   );
