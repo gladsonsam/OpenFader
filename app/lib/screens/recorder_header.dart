@@ -8,6 +8,11 @@ const double _clockHeroSize = 64;
 const double _clockSlimSize = 30;
 const double _clockHeroHeight = 76;
 const double _clockHeroHeightCompact = 64;
+
+/// Below this window height the hero well gives height back to the tiles.
+const double _shortWindowHeight = 720;
+const double _clockHeroSizeShort = 44;
+const double _clockHeroHeightShort = 52;
 const String _condensed = 'Barlow Condensed';
 
 /// Width above which the header is one row (Record view needs about 1.2k).
@@ -29,8 +34,13 @@ class RecorderClockWell extends StatelessWidget {
   final String? semanticLabel;
 
   /// Painted height for the current density.
+  static bool _short(BuildContext context) =>
+      MediaQuery.sizeOf(context).height < _shortWindowHeight;
+
   static double heightOf(BuildContext context, bool hero) => !hero
       ? ConsoleKeySize.regular.height
+      : _short(context)
+      ? _clockHeroHeightShort
       : ConsoleDensity.of(context).largeTargets
       ? _clockHeroHeight
       : _clockHeroHeightCompact;
@@ -63,7 +73,11 @@ class RecorderClockWell extends StatelessWidget {
             style: TextStyle(
               color: color,
               fontFamily: _condensed,
-              fontSize: hero ? _clockHeroSize : _clockSlimSize,
+              fontSize: !hero
+                  ? _clockSlimSize
+                  : _short(context)
+                  ? _clockHeroSizeShort
+                  : _clockHeroSize,
               fontWeight: FontWeight.w600,
               height: 1,
               fontFeatures: const [FontFeature.tabularFigures()],
@@ -116,13 +130,9 @@ class RecorderHeaderBar extends StatelessWidget {
     required this.actions,
     required this.tools,
     this.info,
-    this.clockFlex = 0,
   });
   final Widget lead, clock, actions, tools;
   final Widget? info;
-
-  /// When positive the clock cluster grows to share spare width.
-  final int clockFlex;
 
   @override
   Widget build(BuildContext context) {
@@ -137,14 +147,14 @@ class RecorderHeaderBar extends StatelessWidget {
         child: LayoutBuilder(
           builder: (context, box) {
             if (box.maxWidth < _singleRowWidth) {
+              final tight = box.maxWidth < AppDesign.compactToolbarBreakpoint;
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     children: [
                       lead,
-                      if (info != null && box.maxWidth >=
-                          AppDesign.compactToolbarBreakpoint) ...[
+                      if (info != null && !tight) ...[
                         const SizedBox(width: AppDesign.spaceLg),
                         Expanded(child: info!),
                       ] else
@@ -153,19 +163,20 @@ class RecorderHeaderBar extends StatelessWidget {
                       tools,
                     ],
                   ),
+                  if (info != null && tight) info!,
                   const SizedBox(height: AppDesign.spaceXs),
-                  Row(
-                    children: [
-                      if (info != null &&
-                          box.maxWidth < AppDesign.compactToolbarBreakpoint) ...[
-                        Flexible(child: info!),
+                  if (tight) ...[
+                    clock,
+                    const SizedBox(height: AppDesign.spaceXs),
+                    Align(alignment: Alignment.centerRight, child: actions),
+                  ] else
+                    Row(
+                      children: [
+                        Expanded(child: clock),
                         const SizedBox(width: AppDesign.spaceMd),
+                        actions,
                       ],
-                      Expanded(flex: 1, child: clock),
-                      const SizedBox(width: AppDesign.spaceMd),
-                      actions,
-                    ],
-                  ),
+                    ),
                 ],
               );
             }
@@ -174,10 +185,15 @@ class RecorderHeaderBar extends StatelessWidget {
                 lead,
                 if (info != null) ...[
                   const SizedBox(width: AppDesign.spaceLg),
-                  Flexible(flex: 3, child: info!),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 300),
+                    child: info!,
+                  ),
                 ],
                 const SizedBox(width: AppDesign.spaceLg),
-                Flexible(flex: clockFlex > 0 ? clockFlex : 3, child: clock),
+                Expanded(
+                  child: Align(alignment: Alignment.centerLeft, child: clock),
+                ),
                 const SizedBox(width: AppDesign.spaceLg),
                 actions,
                 const SizedBox(width: AppDesign.spaceLg),
@@ -216,8 +232,8 @@ class RecorderStatusBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          Flexible(
-            flex: 2,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 360),
             child: ConsoleText(
               device,
               role: ConsoleTextRole.body,
@@ -229,7 +245,6 @@ class RecorderStatusBar extends StatelessWidget {
           ),
           const SizedBox(width: AppDesign.spaceLg),
           Expanded(
-            flex: 3,
             child: note == null
                 ? const SizedBox.shrink()
                 : Tooltip(

@@ -310,6 +310,7 @@ class ConsoleKey extends StatelessWidget {
                     width: width,
                     height: math.max(AppDesign.touchTarget, visual),
                     child: Center(
+                        widthFactor: width == null ? 1 : null,
                         child: TextButton(
                             onPressed: onPressed,
                             style: TextButton.styleFrom(

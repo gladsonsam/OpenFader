@@ -1743,9 +1743,7 @@ class _RecorderPageState extends State<RecorderPage> {
             : _transferBusy || !live || store.pending
             ? 'Return to live inputs to export.'
             : null,
-        linkSnapshot: canLink
-            ? null
-            : 'Linking needs the local recorder and a writable mixer connection.',
+        linkSnapshot: canLink ? null : 'Linking needs the local recorder and a writable mixer connection.',
         recover: _canPrepare && store.canAdminRemote
             ? null
             : 'Recovery needs the local recorder with live inputs.',
@@ -1825,8 +1823,7 @@ class _RecorderPageState extends State<RecorderPage> {
             enabled: canLoop,
             reason: 'Looping is unavailable for this playback session.',
           ),
-          if (hasLoop)
-            _menuItem('clear_loop', 'Clear loop', enabled: enabled),
+          if (hasLoop) _menuItem('clear_loop', 'Clear loop', enabled: enabled),
         ],
         if (complete) ...[
           _menuItem(
@@ -1861,7 +1858,6 @@ class _RecorderPageState extends State<RecorderPage> {
       if ((soundcheck || recovery) && !manualRestore)
         _menuItem('return', 'Return to live', enabled: enabled),
       const PopupMenuDivider(),
-      _menuItem('mixer', 'Mixer'),
       _menuItem('fx', 'Effects'),
       _menuItem('settings', 'Settings'),
       _menuItem('tools', 'Workspace tools'),
@@ -1896,8 +1892,6 @@ class _RecorderPageState extends State<RecorderPage> {
         }
       case 'return':
         await _returnLive();
-      case 'mixer':
-        widget.onMixer();
       case 'fx':
         widget.onFx();
       case 'settings':
@@ -2029,27 +2023,34 @@ class _RecorderPageState extends State<RecorderPage> {
 
       // Channel layout for the Record view comes from the host, never from a
       // mixer model: the capture interface's input count and capture names.
-      final peaks = s['live_peaks'] is List ? s['live_peaks'] as List : const [];
+      final peaks = s['live_peaks'] is List
+          ? s['live_peaks'] as List
+          : const [];
       final deviceInputs = (device?['input_channels'] as num?)?.toInt() ?? 0;
       final stateChannels = recorderChannelCount(s);
-      final channels = (recording
-              ? (stateChannels > 0 ? stateChannels : peaks.length)
-              : (deviceInputs > 0 ? deviceInputs : stateChannels))
-          .clamp(0, 64);
-      final captureNames = s['capture_channel_names'] is List &&
+      final channels =
+          (recording
+                  ? (stateChannels > 0 ? stateChannels : peaks.length)
+                  : (deviceInputs > 0 ? deviceInputs : stateChannels))
+              .clamp(0, 64);
+      final captureNames =
+          s['capture_channel_names'] is List &&
               (s['capture_channel_names'] as List).isNotEmpty
           ? s['capture_channel_names']
           : s['channel_names'];
       final names = recorderChannelNames({'channel_names': captureNames});
       final takeNumber = store.takes.length + 1;
       final recordTitle = recording
-          ? (take != null ? _takeName(take) : _draftName ?? 'Recording')
+          ? (take != null ? _takeName(take) : _draftName ?? 'Take $takeNumber')
           : _draftName ?? 'Take $takeNumber';
       final kHz = rate is num && rate > 0
           ? '${(rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1)} kHz'
           : null;
+      final takeLabel = take != null && recording
+          ? 'Take ${store.takes.indexOf(take) + 1}'
+          : 'Take $takeNumber';
       final format = [
-        if (recording) 'Recording' else 'Ready',
+        if (recordTitle != takeLabel) takeLabel,
         ?kHz,
         '24-bit',
         if (channels > 0) '$channels ch',
@@ -2101,10 +2102,10 @@ class _RecorderPageState extends State<RecorderPage> {
         ],
       );
       final tools = Builder(
-        builder: (anchor) => ConsoleButton(
+        builder: (anchor) => ConsoleKey(
           label: 'Tools',
-          accent: p.accent,
-          size: ConsoleButtonSize.large,
+          foreground: p.accent,
+          width: _toolsKeyWidth,
           onPressed: () => _openTools(
             anchor,
             take: take,
@@ -2125,21 +2126,30 @@ class _RecorderPageState extends State<RecorderPage> {
       final Widget header;
       if (!playbackView) {
         header = RecorderHeaderBar(
-          lead: Row(mainAxisSize: MainAxisSize.min, children: [
-            home,
-            const SizedBox(width: AppDesign.spaceSm),
-            modeKeys,
-          ]),
-          info: RecorderTitle(title: recordTitle, detail: format),
-          clock: RecorderClockWell(
-            hero: true,
-            text: _hms(recording ? s['recorded_frames'] : 0, rate),
-            danger: recording,
-            dim: !recording,
-          ),
-          actions: Row(
+          lead: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
+              home,
+              const SizedBox(width: AppDesign.spaceSm),
+              modeKeys,
+            ],
+          ),
+          info: RecorderTitle(title: recordTitle, detail: format),
+          clock: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: RecorderClockWell(
+                    hero: true,
+                    text: _hms(recording ? s['recorded_frames'] : 0, rate),
+                    danger: recording,
+                    dim: !recording,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppDesign.spaceLg),
               Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2147,15 +2157,21 @@ class _RecorderPageState extends State<RecorderPage> {
                   ConsoleText(
                     remaining ?? '—',
                     role: ConsoleTextRole.sectionTitle,
+                    maxLines: 1,
                   ),
                   ConsoleText(
                     remaining == null ? 'disk space unknown' : 'left on disk',
                     role: ConsoleTextRole.caption,
                     tone: ConsoleTextTone.muted,
+                    maxLines: 1,
                   ),
                 ],
               ),
-              const SizedBox(width: AppDesign.spaceLg),
+            ],
+          ),
+          actions: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
               ConsoleKey(
                 label: '',
                 semanticLabel: 'Add marker',
@@ -2193,7 +2209,7 @@ class _RecorderPageState extends State<RecorderPage> {
                     ),
             ],
           ),
-          tools: SizedBox(width: _toolsKeyWidth, child: tools),
+          tools: tools,
         );
       } else {
         final playLabel = _startingPlay
@@ -2207,12 +2223,14 @@ class _RecorderPageState extends State<RecorderPage> {
             ? null
             : _hms(take['duration_frames'], take['sample_rate']);
         header = RecorderHeaderBar(
-          clockFlex: 2,
-          lead: Row(mainAxisSize: MainAxisSize.min, children: [
-            home,
-            const SizedBox(width: AppDesign.spaceSm),
-            modeKeys,
-          ]),
+          lead: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              home,
+              const SizedBox(width: AppDesign.spaceSm),
+              modeKeys,
+            ],
+          ),
           clock: Row(
             children: [
               ConsoleKey(
@@ -2263,7 +2281,10 @@ class _RecorderPageState extends State<RecorderPage> {
                 label: take != null ? _takeName(take) : 'Takes',
                 semanticLabel: 'Choose take',
                 icon: Icons.format_list_bulleted,
-                trailing: const Icon(Icons.expand_more, size: AppDesign.iconSize),
+                trailing: const Icon(
+                  Icons.expand_more,
+                  size: AppDesign.iconSize,
+                ),
                 width: _pickerKeyWidth,
                 onPressed: store.pending ? null : () => _openTakes(previewId),
                 unavailableReason: 'Waiting for the recorder…',
@@ -2287,7 +2308,7 @@ class _RecorderPageState extends State<RecorderPage> {
               ),
             ],
           ),
-          tools: SizedBox(width: _toolsKeyWidth, child: tools),
+          tools: tools,
         );
       }
 
@@ -2325,17 +2346,20 @@ class _RecorderPageState extends State<RecorderPage> {
       } else if (take == null && !soundcheck && !recovery) {
         body = _emptyWorkspace(store.connected ? recordReason : null);
       } else {
-        body = RecorderArrangement(
-          store: store,
-          previewTakeId: previewId,
-          takeName: _draftName ?? (take != null ? _takeName(take) : null),
-          loopStartFrame: _loopTake == previewId ? _loopStart : null,
-          loopEndFrame: _loopTake == previewId ? _loopEnd : null,
-          onLoopSelection: (start, end, total) => setState(() {
-            _loopStart = start;
-            _loopEnd = end;
-            _loopTake = store.state['selected_take_id'];
-          }),
+        body = Padding(
+          padding: const EdgeInsets.all(AppDesign.spaceMd),
+          child: RecorderArrangement(
+            store: store,
+            previewTakeId: previewId,
+            takeName: _draftName ?? (take != null ? _takeName(take) : null),
+            loopStartFrame: _loopTake == previewId ? _loopStart : null,
+            loopEndFrame: _loopTake == previewId ? _loopEnd : null,
+            onLoopSelection: (start, end, total) => setState(() {
+              _loopStart = start;
+              _loopEnd = end;
+              _loopTake = store.state['selected_take_id'];
+            }),
+          ),
         );
       }
 
@@ -2362,7 +2386,9 @@ class _RecorderPageState extends State<RecorderPage> {
                 ],
               ),
             ),
-          if (playbackView && prepared && (caps['seek'] != true || caps['loop'] != true))
+          if (playbackView &&
+              prepared &&
+              (caps['seek'] != true || caps['loop'] != true))
             Padding(
               padding: const EdgeInsets.symmetric(
                 horizontal: AppDesign.spaceLg,
