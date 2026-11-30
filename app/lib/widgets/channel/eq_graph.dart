@@ -334,6 +334,9 @@ class U4EqGraph extends StatelessWidget {
 
   /// Draws its own panel border; false when a parent card supplies it.
   final bool framed;
+
+  // Room around the plot for the dB (left) and Hz (bottom) axis labels.
+  static const _padL = 44.0, _padR = 20.0, _padT = 18.0, _padB = 34.0;
   final ValueChanged<int> onSelectBand;
   final ValueChanged<int>? onResetGain;
   final void Function(int band, double f, double g) onNode;
@@ -363,10 +366,10 @@ class U4EqGraph extends StatelessWidget {
       builder: (context, constraints) {
         final outerWidth =
             constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
-        final w = outerWidth - 44;
+        final w = outerWidth - (_padL + _padR);
         final graphHeight =
             constraints.hasBoundedHeight ? constraints.maxHeight : height;
-        final h = graphHeight - 44;
+        final h = graphHeight - (_padT + _padB);
         return Semantics(
             container: true,
             label: 'EQ graph',
@@ -374,7 +377,7 @@ class U4EqGraph extends StatelessWidget {
                 'Drag a band to change frequency and gain. Pinch to change bandwidth.',
             child: Container(
                 height: framed ? height : null,
-                padding: const EdgeInsets.fromLTRB(28, 14, 16, 30),
+                padding: const EdgeInsets.fromLTRB(_padL, _padT, _padR, _padB),
                 decoration: framed
                     ? BoxDecoration(
                         color: ConsolePalette.of(context).panel,
