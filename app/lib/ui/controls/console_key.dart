@@ -34,7 +34,10 @@ enum ConsoleKeyTone {
 /// [AppDesign.touchTarget] tall around it.
 enum ConsoleKeySize {
   compact(AppDesign.keyCompactHeight),
-  regular(AppDesign.keyRegularHeight);
+  regular(AppDesign.keyRegularHeight),
+
+  /// Primary transport key (Record/Stop): taller body, larger label.
+  hero(AppDesign.keyRegularHeight + AppDesign.spaceLg);
 
   final double height;
   const ConsoleKeySize(this.height);
@@ -244,6 +247,16 @@ class ConsoleKey extends StatelessWidget {
 
   /// Overrides the spoken name (defaults to [label]).
   final String? semanticLabel;
+
+  /// Fixed painted width; null sizes the key to its label.
+  final double? width;
+
+  /// Label/icon colour overriding the tone's (for example a red Record label).
+  final Color? foreground;
+
+  /// Widget after the label, such as a drop-down arrow. With [width] set the
+  /// label and trailing widget are spread to the key's ends.
+  final Widget? trailing;
   const ConsoleKey({
     super.key,
     required this.label,
@@ -256,12 +269,28 @@ class ConsoleKey extends StatelessWidget {
     this.icon,
     this.unavailableReason,
     this.semanticLabel,
+    this.width,
+    this.foreground,
+    this.trailing,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final skin = RubberKeySkin.resolve(p, tone: tone, on: on);
+    var skin = RubberKeySkin.resolve(p, tone: tone, on: on);
+    if (foreground != null) {
+      skin = on
+          ? RubberKeySkin(
+              fill: skin.fill,
+              text: foreground!,
+              edge: skin.edge,
+              border: skin.border,
+              highlight: skin.highlight,
+              grainLight: skin.grainLight,
+              grainDark: skin.grainDark,
+              grain: skin.grain)
+          : RubberKeySkin.off(p, text: foreground);
+    }
     final visual = height ?? size.height;
     final name = semanticLabel ?? label;
     final reason = onPressed == null ? unavailableReason : null;
@@ -278,6 +307,7 @@ class ConsoleKey extends StatelessWidget {
             child: ConsolePressFeedback(
                 enabled: onPressed != null,
                 child: SizedBox(
+                    width: width,
                     height: math.max(AppDesign.touchTarget, visual),
                     child: Center(
                         child: TextButton(
@@ -286,15 +316,17 @@ class ConsoleKey extends StatelessWidget {
                               backgroundColor: Colors.transparent,
                               foregroundColor: skin.text,
                               disabledForegroundColor: p.mutedText,
-                              minimumSize: Size(0, visual),
-                              maximumSize: Size.fromHeight(visual),
+                              minimumSize: Size(width ?? 0, visual),
+                              maximumSize: Size(width ?? double.infinity, visual),
                               padding: const EdgeInsets.symmetric(
                                   horizontal: AppDesign.spaceMd),
                               tapTargetSize: MaterialTapTargetSize.padded,
                               shape: const RoundedRectangleBorder(
                                   borderRadius: AppDesign.actionCorners),
                               textStyle: AppDesign.type(
-                                  AppDesign.controlLabel,
+                                  size == ConsoleKeySize.hero
+                                      ? AppDesign.entryValue
+                                      : AppDesign.controlLabel,
                                   weight: FontWeight.w600),
                             ).copyWith(
                                 animationDuration:
@@ -305,16 +337,33 @@ class ConsoleKey extends StatelessWidget {
                                     disabledSkin: skin.disabled(p))),
                             child: ExcludeSemantics(
                                 child: Row(
-                                    mainAxisSize: MainAxisSize.min,
+                                    mainAxisSize: width == null
+                                        ? MainAxisSize.min
+                                        : MainAxisSize.max,
+                                    mainAxisAlignment: trailing == null
+                                        ? MainAxisAlignment.center
+                                        : MainAxisAlignment.spaceBetween,
                                     children: [
-                                  if (icon != null) ...[
-                                    Icon(icon, size: AppDesign.removeIconSize),
-                                    const SizedBox(width: AppDesign.spaceSm),
-                                  ],
                                   Flexible(
-                                      child: Text(label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis)),
+                                      child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                        if (icon != null) ...[
+                                          Icon(icon,
+                                              size: AppDesign.removeIconSize),
+                                          const SizedBox(
+                                              width: AppDesign.spaceSm),
+                                        ],
+                                        Flexible(
+                                            child: Text(label,
+                                                maxLines: 1,
+                                                overflow:
+                                                    TextOverflow.ellipsis)),
+                                      ])),
+                                  if (trailing != null) ...[
+                                    const SizedBox(width: AppDesign.spaceSm),
+                                    trailing!,
+                                  ],
                                 ]))))))));
   }
 }
