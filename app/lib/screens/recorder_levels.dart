@@ -303,6 +303,7 @@ class _MeterPainter extends CustomPainter {
     );
     final labelX = wellWidth + AppDesign.spaceSm;
     if (size.width - labelX < 22) return;
+    var lastBottom = -double.infinity;
     for (final db in _scaleDb) {
       final text = TextPainter(
         text: TextSpan(
@@ -311,8 +312,12 @@ class _MeterPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      final y = size.height * (1 - _meterFraction(db)) - text.height / 2;
-      text.paint(canvas, Offset(labelX, y.clamp(0, size.height - text.height)));
+      final y = (size.height * (1 - _meterFraction(db)) - text.height / 2)
+          .clamp(0.0, size.height - text.height);
+      // Skip a tick label that would collide with the one above it.
+      if (y < lastBottom) continue;
+      text.paint(canvas, Offset(labelX, y));
+      lastBottom = y + text.height;
     }
   }
 
