@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../palette.dart';
 import '../../design.dart';
 import '../motion.dart';
+import 'console_key.dart';
 
 /// Emphasis and intent of a [ConsoleButton].
 enum ConsoleButtonVariant {
@@ -128,19 +129,18 @@ class ConsoleButton extends StatelessWidget {
         ? accent!
         : p.text;
     final animationsOff = MediaQuery.disableAnimationsOf(context);
+    final skin = filled
+        ? RubberKeySkin.filled(p, active, textColor)
+        : RubberKeySkin.off(p, border: outlined ? active : null);
     return ConsolePressFeedback(
       enabled: onPressed != null,
       child: TextButton(
         onPressed: onPressed,
         style:
             TextButton.styleFrom(
-              backgroundColor: filled
-                  ? active
-                  : quiet
-                  ? Colors.transparent
-                  : p.control,
+              backgroundColor: Colors.transparent,
               foregroundColor: textColor,
-              disabledBackgroundColor: quiet ? Colors.transparent : p.selected,
+              disabledBackgroundColor: Colors.transparent,
               disabledForegroundColor: p.mutedText,
               minimumSize: Size(0, size.bodyHeight),
               alignment: switch (alignment) {
@@ -167,6 +167,9 @@ class ConsoleButton extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.padded,
               side: outlined ? BorderSide(color: active) : BorderSide.none,
             ).copyWith(
+              backgroundBuilder: quiet
+                  ? null
+                  : rubberBackground(skin, disabledSkin: skin.disabled(p)),
               animationDuration: animationsOff
                   ? Duration.zero
                   : ConsoleMotion.state,
