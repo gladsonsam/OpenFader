@@ -5,6 +5,10 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{json, Value};
 use tokio::time::{timeout, Duration};
 
+// Each case runs a real-time simulator and checks wall-clock deadlines.
+// Run these cases one at a time so their engines do not compete for CPU.
+static SIMULATOR: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 async fn next_msg(
     rx: &mut futures::stream::SplitStream<
         tokio_tungstenite::WebSocketStream<
@@ -150,6 +154,7 @@ async fn wait_param(rx: &mut WsRx, ch: u64, field: &str, want: &Value) -> Value 
 
 #[tokio::test]
 async fn ws_sim_studio_preset() {
+    let _simulator = SIMULATOR.lock().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let opts = openfader_serve::ServeOptions {
@@ -174,6 +179,7 @@ async fn ws_sim_studio_preset() {
 
 #[tokio::test]
 async fn ws_sim_connect_fader_mute() {
+    let _simulator = SIMULATOR.lock().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(openfader_serve::run(
@@ -361,6 +367,7 @@ async fn ws_sim_connect_fader_mute() {
 /// capture -> list -> move faders -> recall (jump) -> verify state -> delete.
 #[tokio::test]
 async fn ws_scenes_capture_recall_delete() {
+    let _simulator = SIMULATOR.lock().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(openfader_serve::run(
@@ -555,6 +562,7 @@ async fn ws_scenes_capture_recall_delete() {
 /// in `writers` (last-write-wins, 10 s window).
 #[tokio::test]
 async fn ws_client_presence_and_writer_tag() {
+    let _simulator = SIMULATOR.lock().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(openfader_serve::run(
@@ -689,6 +697,7 @@ async fn ws_client_presence_and_writer_tag() {
 /// `overrode_locks`, and a disconnect proves auto-release.
 #[tokio::test]
 async fn ws_strip_locks_deny_unlock_recall_disconnect() {
+    let _simulator = SIMULATOR.lock().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(openfader_serve::run(
@@ -993,10 +1002,11 @@ async fn ws_strip_locks_deny_unlock_recall_disconnect() {
 
 /// Strip-lock expiry uses a short test TTL (`run_with_lock_ttl`) instead
 /// of waiting out the 60 s production [`openfader_serve::LOCK_TTL`]: c1 pins
-/// ch2, c2 is denied, then after the TTL the pin auto-releases (sweeper
+/// ch2, then after the TTL the pin auto-releases (sweeper
 /// broadcast) and c2 writes freely.
 #[tokio::test]
 async fn ws_strip_locks_expiry() {
+    let _simulator = SIMULATOR.lock().await;
     use tokio_tungstenite::tungstenite::Message;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1069,31 +1079,8 @@ async fn ws_strip_locks_expiry() {
     })
     .await;
 
-    // Still pinned: c2 is denied.
-    tx2.send(Message::text(
-        json!({"cmd":"fader","ch":2,"value":0.9}).to_string(),
-    ))
-    .await
-    .unwrap();
-    {
-        let deadline = std::time::Instant::now() + Duration::from_secs(5);
-        loop {
-            if std::time::Instant::now() > deadline {
-                panic!("timed out waiting for locked_by error");
-            }
-            let next = timeout(Duration::from_millis(500), next_msg(&mut rx2)).await;
-            let v = match next {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
-            if v.get("type").and_then(Value::as_str) == Some("error")
-                && v.get("locked_by") == Some(&json!(holder))
-            {
-                break;
-            }
-        }
-    }
-
+    // The long-TTL lock test covers rejection while pinned. Here the
+    // client may already have the expiry broadcast buffered after the pin.
     // After the 200 ms TTL the sweeper releases + broadcasts; c2 writes.
     let _ = wait_locks(&mut rx2, |v| {
         v.get("holds").and_then(|h| h.get("2")).is_none()
@@ -1120,6 +1107,7 @@ async fn ws_strip_locks_expiry() {
 /// values error without moving it.
 #[tokio::test]
 async fn ws_main_fader_set_and_state() {
+    let _simulator = SIMULATOR.lock().await;
     use tokio_tungstenite::tungstenite::Message;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1231,6 +1219,7 @@ async fn ws_main_fader_set_and_state() {
 /// `connect` command re-unicasts the same id.
 #[tokio::test]
 async fn ws_you_self_id_precedes_state_and_tags_writes() {
+    let _simulator = SIMULATOR.lock().await;
     use tokio_tungstenite::tungstenite::Message;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1356,6 +1345,7 @@ async fn wait_params(rx: &mut WsRx, want: impl Fn(&Value) -> bool) -> Value {
 /// snapshot including the written value.
 #[tokio::test]
 async fn ws_caps_and_params_snapshot() {
+    let _simulator = SIMULATOR.lock().await;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(openfader_serve::run(
@@ -1472,6 +1462,7 @@ async fn ws_caps_and_params_snapshot() {
 /// (1 ms) keeps the sweep to ~2 s worst case.
 #[tokio::test]
 async fn ws_params_diff_broadcast() {
+    let _simulator = SIMULATOR.lock().await;
     use tokio_tungstenite::tungstenite::Message;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -1536,6 +1527,7 @@ async fn ws_params_diff_broadcast() {
 /// interval (2 ms) so a channel block drains in ~100 ms.
 #[tokio::test]
 async fn ws_focus_prioritizes_channel() {
+    let _simulator = SIMULATOR.lock().await;
     use std::collections::{HashMap, HashSet};
     use tokio_tungstenite::tungstenite::Message;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1681,6 +1673,7 @@ async fn ws_focus_prioritizes_channel() {
 /// the first focused params landing within ~3 s.
 #[tokio::test]
 async fn ws_focus_flood_superseded() {
+    let _simulator = SIMULATOR.lock().await;
     use std::collections::{HashMap, HashSet};
     use tokio_tungstenite::tungstenite::Message;
 
@@ -1769,7 +1762,7 @@ async fn ws_focus_flood_superseded() {
         .await
         .expect("WS connect");
     let (mut tx, mut rx) = stream.split();
-    let _ = next_typed(&mut rx, "caps").await;
+    let _ = next_full_caps(&mut tx, &mut rx).await;
     for i in 0..30u64 {
         tx.send(Message::text(
             json!({"cmd":"focus","ch": i % 32}).to_string(),

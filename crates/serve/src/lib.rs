@@ -1850,9 +1850,11 @@ mod remote_router_tests {
         let req = format!("{method} {path} HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         stream.write_all(req.as_bytes()).await.unwrap();
         let mut data = Vec::new();
-        let _ = tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut data))
+        // Password verification runs the real KDF, including on slower debug builds.
+        tokio::time::timeout(Duration::from_secs(30), stream.read_to_end(&mut data))
             .await
-            .unwrap();
+            .unwrap_or_else(|_| panic!("timed out reading {method} {path}"))
+            .expect("read HTTP response");
         let text = String::from_utf8(data).unwrap();
         let (headers, body) = text.split_once("\r\n\r\n").unwrap();
         (
@@ -2120,7 +2122,20 @@ mod remote_router_tests {
             accepted.1["error"],
             "Allow microphone access in OpenFader on the computer"
         );
-        let local_state = local_req(local, "GET", "/api/recorder/v1/state", MASTER, "").await;
+        // Capture mapping is populated asynchronously. Compare both routes
+        // after the simulator's input names have arrived.
+        let local_state = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let state = local_req(local, "GET", "/api/recorder/v1/state", MASTER, "").await;
+                assert_eq!(state.0, 200);
+                if state.1["mixer_input_names"].is_object() {
+                    break state;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("simulator capture mapping did not arrive");
         let remote_state = request(
             tls(addr, &identity).await,
             "GET",
@@ -2135,6 +2150,8 @@ mod remote_router_tests {
         let settled = |mut state: (u16, serde_json::Value)| {
             if let Some(object) = state.1.as_object_mut() {
                 object.remove("monitor_outputs_error");
+                // Free space is sampled from the live filesystem.
+                object.remove("disk_free_bytes");
             }
             state
         };
