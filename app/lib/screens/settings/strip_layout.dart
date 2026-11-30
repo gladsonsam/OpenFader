@@ -138,7 +138,7 @@ class _StripLayoutSection extends StatelessWidget {
             ),
             _PrefRow(
               label: 'Fader size',
-              desc: layout.faderWeight.toStringAsFixed(1),
+              desc: 'Share of strip height',
               trailing: SizedBox(
                 width: AppDesign.compactSelectMaxWidth,
                 child: Slider(

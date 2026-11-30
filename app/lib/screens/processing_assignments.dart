@@ -274,6 +274,7 @@ class _AutomixWeight extends StatelessWidget {
     return _ProcessingSlider(
       label: 'Automix weight',
       compact: true,
+      inline: true,
       value: display?.toDisplay(value ?? bounds?.first ?? 0) ?? value ?? 0,
       min: display?.min ?? bounds?.first ?? 0,
       max: display?.max ?? bounds?.last ?? 1,
