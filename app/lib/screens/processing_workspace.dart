@@ -76,6 +76,7 @@ class _ProcessingSlider extends StatefulWidget {
       pan,
       showLabel,
       showValue,
+      inline,
       compact,
       solidFill,
       fillFromStart;
@@ -102,6 +103,7 @@ class _ProcessingSlider extends StatefulWidget {
       this.pan = false,
       this.showLabel = true,
       this.showValue = false,
+      this.inline = false,
       this.compact = false,
       this.solidFill = false,
       this.fillFromStart = false,
@@ -236,6 +238,23 @@ class _ProcessingSliderState extends State<_ProcessingSlider> {
                         weight: FontWeight.w600)),
             ])));
     if (!widget.showLabel) return track;
+    // Inline: name on the left, track, then trailing key; no value text (the
+    // page's top readout shows the focused value).
+    if (widget.inline) {
+      return Row(children: [
+        InkWell(
+            onTap: widget.enabled ? _focusControl : null,
+            child: SizedBox(
+                width: AppDesign.inlineLabelWidth,
+                child: Text(widget.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppDesign.type(widget.fontSize,
+                        color: ConsolePalette.of(context).mutedText)))),
+        const SizedBox(width: AppDesign.spaceSm),
+        Expanded(child: track),
+      ]);
+    }
     // Let scaled labels occupy their own space rather than overlapping the track.
     return Column(mainAxisSize: MainAxisSize.min, children: [
       ConstrainedBox(
