@@ -55,185 +55,206 @@ class _DynTab extends StatelessWidget {
         fallback: controlText(k),
         compact: compact,
         onChanged: (v) => apply(k, v));
-    Widget control(_KnobDef k, {bool threshold = false}) {
-      return parameterChoices(knobMetadata[k.prop]).isNotEmpty
-          ? choiceControl(k)
-          : Container(
-              padding: EdgeInsets.symmetric(
-                  horizontal: compact ? 12 : 16, vertical: compact ? 8 : 16),
-              decoration: BoxDecoration(
-                  color: ConsolePalette.of(context).processingPanel,
-                  borderRadius: AppDesign.radius),
-              child: _ProcessingSlider(
-                  label: k.label,
-                  text: controlText(k),
-                  value: k.value,
-                  resetValue: numericResetValue(k.min, k.max,
-                      nativeDefault: knobMetadata[k.prop]?['default']),
-                  min: k.min,
-                  max: k.max,
-                  compact: true,
-                  fontSize: compact
-                      ? 15
-                      : (MediaQuery.sizeOf(context).width / 2048 * 22)
-                          .clamp(14.0, 22.0),
-                  color: kind == DynKind.gate
-                      ? ConsolePalette.of(context).processingBlue
-                      : ConsolePalette.of(context).processingPurple,
-                  solidFill: true,
-                  valueColor: threshold
-                      ? ConsolePalette.of(context).accent
-                      : ConsolePalette.of(context).text,
-                  enabled: d.ranges[k.prop] != null,
-                  onFocus: () => focus(k),
-                  onChanged: (v) => apply(k, v)));
+    Widget control(_KnobDef k) {
+      if (parameterChoices(knobMetadata[k.prop]).isNotEmpty) {
+        return choiceControl(k);
+      }
+      return _ProcessingSlider(
+          label: k.label,
+          text: controlText(k),
+          value: k.value,
+          resetValue: numericResetValue(k.min, k.max,
+              nativeDefault: knobMetadata[k.prop]?['default']),
+          min: k.min,
+          max: k.max,
+          compact: true,
+          inline: true,
+          fontSize: AppDesign.body,
+          color: kind == DynKind.gate
+              ? ConsolePalette.of(context).processingBlue
+              : ConsolePalette.of(context).processingPurple,
+          solidFill: true,
+          enabled: d.ranges[k.prop] != null,
+          onFocus: () => focus(k),
+          onChanged: (v) => apply(k, v));
     }
 
     return LayoutBuilder(builder: (context, bounds) {
       final scale = bounds.maxWidth / 1292;
-      const optionFontSize = AppDesign.body;
-      final textScaler = MediaQuery.textScalerOf(context);
-      // Reserve the same minimum two-line selector row on both processors,
-      // while allowing larger text and wrapped actions to grow naturally.
-      final optionsHeight = math.max(
-          AppDesign.controlHeight + AppDesign.spaceLg,
-          textScaler.scale(compact ? 12 : 14) * 1.2 +
-              textScaler.scale(compact ? 15 : 18) * 1.2 +
-              AppDesign.spaceLg);
-      final presetsWidth = compact
-          ? math.min(bounds.maxWidth / 2,
-              96 * textScaler.scale(optionFontSize) / optionFontSize)
-          : 420 * scale;
-      return ProcessingLayout(
-          preferredGraphHeight: compact ? 282 : 700 * scale,
-          header:
-              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            _ProcessorHeader(
-                title: title,
-                on: d.on,
-                compact: compact,
-                onToggle: () => store.setDynOn(kind, !d.on)),
-            const SizedBox(height: AppDesign.spaceSm),
-            ConstrainedBox(
-              constraints: BoxConstraints(minHeight: optionsHeight),
-              child: ConsoleActionGroup(children: [
-                SizedBox(
-                    width: presetsWidth,
-                    child: _PresetsButton(
-                        store: store, compact: compact, kind: presetKind)),
-                if (kind == DynKind.comp &&
-                    store.paramMetadata('comp_knee')?['hidden'] != true)
-                  if (parameterChoices(store.paramMetadata('comp_knee'))
-                      .isNotEmpty)
-                    SizedBox(
-                        width: math.min(
-                            bounds.maxWidth,
-                            math.max(
-                                200,
-                                bounds.maxWidth -
-                                    presetsWidth -
-                                    AppDesign.spaceSm)),
-                        child: _ParameterChoices(
-                            store: store,
-                            leaf: 'comp_knee',
-                            label: 'Knee',
-                            fallback: 'Loading…',
-                            compact: compact,
-                            onChanged: (value) =>
-                                store.setDynParam(DynKind.comp, 'knee', value)))
-                  else
-                    ConsoleActionGroup(children: [
-                      for (final soft in [true, false])
-                        Semantics(
-                            toggled: d.softKnee == soft,
-                            child: _ProcessingButton(
-                                fontSize: optionFontSize,
-                                label: soft ? 'Soft Knee' : 'Hard Knee',
-                                active: d.softKnee == soft,
-                                onTap: store.supports('comp_knee') &&
-                                        d.softKnee != null
-                                    ? () => store.setCompSoftKnee(soft)
-                                    : null)),
-                    ]),
-              ]),
-            ),
-            const SizedBox(height: AppDesign.spaceSm),
+      final p = ConsolePalette.of(context);
+      final keySize = ConsoleDensity.of(context).largeTargets
+          ? ConsoleKeySize.regular
+          : ConsoleKeySize.compact;
+      const keyUnit = AppDesign.touchTarget;
+      final kneeMeta = store.paramMetadata('comp_knee');
+      final hasKnee = kind == DynKind.comp && kneeMeta?['hidden'] != true;
+      final kneeChoices = hasKnee && parameterChoices(kneeMeta).isNotEmpty;
+      final presetKey = ConsoleKey(
+          expand: true,
+          label: 'Presets',
+          size: keySize,
+          glyph: const Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+                child:
+                    Text('Presets', maxLines: 1, overflow: TextOverflow.ellipsis)),
+            Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
           ]),
-          graph: Opacity(
-              opacity: d.on || ConsolePalette.of(context).isLight ? 1 : .55,
-              child: AnimatedBuilder(
-                  animation:
-                      Listenable.merge([store.levelDb, store.dynamicsMeters]),
-                  builder: (context, _) {
-                    final meters = store.dynamicsMeters.value;
-                    final gate = kind == DynKind.gate;
-                    return _DynamicsGraph(
-                        dyn: d,
-                        measured: store.hasDynamicsMeters,
-                        level: store.hasDynamicsMeters
-                            ? (gate ? meters?.gateIn : meters?.compIn)
-                            : store.levelDb.value,
-                        output: gate ? meters?.gateOut : meters?.compOut,
-                        reduction: store.hasDynamicsMeters
-                            ? (meters == null
-                                ? null
-                                : -(gate
-                                    ? meters.gateReduction
-                                    : meters.compReduction))
-                            : store.grDb(kind),
-                        height: 180,
-                        compact: compact,
-                        enabled: (prop) =>
-                            d.ranges[prop] != null &&
-                            visibleKnobProps.contains(prop),
-                        onFocus: (prop) {
-                          final knob = knobByProp[prop];
-                          if (knob != null) focus(knob);
-                        },
-                        onChanged: (prop, v) {
-                          final knob = knobByProp[prop];
-                          if (knob != null) apply(knob, v);
-                        });
-                  })),
+          onPressed: () => showProcessorPresetLibrary(
+              context, store, presetKind, store.capturePresetTarget(presetKind)));
+      // Footer keys flow onto more rows when the card is narrow.
+      final footerKeys = <(double, Widget)>[
+        (
+          keyUnit * 3,
+          ConsoleKey(
+              expand: true,
+              label: title,
+              semanticLabel:
+                  '$title ${d.on ? 'on' : 'bypassed'}, activate to ${d.on ? 'bypass' : 'enable'}',
+              toggle: true,
+              on: d.on,
+              tone: ConsoleKeyTone.accent,
+              size: keySize,
+              onPressed: () => store.setDynOn(kind, !d.on))
+        ),
+        (keyUnit * 3, presetKey),
+        if (kneeChoices)
+          (
+            keyUnit * 3,
+            _ChoiceKey(
+                store: store,
+                leaf: 'comp_knee',
+                label: 'Knee',
+                size: keySize,
+                onChanged: (value) =>
+                    store.setDynParam(DynKind.comp, 'knee', value))
+          )
+        else if (hasKnee)
+          for (final soft in [true, false])
+            (
+              keyUnit * 2.5,
+              ConsoleKey(
+                  expand: true,
+                  label: soft ? 'Soft knee' : 'Hard knee',
+                  toggle: true,
+                  on: d.softKnee == soft,
+                  tone: ConsoleKeyTone.accent,
+                  size: keySize,
+                  unavailableReason: 'Knee is not available on this mixer',
+                  onPressed: store.supports('comp_knee') && d.softKnee != null
+                      ? () => store.setCompSoftKnee(soft)
+                      : null)
+            ),
+      ];
+      const footerInset = AppDesign.spaceMd * 2 + 2;
+      var rows = 1;
+      var lineWidth = 0.0;
+      for (final key in footerKeys) {
+        final next = lineWidth == 0 ? key.$1 : lineWidth + AppDesign.spaceSm + key.$1;
+        if (lineWidth != 0 && next > bounds.maxWidth - footerInset) {
+          rows++;
+          lineWidth = key.$1;
+        } else {
+          lineWidth = next;
+        }
+      }
+      final footerHeight = rows * keyUnit +
+          (rows - 1) * AppDesign.spaceXs +
+          AppDesign.spaceXs * 2 +
+          1;
+      final footer = Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(
+              horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceXs),
+          decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: p.linePanel))),
+          child: Wrap(
+              spacing: AppDesign.spaceSm,
+              runSpacing: AppDesign.spaceXs,
+              children: [
+                for (final key in footerKeys)
+                  SizedBox(width: key.$1, child: key.$2),
+              ]));
+      final plot = Opacity(
+          opacity: d.on || p.isLight ? 1 : .55,
+          child: AnimatedBuilder(
+              animation:
+                  Listenable.merge([store.levelDb, store.dynamicsMeters]),
+              builder: (context, _) {
+                final meters = store.dynamicsMeters.value;
+                final gate = kind == DynKind.gate;
+                return _DynamicsGraph(
+                    dyn: d,
+                    measured: store.hasDynamicsMeters,
+                    level: store.hasDynamicsMeters
+                        ? (gate ? meters?.gateIn : meters?.compIn)
+                        : store.levelDb.value,
+                    output: gate ? meters?.gateOut : meters?.compOut,
+                    reduction: store.hasDynamicsMeters
+                        ? (meters == null
+                            ? null
+                            : -(gate
+                                ? meters.gateReduction
+                                : meters.compReduction))
+                        : store.grDb(kind),
+                    compact: compact,
+                    enabled: (prop) =>
+                        d.ranges[prop] != null &&
+                        visibleKnobProps.contains(prop),
+                    onFocus: (prop) {
+                      final knob = knobByProp[prop];
+                      if (knob != null) focus(knob);
+                    },
+                    onChanged: (prop, v) {
+                      final knob = knobByProp[prop];
+                      if (knob != null) apply(knob, v);
+                    });
+              }));
+      return ProcessingLayout(
+          preferredGraphHeight:
+              (compact ? 282 : 700 * scale) + footerHeight,
+          minGraphHeight: 160 + footerHeight,
+          header: const SizedBox.shrink(),
+          graph: DecoratedBox(
+              decoration: BoxDecoration(
+                  color: p.panel,
+                  borderRadius: AppDesign.radius,
+                  border: Border.all(color: p.linePanel)),
+              child: ClipRRect(
+                  borderRadius: AppDesign.radius,
+                  child: Column(children: [
+                    Expanded(child: plot),
+                    footer,
+                  ]))),
           controls:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const SizedBox(height: AppDesign.spaceSm),
-            if (compact && visibleKnobs.isNotEmpty) ...[
-              if (knobByProp['thr'] case final threshold?) ...[
-                control(threshold, threshold: true),
-                if (visibleKnobs.length > 1) const SizedBox(height: 8),
-              ],
-              if (visibleKnobs.any((knob) => knob.prop != 'thr'))
-                LayoutBuilder(builder: (context, controlsBounds) {
-                  const gap = 8.0;
-                  final width = (controlsBounds.maxWidth - gap) / 2;
-                  return Wrap(spacing: gap, runSpacing: gap, children: [
-                    for (final knob in visibleKnobs)
-                      if (knob.prop != 'thr')
-                        SizedBox(width: width, child: control(knob)),
-                  ]);
-                }),
-            ] else if (!compact && visibleKnobs.isNotEmpty) ...[
+            if (visibleKnobs.isNotEmpty)
               Container(
-                  constraints: BoxConstraints(
-                      minHeight: (200 * scale).clamp(128.0, 200.0)),
                   decoration: BoxDecoration(
                       color: ConsolePalette.of(context).processingPanel,
                       borderRadius: AppDesign.radius),
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: Row(children: [
-                    for (var i = 0; i < visibleKnobs.length; i++) ...[
-                      if (i > 0)
-                        Container(
-                            width: 1,
-                            height: 100 * scale,
-                            color: ConsolePalette.of(context).lineCtl),
-                      Expanded(
-                          child: control(visibleKnobs[i],
-                              threshold: visibleKnobs[i].prop == 'thr')),
-                    ]
-                  ])),
-            ],
+                  padding: AppDesign.panelPadding,
+                  // Inline rows (name, track) flow into as many columns as keep
+                  // a usable track; the count follows the provider's own list.
+                  child: LayoutBuilder(builder: (context, grid) {
+                    const gap = AppDesign.spaceMd;
+                    const minColumn = AppDesign.inlineLabelWidth +
+                        AppDesign.spaceSm +
+                        AppDesign.inlineTrackMin;
+                    final columns = ((grid.maxWidth + gap) / (minColumn + gap))
+                        .floor()
+                        .clamp(1, math.min(3, visibleKnobs.length));
+                    final width = (grid.maxWidth - gap * (columns - 1)) / columns;
+                    return Wrap(spacing: gap, runSpacing: AppDesign.spaceXs, children: [
+                      for (final knob in visibleKnobs)
+                        SizedBox(
+                            width: width,
+                            child: ConstrainedBox(
+                                constraints: const BoxConstraints(
+                                    minHeight: AppDesign.touchTarget),
+                                child: control(knob))),
+                    ]);
+                  })),
             _AdvancedDynamics(
                 store: store, kind: kind, compact: compact, onFocus: onFocus),
           ]));
@@ -389,6 +410,74 @@ String _choiceText(ChannelStore store, String leaf, String fallback) {
   return fallback;
 }
 
+/// Footer key that opens the provider's own choice list for one parameter.
+class _ChoiceKey extends StatelessWidget {
+  final ChannelStore store;
+  final String leaf, label;
+  final ConsoleKeySize size;
+  final ValueChanged<double> onChanged;
+  const _ChoiceKey(
+      {required this.store,
+      required this.leaf,
+      required this.label,
+      required this.size,
+      required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = store.supports(leaf);
+    final stripKey = store.stripKey;
+    final epoch = store.connectionEpoch;
+    final shown = _choiceText(store, leaf, label);
+    return Builder(
+        builder: (keyContext) => ConsoleKey(
+            expand: true,
+            label: label,
+            semanticLabel: '$label, $shown',
+            size: size,
+            unavailableReason: '$label is not available on this mixer',
+            glyph: Row(mainAxisSize: MainAxisSize.min, children: [
+              Flexible(
+                  child:
+                      Text(shown, maxLines: 1, overflow: TextOverflow.ellipsis)),
+              const Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
+            ]),
+            onPressed: !enabled
+                ? null
+                : () async {
+                    final box = keyContext.findRenderObject() as RenderBox;
+                    final overlay = Overlay.of(keyContext)
+                        .context
+                        .findRenderObject() as RenderBox;
+                    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+                    final position = RelativeRect.fromRect(
+                        origin & box.size, Offset.zero & overlay.size);
+                    final value = await showMenu<double>(
+                        context: keyContext,
+                        position: position,
+                        color: ConsolePalette.of(keyContext).processingPanel,
+                        items: [
+                          for (final choice
+                              in parameterChoices(store.paramMetadata(leaf)))
+                            PopupMenuItem(
+                                value: choice.value,
+                                child: Text(choice.label,
+                                    style: consoleTextStyle(keyContext,
+                                        ConsoleTextRole.controlLabel))),
+                        ]);
+                    // A menu may outlive a model change or a channel switch.
+                    if (value != null &&
+                        store.stripKey == stripKey &&
+                        store.connectionEpoch == epoch &&
+                        store.supports(leaf) &&
+                        parameterChoices(store.paramMetadata(leaf))
+                            .any((c) => (c.value - value).abs() < .0001)) {
+                      onChanged(value);
+                    }
+                  }));
+  }
+}
+
 /// Shared choice control: labels and values come entirely from the provider.
 class _ParameterChoices extends StatelessWidget {
   final ChannelStore store;
@@ -461,17 +550,30 @@ class _ParameterChoices extends StatelessWidget {
   }
 }
 
+/// Plot, then its own dB-scale gutter, then the three meters. Every padding is
+/// pixel based and clears the node radius so no handle covers a label or meter.
 class _DynamicsGeometry {
   final Size size;
   final bool compact;
   const _DynamicsGeometry(this.size, this.compact);
-  double get left => size.width * (compact ? 64 / 752 : 70 / 1280);
-  double get top => size.height * (compact ? 60 / 570 : 50 / 620);
-  double get width => size.width * (compact ? 408 / 752 : 900 / 1280);
-  double get height => size.height * (compact ? 408 / 570 : 440 / 620);
+  double get handleRadius => graphNodeBaseRadius(compact: compact);
+  double get labelWidth => compact ? 24 : 32;
+  double get meterWidth => compact ? 24 : 32;
+  double get meterGap => compact ? AppDesign.spaceSm : AppDesign.spaceMd;
+  double get left => handleRadius + AppDesign.spaceSm;
+  double get top => handleRadius + AppDesign.spaceXs;
+  double get bottomPad => handleRadius + AppDesign.spaceXl;
+  double get gutter =>
+      handleRadius + AppDesign.spaceXs + labelWidth + AppDesign.spaceSm;
+  double get metersWidth => meterWidth * 3 + meterGap * 2;
+  double get width => math.max(
+      1, size.width - left - gutter - metersWidth - AppDesign.spaceMd);
+  double get height => math.max(1, size.height - top - bottomPad);
   double x(double db) => left + (db + 80) / 80 * width;
   double y(double db) => top - db.clamp(-80, 0) / 80 * height;
-  double get handleRadius => graphNodeBaseRadius(compact: compact);
+  double get scaleX => left + width + handleRadius + AppDesign.spaceXs + labelWidth / 2;
+  double get labelY => top + height + handleRadius + AppDesign.spaceSm + AppDesign.spaceXs;
+  double meterX(int i) => left + width + gutter + i * (meterWidth + meterGap);
   Offset anchor(ChannelDynVm d, String prop) => switch (prop) {
         'thr' =>
           Offset(x(d.thr), y(d.thr + (d.kind == DynKind.comp ? d.makeup : 0))),
@@ -508,16 +610,10 @@ class _DynamicsGeometry {
         'thr',
         if (d.kind == DynKind.comp) ...['makeup', 'ratio'],
       ];
-  double meterX(int i) =>
-      size.width *
-      (compact
-          ? [581 / 752, 629 / 752, 694 / 752][i]
-          : [1090 / 1280, 1150 / 1280, 1220 / 1280][i]);
 }
 
 class _DynamicsGraph extends StatefulWidget {
   final ChannelDynVm dyn;
-  final double height;
   final double? level, output, reduction;
   final bool measured;
   final bool compact;
@@ -530,7 +626,6 @@ class _DynamicsGraph extends StatefulWidget {
       this.output,
       this.measured = false,
       required this.reduction,
-      required this.height,
       required this.compact,
       required this.enabled,
       required this.onFocus,
@@ -554,17 +649,9 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final size = Size(
-            box.maxWidth, box.hasBoundedHeight ? box.maxHeight : widget.height);
+        final size = box.biggest;
         final geom = _DynamicsGeometry(size, widget.compact);
-        return Container(
-            height: widget.height,
-            decoration: BoxDecoration(
-                color: ConsolePalette.of(context).panel,
-                borderRadius: AppDesign.radius,
-                border:
-                    Border.all(color: ConsolePalette.of(context).linePanel)),
-            child: Stack(clipBehavior: Clip.none, children: [
+        return Stack(clipBehavior: Clip.none, children: [
               Positioned.fill(
                   child: CustomPaint(
                       painter: _DynamicsPainter(
@@ -656,7 +743,7 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                   _held.value = null;
                                 },
                                 child: const SizedBox.expand()))),
-            ]));
+            ]);
       });
 }
 
@@ -691,12 +778,14 @@ class _DynamicsPainter extends CustomPainter {
           Offset(g.left, g.y(db)),
           Offset(g.left + g.width, g.y(db)),
           Paint()..color = palette.linePanel);
-      if (!compact || db % 20 == 0) {
-        text('${db.toInt()}${db == 0 ? ' dB' : ''}',
-            Offset(g.x(db), size.height * .94));
+      // Thin the labels to every 20 dB when 10 dB steps would touch.
+      final fits = g.width / 8 >= (compact ? 30 : 40);
+      if (fits || db % 20 == 0) {
+        text('${db.toInt()}${db == 0 ? ' dB' : ''}', Offset(g.x(db), g.labelY));
       }
-      text(
-          '${db.toInt()}', Offset(size.width * (compact ? .71 : .80), g.y(db)));
+      if (g.height / 8 >= (compact ? 14 : 18) || db % 20 == 0) {
+        text('${db.toInt()}', Offset(g.scaleX, g.y(db)));
+      }
     }
     canvas.drawLine(
         Offset(g.x(-80), g.y(-80)),
@@ -776,7 +865,7 @@ class _DynamicsPainter extends CustomPainter {
     final values = [level, reduction, out];
     for (var i = 0; i < 3; i++) {
       final x = g.meterX(i);
-      final w = size.width * (compact ? 26 / 752 : 24 / 1280);
+      final w = g.meterWidth;
       final rect = Rect.fromLTWH(x, g.top, w, g.height);
       canvas.drawRRect(
           RRect.fromRectAndRadius(rect, const Radius.circular(2)),
@@ -793,12 +882,12 @@ class _DynamicsPainter extends CustomPainter {
                 : Rect.fromLTWH(x, g.top + g.height * (1 - n), w, g.height * n),
             Paint()..color = i == 1 ? palette.meterReduction : palette.meter);
       }
-      text(['IN', 'GR', 'OUT'][i], Offset(x + w / 2, size.height * .89));
+      text(['IN', 'GR', 'OUT'][i], Offset(x + w / 2, g.top / 2));
       text(
           value == null || !value.isFinite
               ? '-'
               : value.toStringAsFixed(compact ? 0 : 1),
-          Offset(x + w / 2, size.height * .95),
+          Offset(x + w / 2, g.labelY),
           color: palette.text);
     }
   }

@@ -56,6 +56,8 @@ abstract final class AppDesign {
   static const keyGrainTile = 48.0;
   /// Name column of an inline slider row (send name, then track, then key).
   static const inlineLabelWidth = 96.0;
+  /// Smallest slider track an inline row may keep before the grid drops a column.
+  static const inlineTrackMin = 160.0;
 
   /// Value-range bar at the foot of a value tile.
   static const valueBarHeight = 4.0;

@@ -82,7 +82,6 @@ class _ProcessingSlider extends StatefulWidget {
       fillFromStart;
   final Widget? trailing;
   final Color? color;
-  final Color? valueColor;
   final VoidCallback? onFocus;
   final double? resetValue;
   final bool resetEnabled;
@@ -107,7 +106,6 @@ class _ProcessingSlider extends StatefulWidget {
       this.compact = false,
       this.solidFill = false,
       this.fillFromStart = false,
-      this.valueColor,
       this.color});
   @override
   State<_ProcessingSlider> createState() => _ProcessingSliderState();
@@ -233,7 +231,7 @@ class _ProcessingSliderState extends State<_ProcessingSlider> {
                 Text(widget.text,
                     style: AppDesign.type(widget.fontSize,
                         color: widget.enabled
-                            ? (widget.valueColor ?? color)
+                            ? color
                             : ConsolePalette.of(context).mutedText,
                         weight: FontWeight.w600)),
             ])));
