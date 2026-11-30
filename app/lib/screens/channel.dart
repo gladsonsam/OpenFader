@@ -20,6 +20,7 @@ import '../settings/prefs.dart';
 import '../mixer/geometry.dart';
 import '../widgets/mobile_reference_width.dart';
 import '../widgets/processing_layout.dart';
+import '../widgets/channel/eq_shape_glyph.dart';
 import '../ui/console.dart';
 import '../u4law.dart';
 
@@ -32,6 +33,7 @@ part 'processing_input.dart';
 part 'channel_controls.dart';
 part 'processing_assignments.dart';
 part 'processing_eq.dart';
+part 'processing_eq_tile.dart';
 part 'processing_workspace.dart';
 part 'processing_dynamics.dart';
 part 'processing_mobile.dart';
