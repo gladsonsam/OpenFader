@@ -40,6 +40,8 @@ abstract final class AppDesign {
   static const keyEdgeBand = 3.0;
   static const keyHairline = 1.0;
   static const keyGrainTile = 48.0;
+  /// Name column of an inline slider row (send name, then track, then key).
+  static const inlineLabelWidth = 96.0;
 
   /// Value-range bar at the foot of a value tile.
   static const valueBarHeight = 4.0;

@@ -362,7 +362,7 @@ class _ProcessingSend extends StatelessWidget {
             return _ProcessingSlider(
                 label: send.destName,
                 compact: !wide,
-                showValue: true,
+                inline: true,
                 value: level,
                 resetEnabled: db != null &&
                     range != null &&
