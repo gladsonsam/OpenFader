@@ -478,18 +478,32 @@ class _ControlTileState extends State<_ControlTile> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Row(
-              children: [
-                Expanded(
-                    child: ConsoleButton(
-                        variant: ConsoleButtonVariant.quiet,
-                        alignment: MainAxisAlignment.start,
-                        onPressed: () =>
-                            widget.onFocus(control, null, _pending),
-                        label: control.label)),
-              ],
-            ),
-            ?slider,
+            if (slider != null)
+              Row(
+                children: [
+                  SizedBox(
+                      width: AppDesign.inlineLabelWidth,
+                      child: ConsoleButton(
+                          variant: ConsoleButtonVariant.quiet,
+                          alignment: MainAxisAlignment.start,
+                          onPressed: () =>
+                              widget.onFocus(control, null, _pending),
+                          label: control.label)),
+                  Expanded(child: slider),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  Expanded(
+                      child: ConsoleButton(
+                          variant: ConsoleButtonVariant.quiet,
+                          alignment: MainAxisAlignment.start,
+                          onPressed: () =>
+                              widget.onFocus(control, null, _pending),
+                          label: control.label)),
+                ],
+              ),
             if (!control.numeric)
               ConsoleActionGroup(
                 children: [
