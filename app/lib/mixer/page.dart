@@ -441,13 +441,6 @@ class _MixerPageState extends State<MixerPage> {
                                   onHome: widget.onHome,
                                   compact: constraints.maxWidth < AppDesign.compactToolbarBreakpoint,
                                   onOpenTools: widget.onHome),
-                            // Design bus bar: full-width strip in the
-                            // selected bus colour between toolbar + strips.
-                            if (!widget.embedded)
-                              Container(
-                                  height: mobile ? 6 : 8,
-                                  color: controller
-                                      .masterColor(ConsolePalette.of(context))),
                             if (editing)
                               _MixerEditBar(
                                 onCancel: _cancelLayoutEdit,

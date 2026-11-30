@@ -116,11 +116,14 @@ class _MixerStripState extends State<MixerStrip> {
           return hasPaintInset(visible[index - 1]) ? 0 : gap;
         }
 
+        // Per-channel colour bar above the first row.
+        const barHeight = AppDesign.spaceSm;
         double rowSpacing() {
           final last = visible.last;
-          final bottom = last == StripElement.nameplate || hasPaintInset(last)
-              ? 0.0
-              : AppDesign.spaceSm;
+          final bottom = barHeight +
+              (last == StripElement.nameplate || hasPaintInset(last)
+                  ? 0.0
+                  : AppDesign.spaceSm);
           return visible.indexed.fold<double>(
               bottom, (sum, row) => sum + gapBefore(row.$1));
         }
@@ -162,14 +165,10 @@ class _MixerStripState extends State<MixerStrip> {
                 largerIdentityHeight - roomyIdentityHeight +
                 largerNameHeight - roomyNameHeight);
         final (baseIdentityHeight, tapeHeight, nameFontSize) = largerIdentity
-            ? (largerIdentityHeight, largerNameHeight, AppDesign.dialogTitle)
+            ? (largerIdentityHeight, largerNameHeight, AppDesign.rowLabel)
             : roomy
-                ? (roomyIdentityHeight, roomyNameHeight, AppDesign.sectionTitle)
-                : (
-                    AppDesign.space2xl,
-                    AppDesign.spaceXl,
-                    g.nameText.clamp(AppDesign.caption, AppDesign.sectionTitle)
-                  );
+                ? (roomyIdentityHeight, roomyNameHeight, AppDesign.rowLabel)
+                : (AppDesign.space2xl, AppDesign.spaceXl, AppDesign.body);
         // The full rack has two insets of extra graph height above the
         // minimum EQ target. Use them around the artwork on wider strips.
         final extraArtworkPadding = roomy &&
@@ -224,7 +223,7 @@ class _MixerStripState extends State<MixerStrip> {
         final contentHeight = math.max(box.maxHeight,
             fixed + spacing + minimumFaderHeight);
         final positions = <StripElement, Rect>{};
-        var y = 0.0;
+        var y = barHeight;
         for (final (index, element) in visible.indexed) {
           y += gapBefore(index);
           final height = element == StripElement.fader
@@ -262,7 +261,10 @@ class _MixerStripState extends State<MixerStrip> {
             valueListenable: controller.store
                 .controlReadyNote(isMaster ? -1 : chIndex ?? -1),
             builder: (context, ready, _) => ColoredBox(
-                color: ConsolePalette.of(context).background,
+                // The master strip sits on a lighter neutral surface; no hue.
+                color: isMaster
+                    ? ConsolePalette.of(context).processingPanel
+                    : ConsolePalette.of(context).background,
                 child: DecoratedBox(
                     decoration: BoxDecoration(
                         border: Border(
@@ -270,6 +272,14 @@ class _MixerStripState extends State<MixerStrip> {
                                 color:
                                     ConsolePalette.of(context).stripDivider))),
                     child: Stack(children: [
+                      Positioned(
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                          height: barHeight,
+                          child: ColoredBox(
+                              color: mixerTapeColor(
+                                  ConsolePalette.of(context), ch))),
                       place(
                           StripElement.processing,
                           MixerProcessingCell(

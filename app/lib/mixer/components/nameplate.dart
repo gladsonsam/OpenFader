@@ -10,6 +10,18 @@ import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
 
+/// Per-channel identity colour shared by the strip's top bar and nameplate:
+/// the provider's native colour when it has one, otherwise a stable tape
+/// colour per channel. It is never derived from the selected output.
+Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
+    channel.master && channel.colorChoice == null
+        ? palette.bus
+        : channel.colorChoice != null
+            ? channel.colorChoice!.rgb == null
+                ? palette.panel
+                : Color(0xff000000 | channel.colorChoice!.rgb!)
+            : palette.tapes[(channel.channel ?? 0) % palette.tapes.length];
+
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;
   final double iconHeight, bottomInset, nameHeight, nameOffset, fontSize;
@@ -62,14 +74,7 @@ class MixerNameplate extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           child: LayoutBuilder(builder: (context, box) {
             final sx = box.maxWidth / (compact ? 104.2 : 192.2);
-            final tape = channel.master && channel.colorChoice == null
-                ? ConsolePalette.of(context).bus
-                : channel.colorChoice != null
-                    ? channel.colorChoice!.rgb == null
-                        ? ConsolePalette.of(context).panel
-                        : Color(0xff000000 | channel.colorChoice!.rgb!)
-                    : ConsolePalette.of(context)
-                        .tapes[(channel.channel ?? 0) % 8];
+            final tape = mixerTapeColor(ConsolePalette.of(context), channel);
             // The number overlays the top-left corner; it consumes no artwork
             // row. Center the icon with equal clearance above and below it.
             final identityHeight = math.min(iconHeight, nameOffset);
@@ -96,8 +101,7 @@ class MixerNameplate extends StatelessWidget {
                             alignment: Alignment.centerLeft,
                             child: Text(channel.number,
                                 maxLines: 1,
-                                style: mixerType(
-                                    context, (compact ? 15 : 20) * sx,
+                                style: mixerType(context, AppDesign.minorText,
                                     color: ConsolePalette.of(context).mutedText,
                                     weight: FontWeight.w600))))),
               if (showArtwork)
