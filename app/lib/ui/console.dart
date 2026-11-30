@@ -15,6 +15,7 @@ export 'controls/console_toggle.dart';
 export 'icons/design_icon.dart';
 export 'layout/console_navigation_tile.dart';
 export 'layout/console_panel.dart';
+export 'layout/console_control_bar.dart';
 export 'layout/console_preference_row.dart';
 export 'overlays/anchored_menu.dart';
 export 'overlays/console_dialogs.dart';

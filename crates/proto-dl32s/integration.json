@@ -62,7 +62,7 @@
     },
     "levels": {
       "state": "implemented",
-      "reason": "Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and simulator verification are tracked separately. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers.",
       "public_note": "Input, destination and main fader/mute controls are implemented where the provider exposes them.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
@@ -70,7 +70,9 @@
         "crates/engine/src/drivers.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "app/lib/mixer/components/fader.dart",
+        "app/lib/mixer/geometry.dart"
       ]
     },
     "fader_law": {
@@ -218,7 +220,7 @@
     },
     "auto_soundcheck": {
       "state": "partial",
-      "reason": "Provider-owned DL32S soundcheck patches and selects Input B for active inputs with matching Mic Pre USB sends. Other inputs stay live and their active USB returns are reserved. Selector changes require independent readback and the original Input B assignments and selectors are journaled for restoration. Physical signal/tap, linked-input behavior and manual UI acceptance remain Testing needed.",
+      "reason": "Provider-owned DL32S soundcheck patches and selects Input B for active inputs with matching Mic Pre USB sends. Other inputs stay live and their active USB returns are reserved. Selector changes require independent readback and the original Input B assignments and selectors are journaled for restoration. Physical signal/tap, linked-input behavior and manual UI acceptance remain Testing needed. Provider-owned DL32S soundcheck patches and selects Input B for active inputs with matching Mic Pre USB sends. Other inputs stay live and their active USB returns are reserved. Selector changes require independent readback and the original Input B assignments and selectors are journaled for restoration. Physical signal/tap, linked-input behavior and both iOS simulator acceptance remain Testing needed.",
       "references": [
         "crates/proto-dl32s/src/soundcheck.rs",
         "crates/proto-dl32s/src/output_routing.rs",
@@ -226,7 +228,7 @@
       ],
       "public_note": "Testing needed. Requires matching USB audio interface and successful routing readback.",
       "acceptance": {
-        "routing": "On DL32S hardware verify default 1–32 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery in the running app."
+        "routing": "On DL32S hardware verify default 1\u201332 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery in the running app. On DL32S hardware verify default 1\u201332 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery on both required simulators."
       }
     },
     "pan_balance": {

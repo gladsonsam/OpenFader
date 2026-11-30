@@ -32,12 +32,14 @@ class MixerGeometry {
   double get nameH => y(phone ? 36 : 51);
   double get nameText => x(phone ? 17 : 26);
   double target(double visual) => math.max(44, visual);
+  static const double maxStripWidth = 96;
   static double stripWidth(double availableWidth, bool phone,
           [int count = 8]) =>
       phone
-          ? availableWidth * 104.2 / 466 * 8 / count.clamp(4, 12)
+          ? math.min(maxStripWidth,
+              availableWidth * 104.2 / 466 * 8 / count.clamp(4, 12))
           : math.min(
-              120,
+              maxStripWidth,
               (availableWidth - railWidth(availableWidth)) /
                   (count.clamp(4, 12) + 1));
   static double railWidth(double availableWidth) =>

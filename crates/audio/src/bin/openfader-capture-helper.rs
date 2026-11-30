@@ -1,9 +1,14 @@
 //! Single-session capture subprocess. Protocol is newline-delimited JSON on stdin/stdout.
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn main() {
+    use openfader_audio::monitor::MonitorConfig;
     use openfader_audio::{DeviceInfo, RecorderService};
     use serde_json::{json, Value};
     use std::io::{self, BufRead, Write};
+
+    fn monitor_json(service: &RecorderService) -> Value {
+        serde_json::to_value(service.monitor_status()).unwrap_or(Value::Null)
+    }
 
     fn send(value: Value) -> io::Result<()> {
         let mut out = io::stdout().lock();
@@ -11,12 +16,21 @@ fn main() {
         writeln!(out)?;
         out.flush()
     }
+    fn with_seq(mut value: Value, seq: Option<u64>) -> Value {
+        if let Some(seq) = seq {
+            if let Some(object) = value.as_object_mut() {
+                object.insert("request_seq".into(), json!(seq));
+            }
+        }
+        value
+    }
     fn run() -> io::Result<()> {
         let mut lines = io::stdin().lock().lines();
         let first = lines
             .next()
             .ok_or_else(|| io::Error::other("missing prepare"))??;
         let request: Value = serde_json::from_str(&first)?;
+        let prepare_seq = request["request_seq"].as_u64();
         let playback = request["op"] == "prepare_playback";
         if request["op"] != "prepare" && !playback {
             return Err(io::Error::other("expected prepare"));
@@ -53,10 +67,12 @@ fn main() {
             }
         }
         if !playback {
-            send(
+            send(with_seq(
                 json!({"state":"PROGRESS","generation":generation,"stage":"initializing_recorder_storage"}),
-            )?;
+                prepare_seq,
+            ))?;
         }
+        let input_channels = usize::from(device.input_channels);
         let mut service = RecorderService::new(root)?;
         service.select_discovered_device(device)?;
         if playback {
@@ -71,72 +87,126 @@ fn main() {
             service.prepare_playback()?;
         } else {
             service.prepare_capture_with(|stage| {
-                let _ = send(json!({"state":"PROGRESS","generation":generation,"stage":stage}));
+                let _ = send(with_seq(
+                    json!({"state":"PROGRESS","generation":generation,"stage":stage}),
+                    prepare_seq,
+                ));
             })?;
         }
-        send(json!({"state":"READY","generation":generation}))?;
+        send(with_seq(
+            json!({"state":"READY","generation":generation}),
+            prepare_seq,
+        ))?;
+        // The startup prepare creates the first recorder queue. A retained
+        // session consumes it on commit, so later takes need a fresh queue
+        // against the same open input stream.
+        let mut prepared = !playback;
         for line in lines {
             let request: Value = serde_json::from_str(&line?)?;
+            let seq = request["request_seq"].as_u64();
             if request["generation"].as_u64() != Some(generation) {
                 return Err(io::Error::other("generation mismatch"));
             }
             match request["op"].as_str() {
                 Some("commit") if !playback => {
-                    let id = request["take_id"]
-                        .as_str()
-                        .ok_or_else(|| io::Error::other("missing take_id"))?;
-                    let name = match request.get("name") {
-                        None | Some(Value::Null) => None,
-                        Some(Value::String(name)) => Some(name.as_str()),
-                        Some(_) => return Err(io::Error::other("name must be a string")),
-                    };
-                    let channel_names: Option<Vec<String>> = match request.get("channel_names") {
-                        None | Some(Value::Null) => None,
-                        Some(value) => {
-                            Some(serde_json::from_value(value.clone()).map_err(io::Error::other)?)
+                    let outcome = (|| -> io::Result<()> {
+                        if service.status().transport == "recording" {
+                            return Err(io::Error::other("capture already recording"));
                         }
-                    };
-                    let sources: Vec<String> = request
-                        .get("capture_sources")
-                        .filter(|value| !value.is_null())
-                        .map(|value| serde_json::from_value(value.clone()))
-                        .transpose()?
-                        .unwrap_or_default();
-                    service.set_capture_sources(sources)?;
-                    service.commit_capture_with_channels_progress(
-                        id,
-                        name,
-                        channel_names.as_deref(),
-                        |stage| {
-                            let _ = send(
-                                json!({"state":"PROGRESS","generation":generation,"stage":stage}),
-                            );
-                        },
-                    )?;
-                    send(
-                        json!({"state":"RECORDING","generation":generation,"status":service.status()}),
-                    )?;
+                        let id = request["take_id"]
+                            .as_str()
+                            .ok_or_else(|| io::Error::other("missing take_id"))?;
+                        let name = match request.get("name") {
+                            None | Some(Value::Null) => None,
+                            Some(Value::String(name)) => Some(name.as_str()),
+                            Some(_) => return Err(io::Error::other("name must be a string")),
+                        };
+                        let channel_names: Option<Vec<String>> = match request.get("channel_names")
+                        {
+                            None | Some(Value::Null) => None,
+                            Some(value) => Some(
+                                serde_json::from_value(value.clone()).map_err(io::Error::other)?,
+                            ),
+                        };
+                        let sources: Vec<String> = request
+                            .get("capture_sources")
+                            .filter(|value| !value.is_null())
+                            .map(|value| serde_json::from_value(value.clone()))
+                            .transpose()?
+                            .unwrap_or_default();
+                        service.set_capture_sources(sources)?;
+                        if !prepared {
+                            service.prepare_capture_with(|stage| {
+                                let _ = send(with_seq(
+                                    json!({"state":"PROGRESS","generation":generation,"stage":stage}),
+                                    seq,
+                                ));
+                            })?;
+                            prepared = true;
+                        }
+                        service.commit_capture_with_channels_progress(
+                            id,
+                            name,
+                            channel_names.as_deref(),
+                            |stage| {
+                                let _ = send(with_seq(
+                                    json!({"state":"PROGRESS","generation":generation,"stage":stage}),
+                                    seq,
+                                ));
+                            },
+                        )?;
+                        prepared = false;
+                        Ok(())
+                    })();
+                    match outcome {
+                        Ok(()) => send(with_seq(
+                            json!({"state":"RECORDING","generation":generation,"status":service.status()}),
+                            seq,
+                        ))?,
+                        Err(error) => {
+                            // A rejected take is data, not a session failure. Clear
+                            // only a half-consumed prepared queue; never the stream
+                            // or an already-running take.
+                            if service.status().transport != "recording" {
+                                let _ = service.stop_recording();
+                            }
+                            prepared = false;
+                            send(with_seq(
+                                json!({
+                                    "state":"RECORDING",
+                                    "generation":generation,
+                                    "error":error.to_string(),
+                                    "status":service.status(),
+                                    "monitor":monitor_json(&service),
+                                }),
+                                seq,
+                            ))?;
+                        }
+                    }
                 }
                 Some("play") if playback => {
                     service.play()?;
-                    send(
+                    send(with_seq(
                         json!({"state":"PLAYED","generation":generation,"status":service.status()}),
-                    )?;
+                        seq,
+                    ))?;
                 }
                 Some("pause") if playback => {
                     service.pause()?;
-                    send(
+                    send(with_seq(
                         json!({"state":"PAUSED","generation":generation,"status":service.status()}),
-                    )?;
+                        seq,
+                    ))?;
                 }
                 Some("seek") if playback => {
                     let frame = request["frame"]
                         .as_u64()
                         .ok_or_else(|| io::Error::other("missing frame"))?;
                     service.seek(frame)?;
-                    send(
+                    send(with_seq(
                         json!({"state":"SEEKED","generation":generation,"status":service.status()}),
-                    )?;
+                        seq,
+                    ))?;
                 }
                 Some("set_loop") if playback => {
                     let start = request["start"]
@@ -149,21 +219,78 @@ fn main() {
                         .as_bool()
                         .ok_or_else(|| io::Error::other("missing enabled"))?;
                     service.set_loop(start, end, enabled)?;
-                    send(
+                    send(with_seq(
                         json!({"state":"LOOP_SET","generation":generation,"status":service.status()}),
-                    )?;
+                        seq,
+                    ))?;
                 }
-                Some("status") => send(
-                    json!({"state":"STATUS","generation":generation,"status":service.status()}),
-                )?,
+                Some("configure_monitor") | Some("start_monitor") | Some("stop_monitor")
+                    if !playback =>
+                {
+                    let op = request["op"].as_str().unwrap_or("");
+                    // A cable or configuration fault is reported to the host but
+                    // never terminates a helper that may still be recording.
+                    let result = (|| -> io::Result<()> {
+                        match op {
+                            "configure_monitor" | "start_monitor" => {
+                                let config: MonitorConfig =
+                                    serde_json::from_value(request["config"].clone())
+                                        .map_err(io::Error::other)?;
+                                config.validate(input_channels)?;
+                                if op == "start_monitor" || service.monitor_status().active {
+                                    service.start_monitor(config)?;
+                                }
+                                Ok(())
+                            }
+                            "stop_monitor" => service.stop_monitor(),
+                            _ => unreachable!(),
+                        }
+                    })();
+                    let error = result.err().map(|e| e.to_string());
+                    send(with_seq(
+                        json!({
+                            "state":"MONITOR",
+                            "generation":generation,
+                            "error":error,
+                            "monitor":monitor_json(&service),
+                        }),
+                        seq,
+                    ))?;
+                }
+                Some("stop_recording") if !playback => {
+                    // Preserve the live input and monitor output for the next
+                    // take; only the legacy `stop` session is terminal.
+                    let stop_error = service.stop_recording().err().map(|e| e.to_string());
+                    prepared = false;
+                    send(with_seq(
+                        json!({
+                            "state":"RECORDING_STOPPED",
+                            "generation":generation,
+                            "status":service.status(),
+                            "monitor":monitor_json(&service),
+                            "stop_error":stop_error,
+                        }),
+                        seq,
+                    ))?;
+                }
+                Some("status") => send(with_seq(
+                    json!({
+                        "state":"STATUS",
+                        "generation":generation,
+                        "status":service.status(),
+                        "monitor":monitor_json(&service),
+                    }),
+                    seq,
+                ))?,
                 Some("stop") => {
                     // Stop removes the stream and joins its writer even when an
                     // interrupted take cannot finalize. Acknowledge termination
                     // with the diagnostic intact so the host can offer recovery.
                     let stop_error = service.stop().err().map(|e| e.to_string());
-                    send(
+                    send(with_seq(
                         json!({"state":"STOPPED","generation":generation,"status":service.status(),"stop_error":stop_error}),
-                    )?;
+                        seq,
+                    ))?;
                     return Ok(());
                 }
                 _ => return Err(io::Error::other("unknown operation")),
@@ -203,6 +330,16 @@ fn main() {
             let _ = send(json!({"stage":"error", "error":message}));
             std::process::exit(1);
         }
+        return;
+    }
+    if std::env::args().nth(1).as_deref() == Some("--list-monitor-outputs") {
+        // Driver and endpoint enumeration stays in this short-lived helper so
+        // the serialized host worker never blocks on Windows audio APIs.
+        let response = match openfader_audio::monitor::output_devices() {
+            Ok(outputs) => json!({"state":"MONITOR_OUTPUTS", "outputs":outputs}),
+            Err(error) => json!({"state":"ERROR", "error":error.to_string()}),
+        };
+        let _ = send(response);
         return;
     }
     if let Err(error) = run() {

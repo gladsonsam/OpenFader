@@ -21,3 +21,7 @@ node_modules/
 
 # Packaged manual-build artifacts
 /artifacts/
+
+# Python tool caches
+__pycache__/
+*.py[cod]

@@ -194,7 +194,8 @@ fn numbered_type_names_resolve_like_caps() {
 
 #[test]
 fn probe_cmd_parses() {
-    let cmd: Cmd = serde_json::from_value(json!({"cmd": "probe", "addr": "192.168.1.120"})).unwrap();
+    let cmd: Cmd =
+        serde_json::from_value(json!({"cmd": "probe", "addr": "192.168.1.120"})).unwrap();
     assert!(matches!(cmd, Cmd::Probe { .. }));
     assert!(Cmd::known_tags().contains(&"probe"));
 }
