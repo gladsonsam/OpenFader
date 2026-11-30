@@ -7,6 +7,7 @@ import '../../core/channel_views.dart';
 import '../../core/audio_spectrum_peaks.dart';
 import '../../engine.dart' show AudioSpectrumFrame;
 import 'graph_touch_surface.dart';
+import 'graph_node.dart';
 
 // The rendered summed response determines both paint and hit-test positions.
 Map<int, Offset> _eqNodePositions(
@@ -48,8 +49,12 @@ class EqCurvePainter extends CustomPainter {
   final double rtaFloorDb;
   final double rtaCeilingDb;
 
+  /// Band currently held by a pointer, or null.
+  final ValueNotifier<int?> held;
+
   EqCurvePainter({
     required this.palette,
+    required this.held,
     required this.responseDb,
     required this.eq,
     this.rtaBins,
@@ -58,7 +63,7 @@ class EqCurvePainter extends CustomPainter {
     this.audioSpectrumPeaks = const AudioSpectrumPeaks.empty(),
     this.rtaFloorDb = -90,
     this.rtaCeilingDb = 0,
-  });
+  }) : super(repaint: held);
 
   static const _freqTicks = <double>[
     20,
@@ -265,26 +270,16 @@ class EqCurvePainter extends CustomPainter {
     void node(Offset anchor, int band, bool on) {
       final point = positions[band] ?? anchor;
       final color = palette.bandColor(band);
-      final radius = size.width < 500 ? 15.0 : 22.0;
-      if (eq.selectedBand == band) {
-        canvas.drawCircle(
-            point,
-            radius + 8,
-            Paint()
-              ..color = palette.accent
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 2);
-      }
-      canvas.drawCircle(point, radius, Paint()..color = palette.chip);
-      canvas.drawCircle(
-          point,
-          radius,
-          Paint()
-            ..color = color.withValues(alpha: on ? 1 : .35)
-            ..style = PaintingStyle.stroke
-            ..strokeWidth = eq.selectedBand == band ? 3 : 2);
-      label(band == 0 ? 'H' : '$band', point,
-          color: palette.text, font: 14, centered: true);
+      paintGraphNode(canvas, palette, point,
+          label: band == 0 ? 'H' : '$band',
+          ringColor: color,
+          compact: size.width < 500,
+          dimmed: !on,
+          state: held.value == band
+              ? GraphNodeState.held
+              : eq.selectedBand == band
+                  ? GraphNodeState.focused
+                  : GraphNodeState.rest);
     }
 
     for (final band in [
@@ -309,6 +304,7 @@ class EqCurvePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant EqCurvePainter old) =>
       old.palette != palette ||
+      old.held != held ||
       old.responseDb != responseDb ||
       old.eq != eq ||
       old.audioSpectrum != audioSpectrum ||
@@ -321,7 +317,7 @@ class EqCurvePainter extends CustomPainter {
 }
 
 /// HPF drags edit frequency only.
-class U4EqGraph extends StatelessWidget {
+class U4EqGraph extends StatefulWidget {
   final ChannelEqVm eq;
   final List<double> responseDb;
   final List<double>? rtaBins;
@@ -361,6 +357,34 @@ class U4EqGraph extends StatelessWidget {
   });
 
   @override
+  State<U4EqGraph> createState() => _U4EqGraphState();
+}
+
+class _U4EqGraphState extends State<U4EqGraph> {
+  final ValueNotifier<int?> _held = ValueNotifier<int?>(null);
+  static const _padL = U4EqGraph._padL,
+      _padR = U4EqGraph._padR,
+      _padT = U4EqGraph._padT,
+      _padB = U4EqGraph._padB;
+
+  ChannelEqVm get eq => widget.eq;
+  List<double> get responseDb => widget.responseDb;
+  List<double>? get rtaBins => widget.rtaBins;
+  bool get rtaActive => widget.rtaActive;
+  AudioSpectrumFrame? get audioSpectrum => widget.audioSpectrum;
+  AudioSpectrumPeaks get audioSpectrumPeaks => widget.audioSpectrumPeaks;
+  double get rtaFloorDb => widget.rtaFloorDb;
+  double get rtaCeilingDb => widget.rtaCeilingDb;
+  double get height => widget.height;
+  bool get framed => widget.framed;
+
+  @override
+  void dispose() {
+    _held.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -390,14 +414,16 @@ class U4EqGraph extends StatelessWidget {
                   height: h,
                   eq: eq,
                   responseDb: responseDb,
-                  onResetGain: onResetGain,
-                  onSelectBand: onSelectBand,
-                  onNode: onNode,
-                  onQ: onQ,
+                  held: _held,
+                  onResetGain: widget.onResetGain,
+                  onSelectBand: widget.onSelectBand,
+                  onNode: widget.onNode,
+                  onQ: widget.onQ,
                   child: CustomPaint(
                     size: Size(w, h),
                     painter: EqCurvePainter(
                       palette: ConsolePalette.of(context),
+                      held: _held,
                       responseDb: responseDb,
                       eq: eq,
                       rtaBins: rtaBins,
@@ -419,6 +445,7 @@ class _EqGraphGesture extends StatefulWidget {
   final double width;
   final double height;
   final ChannelEqVm eq;
+  final ValueNotifier<int?> held;
   final ValueChanged<int> onSelectBand;
   final ValueChanged<int>? onResetGain;
   final void Function(int band, double f, double g) onNode;
@@ -430,6 +457,7 @@ class _EqGraphGesture extends StatefulWidget {
     required this.width,
     required this.height,
     required this.eq,
+    required this.held,
     required this.onSelectBand,
     this.onResetGain,
     required this.onNode,
@@ -443,7 +471,13 @@ class _EqGraphGesture extends StatefulWidget {
 
 class _EqGraphGestureState extends State<_EqGraphGesture> {
   final Map<int, Offset> _pointers = {};
-  int? _dragBand;
+  int? __dragBand;
+  int? get _dragBand => __dragBand;
+  set _dragBand(int? band) {
+    __dragBand = band;
+    widget.held.value = band;
+  }
+
   double _f = 20;
   double _g = 0;
   double _q = 1;
@@ -463,12 +497,12 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
 
   int? _hitBand(Offset local) {
     int? best;
-    var bestD = 30.0;
+    var bestD = AppDesign.graphNodeHitRadius;
     final positions = _eqNodePositions(
         widget.eq, Size(widget.width, widget.height), widget.responseDb);
     for (final entry in positions.entries) {
       final d = (entry.value - local).distance;
-      if (d < bestD && !(best == widget.eq.selectedBand && d < 30)) {
+      if (d < bestD) {
         bestD = d;
         best = entry.key;
       }

@@ -20,6 +20,7 @@ import '../settings/prefs.dart';
 import '../mixer/geometry.dart';
 import '../widgets/mobile_reference_width.dart';
 import '../widgets/processing_layout.dart';
+import '../widgets/channel/graph_node.dart';
 import '../widgets/channel/eq_shape_glyph.dart';
 import '../ui/console.dart';
 import '../u4law.dart';

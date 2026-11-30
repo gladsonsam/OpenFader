@@ -25,6 +25,20 @@ abstract final class AppDesign {
   static const touchTarget = 44.0;
   static const controlHeight = 48.0;
 
+  /// Draggable graph node (EQ band, gate/compressor handle). One size for every
+  /// graph; held is the base radius times [graphNodeHeldScale].
+  static const graphNodeRadius = 22.0;
+  static const graphNodeRadiusCompact = 15.0;
+  static const graphNodeHeldScale = 1.25;
+  static const graphNodeFocusGap = 8.0;
+  static const graphNodeFocusStroke = 2.0;
+  static const graphNodeRingStroke = 2.0;
+  static const graphNodeRingStrokeFocused = 3.0;
+  static const graphNodeLabel = 14.0;
+
+  /// Pointer capture radius: covers the held node and the minimum target.
+  static const graphNodeHitRadius = 30.0;
+
   // Action bodies are painted smaller than their interactive target. The target
   // stays at least [touchTarget]; each density only changes the painted body.
   static const actionDenseHeight = 28.0;

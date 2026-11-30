@@ -2104,7 +2104,6 @@ class _RecorderPageState extends State<RecorderPage> {
       final tools = Builder(
         builder: (anchor) => ConsoleKey(
           label: 'Tools',
-          foreground: p.accent,
           width: _toolsKeyWidth,
           onPressed: () => _openTools(
             anchor,
