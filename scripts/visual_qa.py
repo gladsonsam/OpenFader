@@ -441,10 +441,14 @@ def main():
         log.close()
         # The desktop host detaches from the app's process group; stop the one
         # that belongs to this bundle so repeated captures do not pile up.
-        subprocess.run(
-            ["pkill", "-f", f"{bundle}/openfader-serve"],
-            check=False,
-        )
+        host = f"{bundle}/openfader-serve"
+        subprocess.run(["pkill", "-f", host], check=False)
+        for _ in range(25):
+            if subprocess.run(["pgrep", "-f", host], capture_output=True).returncode:
+                break
+            time.sleep(0.2)
+        else:
+            subprocess.run(["pkill", "-9", "-f", host], check=False)
         try:
             os.killpg(xvfb.pid, signal.SIGTERM)
         except ProcessLookupError:

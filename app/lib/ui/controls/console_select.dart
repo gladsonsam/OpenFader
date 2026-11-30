@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../design.dart';
 import '../../palette.dart';
+import 'console_key.dart';
 
 class ConsoleSelect<T> extends StatelessWidget {
   final String label;
@@ -43,14 +44,15 @@ class ConsoleSelect<T> extends StatelessWidget {
       child: Semantics(
         button: true,
         enabled: onChanged != null,
-        child: Container(
+        child: CustomPaint(
+          painter: RubberKeyPainter(
+              skin: onChanged == null
+                  ? RubberKeySkin.off(palette).disabled(palette)
+                  : RubberKeySkin.off(palette)),
+          child: Container(
           constraints: BoxConstraints(
               minHeight: AppDesign.touchTarget, maxWidth: maxWidth),
           padding: AppDesign.controlPadding,
-          decoration: BoxDecoration(
-              color: palette.control,
-              borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-              border: Border.all(color: palette.lineCtl)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             Flexible(
                 child: Text(selectedLabel,
@@ -62,7 +64,7 @@ class ConsoleSelect<T> extends StatelessWidget {
             Icon(Icons.expand_more,
                 size: AppDesign.sectionTitle, color: palette.mutedText),
           ]),
-        ),
+        )),
       ),
     );
   }
