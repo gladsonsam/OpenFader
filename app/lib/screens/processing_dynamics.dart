@@ -342,6 +342,7 @@ class _AdvancedDynamics extends StatelessWidget {
               min: range.first,
               max: range.last,
               compact: true,
+              inline: true,
               color: kind == DynKind.gate
                   ? palette.processingBlue
                   : palette.processingPurple,
