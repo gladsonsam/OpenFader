@@ -2129,7 +2129,16 @@ mod remote_router_tests {
             "",
         )
         .await;
-        assert_eq!(local_state, remote_state);
+        // The recorder lists monitor outputs in the background, so this field
+        // can legitimately change between the two reads (for example when the
+        // capture helper is not installed on the machine running the test).
+        let settled = |mut state: (u16, serde_json::Value)| {
+            if let Some(object) = state.1.as_object_mut() {
+                object.remove("monitor_outputs_error");
+            }
+            state
+        };
+        assert_eq!(settled(local_state), settled(remote_state.clone()));
         assert_eq!(remote_state.0, 200);
         let mut master_req = "wss://localhost/ws".into_client_request().unwrap();
         master_req
