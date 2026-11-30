@@ -8,10 +8,12 @@ import 'package:flutter/widgets.dart';
 /// plus a usable minimum graph can require scrolling, regardless of width.
 class ProcessingLayout extends MultiChildRenderObjectWidget {
   final double preferredGraphHeight;
+  final double minGraphHeight;
 
   ProcessingLayout({
     super.key,
     required this.preferredGraphHeight,
+    this.minGraphHeight = 160,
     required Widget header,
     required Widget graph,
     required Widget controls,
@@ -19,13 +21,14 @@ class ProcessingLayout extends MultiChildRenderObjectWidget {
 
   @override
   RenderObject createRenderObject(BuildContext context) =>
-      _ProcessingLayout(preferredGraphHeight);
+      _ProcessingLayout(preferredGraphHeight, minGraphHeight);
 
   @override
   void updateRenderObject(
       BuildContext context, covariant RenderObject renderObject) {
-    (renderObject as _ProcessingLayout).preferredGraphHeight =
-        preferredGraphHeight;
+    (renderObject as _ProcessingLayout)
+      ..preferredGraphHeight = preferredGraphHeight
+      ..minGraphHeight = minGraphHeight;
   }
 }
 
@@ -37,8 +40,15 @@ class _ProcessingLayout extends RenderBox
             ContainerBoxParentData<RenderBox>>,
         RenderBoxContainerDefaultsMixin<RenderBox,
             ContainerBoxParentData<RenderBox>> {
-  _ProcessingLayout(this._preferredGraphHeight);
+  _ProcessingLayout(this._preferredGraphHeight, this._minGraphHeight);
   double _preferredGraphHeight;
+  double _minGraphHeight;
+
+  set minGraphHeight(double value) {
+    if (value == _minGraphHeight) return;
+    _minGraphHeight = value;
+    markNeedsLayout();
+  }
 
   set preferredGraphHeight(double value) {
     if (value == _preferredGraphHeight) return;
@@ -64,7 +74,7 @@ class _ProcessingLayout extends RenderBox
     final remaining =
         constraints.minHeight - header.size.height - controls.size.height;
     final graphHeight =
-        math.max(160.0, math.min(_preferredGraphHeight, remaining));
+        math.max(_minGraphHeight, math.min(_preferredGraphHeight, remaining));
     graph.layout(
         BoxConstraints.tightFor(
             width: constraints.maxWidth, height: graphHeight),
