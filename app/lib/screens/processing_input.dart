@@ -358,6 +358,26 @@ class _InputTab extends StatelessWidget {
       ],
     ]);
 
+    Widget phantomKey(BuildContext context) => SizedBox(
+        width: 72,
+        child: Tooltip(
+            message: store.preampPhantomAvailable == false
+                ? '48V unavailable for this source'
+                : pre.phantom
+                    ? '48V on'
+                    : '48V off',
+            child: _ProcessingButton(
+                label: '48V',
+                active: pre.phantom,
+                semanticsLabel: store.preampPhantomAvailable == false
+                    ? '48V unavailable for this source'
+                    : pre.phantom
+                        ? 'Turn off 48V'
+                        : 'Turn on 48V',
+                onTap: store.supports('phantom')
+                    ? () => _confirmPhantom(context)
+                    : null)));
+
     final preampControls =
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (store.paramApplies('gain')) ...[
@@ -366,16 +386,37 @@ class _InputTab extends StatelessWidget {
         const SizedBox(height: 8),
       ],
       if (store.paramApplies('trim')) ...[
-        _InputPreampControl(
-            store: store,
-            leaf: 'trim',
-            label: 'Trim',
-            onFocus: onFocus,
-            trailing: _ProcessingButton(
-                label: 'Ø',
-                active: pre.invert,
-                semanticsLabel: 'Invert polarity',
-                onTap: store.supports('polarity') ? store.toggleInvert : null)),
+        LayoutBuilder(builder: (context, box) {
+          // Keys share the trim row; only a very narrow card wraps 48V below.
+          final wrap = box.maxWidth < AppDesign.narrowBreakpoint / 2;
+          final phantom =
+              store.paramApplies('phantom') ? phantomKey(context) : null;
+          final polarity = _ProcessingButton(
+              label: 'Ø',
+              active: pre.invert,
+              semanticsLabel: 'Invert polarity',
+              onTap: store.supports('polarity') ? store.toggleInvert : null);
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _InputPreampControl(
+                    store: store,
+                    leaf: 'trim',
+                    label: 'Trim',
+                    onFocus: onFocus,
+                    trailing: phantom == null || wrap
+                        ? polarity
+                        : Row(mainAxisSize: MainAxisSize.min, children: [
+                            polarity,
+                            const SizedBox(width: AppDesign.spaceSm),
+                            phantom,
+                          ])),
+                if (phantom != null && wrap) ...[
+                  const SizedBox(height: AppDesign.spaceSm),
+                  Align(alignment: Alignment.centerLeft, child: phantom),
+                ],
+              ]);
+        }),
         const SizedBox(height: 8),
       ] else if (store.paramApplies('polarity')) ...[
         _InputToggleRow(
@@ -392,6 +433,7 @@ class _InputTab extends StatelessWidget {
             store: store,
             leaf: 'provider:input_balance',
             label: 'Input balance',
+            inlineLabel: true,
             onFocus: onFocus),
         const SizedBox(height: 8),
       ],
@@ -401,31 +443,12 @@ class _InputTab extends StatelessWidget {
             leaf: 'provider:width',
             label: 'Stereo width',
             section: 'Stereo',
+            inlineLabel: true,
             onFocus: onFocus),
         const SizedBox(height: 8),
       ],
-      if (store.paramApplies('phantom'))
-        Align(
-            alignment: Alignment.centerLeft,
-            child: SizedBox(
-                width: 72,
-                child: Tooltip(
-                    message: store.preampPhantomAvailable == false
-                        ? '48V unavailable for this source'
-                        : pre.phantom
-                            ? '48V on'
-                            : '48V off',
-                    child: _ProcessingButton(
-                        label: '48V',
-                        active: pre.phantom,
-                        semanticsLabel: store.preampPhantomAvailable == false
-                            ? '48V unavailable for this source'
-                            : pre.phantom
-                                ? 'Turn off 48V'
-                                : 'Turn on 48V',
-                        onTap: store.supports('phantom')
-                            ? () => _confirmPhantom(context)
-                            : null)))),
+      if (store.paramApplies('phantom') && !store.paramApplies('trim'))
+        Align(alignment: Alignment.centerLeft, child: phantomKey(context)),
     ]);
 
     final signalPathControls =
@@ -446,6 +469,7 @@ class _InputTab extends StatelessWidget {
             store: store,
             leaf: 'delay_ms',
             label: 'Delay',
+            inlineLabel: true,
             onFocus: onFocus,
             trailing: _ProcessingButton(
                 label: 'On',
@@ -664,12 +688,13 @@ class _InputToggleRow extends StatelessWidget {
       Expanded(
           child:
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(label, style: consoleTextStyle(context, ConsoleTextRole.body)),
-        const SizedBox(height: 2),
-        Text(value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: consoleTextStyle(context, ConsoleTextRole.caption, tone: ConsoleTextTone.muted)),
+        Semantics(
+            label: '$label, $value',
+            excludeSemantics: true,
+            child: Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: consoleTextStyle(context, ConsoleTextRole.body))),
       ])),
       const SizedBox(width: 10),
       ConstrainedBox(
@@ -737,7 +762,7 @@ class _InputDelayControl extends StatelessWidget {
       _ProcessingSlider(
           label: 'Delay',
           compact: true,
-          showValue: true,
+          inline: true,
           fillFromStart: true,
           solidFill: true,
           color: ConsolePalette.of(context).success,
@@ -789,12 +814,14 @@ class _InputPreampControl extends StatelessWidget {
   final String leaf, label, section;
   final ValueChanged<ChannelFocus> onFocus;
   final Widget? trailing;
+  final bool inlineLabel;
   const _InputPreampControl(
       {required this.store,
       required this.leaf,
       required this.label,
       required this.onFocus,
       this.section = 'Input',
+      this.inlineLabel = false,
       this.trailing});
 
   @override
@@ -829,7 +856,8 @@ class _InputPreampControl extends StatelessWidget {
     return _ProcessingSlider(
         label: label,
         compact: true,
-        showValue: true,
+        inline: inlineLabel,
+        showLabel: inlineLabel,
         color: leaf == 'gain'
             ? ConsolePalette.of(context).mute
             : ConsolePalette.of(context).success,
