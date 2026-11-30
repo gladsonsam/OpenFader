@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
@@ -207,6 +209,99 @@ class RecorderHeaderBar extends StatelessWidget {
   }
 }
 
+/// Live input monitor summary shown in the status bar. Everything comes from
+/// the recorder host's monitor state; nothing here assumes an interface.
+class RecorderMonitorSummary {
+  const RecorderMonitorSummary({
+    required this.active,
+    this.output,
+    this.peakLeft = 0,
+    this.peakRight = 0,
+    this.drops = 0,
+    this.error,
+  });
+
+  /// Reads the host's `monitor` map and `monitor_outputs` list.
+  factory RecorderMonitorSummary.fromState(Map state) {
+    final monitor = state['monitor'] is Map
+        ? state['monitor'] as Map
+        : const {};
+    final config = monitor['config'] is Map
+        ? monitor['config'] as Map
+        : const {};
+    final id = config['output_device_id'];
+    String? output;
+    if (state['monitor_outputs'] is List) {
+      for (final item in state['monitor_outputs'] as List) {
+        if (item is Map && '${item['id']}' == '$id' && item['name'] is String) {
+          output = item['name'] as String;
+        }
+      }
+    }
+    double peak(dynamic v) => v is num && v.isFinite ? v.toDouble() : 0;
+    int count(dynamic v) => v is num && v.isFinite ? v.toInt() : 0;
+    final error = monitor['error'];
+    return RecorderMonitorSummary(
+      active: monitor['active'] == true,
+      output: output,
+      peakLeft: peak(monitor['peak_left']),
+      peakRight: peak(monitor['peak_right']),
+      drops:
+          count(monitor['dropped_frames']) + count(monitor['underrun_frames']),
+      error: error is String && error.trim().isNotEmpty ? error : null,
+    );
+  }
+
+  final bool active;
+  final String? output;
+  final double peakLeft, peakRight;
+  final int drops;
+  final String? error;
+}
+
+/// One horizontal level bar on the dBFS law used by the level tiles.
+class _MonitorBar extends StatelessWidget {
+  const _MonitorBar({required this.label, required this.peak});
+  final String label;
+  final double peak;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final db = peak <= 0 ? -60.0 : 20 * math.log(peak) / math.ln10;
+    final fraction = ((db.clamp(-60.0, 0.0) + 60) / 60).toDouble();
+    final color = db >= -6
+        ? p.meterRed
+        : db >= -18
+        ? p.amber
+        : p.meter;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConsoleText(
+          label,
+          role: ConsoleTextRole.caption,
+          tone: ConsoleTextTone.muted,
+        ),
+        const SizedBox(width: AppDesign.spaceXs),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(2),
+          child: Container(
+            width: 64,
+            height: 6,
+            color: p.panel,
+            alignment: Alignment.centerLeft,
+            child: FractionallySizedBox(
+              widthFactor: fraction,
+              child: ColoredBox(color: color),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 /// Dropouts and device status along the bottom of the recording view.
 class RecorderStatusBar extends StatelessWidget {
   const RecorderStatusBar({
@@ -214,10 +309,16 @@ class RecorderStatusBar extends StatelessWidget {
     required this.device,
     required this.note,
     required this.dropouts,
+    this.monitor,
+    this.onMonitor,
   });
   final String device;
   final String? note;
   final int dropouts;
+
+  /// Input monitor state; null hides the monitor group.
+  final RecorderMonitorSummary? monitor;
+  final VoidCallback? onMonitor;
 
   @override
   Widget build(BuildContext context) {
@@ -258,6 +359,10 @@ class RecorderStatusBar extends StatelessWidget {
                     ),
                   ),
           ),
+          if (monitor case final m?) ...[
+            const SizedBox(width: AppDesign.spaceMd),
+            _monitorGroup(context, m),
+          ],
           const SizedBox(width: AppDesign.spaceLg),
           Semantics(
             label: 'Audio dropouts $dropouts',
@@ -273,6 +378,67 @@ class RecorderStatusBar extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _monitorGroup(BuildContext context, RecorderMonitorSummary m) {
+    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+    final output = m.output;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (m.active && wide) ...[
+          if (output != null)
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 140),
+              child: Tooltip(
+                message: 'Monitor output · $output',
+                child: ConsoleText(
+                  output,
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ),
+          const SizedBox(width: AppDesign.spaceSm),
+          Semantics(
+            label: 'Monitor level left and right',
+            excludeSemantics: true,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                _MonitorBar(label: 'L', peak: m.peakLeft),
+                const SizedBox(height: AppDesign.spaceXs),
+                _MonitorBar(label: 'R', peak: m.peakRight),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+        ],
+        if (m.active && m.drops > 0) ...[
+          Tooltip(
+            message: 'Monitor dropped or underrun frames',
+            child: ConsoleText(
+              'Monitor drops ${m.drops}',
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.warning,
+              maxLines: 1,
+            ),
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+        ],
+        ConsoleKey(
+          label: 'Monitor',
+          size: ConsoleKeySize.compact,
+          toggle: true,
+          on: m.active,
+          onPressed: onMonitor,
+          unavailableReason: 'Input monitoring is unavailable.',
+        ),
+      ],
     );
   }
 }

@@ -99,21 +99,36 @@ impl Engine {
     }
 
     async fn revalidate_candidate_native(
-        &self, action: &LibraryAction, pin: &Option<(u64, String, u64)>,
-        numbered: &HashMap<u16, StoredScene>, shows: &[Show],
+        &self,
+        action: &LibraryAction,
+        pin: &Option<(u64, String, u64)>,
+        numbered: &HashMap<u16, StoredScene>,
+        shows: &[Show],
     ) -> anyhow::Result<()> {
-        let Some((generation, driver, native_generation)) = pin else { return Ok(()); };
+        let Some((generation, driver, native_generation)) = pin else {
+            return Ok(());
+        };
         let scene = match action {
             LibraryAction::Save { n, .. } => numbered.get(n),
             LibraryAction::Capture { show, name } => {
                 let show = clean_name(show, "show")?;
                 let name = clean_name(name, "name")?;
-                shows.iter().find(|s| s.name == show).and_then(|s| s.get(&name)).and_then(|s| s.full())
+                shows
+                    .iter()
+                    .find(|s| s.name == show)
+                    .and_then(|s| s.get(&name))
+                    .and_then(|s| s.full())
             }
             _ => None,
         };
         if let Some(snapshot) = scene.and_then(|s| s.native_processors.as_ref()) {
-            self.revalidate_scene_native_processors(driver, *generation, *native_generation, snapshot).await?;
+            self.revalidate_scene_native_processors(
+                driver,
+                *generation,
+                *native_generation,
+                snapshot,
+            )
+            .await?;
         }
         Ok(())
     }
@@ -138,7 +153,8 @@ impl Engine {
         }
         let pin = pin_full.map(|(g, d, _, n)| (g, d, n));
         let (numbered, shows, current) = self.build_library_candidate(action, pin.clone()).await?;
-        self.revalidate_candidate_native(action, &pin, &numbered, &shows).await?;
+        self.revalidate_candidate_native(action, &pin, &numbered, &shows)
+            .await?;
         self.commit_with_capture_guard(pin, numbered, shows, current)
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -225,7 +241,10 @@ impl Engine {
                 return;
             }
         };
-        if let Err(error) = self.revalidate_candidate_native(&action, &pin, &numbered, &shows).await {
+        if let Err(error) = self
+            .revalidate_candidate_native(&action, &pin, &numbered, &shows)
+            .await
+        {
             reject(format!("{error:#}"));
             return;
         }

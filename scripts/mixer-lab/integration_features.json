@@ -145,7 +145,9 @@
         "app/lib/mixer/components/meter.dart",
         "app/lib/mixer/components/nameplate.dart",
         "app/lib/mixer/components/toggle.dart",
-        "app/lib/mixer/components/toolbar.dart"
+        "app/lib/mixer/components/toolbar.dart",
+        "app/lib/mixer/controller.dart",
+        "app/lib/mixer/geometry.dart"
       ],
       "engine_contracts": [
         "get_bus_fader",
@@ -164,7 +166,8 @@
       "required_hooks": [],
       "acceptance": {
         "controls": "Read/write input, destination and main levels/mutes with independent native readback and provider ranges.",
-        "fader_space": "At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout."
+        "fader_space": "At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout.",
+        "touch": "On both required simulators verify immediate cap-only pointer capture, independent simultaneous input/destination/main fader touches, stable held enlargement/highlight until the owning pointer ends or cancels, preserved horizontal scrolling outside caps, no selection churn during multi-fader moves, and no jump or delayed write on touch-down. Verify narrower strip widths and unchanged provider fader conversions/ranges with differing descriptors; desktop mouse, keyboard semantics and deliberate double-tap unity remain usable."
       },
       "required_evidence": [
         "unit",
@@ -789,14 +792,18 @@
       "shared_paths": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
+        "crates/serve/src/session_shutdown.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/audio/src/take_gain.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
         "capture": "Capture actual OS interface channel counts/rates without a network mixer; verify PCM, bounded storage and device loss.",
-        "provenance": "Save fresh provider-owned physical capture source/tap identities with the take when available; manual or unknown capture remains available without invented provenance."
+        "shutdown": "On a confirmed Windows shutdown or sign-out, finalize active capture through the normal writer path before allowing the recorder host to exit, including with the UI hidden. A canceled shutdown must leave recording running. Verify failure reporting and checkpoint recovery after forced termination; never claim power-loss protection.",
+        "provenance": "Save fresh provider-owned physical capture source/tap identities with the take when available; manual or unknown capture remains available without invented provenance.",
+        "audio_gain": "Saved per-take -24 to +36 dB gain affects playback and PCM WAV exports, preserves raw PCM and native-take gain metadata, defaults to unity, clamps both polarities without wrap, and requires stopped transport. Verify quiet speech and clipping on hardware and both simulators."
       },
       "required_evidence": [
         "unit",
@@ -812,12 +819,20 @@
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/screens/recorder_arrangement.dart",
+        "app/lib/shell/recorder_store.dart",
+        "app/lib/mixer/components/toolbar.dart",
+        "app/lib/shell/app_router.dart",
+        "app/lib/ui/layout/console_control_bar.dart",
+        "app/lib/design.dart",
+        "scripts/ui_guard.py"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
-        "takes": "Expose import from an empty local workspace, distinguish the open take and export action when browsing complete and recoverable takes, show transfer progress, and handle cancellation and errors."
+        "takes": "Expose import from an empty local workspace, distinguish the open take and export action when browsing complete and recoverable takes, show transfer progress, and handle cancellation and errors. Expose import from an empty local workspace, distinguish the open take and export action when browsing complete and recoverable takes, show transfer progress, and handle cancellation and errors. Provide explicit display-only waveform gain for quiet recordings without changing capture, playback or export levels.",
+        "navigation": "Zoom with Ctrl/Cmd-scroll anchored under the pointer, touchscreen pinch, and native trackpad pinch/pan; retain ordinary wheel/drag scrolling, fit-take and explicit zoom readout. Gestures must not accidentally seek or edit loop selection. Verify desktop, iPad and iPhone.",
+        "toolbar": "The normal Recorder header has at most two rows including shared logo navigation. The second row never wraps: take selector, Audio setup, Record/Stop, time, one trailing menu. Collapse labels/title at compact widths without adding rows. No separate track-count/zoom-factor utility row; menu and gestures own view controls. Preserve ConsoleControlBar vertical inset, accessible action labels and visible recovery errors; verify wide/narrow and both required simulators."
       },
       "required_evidence": [
         "unit",
@@ -833,13 +848,15 @@
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/audio/src/take_gain.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
         "export": "Export every recorded channel and name across segment boundaries; verify PCM, duration, large-file format, destination copy, failures and cleanup.",
-        "mapping": "Preserve ordered capture provenance and user-confirmed playback mappings through numbered mono-track export/import and native-take copies; external WAVs without provenance require mapping."
+        "mapping": "Preserve ordered capture provenance and user-confirmed playback mappings through numbered mono-track export/import and native-take copies; external WAVs without provenance require mapping.",
+        "audio_gain": "Saved per-take -24 to +36 dB gain affects playback and PCM WAV exports, preserves raw PCM and native-take gain metadata, defaults to unity, clamps both polarities without wrap, and requires stopped transport. Verify quiet speech and clipping on hardware and both simulators."
       },
       "required_evidence": [
         "unit",
@@ -855,12 +872,14 @@
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/audio/src/take_gain.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
-        "mix": "Verify the documented mix policy, clipping protection, PCM/rate/duration, large-file format, destination copy and failures."
+        "mix": "Verify the documented mix policy, clipping protection, PCM/rate/duration, large-file format, destination copy and failures.",
+        "audio_gain": "Saved per-take -24 to +36 dB gain affects playback and PCM WAV exports, preserves raw PCM and native-take gain metadata, defaults to unity, clamps both polarities without wrap, and requires stopped transport. Verify quiet speech and clipping on hardware and both simulators."
       },
       "required_evidence": [
         "unit",
@@ -952,6 +971,44 @@
         "unit",
         "hardware",
         "ui"
+      ]
+    },
+    {
+      "id": "input_monitoring",
+      "label": "Input monitoring",
+      "scope": "host",
+      "shared_paths": [
+        "crates/audio/src/monitor.rs",
+        "crates/audio/src/capture_session.rs",
+        "crates/audio/src/service.rs",
+        "crates/audio/src/bin/openfader-capture-helper.rs",
+        "crates/serve/src/capture_client.rs",
+        "crates/serve/src/recorder.rs",
+        "app/lib/screens/recorder_monitor.dart",
+        "app/lib/screens/recorder.dart",
+        "app/lib/shell/recorder_store.dart",
+        "app/lib/desktop/desktop_integration_native.dart",
+        "app/lib/boot/desktop_host_native.dart",
+        "app/lib/main.dart",
+        "app/lib/screens/settings/appearance.dart",
+        "app/windows/runner/flutter_window.cpp",
+        "app/windows/runner/main.cpp"
+      ],
+      "engine_contracts": [],
+      "required_hooks": [],
+      "acceptance": {
+        "routing": "Monitor selected OS interface inputs through a chosen output endpoint independently of a network mixer. Size the channel list from the selected interface's actual input count, start every channel disabled and require deliberate selection, with stereo-pair presets for quick setup; per channel support enable, gain and pan, and persist endpoint, master gain, mute and auto start. Verify the mapping on a physical Windows ASIO device; another OS or a simulator does not replace that check.",
+        "telemetry": "Show actual output peaks and actual dropped, underrun and clipped frame counts, queue depth and clock drift from the host stream; surface endpoint, permission and stream errors in place and never substitute synthetic levels or counters.",
+        "isolation": "One input stream supplies recording first and a separate bounded monitor queue. Saturate, stall, disconnect and reconfigure monitoring while recording; raw capture must remain intact and incomplete capture must never be published complete. Start/stop takes without reopening live input.",
+        "clocking": "Verify bounded asynchronous resampling between independent capture and endpoint clocks, counted starvation/overflow and re-prime, and a loaded three-hour ASIO-to-cable run without unexplained discontinuities; measure actual latency and CPU headroom.",
+        "startup": "Restore the exact saved input identity/layout/rate and output endpoint without UI polling, retry absence with backoff, recover cable loss without restarting active recording, and honor explicit Stop and routing recovery gates. Verify Windows sign-in startup on the target PC.",
+        "desktop": "Windows sign-in launches to tray; double-click restores UI; Close honors the saved tray preference; UI and tray Quit finalize capture, close owned helpers and the local recorder host even from Work offline, and never terminate a remote host or unrelated process. Missing tray support must keep a visible/minimized window. Verify Windows startup, tray actions and Task Manager process exit."
+      },
+      "required_evidence": [
+        "unit",
+        "hardware",
+        "ipad",
+        "iphone"
       ]
     }
   ]

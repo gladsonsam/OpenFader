@@ -1,15 +1,20 @@
+import 'package:flutter/gestures.dart';
+
 import '../../palette.dart';
 import '../../ui/density.dart';
+
 import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+
 import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
 import '../../design.dart';
 
-/// Cap-only vertical gestures coexist with horizontal channel scrolling.
-/// Travel is in local logical points, with a stable start value per gesture.
+/// Each cap owns its first pointer until release, independently of other caps.
+/// Global pointer displacement keeps travel stable while the cap itself moves.
 class MixerFader extends StatefulWidget {
   final MixerChannel channel;
   final bool compact;
@@ -18,147 +23,275 @@ class MixerFader extends StatefulWidget {
   final VoidCallback onSelect;
   final VoidCallback? onUnity;
   final VoidCallback? onTouch;
-  const MixerFader(
-      {super.key,
-      required this.channel,
-      this.compact = false,
-      this.showMeter = true,
-      required this.onPosition,
-      required this.onSelect,
-      this.onTouch,
-      required this.onUnity});
+  final void Function(int pointer, bool held)? onHeldChanged;
+  const MixerFader({
+    super.key,
+    required this.channel,
+    this.compact = false,
+    this.showMeter = true,
+    required this.onPosition,
+    required this.onSelect,
+    this.onTouch,
+    this.onHeldChanged,
+    required this.onUnity,
+  });
   @override
   State<MixerFader> createState() => _MixerFaderState();
 }
 
 class _MixerFaderState extends State<MixerFader> {
+  int? _pointer;
   double? _drag;
-  bool _held = false;
+  Offset? _origin;
+  Duration? _downAt;
+  Offset? _lastPosition;
+  double _travel = 1;
+  bool _moved = false;
+  bool _secondTap = false;
+  Duration? _lastTapUp;
+  Offset? _lastTapPosition;
+  bool get _held => _pointer != null;
 
-  void _release() => setState(() {
-        _held = false;
-        _drag = null;
-      });
+  void _endHold({bool deferNotification = false}) {
+    final pointer = _pointer;
+    final notify = widget.onHeldChanged;
+    _pointer = null;
+    _drag = null;
+    _origin = null;
+    _lastPosition = null;
+    _downAt = null;
+    if (pointer != null && notify != null) {
+      if (deferNotification) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => notify(pointer, false),
+        );
+      } else {
+        notify(pointer, false);
+      }
+    }
+  }
+
+  void _down(PointerDownEvent event, double position, double travel) {
+    if (_held || event.buttons != kPrimaryButton) return;
+    final sinceTap = _lastTapUp == null ? null : event.timeStamp - _lastTapUp!;
+    _secondTap =
+        sinceTap != null &&
+        sinceTap >= kDoubleTapMinTime &&
+        sinceTap <= kDoubleTapTimeout &&
+        _lastTapPosition != null &&
+        (event.position - _lastTapPosition!).distance <= kDoubleTapSlop;
+    _lastTapUp = null;
+    _lastTapPosition = null;
+    setState(() {
+      _pointer = event.pointer;
+      _origin = event.position;
+      _downAt = event.timeStamp;
+      _lastPosition = event.position;
+      _travel = travel;
+      _drag = position;
+      _moved = false;
+    });
+    widget.onHeldChanged?.call(event.pointer, true);
+    widget.onTouch?.call();
+    widget.onSelect();
+  }
+
+  void _move(PointerMoveEvent event) {
+    if (event.pointer != _pointer || _origin == null) return;
+    final displacement = event.position - _origin!;
+    _moved |= displacement.distance > kDoubleTapTouchSlop / 3;
+    final delta = event.position - (_lastPosition ?? event.position);
+    _lastPosition = event.position;
+    // Clamp each movement, so reversing at an end stop responds immediately
+    // rather than requiring the finger to undo an off-track overshoot.
+    final next =
+        ((_drag ?? MixerFaderScale.fromEngine(widget.channel.fader)) -
+                delta.dy / _travel)
+            .clamp(0.0, 1.0);
+    if (next == _drag) return;
+    setState(() => _drag = next);
+    widget.onPosition(next);
+  }
+
+  void _up(PointerUpEvent event) {
+    if (event.pointer != _pointer) return;
+    final tap =
+        !_moved &&
+        _downAt != null &&
+        event.timeStamp - _downAt! <= kDoubleTapTimeout;
+    final unity = tap && _secondTap ? widget.onUnity : null;
+    if (tap && !_secondTap) {
+      _lastTapUp = event.timeStamp;
+      _lastTapPosition = event.position;
+    }
+    setState(_endHold);
+    unity?.call();
+  }
+
+  void _cancel(PointerCancelEvent event) {
+    if (event.pointer != _pointer) return;
+    _lastTapUp = null;
+    _lastTapPosition = null;
+    setState(_endHold);
+  }
+
   @override
-  Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
-        final ch = widget.channel;
-        final geometry = _FaderGeometry(
-            box.biggest, widget.compact, ConsoleDensity.of(context).largeTargets);
-        final position = _drag ?? MixerFaderScale.fromEngine(ch.fader);
-        final y = geometry.top + (1 - position) * geometry.travel;
-        // Enlarge only while held; selection keeps only its outline.
-        final scale = _held ? geometry.heldScale : 1.0;
-        return Semantics(
-            label: '${ch.name} level',
-            value: ch.levelLabel,
-            hint: widget.onUnity == null
-                ? null
-                : 'Double-tap fader cap for unity',
-            increasedValue: !ch.fader.isFinite
-                ? null
-                : '${fmtDb(MixerFaderScale.toEngine(position + .01))} dB',
-            decreasedValue: !ch.fader.isFinite
-                ? null
-                : '${fmtDb(MixerFaderScale.toEngine(position - .01))} dB',
-            slider: ch.fader.isFinite,
-            onIncrease: ch.fader.isFinite
-                ? () => widget.onPosition(position + .01)
-                : null,
-            onDecrease: ch.fader.isFinite
-                ? () => widget.onPosition(position - .01)
-                : null,
-            child: Container(
-                decoration: BoxDecoration(
-                    color: ConsolePalette.of(context).well,
-                    borderRadius: BorderRadius.circular(12)),
-                foregroundDecoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(
-                        color: ch.selected
-                            ? ConsolePalette.of(context).selectedLine
-                            : ConsolePalette.of(context).line,
-                        width: ch.selected ? 1.5 : 1)),
-                child: Stack(clipBehavior: Clip.none, children: [
-                  Positioned.fill(
-                      child: CustomPaint(
-                          painter: _ScalePainter(ConsolePalette.of(context),
-                              geometry, ch.number, widget.showMeter))),
-                  Positioned(
-                      left: box.maxWidth *
-                          (widget.compact ? 22 / 96.2 : 45 / 178.2),
-                      top: geometry.top - MixerMeter.scaleInset,
-                      width: box.maxWidth *
-                          (widget.compact ? 20 / 96.2 : 36 / 178.2),
-                      bottom: _FaderGeometry.meterBottom,
-                      child: widget.showMeter
-                          ? MixerMeter(
-                              level: ch.meter,
-                              stereo: ch.master,
-                              extraTailHeight:
-                                  geometry.bottom - _FaderGeometry.meterBottom)
-                          : const SizedBox.shrink()),
-                  if (ch.fader.isFinite)
-                    Positioned(
-                        left: geometry.x -
-                            geometry.capWidth / 2 -
-                            geometry.touchPad,
-                        top: y - geometry.capHeight / 2 - geometry.touchPad,
-                        width: geometry.capWidth + geometry.touchPad * 2,
-                        height: geometry.capHeight + geometry.touchPad * 2,
-                        child: Tooltip(
-                            message: widget.onUnity == null
-                                ? '${ch.levelLabel} · unity reset requires an unmuted level within 12 dB of 0'
-                                : '${ch.levelLabel} · double-tap for unity',
-                            triggerMode: TooltipTriggerMode.manual,
-                            child: Listener(
-                                onPointerDown: (_) {
-                                  widget.onTouch?.call();
-                                  setState(() => _held = true);
-                                },
-                                onPointerUp: (_) => _release(),
-                                onPointerCancel: (_) => _release(),
-                                child: GestureDetector(
-                                    behavior: HitTestBehavior.opaque,
-                                    onTapCancel: () {
-                                      if (_drag == null) _release();
-                                    },
-                                    onTap: widget.onSelect,
-                                    onDoubleTap: widget.onUnity,
-                                    onVerticalDragStart: (_) {
-                                      setState(() {
-                                        _held = true;
-                                        _drag = position;
-                                      });
-                                      widget.onSelect();
-                                    },
-                                    onVerticalDragUpdate: (d) {
-                                      final next = ((_drag ?? position) -
-                                              d.delta.dy / geometry.travel)
-                                          .clamp(0.0, 1.0);
-                                      setState(() => _drag = next);
-                                      widget.onPosition(next);
-                                    },
-                                    onVerticalDragEnd: (_) => _release(),
-                                    onVerticalDragCancel: _release,
-                                    child: Padding(
-                                        padding:
-                                            EdgeInsets.all(geometry.touchPad),
-                                        child: AnimatedScale(
-                                            scale: scale,
-                                            duration:
-                                                MediaQuery.disableAnimationsOf(
-                                                        context)
-                                                    ? Duration.zero
-                                                    : const Duration(
-                                                        milliseconds: 40),
-                                            curve: Curves.easeOutCubic,
-                                            child: CustomPaint(
-                                                painter: _CapPainter(
-                                                    palette: ConsolePalette.of(
-                                                        context),
-                                                    pale: ch.master)))))))),
-                ])));
-      });
+  void didUpdateWidget(covariant MixerFader oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.channel.key != oldWidget.channel.key ||
+        !widget.channel.fader.isFinite) {
+      // A bank/provider change cannot redirect an existing finger to a new strip.
+      final oldNotify = oldWidget.onHeldChanged;
+      final pointer = _pointer;
+      _pointer = null;
+      _drag = null;
+      _origin = null;
+      _lastTapUp = null;
+      _lastTapPosition = null;
+      if (pointer != null && oldNotify != null) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => oldNotify(pointer, false),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _endHold(deferNotification: true);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final ch = widget.channel;
+      final geometry = _FaderGeometry(
+        box.biggest,
+        widget.compact,
+        ConsoleDensity.of(context).largeTargets,
+      );
+      final position = _drag ?? MixerFaderScale.fromEngine(ch.fader);
+      final y = geometry.top + (1 - position) * geometry.travel;
+      // Enlarge only while held; selection keeps only its outline.
+      final scale = _held ? geometry.heldScale : 1.0;
+      return Semantics(
+        label: '${ch.name} level',
+        value: ch.levelLabel,
+        hint: widget.onUnity == null ? null : 'Double-tap fader cap for unity',
+        increasedValue: !ch.fader.isFinite
+            ? null
+            : '${fmtDb(MixerFaderScale.toEngine(position + .01))} dB',
+        decreasedValue: !ch.fader.isFinite
+            ? null
+            : '${fmtDb(MixerFaderScale.toEngine(position - .01))} dB',
+        slider: ch.fader.isFinite,
+        onTap: ch.fader.isFinite ? widget.onSelect : null,
+        onIncrease: ch.fader.isFinite
+            ? () {
+                widget.onSelect();
+                widget.onPosition(position + .01);
+              }
+            : null,
+        onDecrease: ch.fader.isFinite
+            ? () {
+                widget.onSelect();
+                widget.onPosition(position - .01);
+              }
+            : null,
+        child: Container(
+          decoration: BoxDecoration(
+            color: ConsolePalette.of(context).well,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          foregroundDecoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: ch.selected || _held
+                  ? ConsolePalette.of(context).selectedLine
+                  : ConsolePalette.of(context).line,
+              width: ch.selected || _held ? 1.5 : 1,
+            ),
+          ),
+          child: Stack(
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _ScalePainter(
+                    ConsolePalette.of(context),
+                    geometry,
+                    ch.number,
+                    widget.showMeter,
+                  ),
+                ),
+              ),
+              Positioned(
+                left: box.maxWidth * (widget.compact ? 22 / 96.2 : 45 / 178.2),
+                top: geometry.top - MixerMeter.scaleInset,
+                width: box.maxWidth * (widget.compact ? 20 / 96.2 : 36 / 178.2),
+                bottom: geometry.bottom,
+                child: widget.showMeter
+                    ? MixerMeter(level: ch.meter, stereo: ch.master)
+                    : const SizedBox.shrink(),
+              ),
+              if (ch.fader.isFinite)
+                Positioned(
+                  left: geometry.x - geometry.capWidth / 2 - geometry.touchPad,
+                  top: y - geometry.capHeight / 2 - geometry.touchPad,
+                  width: geometry.capWidth + geometry.touchPad * 2,
+                  height: geometry.capHeight + geometry.touchPad * 2,
+                  child: Tooltip(
+                    message: widget.onUnity == null
+                        ? '${ch.levelLabel} · unity reset requires an unmuted level within 12 dB of 0'
+                        : '${ch.levelLabel} · double-tap for unity',
+                    triggerMode: TooltipTriggerMode.manual,
+                    child: RawGestureDetector(
+                      gestures: {
+                        EagerGestureRecognizer:
+                            GestureRecognizerFactoryWithHandlers<
+                              EagerGestureRecognizer
+                            >(
+                              () => EagerGestureRecognizer(
+                                allowedButtonsFilter: (buttons) =>
+                                    buttons == kPrimaryButton,
+                              ),
+                              (_) {},
+                            ),
+                      },
+                      child: Listener(
+                        behavior: HitTestBehavior.opaque,
+                        onPointerDown: (event) =>
+                            _down(event, position, geometry.travel),
+                        onPointerMove: _move,
+                        onPointerUp: _up,
+                        onPointerCancel: _cancel,
+                        child: Padding(
+                          padding: EdgeInsets.all(geometry.touchPad),
+                          child: AnimatedScale(
+                            scale: scale,
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : const Duration(milliseconds: 40),
+                            curve: Curves.easeOutCubic,
+                            child: CustomPaint(
+                              painter: _CapPainter(
+                                palette: ConsolePalette.of(context),
+                                pale: ch.master,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 /// Strip-level fader cell. It owns the per-strip fader and mute notifiers and
@@ -171,14 +304,15 @@ class MixerFaderCell extends StatelessWidget {
   final bool compact;
   final bool showMeter;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
-  const MixerFaderCell(
-      {super.key,
-      required this.channel,
-      required this.controller,
-      required this.ready,
-      this.compact = false,
-      this.showMeter = true,
-      this.onControlFocus});
+  const MixerFaderCell({
+    super.key,
+    required this.channel,
+    required this.controller,
+    required this.ready,
+    this.compact = false,
+    this.showMeter = true,
+    this.onControlFocus,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -186,54 +320,69 @@ class MixerFaderCell extends StatelessWidget {
     final chIndex = ch.channel;
     final isMaster = ch.master;
     return ListenableBuilder(
-        listenable: Listenable.merge([
-          controller.faderNoteOf(chIndex, isMaster),
-          controller.muteNoteOf(chIndex, isMaster),
-        ]),
-        builder: (context, _) {
-          final fader = controller.faderNoteOf(chIndex, isMaster).value;
-          return Stack(children: [
+      listenable: Listenable.merge([
+        controller.faderNoteOf(chIndex, isMaster),
+        controller.muteNoteOf(chIndex, isMaster),
+      ]),
+      builder: (context, _) {
+        final fader = controller.faderNoteOf(chIndex, isMaster).value;
+        return Stack(
+          children: [
             ExcludeSemantics(
-                excluding: ready & 1 == 0,
-                child: IgnorePointer(
-                    ignoring: ready & 1 == 0,
-                    child: Opacity(
-                        opacity: ready & 1 != 0 ? 1 : 0,
-                        child: ValueListenableBuilder<String>(
-                            valueListenable: controller.store
-                                .controlGroupNoteOf(chIndex ?? -1),
-                            builder: (context, group, _) => Tooltip(
-                                message: group,
-                                child: MixerFader(
-                                    channel: _withFader(ch, fader),
-                                    compact: compact,
-                                    showMeter: showMeter,
-                                    onTouch: () => onControlFocus
-                                        ?.call(MixerReadoutControl.volume),
-                                    onPosition: (v) {
-                                      onControlFocus?.call(
-                                          MixerReadoutControl.volume);
-                                      controller.setPosition(ch, v);
-                                    },
-                                    onSelect: () {
-                                      onControlFocus?.call(
-                                          MixerReadoutControl.volume);
-                                      controller.select(ch);
-                                    },
-                                    onUnity: controller.canUnity(ch)
-                                        ? () {
-                                            onControlFocus?.call(
-                                                MixerReadoutControl.volume);
-                                            controller.unity(ch);
-                                          }
-                                        : null)))))),
+              excluding: ready & 1 == 0,
+              child: IgnorePointer(
+                ignoring: ready & 1 == 0,
+                child: Opacity(
+                  opacity: ready & 1 != 0 ? 1 : 0,
+                  child: ValueListenableBuilder<String>(
+                    valueListenable: controller.store.controlGroupNoteOf(
+                      chIndex ?? -1,
+                    ),
+                    builder: (context, group, _) => Tooltip(
+                      message: group,
+                      child: MixerFader(
+                        channel: _withFader(ch, fader),
+                        compact: compact,
+                        showMeter: showMeter,
+                        onHeldChanged: controller.setFaderHeld,
+                        onTouch: () =>
+                            onControlFocus?.call(MixerReadoutControl.volume),
+                        onPosition: (v) {
+                          onControlFocus?.call(MixerReadoutControl.volume);
+                          controller.setPosition(ch, v);
+                        },
+                        onSelect: () {
+                          onControlFocus?.call(MixerReadoutControl.volume);
+                          controller.select(ch);
+                        },
+                        onUnity: controller.canUnity(ch)
+                            ? () {
+                                onControlFocus?.call(
+                                  MixerReadoutControl.volume,
+                                );
+                                controller.unity(ch);
+                              }
+                            : null,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
             if (ready & 1 == 0)
               Center(
-                  child: Text('-',
-                      style: AppDesign.type(AppDesign.body,
-                          color: ConsolePalette.of(context).mutedText))),
-          ]);
-        });
+                child: Text(
+                  '-',
+                  style: AppDesign.type(
+                    AppDesign.body,
+                    color: ConsolePalette.of(context).mutedText,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
+    );
   }
 
   /// Snapshot copy carrying the live fader value for [MixerFader] (level
@@ -267,13 +416,15 @@ class _FaderGeometry {
 
   /// Held enlargement. The end clearance reserves the scaled cap, not just the
   /// resting one, so the feedback stays inside the well at both limits.
-  double get heldScale => compact ? 1.25 : 1.4;
+  double get heldScale => compact ? 1.5 : 1.55;
 
   /// Distance from the well edge to the cap centre at the first/last dB.
   /// Reserve the held cap, not the resting cap plus a row gap: that extra gap
   /// was dead space above and below the scale on short strips.
   double get endClearance => math.max(
-      capHeight * heldScale / 2 + AppDesign.spaceXs, capHeight / 2 + touchPad);
+    capHeight * heldScale / 2 + AppDesign.spaceXs,
+    capHeight / 2 + touchPad,
+  );
 
   double get top =>
       math.max(endClearance, MixerMeter.scaleInset + AppDesign.spaceXs);
@@ -285,12 +436,12 @@ class _FaderGeometry {
   /// cells and its clearance ate most of the travel. Cap the paint by the cell
   /// height too; the touch padding still supplies the full target.
   double get capWidth {
-    final paintedWidth = size.width *
+    final paintedWidth =
+        size.width *
         (compact ? 54 / 96.2 : 84 / 178.2) *
         (!compact && largeTargets ? 1.08 : 1);
     final paintedHeight = size.height * .14;
-    return math.min(
-        math.max(34, paintedWidth), math.max(34, paintedHeight));
+    return math.min(math.max(34, paintedWidth), math.max(34, paintedHeight));
   }
 
   double get capHeight => capWidth + AppDesign.spaceXs;
@@ -306,9 +457,13 @@ class _ScalePainter extends CustomPainter {
   const _ScalePainter(this.palette, this.g, this.number, this.showMeter);
   @override
   void paint(Canvas c, Size s) {
-    mixerBox(c, Rect.fromLTWH(g.x - 3, g.top - 3, 6, g.travel + 6),
-        palette.faderSlot,
-        radius: 3, border: palette.faderSlotBorder);
+    mixerBox(
+      c,
+      Rect.fromLTWH(g.x - 3, g.top - 3, 6, g.travel + 6),
+      palette.faderSlot,
+      radius: 3,
+      border: palette.faderSlotBorder,
+    );
     for (final mark in MixerFaderScale.marks) {
       final y = showMeter && !mark.$1.isFinite
           ? s.height - _FaderGeometry.meterBottom
@@ -321,18 +476,29 @@ class _ScalePainter extends CustomPainter {
         // Barlow has no hollow-circle glyph. Paint the unity ring so a web
         // mixer never needs to fetch a fallback symbol font from the internet.
         c.drawCircle(
-            Offset(x + fontSize * .25, y),
-            fontSize * .2,
-            Paint()
-              ..color = palette.scaleTick
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = math.max(.7, fontSize * .08));
-        mixerText(c, label, Offset(x + fontSize * .6, labelTop), fontSize,
-            color: palette.scaleTick);
+          Offset(x + fontSize * .25, y),
+          fontSize * .2,
+          Paint()
+            ..color = palette.scaleTick
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(.7, fontSize * .08),
+        );
+        mixerText(
+          c,
+          label,
+          Offset(x + fontSize * .6, labelTop),
+          fontSize,
+          color: palette.scaleTick,
+        );
       } else {
         final sign = mark.$1 > 0 ? '+' : '−';
-        mixerText(c, '$sign$label', Offset(x, labelTop), fontSize,
-            color: palette.scaleTick);
+        mixerText(
+          c,
+          '$sign$label',
+          Offset(x, labelTop),
+          fontSize,
+          color: palette.scaleTick,
+        );
       }
     }
   }

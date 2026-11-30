@@ -27,6 +27,7 @@ pub mod coordinator_backend;
 pub mod engine_adapter;
 pub mod playback_client;
 mod recorder;
+mod session_shutdown;
 pub use recorder::data_dir as recorder_data_dir;
 pub use recorder::soundcheck_backend;
 pub mod remote_access;
@@ -1497,6 +1498,11 @@ pub async fn run_with_full(
         .ok()
         .map(Arc::new);
     let shutdown = Arc::new(tokio::sync::Notify::new());
+    #[cfg(windows)]
+    let _session_window = recorder
+        .as_ref()
+        .map(|recorder| session_shutdown::SessionWindow::start(recorder.clone(), shutdown.clone()))
+        .transpose()?;
     let remote = Arc::new(RemoteHost {
         access: {
             if let Some(root) = remote_settings_dir {
