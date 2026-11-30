@@ -33,6 +33,7 @@ import 'workspace_home.dart';
 import '../screens/channel.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
+import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
 import '../screens/connection.dart';
@@ -1046,7 +1047,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                             : strip(selected)),
                     SizedBox(
                         width: railWidth,
-                        child: MixerBanks(controller: _mixer, vertical: true)),
+                        child: MixerRail(controller: _mixer)),
                   ]);
             });
       });

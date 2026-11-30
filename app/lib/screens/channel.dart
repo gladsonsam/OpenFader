@@ -485,7 +485,8 @@ class _ChannelPageState extends State<ChannelPage> {
                                         padding: const EdgeInsets.fromLTRB(
                                             8, 12, 8, 12),
                                         child: SizedBox(
-                                            width: bounds.maxWidth * 178 / 1823,
+                                            width: (bounds.maxWidth * 178 / 1823)
+                                                .clamp(128.0, 178.0),
                                             child: _SideMenu(
                                                 store: store,
                                                 tab: selectedTab,
