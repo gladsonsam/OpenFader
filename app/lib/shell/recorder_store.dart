@@ -178,7 +178,9 @@ class ShellRecorderStore extends RecorderStore {
       unawaited(_refreshRemote());
     }
     if ((_state['transport'] == 'recording' ||
-            _state['transport'] == 'playing') &&
+            _state['transport'] == 'playing' ||
+            (_state['monitor'] is Map &&
+                (_state['monitor'] as Map)['active'] == true)) &&
         !_stateRefreshing) {
       unawaited(_refreshLiveState());
     }

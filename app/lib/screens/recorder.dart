@@ -18,6 +18,7 @@ import '../ui/console.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
 import 'recorder_levels.dart';
+import 'recorder_monitor.dart';
 import 'recorder_takes.dart';
 
 /// Recorder data and commands are supplied by the shell's host adapter.
@@ -530,6 +531,33 @@ class _RecorderPageState extends State<RecorderPage> {
   Object? _loopTake;
   String? _previewTakeId;
   bool _startingPlay = false;
+  bool _enlargeWaveforms = false;
+  int _fitTimelineRequest = 0,
+      _zoomTimelineRequest = 0,
+      _followTimelineRequest = 0;
+
+  /// Raises or lowers the selected take's playback and WAV export gain. The
+  /// raw recording is unchanged; high gain can clip.
+  Future<void> _adjustGain(Map<String, dynamic> take) async {
+    final gain = await showConsoleSelection<double>(
+      context,
+      title: 'Take gain · playback and WAV export',
+      options: [
+        for (final db in [-24, -12, -6, 0, 6, 12, 18, 24, 30, 36])
+          ConsoleSelectionOption(
+            label: '${db > 0 ? '+' : ''}$db dB',
+            detail: 'Raw recording stays unchanged. High gain can clip.',
+            value: db.toDouble(),
+          ),
+      ],
+    );
+    if (!mounted || gain == null) return;
+    await store.command('set_take_gain', {
+      'take_id': take['id'],
+      'gain_db': gain,
+    });
+    if (store.error != null) _fail(store.error!);
+  }
 
   /// Record is the default view; Playback shows the open take's arrangement.
   bool _playbackView = false;
@@ -929,11 +957,11 @@ class _RecorderPageState extends State<RecorderPage> {
         allowedExtensions: ['wav'],
       )).firstOrNull?.path;
     } else {
-      selected = await FilePicker.getDirectoryPath(
+      selected = (await FilePicker.pickDirectory(
         dialogTitle: importing
             ? 'Choose take folder'
             : 'Choose export destination',
-      );
+      ))?.toFilePath();
     }
     if (!mounted || selected == null) return;
     setState(() {
@@ -1781,6 +1809,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _openTools(
     BuildContext anchor, {
+    required bool playbackView,
     required Map<String, dynamic>? take,
     required bool prepared,
     required bool enabled,
@@ -1793,6 +1822,7 @@ class _RecorderPageState extends State<RecorderPage> {
     required bool hasLoop,
     required bool canExport,
   }) async {
+    final s0 = store.state;
     final complete = take?['complete'] == true;
     final linked = take != null && _snapshotLinks.containsKey(take['id']);
     final action = await showAnchoredMenu<String>(anchor, [
@@ -1808,6 +1838,23 @@ class _RecorderPageState extends State<RecorderPage> {
         enabled: !recording,
         reason: 'Stop recording first.',
       ),
+      _menuItem(
+        'monitor',
+        'Input monitor',
+        enabled: store.connected,
+        reason: 'Reconnect the recorder computer first.',
+      ),
+      if (take != null && prepared && playbackView) ...[
+        const PopupMenuDivider(),
+        _menuItem('fit', 'Show whole take'),
+        _menuItem('zoom_in', 'Zoom in'),
+        _menuItem('zoom_out', 'Zoom out'),
+        _menuItem(
+          'waveforms',
+          _enlargeWaveforms ? 'Normal waveforms' : 'Enlarge quiet waveforms',
+        ),
+        const PopupMenuDivider(),
+      ],
       if (take != null && !recording) ...[
         if (complete) _menuItem('details', 'Take details'),
         if (prepared) ...[
@@ -1867,7 +1914,37 @@ class _RecorderPageState extends State<RecorderPage> {
       case 'new':
         await _newTake();
       case 'setup':
-        _showSetup(context, store);
+        _showSetup(
+          context,
+          store,
+          onGain:
+              take?['complete'] == true &&
+                  store.connected &&
+                  s0['input_mode'] == 'live' &&
+                  s0['transport'] == 'stopped' &&
+                  !store.pending &&
+                  !_transferBusy
+              ? () => _adjustGain(take!)
+              : null,
+          gainTakeId: take?['id'] as String?,
+          gainDb: take?['complete'] == true
+              ? (take?['manifest'] is Map
+                    ? (take!['manifest'] as Map)['audio_gain_db'] as num? ?? 0
+                    : 0)
+              : null,
+        );
+      case 'monitor':
+        await showRecorderMonitor(context, store);
+      case 'fit':
+        setState(() => _fitTimelineRequest++);
+      case 'zoom_in':
+        setState(() => _zoomTimelineRequest++);
+      case 'zoom_out':
+        setState(() => _zoomTimelineRequest--);
+      case 'waveforms':
+        setState(() => _enlargeWaveforms = !_enlargeWaveforms);
+      case 'follow':
+        setState(() => _followTimelineRequest++);
       case 'details':
         if (take != null) await _inspectTake(take);
       case 'goto':
@@ -1989,7 +2066,8 @@ class _RecorderPageState extends State<RecorderPage> {
           _canPrepare &&
           caps['recording'] == true &&
           !_startingRecord &&
-          (device == null || (device['input_channels'] as num? ?? 0) > 0) &&
+          device != null &&
+          (device['input_channels'] as num? ?? 0) > 0 &&
           (_draftId == null || _draftDeviceId == s['selected_device_id']);
       final canPlay =
           enabled &&
@@ -2107,6 +2185,7 @@ class _RecorderPageState extends State<RecorderPage> {
           width: _toolsKeyWidth,
           onPressed: () => _openTools(
             anchor,
+            playbackView: playbackView,
             take: take,
             prepared: prepared,
             enabled: enabled,
@@ -2313,7 +2392,10 @@ class _RecorderPageState extends State<RecorderPage> {
 
       final Widget body;
       if (!playbackView) {
-        final note = recordReason != null && !recording && store.connected
+        final monitorState = RecorderMonitorSummary.fromState(s);
+        final note = monitorState.error != null
+            ? 'Monitor · ${monitorState.error}'
+            : recordReason != null && !recording && store.connected
             ? 'Recording · $recordReason'
             : !recording
             ? 'Input levels show while recording.'
@@ -2338,6 +2420,10 @@ class _RecorderPageState extends State<RecorderPage> {
                     : 'No audio interface',
                 note: note,
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
+                monitor: monitorState,
+                onMonitor: store.connected
+                    ? () => showRecorderMonitor(context, store)
+                    : null,
               ),
             ],
           ),
@@ -2350,6 +2436,10 @@ class _RecorderPageState extends State<RecorderPage> {
           child: RecorderArrangement(
             store: store,
             previewTakeId: previewId,
+            enlargeWaveforms: _enlargeWaveforms,
+            fitRequest: _fitTimelineRequest,
+            zoomRequest: _zoomTimelineRequest,
+            followRequest: _followTimelineRequest,
             takeName: _draftName ?? (take != null ? _takeName(take) : null),
             loopStartFrame: _loopTake == previewId ? _loopStart : null,
             loopEndFrame: _loopTake == previewId ? _loopEnd : null,
@@ -2416,6 +2506,7 @@ class _RecorderPageState extends State<RecorderPage> {
           if (!store.connected ||
               store.error != null ||
               s['error'] != null ||
+              s['control_error'] != null ||
               s['capture_error'] != null)
             ValueListenableBuilder<String?>(
               valueListenable: _problem,
@@ -2424,7 +2515,9 @@ class _RecorderPageState extends State<RecorderPage> {
                     ? 'Recorder host unavailable. Check that it is running on '
                           'the recorder computer.'
                     : store.error ??
-                          (s['capture_error'] != null
+                          (s['control_error'] != null
+                              ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
+                              : s['capture_error'] != null
                               ? 'Recording problem: ${s['capture_error']}'
                               : 'Recorder host error: ${s['error']}');
                 // Action failures already quote the host error beside the action.
@@ -2644,7 +2737,13 @@ class _RecorderPageState extends State<RecorderPage> {
     });
   }
 
-  static void _showSetup(BuildContext context, RecorderStore store) {
+  static void _showSetup(
+    BuildContext context,
+    RecorderStore store, {
+    VoidCallback? onGain,
+    num? gainDb,
+    String? gainTakeId,
+  }) {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2655,6 +2754,13 @@ class _RecorderPageState extends State<RecorderPage> {
         builder: (context, _) {
           final p = ConsolePalette.of(context);
           final s = store.state;
+          final gainTake = store.takes
+              .where((take) => take['id'] == gainTakeId)
+              .firstOrNull;
+          final gainManifest = gainTake?['manifest'];
+          final currentGainDb = gainManifest is Map
+              ? gainManifest['audio_gain_db'] as num? ?? 0
+              : gainDb;
           final selectedDevice = s['selected_device_id'];
           final enabled =
               store.connected && !store.pending && s['available'] == true;
@@ -2817,7 +2923,7 @@ class _RecorderPageState extends State<RecorderPage> {
                             )
                           : null,
                       icon: Icons.account_tree_outlined,
-                      label: 'Recording input names',
+                      label: 'Link channels & input names',
                     ),
                     // One line: the host's reason when automatic names are
                     // unavailable, otherwise the current naming source.
@@ -2833,6 +2939,27 @@ class _RecorderPageState extends State<RecorderPage> {
                       tone: ConsoleTextTone.muted,
                     ),
                   ],
+                  const SizedBox(height: AppDesign.spaceMd),
+                  if (gainDb != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 16),
+                      child: Row(
+                        children: [
+                          const Expanded(
+                            child: ConsoleText(
+                              'Take gain',
+                              role: ConsoleTextRole.sectionTitle,
+                            ),
+                          ),
+                          ConsoleButton(
+                            label: '$currentGainDb dB',
+                            icon: Icons.volume_up,
+                            onPressed: canSelect ? onGain : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  RecorderMonitorPanel(store: store),
                   if (s['device_restore_reason'] != null) ...[
                     const SizedBox(height: AppDesign.spaceSm),
                     ConsoleText(

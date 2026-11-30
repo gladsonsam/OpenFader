@@ -586,8 +586,14 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         {
             return Err(format!("scenes[{i}]: FX insert requires library version 3"));
         }
-        if version < LIBRARY_VERSION && raw.as_object().is_some_and(|s| s.contains_key("native_processors")) {
-            return Err(format!("scenes[{i}]: native processors require library version 11"));
+        if version < LIBRARY_VERSION
+            && raw
+                .as_object()
+                .is_some_and(|s| s.contains_key("native_processors"))
+        {
+            return Err(format!(
+                "scenes[{i}]: native processors require library version 11"
+            ));
         }
         let doc: NumberedSceneDoc =
             serde_json::from_value(raw.clone()).map_err(|e| format!("scenes[{i}]: {e}"))?;
@@ -648,7 +654,10 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
             validate_stored_link_settings(link, &format!("scenes[{i}].link_settings"))?;
         }
         if let Some(native) = &doc.native_processors {
-            provider_library_validation::native_processors(native, &format!("scenes[{i}].native_processors"))?;
+            provider_library_validation::native_processors(
+                native,
+                &format!("scenes[{i}].native_processors"),
+            )?;
         }
         let output_eq = doc.output_eq.map(|eq| StoredOutputEq {
             provider: eq.provider,
@@ -1283,7 +1292,10 @@ pub fn validate_candidate(
         }
         check_name(&s.name, &format!("{what}.name"))?;
         if let Some(native) = &s.native_processors {
-            provider_library_validation::native_processors(native, &format!("{what}.native_processors"))?;
+            provider_library_validation::native_processors(
+                native,
+                &format!("{what}.native_processors"),
+            )?;
         }
         if let Some(link) = &s.link_settings {
             validate_stored_link_settings(link, &format!("{what}.link_settings"))?;
@@ -1475,8 +1487,12 @@ fn param_value_json(pv: &ParamValue) -> Value {
 pub fn build_library_doc(numbered: &HashMap<u16, StoredScene>, shows: &[Show]) -> Value {
     let mut slots: Vec<&StoredScene> = numbered.values().collect();
     slots.sort_by_key(|s| s.number);
-    let has_native = slots.iter().any(|s| s.native_processors.is_some()) || shows.iter().any(|show|
-        show.scenes.iter().any(|s| s.full().is_some_and(|f| f.native_processors.is_some())));
+    let has_native = slots.iter().any(|s| s.native_processors.is_some())
+        || shows.iter().any(|show| {
+            show.scenes
+                .iter()
+                .any(|s| s.full().is_some_and(|f| f.native_processors.is_some()))
+        });
     let version = if has_native {
         LIBRARY_VERSION
     } else if shows
@@ -1571,7 +1587,8 @@ fn render_numbered(s: &StoredScene) -> Value {
         }).collect::<Vec<_>>(),
     });
     if let Some(native) = &s.native_processors {
-        scene["native_processors"] = serde_json::to_value(native).expect("native processors serialize");
+        scene["native_processors"] =
+            serde_json::to_value(native).expect("native processors serialize");
     }
     if let Some(link) = &s.link_settings {
         scene["link_settings"] = serde_json::json!({"provider": link.provider, "bus_links": link.settings.bus_links, "policies": link.settings.policies});
