@@ -654,19 +654,16 @@ class _BoxActions extends StatelessWidget {
           Expanded(
               child: ConsoleButton(
                   label: 'Discover mixers',
-                  variant: ConsoleButtonVariant.quiet,
+                  variant: ConsoleButtonVariant.secondary,
                   size: size,
                   padding: ConsoleButtonPadding.tight,
                   leading: const _ScanGlyph(),
                   onPressed: onDiscover)),
           const SizedBox(width: 12),
-          Container(
-              width: 1, height: 36, color: ConsolePalette.of(context).line),
-          const SizedBox(width: 12),
           Expanded(
               child: ConsoleButton(
                   label: 'Add manually',
-                  variant: ConsoleButtonVariant.quiet,
+                  variant: ConsoleButtonVariant.secondary,
                   size: size,
                   padding: ConsoleButtonPadding.tight,
                   leading: const _PlusGlyph(),

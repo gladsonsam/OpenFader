@@ -148,7 +148,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   ),
                   const SizedBox(height: 6),
                   if (store.shows.isEmpty)
-                    Text('no shows yet',
+                    Text('No shows yet',
                         style: TextStyle(
                             fontSize: AppDesign.caption,
                             color: ConsolePalette.of(context).mutedText))
@@ -201,8 +201,10 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     children: [
                       const Expanded(child: _SectionTitle('Snapshots')),
                       if (store.entries.isNotEmpty)
-                        GestureDetector(
-                          onTap: store.busy
+                        ConsoleButton(
+                          label: 'Clear all',
+                          variant: ConsoleButtonVariant.danger,
+                          onPressed: store.busy
                               ? null
                               : () => _confirm(
                                   title: 'Clear numbered snapshots?',
@@ -213,27 +215,6 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                       '${store.entries.map((e) => '${e.number.toString().padLeft(3, '0')} “${e.name}”').join('\n')}',
                                   label: 'Clear all',
                                   action: store.clearAll),
-                          child: Container(
-                            constraints: const BoxConstraints(
-                                minWidth: 44, minHeight: 44),
-                            alignment: Alignment.center,
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 8),
-                            decoration: BoxDecoration(
-                              color: ConsolePalette.of(context).well,
-                              border: Border.all(
-                                  color: ConsolePalette.of(context).lineCtl),
-                              borderRadius: AppDesign.radius,
-                            ),
-                            child: Text('Clear all',
-                                textAlign: TextAlign.center,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                    fontSize: AppDesign.caption,
-                                    fontWeight: FontWeight.w700,
-                                    color: ConsolePalette.of(context).text)),
-                          ),
                         ),
                     ],
                   ),
@@ -255,7 +236,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   ),
                   const SizedBox(height: 6),
                   if (store.entries.isEmpty)
-                    Text('no snapshots saved',
+                    Text('No snapshots saved',
                         style: TextStyle(
                             fontSize: AppDesign.caption,
                             color: ConsolePalette.of(context).mutedText))
@@ -575,10 +556,13 @@ class _NameRow extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
-        ConsoleButton(
-            label: actionLabel,
-            variant: ConsoleButtonVariant.primary,
-            onPressed: onAction),
+        SizedBox(
+            width: 104,
+            child: ConsoleButton(
+                label: actionLabel,
+                variant: ConsoleButtonVariant.primary,
+                padding: ConsoleButtonPadding.none,
+                onPressed: onAction)),
       ],
     );
   }

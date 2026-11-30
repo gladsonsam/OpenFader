@@ -138,17 +138,12 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
               child: Text(_error!, style: TextStyle(color: palette.mute))),
         const SizedBox(height: 12),
         for (final option in options) ...[
-          SwitchListTile.adaptive(
-            contentPadding: const EdgeInsets.symmetric(vertical: 4),
-            activeThumbColor: palette.mute,
-            title: Text(option.label,
-                style: TextStyle(
-                    color: palette.text,
-                    fontFamily: AppDesign.font,
-                    fontWeight: FontWeight.w500)),
-            subtitle: Text(
+          ConsolePreferenceRow(
+            label: option.label,
+            description:
                 '${option.coverage}${option.available ? '' : ' · Not currently available'}',
-                style: detailStyle),
+            trailing: ConsoleToggle(
+            label: option.label,
             value: blocked.contains(option.key),
             onChanged: _saving ||
                     locked ||
@@ -156,7 +151,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                 ? null
                 : (value) => _run(
                     () => widget.store.setAccessBlocked(option.key, value)),
-          ),
+          )),
           Divider(height: 1, color: palette.line),
         ],
         const SizedBox(height: 20),

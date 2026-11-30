@@ -62,17 +62,17 @@ class _QuickAssignState extends State<_QuickAssign> {
                             .assignmentForChannel(widget.target, choice.id);
                         final error = widget.store
                             .assignmentEditError(widget.target, choice.id);
-                        return SwitchListTile.adaptive(
-                          contentPadding: EdgeInsets.zero,
-                          title: Text(choice.label),
-                          subtitle: error == null ? null : Text(error),
-                          value: current == true,
-                          onChanged: _pending ||
-                                  current == null ||
-                                  error != null
-                              ? null
-                              : (value) => _assign(choice.id, value, current),
-                        );
+                        return ConsolePreferenceRow(
+          label: choice.label,
+          description: error,
+          trailing: ConsoleToggle(
+            label: choice.label,
+            value: current == true,
+            onChanged: _pending || current == null || error != null
+                ? null
+                : (value) => _assign(choice.id, value, current),
+          ),
+        );
                       }),
                     if (choices.isEmpty)
                       const Text(
@@ -82,7 +82,7 @@ class _QuickAssignState extends State<_QuickAssign> {
                         _pending
                             ? 'Sending assignment…'
                             : _status ??
-                                'Change one membership at a time. Switches show the latest assignment state.',
+                                'Change one membership at a time. Keys show the latest assignment state.',
                         style: consoleTextStyle(context, ConsoleTextRole.body,
                             tone: ConsoleTextTone.muted)),
                   ]),

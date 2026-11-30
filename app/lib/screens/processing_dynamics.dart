@@ -303,7 +303,8 @@ class _AdvancedDynamics extends StatelessWidget {
             Expanded(
                 child: Text(label,
                     style: consoleTextStyle(context, ConsoleTextRole.body))),
-            Switch(
+            ConsoleToggle(
+                label: label,
                 value: value ?? false,
                 onChanged:
                     value == null ? null : (v) => store.cmdParam(leaf, v)),

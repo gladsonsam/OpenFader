@@ -741,12 +741,14 @@ class _GroupMembershipState extends State<_GroupMembership> {
                                     trailing: const Text('Unavailable'),
                                   );
                                 }
-                                return SwitchListTile.adaptive(
-                                    title:
-                                        Text(name.isEmpty ? target.key : name),
-                                    subtitle: Text(error == null
+                                final label = name.isEmpty ? target.key : name;
+                                return ConsolePreferenceRow(
+                                    label: label,
+                                    description: error == null
                                         ? target.key
-                                        : '${target.key}\n$error'),
+                                        : '${target.key}\n$error',
+                                    trailing: ConsoleToggle(
+                                    label: label,
                                     value: current == true,
                                     onChanged: pending || error != null
                                         ? null
@@ -765,7 +767,7 @@ class _GroupMembershipState extends State<_GroupMembership> {
                                               status = result.error ??
                                                   'Assignment state observed.';
                                             });
-                                          });
+                                          }));
                               }),
                         ]))),
                       ],
