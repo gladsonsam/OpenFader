@@ -54,7 +54,10 @@ class _MixerRailState extends State<MixerRail> {
               (hasPages ? rowHeight * 2 : 0.0);
           // Outputs keep a filter row and at least two list rows. Mute groups
           // and layers share what remains.
-          final filterCols = _columns(['All', ...filters.map(_roleLabel)]);
+          // Role labels need about 56 points each; a narrow rail stacks them.
+          final filterCols = box.maxWidth < 2 * 56 + 3 * AppDesign.spaceXs
+              ? 1
+              : _columns(['All', ...filters.map(_roleLabel)]);
           final filterHeight =
               filters.length > 1 ? ((filters.length + filterCols) ~/ filterCols) * rowHeight : 0.0;
           final listMin = headingHeight + rowHeight * 2;
