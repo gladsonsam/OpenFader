@@ -226,17 +226,13 @@ class MixerToolbar extends StatelessWidget {
                   color: ConsolePalette.of(context).mutedText)),
           const SizedBox(width: AppDesign.spaceSm),
           SizedBox(
-              width: compact ? 48 : 80,
+              width: compact ? 56 : 80,
               height: AppDesign.touchTarget,
-              child: OutlinedButton(
+              child: ConsoleButton(
+                  label: pageTitle == 'Tools' ? 'Mixer' : 'Tools',
                   onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
-                  style: OutlinedButton.styleFrom(
-                      minimumSize: const Size(0, AppDesign.touchTarget),
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      padding:
-                          compact ? EdgeInsets.zero : AppDesign.controlPadding),
-                  child: Text(pageTitle == 'Tools' ? 'Mixer' : 'Tools',
-                      style: compact ? const TextStyle(fontSize: AppDesign.caption) : null))),
+                  size: ConsoleButtonSize.regular,
+                  padding: ConsoleButtonPadding.none)),
         ]));
   }
 }

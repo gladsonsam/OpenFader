@@ -27,7 +27,7 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   slots, `leading`/`trailing` widgets (glyph, drop-down arrow), `alignment`,
   `subtitle` (muted second line), `foreground` (on-colour when filled) and
   `accent` (also the text colour of `quiet`). Icon-only: `ConsoleIconButton`.
-- Underline tabs: `ConsoleTabStrip<T>`.
+- Rubber-key tabs (selected key is on): `ConsoleTabStrip<T>`.
 - Dialogs: `showConsoleConfirmation` (yes/no), `showConsoleChoice` (2-3
   outcomes, Cancel returns null), `showConsoleTextInput` / `showConsoleNameDialog`
   (text, with optional inline `validate`), `showConsoleDialog` + `ConsoleDialog`

@@ -11,9 +11,6 @@
  "app/lib/mixer/components/toggle.dart": {
   "raw-button": 1
  },
- "app/lib/mixer/components/toolbar.dart": {
-  "raw-button": 1
- },
  "app/lib/mixer/controller.dart": {
   "color-literal": 1
  },
