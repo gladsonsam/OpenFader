@@ -33,25 +33,29 @@ class _Sidebar extends StatelessWidget {
                 child: GestureDetector(
                   onTap: () => onSelect(s),
                   behavior: HitTestBehavior.opaque,
-                  child: Container(
+                  child: CustomPaint(
+                    painter: s == active
+                        ? RubberKeyPainter(
+                            skin: RubberKeySkin.resolve(
+                              ConsolePalette.of(context),
+                              tone: ConsoleKeyTone.pale,
+                              on: true,
+                            ),
+                          )
+                        : null,
+                    child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 12,
                       vertical: 12,
                     ),
                     constraints: const BoxConstraints(minHeight: 56),
-                    decoration: BoxDecoration(
-                      color: s == active
-                          ? ConsolePalette.of(context).selectionFill
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
                     child: Row(
                       children: [
                         _SettingsIcon(
                           s.icon,
                           size: 22,
                           color: s == active
-                              ? ConsolePalette.of(context).accent
+                              ? ConsolePalette.of(context).onKeyPale
                               : ConsolePalette.of(context).mutedText,
                         ),
                         const SizedBox(width: AppDesign.spaceLg),
@@ -63,14 +67,14 @@ class _Sidebar extends StatelessWidget {
                               fontSize: AppDesign.controlLabel,
                               fontWeight: FontWeight.w500,
                               color: s == active
-                                  ? ConsolePalette.of(context).accent
+                                  ? ConsolePalette.of(context).onKeyPale
                                   : ConsolePalette.of(context).mutedText,
                             ),
                           ),
                         ),
                       ],
                     ),
-                  ),
+                  )),
                 ),
               ),
             ),
