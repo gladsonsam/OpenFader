@@ -244,6 +244,16 @@ class ConsoleKey extends StatelessWidget {
 
   /// Overrides the spoken name (defaults to [label]).
   final String? semanticLabel;
+
+  /// On-state fill override (for example a band colour); the label colour is
+  /// derived from it. Off keys stay the neutral matte body.
+  final Color? onColor;
+
+  /// Painted in place of the text label. [label] stays the spoken name.
+  final Widget? glyph;
+
+  /// Fills the width its parent allows instead of wrapping its label.
+  final bool expand;
   const ConsoleKey({
     super.key,
     required this.label,
@@ -256,12 +266,17 @@ class ConsoleKey extends StatelessWidget {
     this.icon,
     this.unavailableReason,
     this.semanticLabel,
+    this.onColor,
+    this.glyph,
+    this.expand = false,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final skin = RubberKeySkin.resolve(p, tone: tone, on: on);
+    final skin = on && onColor != null
+        ? RubberKeySkin.filled(p, onColor!, p.inkOn(onColor!))
+        : RubberKeySkin.resolve(p, tone: tone, on: on);
     final visual = height ?? size.height;
     final name = semanticLabel ?? label;
     final reason = onPressed == null ? unavailableReason : null;
@@ -286,7 +301,7 @@ class ConsoleKey extends StatelessWidget {
                               backgroundColor: Colors.transparent,
                               foregroundColor: skin.text,
                               disabledForegroundColor: p.mutedText,
-                              minimumSize: Size(0, visual),
+                              minimumSize: Size(expand ? double.infinity : 0, visual),
                               maximumSize: Size.fromHeight(visual),
                               padding: const EdgeInsets.symmetric(
                                   horizontal: AppDesign.spaceMd),
@@ -312,9 +327,11 @@ class ConsoleKey extends StatelessWidget {
                                     const SizedBox(width: AppDesign.spaceSm),
                                   ],
                                   Flexible(
-                                      child: Text(label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis)),
+                                      child: glyph ??
+                                          Text(label,
+                                              maxLines: 1,
+                                              overflow:
+                                                  TextOverflow.ellipsis)),
                                 ]))))))));
   }
 }

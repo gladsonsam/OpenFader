@@ -231,6 +231,19 @@ def main():
         help="click Work offline and capture the mixer instead of Connections",
     )
     parser.add_argument(
+        "--click",
+        action="append",
+        default=[],
+        metavar="X,Y[,WAIT]",
+        help="after --offline, click at fractional window coordinates (0..1) "
+        "once, in order, to reach a screen (repeatable)",
+    )
+    parser.add_argument(
+        "--small-targets",
+        action="store_true",
+        help="start with the large-targets setting off",
+    )
+    parser.add_argument(
         "--out",
         type=Path,
         default=DEFAULT_OUT,
@@ -275,6 +288,14 @@ def main():
     shutil.rmtree(state, ignore_errors=True)
     for name in ("home", "data", "config", "cache"):
         (state / name).mkdir(parents=True, exist_ok=True)
+
+    if args.small_targets:
+        prefs = state / "data" / "com.openfader.openfader"
+        prefs.mkdir(parents=True, exist_ok=True)
+        (prefs / "shared_preferences.json").write_text(
+            json.dumps({"flutter.openfader.largeTargets": False}),
+            encoding="utf-8",
+        )
 
     display_number = free_display()
     display = f":{display_number}"
@@ -352,6 +373,21 @@ def main():
                 round(geometry["height"] * 0.93),
             )
             time.sleep(args.settle * 2)
+            park_mouse(display, screen_width - 5, screen_height - 5)
+
+        if args.click:
+            resize(display, window_id, args.sizes[0], args.settle)
+        for spec in args.click:
+            parts = [float(part) for part in spec.split(",")]
+            geometry = window_geometry(display, window_id)
+            click(
+                display,
+                window_id,
+                round(geometry["width"] * parts[0]),
+                round(geometry["height"] * parts[1]),
+            )
+            time.sleep(parts[2] if len(parts) > 2 else args.settle * 2)
+        if args.click:
             park_mouse(display, screen_width - 5, screen_height - 5)
 
         for width, height in args.sizes:
