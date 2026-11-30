@@ -7,6 +7,7 @@ export '../palette.dart';
 export 'density.dart';
 export 'motion.dart';
 export 'controls/console_button.dart';
+export 'controls/console_key.dart';
 export 'controls/console_action_group.dart';
 export 'controls/console_icon_button.dart';
 export 'controls/console_select.dart';

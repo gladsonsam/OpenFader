@@ -33,6 +33,13 @@ abstract final class AppDesign {
   static const actionLargeHeight = 38.0;
   static const actionHeroHeight = controlHeight;
   static const actionRadius = 8.0;
+
+  /// Rubber key: visual heights, base-edge band, hairline and grain tile.
+  static const keyCompactHeight = 32.0;
+  static const keyRegularHeight = 40.0;
+  static const keyEdgeBand = 3.0;
+  static const keyHairline = 1.0;
+  static const keyGrainTile = 48.0;
   static const actionCorners =
       BorderRadius.all(Radius.circular(actionRadius));
   static const actionPadding =

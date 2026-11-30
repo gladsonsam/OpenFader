@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import '../design.dart';
 import '../../ui/motion.dart';
+import '../../ui/controls/console_key.dart';
 import '../../design.dart';
 
 /// Which live state a [MixerToggleCell] binds to. Both kinds share the same
@@ -114,15 +115,17 @@ class MixerToggle extends StatelessWidget {
                           builder: (context, bounds) {
                             final faceWidth = math.max(
                                 0.0, bounds.maxWidth - 2 * horizontalInset);
+                            final p = ConsolePalette.of(context);
+                            final skin = on
+                                ? RubberKeySkin.filled(
+                                    p, activeColor, activeForeground)
+                                : RubberKeySkin.off(p);
                             return TextButton(
                               onPressed: onPressed,
                               style: TextButton.styleFrom(
-                                      backgroundColor: on
-                                          ? activeColor
-                                          : ConsolePalette.of(context).control,
-                                      foregroundColor: on
-                                          ? activeForeground
-                                          : ConsolePalette.of(context).text,
+                                      backgroundColor: Colors.transparent,
+                                      foregroundColor: skin.text,
+                                      disabledForegroundColor: p.mutedText,
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: AppDesign.spaceXs),
                                       minimumSize:
@@ -142,6 +145,8 @@ class MixerToggle extends StatelessWidget {
                                     MediaQuery.disableAnimationsOf(context)
                                         ? Duration.zero
                                         : ConsoleMotion.state,
+                                backgroundBuilder: rubberBackground(skin,
+                                    disabledSkin: skin.disabled(p)),
                                 overlayColor:
                                     WidgetStateProperty.resolveWith((states) {
                                   if (states.contains(WidgetState.pressed)) {
