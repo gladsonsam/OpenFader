@@ -501,6 +501,30 @@ mixin _AppStoreChannel on _AppStoreContext {
       cmdParam('comp_knee', mixerProviderPolicy(engine.driver).compKnee(soft));
 
   List<double>? eqPreviewFor(int channel) {
+    final eq = _eqPreviewVm(channel);
+    return eq == null ? null : eqResponseDb(eq);
+  }
+
+  /// Per-band contributions behind [eqPreviewFor], keyed like the channel EQ
+  /// graph (0 = high-pass, then the provider band number). Null when the
+  /// preview itself is unavailable; empty while EQ is off.
+  List<({int band, List<double> response})>? eqPreviewBandsFor(int channel) {
+    final eq = _eqPreviewVm(channel);
+    if (eq == null) return null;
+    if (!eq.on) return const [];
+    return [
+      if (eq.hpfOn && eq.hpfInResponse)
+        (
+          band: 0,
+          response: eqResponseDb(ChannelEqVm(
+              hpfOn: true, hpfF: eq.hpfF, hpfSlope: eq.hpfSlope))
+        ),
+      for (final band in eq.bands.where((b) => b.on))
+        (band: band.band, response: eqResponseDb(ChannelEqVm(bands: [band]))),
+    ];
+  }
+
+  ChannelEqVm? _eqPreviewVm(int channel) {
     Object? value(String leaf) =>
         ps.optimisticValue(_maps, channel, _providerLeaf(engine, leaf));
     double? number(String leaf) {
@@ -512,7 +536,7 @@ mixin _AppStoreChannel on _AppStoreContext {
         _stripParamApplies(channel, _providerLeaf(engine, leaf));
     final on = value('eq_on');
     if (on is! bool) return null;
-    if (!on) return eqResponseDb(const ChannelEqVm(on: false));
+    if (!on) return const ChannelEqVm(on: false);
     final count = mixerProviderPolicy(engine.driver).eqBandCount(
         mixerProviderPolicy(engine.driver).eqBandCountLeaf == null
             ? null
@@ -568,12 +592,12 @@ mixin _AppStoreChannel on _AppStoreContext {
         hpfF = f;
       }
     }
-    return eqResponseDb(ChannelEqVm(
+    return ChannelEqVm(
         on: true,
         hpfOn: hpfOn,
         hpfF: hpfF,
         hpfInResponse: mixerProviderPolicy(engine.driver).hpfInResponse,
-        bands: bands));
+        bands: bands);
   }
 
   int? _eqPresentationType(int band) {

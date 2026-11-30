@@ -245,7 +245,8 @@ class MixerEqPreview extends StatelessWidget {
               child: Stack(fit: StackFit.expand, children: [
                 CustomPaint(
                     painter:
-                        _EqPainter(ConsolePalette.of(context), channel.eqPreview)),
+                        _EqPainter(ConsolePalette.of(context),
+                            channel.eqPreview, channel.eqBands)),
                 if (compact && showPhantom)
                   Positioned(
                       top: 3,
@@ -391,15 +392,10 @@ class _DynamicsPainter extends CustomPainter {
 class _EqPainter extends CustomPainter {
   final ConsolePalette palette;
   final List<double>? response;
-  _EqPainter(this.palette, this.response);
-  @override
-  void paint(Canvas c, Size s) {
-    mixerBox(c, Offset.zero & s, palette.eqBg);
-    final zeroY = s.height / 2;
-    c.drawLine(Offset(0, zeroY), Offset(s.width, zeroY),
-        Paint()..color = palette.mutedText.withValues(alpha: .35));
-    final values = response;
-    if (values == null || values.length < 2) return;
+  final List<({int band, List<double> response})>? bands;
+  _EqPainter(this.palette, this.response, this.bands);
+
+  Path _curve(List<double> values, Size s) {
     final curve = Path();
     for (var i = 0; i < values.length; i++) {
       final x = s.width * i / (values.length - 1);
@@ -410,21 +406,41 @@ class _EqPainter extends CustomPainter {
         curve.lineTo(x, y);
       }
     }
-    final fill = Path.from(curve)
-      ..lineTo(s.width, zeroY)
-      ..lineTo(0, zeroY)
-      ..close();
+    return curve;
+  }
+
+  @override
+  void paint(Canvas c, Size s) {
+    mixerBox(c, Offset.zero & s, palette.eqBg);
+    final zeroY = s.height / 2;
+    final values = response;
+    if (values == null || values.length < 2) return;
+    // One tinted area per active band, so the preview reads like the EQ
+    // page. No grid lines: a flat response is just the curve at zero.
+    final contributions = bands;
+    if (contributions != null) {
+      for (final band in contributions) {
+        if (band.response.length < 2) continue;
+        final area = _curve(band.response, s)
+          ..lineTo(s.width, zeroY)
+          ..lineTo(0, zeroY)
+          ..close();
+        c.drawPath(area,
+            Paint()..color = palette.bandColor(band.band).withValues(alpha: .34));
+      }
+    }
     c.drawPath(
-        fill, Paint()..color = palette.eqPreviewFill.withValues(alpha: .85));
-    c.drawPath(
-        curve,
+        _curve(values, s),
         Paint()
           ..color = palette.eqPreviewCurve
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.4);
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = 1.8);
   }
 
   @override
   bool shouldRepaint(_EqPainter old) =>
-      old.palette != palette || !listEquals(old.response, response);
+      old.palette != palette ||
+      !listEquals(old.response, response) ||
+      old.bands != bands;
 }
