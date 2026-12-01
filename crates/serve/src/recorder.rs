@@ -162,6 +162,54 @@ impl Recorder {
             .unwrap_or_else(|_| json!({"error":"recorder worker unavailable"}))
     }
 }
+// A playback handoff owns only a confirmed monitor-only capture helper.
+// Keep the handle on any uncertain result; playback must not compete for ASIO.
+struct MonitorHandoff {
+    client: Option<crate::capture_client::CaptureClient>,
+    stopped: Option<Value>,
+    error: Option<String>,
+}
+
+async fn release_monitor_for_playback(c: crate::capture_client::CaptureClient) -> MonitorHandoff {
+    let result: Result<Value, String> = async {
+        let status = c.status().await?;
+        if status["status"]["transport"] != "stopped" {
+            return Err("Stop recording before starting playback.".into());
+        }
+        let monitor = c
+            .stop_monitor(Instant::now() + Duration::from_secs(10))
+            .await?;
+        if let Some(error) = monitor["error"].as_str() {
+            return Err(format!("Input monitoring could not stop: {error}"));
+        }
+        if monitor["monitor"]["active"] != false {
+            return Err(
+                "Input monitoring has not stopped. Try stopping it again before playback.".into(),
+            );
+        }
+        let stopped = c.stop(Instant::now() + Duration::from_secs(4)).await?;
+        if let Some(error) = stopped["stop_error"].as_str() {
+            return Err(format!(
+                "The audio interface could not be released: {error}"
+            ));
+        }
+        Ok(stopped)
+    }
+    .await;
+    match result {
+        Ok(stopped) => MonitorHandoff {
+            client: None,
+            stopped: Some(stopped),
+            error: None,
+        },
+        Err(error) => MonitorHandoff {
+            client: Some(c),
+            stopped: None,
+            error: Some(error),
+        },
+    }
+}
+
 pub fn data_dir() -> Option<PathBuf> {
     if let Some(directory) = std::env::var_os("OPENFADER_DATA_DIR") {
         let directory = PathBuf::from(directory);
@@ -505,6 +553,7 @@ async fn worker_with_config(
         .as_ref()
         .is_some_and(|saved| saved.config.auto_start);
     let mut monitor_auto_suppressed = false;
+    let mut resume_monitor: Option<soundcheck_backend::CancellationHandle> = None;
     let mut monitor_retry_at = Instant::now();
     let mut monitor_retry_delay = Duration::from_secs(2);
     let mut monitor_auto_request: Option<String> = None;
@@ -522,6 +571,8 @@ async fn worker_with_config(
         tokio::task::JoinHandle<(
             Box<dyn soundcheck_backend::SoundcheckBackend>,
             Result<(), String>,
+            Option<MonitorHandoff>,
+            bool,
         )>,
         u64,
     );
@@ -536,6 +587,28 @@ async fn worker_with_config(
     loop {
         if !rx_open && backend_task.is_none() && queued_stops.is_empty() {
             break;
+        }
+        if resume_monitor
+            .as_ref()
+            .is_some_and(|handle| handle.output_terminated())
+            && !shutting_down
+            && !quarantined
+            && backend_task.is_none()
+            && pending.is_none()
+            && monitor_pending.is_none()
+            && client.is_none()
+            && cached_backend
+                .as_ref()
+                .is_some_and(|(state, _)| state.input_mode == "live")
+            && !root.join("routing-journal.json").exists()
+            && !root.join("manual-routing-pending").exists()
+        {
+            // Resume the monitor that Play suspended, even if it was manually
+            // started. This does not change the saved sign-in startup choice.
+            resume_monitor = None;
+            monitor_auto = monitor_pref.is_some();
+            monitor_auto_suppressed = false;
+            monitor_retry_at = Instant::now();
         }
         let monitor_active = monitor_status
             .as_ref()
@@ -648,10 +721,27 @@ async fn worker_with_config(
                 let read_only = cmd["action"] == "prepare_soundcheck";
                 if cancelled && !read_only {
                     quarantined = true;
-                    if quarantine_handle.is_none() { quarantine_handle = handle; }
+                    if quarantine_handle.is_none() { quarantine_handle = handle.clone(); }
                 }
                 let response = match completion {
-                    Ok((returned, result)) => {
+                    Ok((returned, result, handoff, started)) => {
+                        if let Some(handoff) = handoff {
+                            client = handoff.client;
+                            if let Some(stopped) = handoff.stopped {
+                                generation = generation.wrapping_add(1);
+                                capture_status = Some(stopped["status"].clone());
+                                monitor_status = None;
+                                resume_monitor = handle.clone();
+                            } else {
+                                monitor_error = handoff.error;
+                            }
+                        }
+                        // A cancellation before output entry has no routing to
+                        // recover. Its reservation is already marked terminated.
+                        if cancelled && !started && !read_only {
+                            quarantined = false;
+                            quarantine_handle = None;
+                        }
                         let state = returned.state();
                         if quarantined && !cancelled && result.is_ok()
                             && matches!(cmd["action"].as_str(), Some("return_live" | "accept_current_routing" | "return_manual_live")) && state.input_mode == "live"
@@ -665,7 +755,7 @@ async fn worker_with_config(
                         // The actor serializes backend ownership; retain the completed owner for recovery.
                         if backend.is_none() { backend = Some(returned); }
                         match result {
-                            _ if cancelled && read_only => json!({"ok":false,"request_id":id,"error":"playback preparation cancelled"}),
+                            _ if cancelled && (read_only || !started) => json!({"ok":false,"request_id":id,"error":"playback preparation cancelled"}),
                             _ if cancelled => json!({"ok":false,"request_id":id,"error":"operation cancelled; routing recovery required"}),
                             Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
                             Err(e) => json!({"ok":false,"request_id":id,"error":e}),
@@ -1017,9 +1107,8 @@ async fn worker_with_config(
                         if let Some(o) = v.as_object_mut() {
                             o.insert("available".into(), json!(true));
                             o.insert("soundcheck_mapping".into(), soundcheck_mapping.clone());
-                            let mapping_descriptor = recorder_descriptor
-                                .as_ref()
-                                .filter(|descriptor| {
+                            let mapping_descriptor =
+                                recorder_descriptor.as_ref().filter(|descriptor| {
                                     selected.as_ref().is_some_and(|device| {
                                         recorder_capture_matches(descriptor, device)
                                     })
@@ -1202,7 +1291,7 @@ async fn worker_with_config(
                             o.insert("disk_space_error".into(), json!(disk_space_error));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":helper.as_ref().is_some_and(|p| p.is_file()),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some()}),
+                                json!({"recording":helper.as_ref().is_some_and(|p| p.is_file()),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some()}),
                             );
                         }
                         v
@@ -1696,6 +1785,7 @@ async fn worker_with_config(
                                         }
                                     }
                                     "stop_monitor" => {
+                                        resume_monitor = None;
                                         if let Some((id, cmd, replies, task)) =
                                             monitor_pending.take()
                                         {
@@ -1831,12 +1921,39 @@ async fn worker_with_config(
                                 let _ = reply.send(response);
                                 continue;
                             }
+                            let playback_entry =
+                                matches!(action, "enter_soundcheck" | "enter_manual_soundcheck");
+                            if action == "prepare_soundcheck" || playback_entry {
+                                let recording_active = pending.is_some()
+                                    || s.status().transport == "recording"
+                                    || capture_status
+                                        .as_ref()
+                                        .is_some_and(|status| status["transport"] == "recording");
+                                let error = if pending.is_some() {
+                                    Some("capture active")
+                                } else if backend.is_none() {
+                                    Some("Playback is unavailable on this recorder host.")
+                                } else if recording_active {
+                                    Some("Stop recording before starting playback.")
+                                } else if playback_entry && monitor_pending.is_some() {
+                                    Some("Input monitoring is starting. Wait for it to finish before playback.")
+                                } else {
+                                    None
+                                };
+                                if let Some(error) = error {
+                                    let response =
+                                        json!({"ok":false,"request_id":id,"error":error});
+                                    requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                    let _ = reply.send(response);
+                                    continue;
+                                }
+                            }
                             let dispatch = backend.is_some()
                                 && match action {
                                     "prepare_soundcheck"
                                     | "enter_soundcheck"
-                                    | "enter_manual_soundcheck"
-                                    | "accept_current_routing" => !capture_active,
+                                    | "enter_manual_soundcheck" => true,
+                                    "accept_current_routing" => !capture_active,
                                     "play" | "pause" | "seek" | "set_loop" | "rebind_recovery"
                                     | "stop_manual_output" | "return_manual_live"
                                     | "return_live" => true,
@@ -1863,12 +1980,38 @@ async fn worker_with_config(
                                 ) {
                                     owned.configure(helper.clone(), selected.clone());
                                 }
-                                backend_cancel = Some(owned.cancellation_handle());
+                                let cancellation = owned.cancellation_handle();
+                                backend_cancel = Some(cancellation.clone());
+                                let monitor = if playback_entry { client.take() } else { None };
+                                if monitor.is_some() {
+                                    monitor_auto_suppressed = true;
+                                }
                                 let action = action.to_owned();
                                 let args = args.clone();
                                 let task = tokio::spawn(async move {
-                                    let result = owned.command(&action, &args).await;
-                                    (owned, result)
+                                    let handoff = match monitor {
+                                        Some(c) => Some(release_monitor_for_playback(c).await),
+                                        None => None,
+                                    };
+                                    let mut started = false;
+                                    let result = if let Some(error) =
+                                        handoff.as_ref().and_then(|h| h.error.clone())
+                                    {
+                                        Err(error)
+                                    } else if cancellation.cancellation_requested() {
+                                        Err("Playback preparation was cancelled.".into())
+                                    } else {
+                                        started = true;
+                                        owned.command(&action, &args).await
+                                    };
+                                    if !started {
+                                        // No output command ran; no helper or routing
+                                        // change can outlive this reserved operation.
+                                        cancellation
+                                            .terminated
+                                            .store(true, std::sync::atomic::Ordering::Release);
+                                    }
+                                    (owned, result, handoff, started)
                                 });
                                 backend_deadline =
                                     Some(tokio::time::Instant::now() + Duration::from_secs(30));
@@ -2536,6 +2679,7 @@ async fn worker_with_config(
                                         Err("physical routing is not verified".to_string())
                                     }
                                 }
+                                "accept_current_routing" => Err("Stop recording and input monitoring before accepting routing recovery.".into()),
                                 _ => Err("unknown action".to_string()),
                             };
                             if result.is_ok() && matches!(action, "recover_take" | "delete_take") {
@@ -3168,6 +3312,378 @@ done"#,
         drop(recorder);
         let _ = std::fs::remove_dir_all(root);
     }
+
+    #[cfg(unix)]
+    const MONITOR_PLAYBACK_HELPER: &str = r#"read line
+gen=$(printf '%s\n' "$line" | sed -n 's/.*"generation":\([0-9]*\).*/\1/p')
+root=$(dirname "$0")
+echo prepare >> "$root/ops"
+printf '{"state":"READY","generation":%s}\n' "$gen"
+rec=stopped
+mon=false
+while read line; do
+ case "$line" in
+ *configure_monitor*) printf '{"state":"MONITOR","generation":%s,"error":null,"monitor":{"active":%s}}\n' "$gen" "$mon";;
+ *start_monitor*) mon=true; echo monitor-start >> "$root/ops"; printf '{"state":"MONITOR","generation":%s,"error":null,"monitor":{"active":true}}\n' "$gen";;
+ *stop_monitor*)
+ echo monitor-stop >> "$root/ops"
+ while test -f "$root/delay-stop" && ! test -f "$root/release-stop"; do sleep 0.01; done
+ if test -f "$root/reject-monitor"; then printf '{"state":"MONITOR","generation":%s,"error":"monitor stop rejected","monitor":{"active":true}}\n' "$gen"; else mon=false; printf '{"state":"MONITOR","generation":%s,"error":null,"monitor":{"active":false}}\n' "$gen"; fi;;
+ *commit*) rec=recording; printf '{"state":"RECORDING","generation":%s,"status":{"transport":"recording"},"monitor":{"active":%s}}\n' "$gen" "$mon";;
+ *stop_recording*) rec=stopped; printf '{"state":"RECORDING_STOPPED","generation":%s,"status":{"transport":"stopped"},"monitor":{"active":%s}}\n' "$gen" "$mon";;
+ *status*) printf '{"state":"STATUS","generation":%s,"status":{"transport":"%s"},"monitor":{"active":%s}}\n' "$gen" "$rec" "$mon";;
+ *stop*) echo helper-stop >> "$root/ops"; if test -f "$root/reject-stop"; then printf '{"state":"STOPPED","generation":%s,"status":{"transport":"stopped"},"stop_error":"driver release unconfirmed"}\n' "$gen"; else printf '{"state":"STOPPED","generation":%s,"status":{"transport":"stopped"}}\n' "$gen"; fi; exit 0;;
+ esac
+done"#;
+
+    #[cfg(unix)]
+    struct MonitorPlaybackBackend {
+        root: std::sync::Arc<std::sync::Mutex<PathBuf>>,
+        calls: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+        handle: std::sync::Mutex<soundcheck_backend::CancellationHandle>,
+        mode: String,
+    }
+    #[cfg(unix)]
+    impl soundcheck_backend::SoundcheckBackend for MonitorPlaybackBackend {
+        fn state(&self) -> soundcheck_backend::SoundcheckState {
+            soundcheck_backend::SoundcheckState {
+                input_mode: self.mode.clone(),
+                transport: "stopped".into(),
+            }
+        }
+        fn cancellation_handle(&self) -> soundcheck_backend::CancellationHandle {
+            let mut handle = self.handle.lock().unwrap();
+            if handle.output_terminated() {
+                *handle = soundcheck_backend::CancellationHandle::default();
+            }
+            handle.clone()
+        }
+        fn command<'a>(
+            &'a mut self,
+            action: &'a str,
+            _: &'a Value,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>
+        {
+            Box::pin(async move {
+                self.calls.lock().unwrap().push(action.to_owned());
+                let handle = self.handle.get_mut().unwrap();
+                if matches!(action, "enter_soundcheck" | "enter_manual_soundcheck") {
+                    let root = self.root.lock().unwrap();
+                    // The output backend may not open until input teardown is acknowledged.
+                    let ops = std::fs::read_to_string(root.join("ops")).unwrap();
+                    assert!(ops.ends_with("helper-stop\n"), "{ops}");
+                    if root.join("reject-playback").exists() {
+                        handle
+                            .terminated
+                            .store(true, std::sync::atomic::Ordering::Release);
+                        return Err("playback endpoint unavailable".into());
+                    }
+                    handle
+                        .terminated
+                        .store(false, std::sync::atomic::Ordering::Release);
+                    if action == "enter_manual_soundcheck" {
+                        std::fs::write(root.join("manual-routing-pending"), "").unwrap();
+                    }
+                    self.mode = "soundcheck".into();
+                } else {
+                    if matches!(action, "return_live" | "return_manual_live") {
+                        if action == "return_manual_live" {
+                            std::fs::remove_file(
+                                self.root.lock().unwrap().join("manual-routing-pending"),
+                            )
+                            .unwrap();
+                        }
+                        self.mode = "live".into();
+                    }
+                    handle
+                        .terminated
+                        .store(true, std::sync::atomic::Ordering::Release);
+                }
+                Ok(())
+            })
+        }
+    }
+    #[cfg(unix)]
+    async fn monitor_playback_fixture(
+        auto_start: bool,
+    ) -> (
+        Recorder,
+        PathBuf,
+        std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    ) {
+        let root_slot = std::sync::Arc::new(std::sync::Mutex::new(PathBuf::new()));
+        let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (recorder, root) = fixture_with_backend(
+            MONITOR_PLAYBACK_HELPER,
+            Some(Box::new(MonitorPlaybackBackend {
+                root: root_slot.clone(),
+                calls: calls.clone(),
+                handle: std::sync::Mutex::new(soundcheck_backend::CancellationHandle::default()),
+                mode: "live".into(),
+            })),
+        )
+        .await;
+        *root_slot.lock().unwrap() = root.clone();
+        let config = json!({"schema":1,"output_device_id":"cable","auto_start":auto_start,
+            "channels":(0..18).map(|_|json!({"enabled":false,"gain_db":0.0,"pan":0.0})).collect::<Vec<_>>(),
+            "master_gain_db":0.0,"muted":false});
+        let configured = recorder.request(json!({"op":"command","command":{"request_id":"config","action":"configure_monitor","args":{"config":config}}})).await;
+        assert_eq!(configured["ok"], true, "{configured}");
+        if auto_start {
+            wait_for_monitor(&recorder).await;
+        } else {
+            let started = recorder.request(command("monitor", "start_monitor")).await;
+            assert_eq!(started["ok"], true, "{started}");
+        }
+        (recorder, root, calls)
+    }
+    #[cfg(unix)]
+    async fn wait_for_monitor(recorder: &Recorder) {
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                if recorder.request(json!({"op":"state"})).await["monitor"]["active"] == true {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("monitor should resume after confirmed return to live");
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn playback_preparation_with_monitoring_is_read_only() {
+        let (recorder, root, calls) = monitor_playback_fixture(false).await;
+        let prepared = recorder
+            .request(command("prepare-playback", "prepare_soundcheck"))
+            .await;
+        assert_eq!(prepared["ok"], true, "{prepared}");
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["monitor"]["active"],
+            true
+        );
+        assert_eq!(*calls.lock().unwrap(), vec!["prepare_soundcheck"]);
+        assert!(!std::fs::read_to_string(root.join("ops"))
+            .unwrap()
+            .contains("monitor-stop"));
+        recorder
+            .request(command("end-monitor", "stop_monitor"))
+            .await;
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn playback_handoff_releases_input_and_restores_manual_monitor() {
+        let (recorder, root, _) = monitor_playback_fixture(false).await;
+        let playback = recorder
+            .request(command("playback", "enter_soundcheck"))
+            .await;
+        assert_eq!(playback["ok"], true, "{playback}");
+        let state = recorder.request(json!({"op":"state"})).await;
+        assert_eq!(state["input_mode"], "soundcheck");
+        assert_ne!(state["monitor"]["active"], true);
+        assert_eq!(
+            recorder.request(command("return", "return_live")).await["ok"],
+            true
+        );
+        wait_for_monitor(&recorder).await;
+        assert_eq!(
+            std::fs::read_to_string(root.join("ops"))
+                .unwrap()
+                .matches("prepare")
+                .count(),
+            2
+        );
+        recorder
+            .request(command("end-monitor", "stop_monitor"))
+            .await;
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn playback_handoff_never_stops_an_active_recording() {
+        let (recorder, root, calls) = monitor_playback_fixture(false).await;
+        assert_eq!(
+            recorder.request(command("record", "start_recording")).await["ok"],
+            true
+        );
+        for (id, action) in [
+            ("prepare", "prepare_soundcheck"),
+            ("play", "enter_soundcheck"),
+        ] {
+            let result = recorder.request(command(id, action)).await;
+            assert_eq!(result["ok"], false);
+            assert_eq!(result["error"], "Stop recording before starting playback.");
+        }
+        assert!(calls.lock().unwrap().is_empty());
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["transport"],
+            "recording"
+        );
+        assert!(!std::fs::read_to_string(root.join("ops"))
+            .unwrap()
+            .contains("monitor-stop"));
+        recorder
+            .request(command("end-record", "stop_recording"))
+            .await;
+        recorder
+            .request(command("end-monitor", "stop_monitor"))
+            .await;
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn playback_handoff_requires_monitor_and_helper_stop_acknowledgements() {
+        for rejection in ["reject-monitor", "reject-stop"] {
+            let (recorder, root, calls) = monitor_playback_fixture(false).await;
+            std::fs::write(root.join(rejection), "").unwrap();
+            let result = recorder.request(command("play", "enter_soundcheck")).await;
+            assert_eq!(result["ok"], false, "{result}");
+            assert!(calls.lock().unwrap().is_empty());
+            assert_eq!(
+                recorder.request(json!({"op":"state"})).await["input_mode"],
+                "live"
+            );
+            drop(recorder);
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn playback_failure_restores_monitor_and_explicit_stop_prevents_resume() {
+        let (recorder, root, _) = monitor_playback_fixture(false).await;
+        std::fs::write(root.join("reject-playback"), "").unwrap();
+        let failed = recorder
+            .request(command("failed-playback", "enter_soundcheck"))
+            .await;
+        assert_eq!(failed["ok"], false);
+        wait_for_monitor(&recorder).await;
+        std::fs::remove_file(root.join("reject-playback")).unwrap();
+        assert_eq!(
+            recorder
+                .request(command("playback", "enter_soundcheck"))
+                .await["ok"],
+            true
+        );
+        recorder
+            .request(command("explicit-stop", "stop_monitor"))
+            .await;
+        recorder.request(command("return", "return_live")).await;
+        let state = recorder.request(json!({"op":"state"})).await;
+        assert_ne!(state["monitor"]["active"], true);
+        assert_eq!(
+            std::fs::read_to_string(root.join("ops"))
+                .unwrap()
+                .matches("prepare")
+                .count(),
+            2
+        );
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn playback_handoff_is_responsive_and_cancellable_before_output_entry() {
+        let (recorder, root, calls) = monitor_playback_fixture(false).await;
+        std::fs::write(root.join("delay-stop"), "").unwrap();
+        let play = tokio::spawn({
+            let recorder = recorder.clone();
+            async move { recorder.request(command("play", "enter_soundcheck")).await }
+        });
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while !std::fs::read_to_string(root.join("ops"))
+                .unwrap()
+                .contains("monitor-stop")
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        let state = tokio::time::timeout(
+            Duration::from_secs(2),
+            recorder.request(json!({"op":"state"})),
+        )
+        .await
+        .unwrap();
+        assert_eq!(state["soundcheck_pending"], true);
+        recorder.request(command("cancel", "stop")).await;
+        std::fs::write(root.join("release-stop"), "").unwrap();
+        assert_eq!(play.await.unwrap()["ok"], false);
+        assert!(calls.lock().unwrap().is_empty());
+        wait_for_monitor(&recorder).await;
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["input_mode"],
+            "live"
+        );
+        recorder
+            .request(command("end-monitor", "stop_monitor"))
+            .await;
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn automatic_monitoring_resumes_only_after_playback_returns_live() {
+        let (recorder, root, _) = monitor_playback_fixture(true).await;
+        let result = recorder
+            .request(command("playback", "enter_manual_soundcheck"))
+            .await;
+        assert_eq!(result["ok"], true, "{result}");
+        for _ in 0..3 {
+            let state = recorder.request(json!({"op":"state"})).await;
+            assert_eq!(state["input_mode"], "soundcheck");
+            assert_ne!(state["monitor"]["active"], true);
+        }
+        assert_eq!(
+            std::fs::read_to_string(root.join("ops"))
+                .unwrap()
+                .matches("prepare")
+                .count(),
+            1
+        );
+        recorder
+            .request(command("stop-output", "stop_manual_output"))
+            .await;
+        assert_ne!(
+            recorder.request(json!({"op":"state"})).await["monitor"]["active"],
+            true
+        );
+        assert!(root.join("manual-routing-pending").exists());
+        recorder
+            .request(command("return", "return_manual_live"))
+            .await;
+        wait_for_monitor(&recorder).await;
+        recorder
+            .request(command("stop-monitor", "stop_monitor"))
+            .await;
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn host_without_playback_reports_unavailable_instead_of_unknown_action() {
+        let (recorder, root) = fixture(MONITOR_PLAYBACK_HELPER).await;
+        assert_eq!(
+            recorder.request(json!({"op":"state"})).await["capabilities"]["prepare_playback"],
+            false
+        );
+        let result = recorder
+            .request(command("prepare", "prepare_soundcheck"))
+            .await;
+        assert_eq!(
+            result["error"],
+            "Playback is unavailable on this recorder host."
+        );
+        recorder.request(json!({"op":"shutdown"})).await;
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
     struct FakeBackend {
         calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>,
         mode: String,
