@@ -260,6 +260,29 @@ Testing needed. Simulator sends do not inherit the DL32S source controls.
 Flutter analysis, Linux debug build, UI guard, integration inventory and the
 Rust workspace suite (576 passed, 3 ignored) passed.
 
+## Recorder arrangement and selection color
+
+Record and Playback both use `RecorderArrangement`. Record retains its own
+transport and monitor/dropout status while displaying live capture waveforms,
+playhead and the existing take preview. Before a take exists, empty lanes use
+only the selected OS audio interface's channel count, names and sample rate;
+unknown layouts remain unavailable. Fit, zoom, waveform display gain and follow
+remain display/navigation operations; no capture, playback or export gain changes.
+The shell remains the only snapshot/meter ticker.
+
+Selected keys, Settings navigation and mixer output filters use the accent
+rather than a white fill. The timeline overview viewport also uses the selected
+accent role. The Record mode label retains an appropriate on-accent foreground;
+transport Stop remains danger red.
+
+Manual Linux/Xvfb review on 2026-12-01 used the real Recorder widgets in a removed
+temporary UI fixture: 22-channel active capture and playback, 22- and 8-channel
+idle layouts, no audio interface, and 1280x800/900x640 windows with large targets
+on/off. Waveforms in that fixture are illustrative; they do not establish real
+audio-device timing or hardware acceptance. Flutter analysis, Linux debug build,
+UI guard and integration inventory passed. The Rust workspace suite passed
+(576 tests, 3 ignored). No frontend test suite was added.
+
 ## Recorder header hierarchy
 
 The normal Recorder header has two persistent rows at wide and compact widths:

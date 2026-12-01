@@ -16,6 +16,9 @@ class RecorderArrangement extends StatefulWidget {
     required this.previewTakeId,
     required this.onLoopSelection,
     this.takeName,
+    this.inputChannels = 0,
+    this.inputNames = const {},
+    this.inputSampleRate,
     this.enlargeWaveforms = false,
     this.fitRequest = 0,
     this.zoomRequest = 0,
@@ -25,6 +28,10 @@ class RecorderArrangement extends StatefulWidget {
   });
   final void Function(int start, int end, int total) onLoopSelection;
   final String? takeName;
+  // Actual selected audio-interface layout before the first take exists.
+  final int inputChannels;
+  final Map<int, String> inputNames;
+  final double? inputSampleRate;
   final bool enlargeWaveforms;
   final int fitRequest, zoomRequest, followRequest;
   final int? loopStartFrame, loopEndFrame;
@@ -400,22 +407,30 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                       '${s['transport']}'.toLowerCase().contains('record')
                   ? s
                   : const <String, dynamic>{});
-    final names = recorderChannelNames(
-      take ??
-          {
-            ...laneSource,
-            'channel_names':
-                (s['channel_names'] is List &&
-                    (s['channel_names'] as List).isNotEmpty)
-                ? s['channel_names']
-                : s['capture_channel_names'] ?? laneSource['channel_names'],
-          },
-    );
+    final names = !recording && take == null && widget.inputChannels > 0
+        ? widget.inputNames
+        : recorderChannelNames(
+            take ??
+                {
+                  ...laneSource,
+                  'channel_names':
+                      (s['channel_names'] is List &&
+                          (s['channel_names'] as List).isNotEmpty)
+                      ? s['channel_names']
+                      : s['capture_channel_names'] ??
+                            laneSource['channel_names'],
+                },
+          );
     final knownRate =
+        (!recording && take == null ? widget.inputSampleRate : null) ??
         (take?['sample_rate'] as num?)?.toDouble() ??
         (s['sample_rate'] as num?)?.toDouble();
     final rateKnown = knownRate != null && knownRate > 0;
-    final laneCount = rateKnown ? recorderChannelCount(laneSource) : 0;
+    final laneCount = rateKnown
+        ? (!recording && take == null && widget.inputChannels > 0
+              ? widget.inputChannels
+              : recorderChannelCount(laneSource))
+        : 0;
     // Arithmetic placeholder only; no tracks or sample-rate claim until known.
     final rate = rateKnown ? knownRate : 1.0;
     final active =
@@ -1286,11 +1301,11 @@ class _OverviewPainter extends CustomPainter {
       viewport * size.width,
       size.height,
     );
-    c.drawRect(rect, Paint()..color = p.text.withValues(alpha: .1));
+    c.drawRect(rect, Paint()..color = p.selectionFill);
     c.drawRect(
       rect.deflate(1),
       Paint()
-        ..color = p.recorderMuted
+        ..color = p.selectedLine
         ..style = PaintingStyle.stroke
         ..strokeWidth = 2,
     );

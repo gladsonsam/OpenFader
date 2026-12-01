@@ -47,7 +47,7 @@ class _Sidebar extends StatelessWidget {
                                 ? RubberKeyPainter(
                                     skin: RubberKeySkin.resolve(
                                       ConsolePalette.of(context),
-                                      tone: ConsoleKeyTone.pale,
+                                      tone: ConsoleKeyTone.accent,
                                       on: true,
                                     ),
                                   )
@@ -64,7 +64,7 @@ class _Sidebar extends StatelessWidget {
                                     s.icon,
                                     size: 22,
                                     color: s == active
-                                        ? ConsolePalette.of(context).onKeyPale
+                                        ? ConsolePalette.of(context).onAccent
                                         : ConsolePalette.of(context).mutedText,
                                   ),
                                   const SizedBox(width: AppDesign.spaceLg),
@@ -77,7 +77,7 @@ class _Sidebar extends StatelessWidget {
                                         fontWeight: FontWeight.w500,
                                         color: s == active
                                             ? ConsolePalette.of(context)
-                                                  .onKeyPale
+                                                  .onAccent
                                             : ConsolePalette.of(context)
                                                   .mutedText,
                                       ),
