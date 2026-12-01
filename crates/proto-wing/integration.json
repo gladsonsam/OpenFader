@@ -50,9 +50,12 @@
   "features": {
     "identity": {
       "state": "implemented",
-      "reason": "Mixer discovery and connection are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
       "public_note": "Mixer discovery and connection are implemented.",
       "references": [
+        "app/lib/screens/start.dart",
+        "app/lib/shell/app_router.dart",
+        "app/lib/settings/recents.dart",
         "crates/proto-wing/src/driver.rs",
         "crates/proto-wing/src/lib.rs",
         "crates/engine/src/drivers/wing.rs",

@@ -288,6 +288,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 active: _sel,
                 onSelect: (s) => setState(() => _sel = s),
                 onHome: widget.onHome,
+                onQuit: widget.desktop?.requestQuit,
               ),
               Expanded(
                 child: ConsolePageReveal(
@@ -324,6 +325,11 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                       section: s,
                       onTap: () => setState(() => _page = s),
                     ),
+                  ),
+                if (widget.desktop != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: _SettingsQuit(onQuit: widget.desktop!.requestQuit),
                   ),
               ],
             ),

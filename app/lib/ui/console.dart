@@ -13,6 +13,7 @@ export 'controls/console_icon_button.dart';
 export 'controls/console_select.dart';
 export 'controls/console_segmented.dart';
 export 'controls/console_toggle.dart';
+export 'controls/console_switch.dart';
 export 'icons/design_icon.dart';
 export 'layout/console_navigation_tile.dart';
 export 'layout/console_panel.dart';

@@ -62,7 +62,7 @@ class SingleInstance {
     if (mutex_) CloseHandle(mutex_);
   }
 
-  bool Acquire() {
+  bool Acquire(bool start_hidden) {
     const auto sid = UserSid(GetCurrentProcessId());
     if (sid.empty()) return Fail();
     const auto name = L"Local\\OpenFader.Application." + sid;
@@ -77,6 +77,8 @@ class SingleInstance {
       ExistingWindow existing{sid, nullptr};
       EnumWindows(FindExistingWindow, reinterpret_cast<LPARAM>(&existing));
       if (existing.window) {
+        // Sign-in startup must not reveal an instance already running in tray.
+        if (start_hidden) return false;
         // The new foreground process may grant focus to the existing one.
         DWORD process_id = 0;
         GetWindowThreadProcessId(existing.window, &process_id);
@@ -110,8 +112,11 @@ class SingleInstance {
 
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  std::vector<std::string> command_line_arguments = GetCommandLineArguments();
+  const bool start_hidden = std::find(command_line_arguments.begin(),
+      command_line_arguments.end(), "--start-in-tray") != command_line_arguments.end();
   SingleInstance single_instance;
-  if (!single_instance.Acquire()) return EXIT_SUCCESS;
+  if (!single_instance.Acquire(start_hidden)) return EXIT_SUCCESS;
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {
@@ -124,11 +129,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   flutter::DartProject project(L"data");
 
-  std::vector<std::string> command_line_arguments =
-      GetCommandLineArguments();
-
-  const bool start_hidden = std::find(command_line_arguments.begin(),
-      command_line_arguments.end(), "--start-in-tray") != command_line_arguments.end();
   project.set_dart_entrypoint_arguments(std::move(command_line_arguments));
 
   FlutterWindow window(project, start_hidden);

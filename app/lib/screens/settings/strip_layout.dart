@@ -6,8 +6,7 @@ part of '../settings.dart';
 /// row here has exactly one meaning in the running strip.
 class _StripLayoutSection extends StatelessWidget {
   final SettingsStore store;
-  final void Function(String) toast;
-  const _StripLayoutSection({required this.store, required this.toast});
+  const _StripLayoutSection({required this.store});
 
   @override
   Widget build(BuildContext context) {
@@ -19,7 +18,6 @@ class _StripLayoutSection extends StatelessWidget {
         final palette = ConsolePalette.of(context);
         Future<void> apply(StripLayout next) async {
           await prefs.setStripLayout(next);
-          toast('Preference saved');
         }
 
         final rows = layout.rows;
@@ -81,9 +79,7 @@ class _StripLayoutSection extends StatelessWidget {
                   ),
                   child: ConsolePreferenceRow(
                     label: element.label,
-                    description: element.mandatory
-                        ? 'Always shown'
-                        : element.description,
+                    description: element.mandatory ? 'Always shown' : null,
                     foreground: shown ? null : palette.mutedText,
                     trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                       if (!element.mandatory)
@@ -128,7 +124,6 @@ class _StripLayoutSection extends StatelessWidget {
             ),
             _PrefRow(
               label: 'Meter',
-              desc: StripElement.meter.description,
               trailing: _Toggle(
                 label: 'Meter visible',
                 value: layout.shows(StripElement.meter),
@@ -138,7 +133,6 @@ class _StripLayoutSection extends StatelessWidget {
             ),
             _PrefRow(
               label: 'Fader size',
-              desc: 'Share of strip height',
               trailing: SizedBox(
                 width: AppDesign.compactSelectMaxWidth,
                 child: Slider(
