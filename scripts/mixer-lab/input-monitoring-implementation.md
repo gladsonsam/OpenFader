@@ -185,6 +185,48 @@ A gesture hint is available on the timeline. No page ticker or frontend test sui
 was added. Linux build/boot and analysis do not establish touchscreen/trackpad or
 iPad/iPhone acceptance; those manual checks remain Testing needed.
 
+## Monitoring to playback handoff
+
+The previous host counted the monitor-only input helper as active recording.
+`prepare_soundcheck` therefore fell through to `unknown action`, even though it
+is a read-only routing-profile probe. A new host regression reproduces that
+exact response on the previous implementation and passes with the fix.
+
+Preparation now leaves monitoring running. Confirmed Play entry verifies that
+the helper is stopped (not recording), stops monitoring, and waits for the owned
+helper process to terminate before opening playback. This runs in the existing
+asynchronous backend operation so the actor can answer state and cancellation
+requests. A failed or uncertain stop cannot open output. Active capture remains
+blocked by the existing guard. Early cancelled reservations cannot poison a
+later playback attempt.
+
+The monitor resumes from its exact saved device/configuration only after output
+termination and confirmed live routing, including after failed playback entry.
+Manual and sign-in-started monitors follow the same rule; explicit Stop monitoring
+cancels restoration. Nothing rewrites routing options or transfers hardware
+verification between mixers or OS audio drivers.
+
+The UI treats monitor startup as pending, uses the already reported device list
+while monitoring, and gates preparation on the host's explicit capability. Old
+hosts give an update/restart instruction instead of exposing command identifiers
+or `Bad state`. Transient device-list refresh failures retain the last known
+list; technical command failures remain in debug logs while UI messages identify
+recovery. Genuine recording, endpoint and routing-recovery failures remain visible.
+
+Validation includes host regressions for read-only preparation, acknowledged
+input/output order, manual/automatic resume, active-recording protection, failed
+input stop, failed playback entry, explicit monitor Stop, responsive cancellation,
+unsupported hosts and fresh reservation after cancellation. These fixtures do
+not establish Windows ASIO/VB-Cable signal or timing acceptance; those physical
+checks remain Testing needed. No frontend or desk-protocol tests were added.
+
+Linux validation: 585 workspace tests passed (3 ignored), workspace Clippy,
+Flutter analysis, UI guard and integration inventory checks passed. The normal
+Linux bundle launches; manual fixture captures cover successful mapping/playback,
+monitor startup, old/unsupported hosts and disconnect recovery at 1280×800 and
+900×640. These captures exercise the real recorder screen and shell store with
+fixture transport responses, not physical audio devices.
+
 ## Desktop tray lifecycle
 
 Appearance & controls exposes saved Close to tray (default on) and Windows Start

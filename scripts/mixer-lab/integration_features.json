@@ -989,6 +989,7 @@
         "crates/audio/src/service.rs",
         "crates/audio/src/bin/openfader-capture-helper.rs",
         "crates/serve/src/capture_client.rs",
+        "crates/serve/src/coordinator_backend.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder_monitor.dart",
         "app/lib/screens/recorder.dart",
@@ -1007,7 +1008,7 @@
       "acceptance": {
         "routing": "Monitor selected OS interface inputs through a chosen output endpoint independently of a network mixer. Size the channel list from the selected interface's actual input count, start every channel disabled and require deliberate selection, with stereo-pair presets for quick setup; per channel support enable, gain and pan, and persist endpoint, master gain, mute and auto start. Verify the mapping on a physical Windows ASIO device; another OS or a simulator does not replace that check.",
         "telemetry": "Show actual output peaks and actual dropped, underrun and clipped frame counts, queue depth and clock drift from the host stream; surface endpoint, permission and stream errors in place and never substitute synthetic levels or counters.",
-        "isolation": "One input stream supplies recording first and a separate bounded monitor queue. Saturate, stall, disconnect and reconfigure monitoring while recording; raw capture must remain intact and incomplete capture must never be published complete. Start/stop takes without reopening live input.",
+        "isolation": "Playback preparation remains read-only while monitoring. On playback entry, confirm stopped capture, stop monitoring and reap its helper before opening playback; restore the saved monitor only after confirmed output termination and return to live. A user Stop of monitoring cancels automatic restoration. Never tear down an active recording or enter playback after uncertain input teardown. Verify manual/automatic monitoring, failed/cancelled handoff, retry and actor responsiveness. One input stream supplies recording first and a separate bounded monitor queue. Saturate, stall, disconnect and reconfigure monitoring while recording; raw capture must remain intact and incomplete capture must never be published complete. Start/stop takes without reopening live input.",
         "clocking": "Verify bounded asynchronous resampling between independent capture and endpoint clocks, counted starvation/overflow and re-prime, and a loaded three-hour ASIO-to-cable run without unexplained discontinuities; measure actual latency and CPU headroom.",
         "startup": "Restore the exact saved input identity/layout/rate and output endpoint without UI polling, retry absence with backoff, recover cable loss without restarting active recording, and honor explicit Stop and routing recovery gates. Verify Windows sign-in startup on the target PC.",
         "desktop": "Windows sign-in launches to tray without revealing an existing instance; double-click restores UI; title-bar, Alt+F4 and taskbar Close honor the saved tray preference; UI and tray Quit finalize capture, close owned helpers and the local recorder host even from Work offline, and never terminate a remote host or unrelated process. Missing tray support must keep a visible/minimized window. Verify Windows startup, tray actions and Task Manager process exit."

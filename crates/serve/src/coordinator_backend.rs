@@ -744,7 +744,7 @@ impl SoundcheckBackend for CoordinatorBackend {
             .cancellation
             .lock()
             .expect("soundcheck cancellation lock poisoned");
-        if slot.reserved || slot.handle.as_ref().is_some_and(|h| !h.output_terminated()) {
+        if slot.handle.as_ref().is_some_and(|h| !h.output_terminated()) {
             return slot.handle.as_ref().unwrap().clone();
         }
         slot.epoch = slot
@@ -977,6 +977,26 @@ impl SoundcheckBackend for CoordinatorBackend {
 #[cfg(test)]
 mod preflight_tests {
     use super::*;
+    #[tokio::test]
+    async fn terminated_reservation_does_not_poison_the_next_playback_attempt() {
+        let root =
+            std::env::temp_dir().join(format!("playback-reservation-{}", std::process::id()));
+        let backend = CoordinatorBackend::new(
+            Engine::new(openfader_engine::EngineConfig::default()),
+            BackendConfig::new(root.join("journal"), root),
+        );
+        let first = backend.cancellation_handle();
+        let same = backend.cancellation_handle();
+        first.cancel();
+        assert!(same.cancellation_requested());
+        // Input handoff failed before the backend ran. No output was opened.
+        first.terminated.store(true, Ordering::Release);
+        let next = backend.cancellation_handle();
+        assert!(!next.cancellation_requested());
+        assert!(!next.output_terminated());
+        assert!(first.cancellation_requested());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     async fn manual_mapping_and_recovery_without_mixer() {
