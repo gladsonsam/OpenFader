@@ -6,6 +6,8 @@ import 'console_key.dart';
 
 class ConsoleSelect<T> extends StatelessWidget {
   final String label;
+  /// Display pending or unavailable status without changing native options.
+  final String? displayLabel;
   final T value;
   final List<(T, String)> options;
   final ValueChanged<T>? onChanged;
@@ -13,6 +15,7 @@ class ConsoleSelect<T> extends StatelessWidget {
   const ConsoleSelect(
       {super.key,
       required this.label,
+      this.displayLabel,
       required this.value,
       required this.options,
       required this.onChanged,
@@ -22,6 +25,7 @@ class ConsoleSelect<T> extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final selectedLabel =
+        displayLabel ??
         options.where((o) => o.$1 == value).firstOrNull?.$2 ?? '$value';
     return PopupMenuButton<T>(
       tooltip: label,
