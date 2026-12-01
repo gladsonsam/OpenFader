@@ -115,13 +115,14 @@
   "features": {
     "recording": {
       "state": "implemented",
-      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Windows session-end finalization is implemented in the host and covered by helper lifecycle fixtures. Real Windows shutdown/sign-out, physical audio timing, OS interfaces and both iOS simulators still require verification. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
+      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Windows session-end finalization is implemented in the host and covered by helper lifecycle fixtures. Real Windows shutdown/sign-out, physical audio timing, OS interfaces and both iOS simulators still require verification. Both transport views use the shared DAW arrangement; recording shows live waveforms and idle tracks use the selected audio interface descriptors. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/session_shutdown.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
+        "app/lib/screens/recorder_arrangement.dart",
         "app/lib/shell/recorder_store.dart",
         "crates/audio/src/take_gain.rs"
       ]

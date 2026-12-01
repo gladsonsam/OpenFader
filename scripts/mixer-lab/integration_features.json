@@ -799,13 +799,14 @@
         "crates/serve/src/recorder.rs",
         "crates/serve/src/session_shutdown.rs",
         "app/lib/screens/recorder.dart",
+        "app/lib/screens/recorder_arrangement.dart",
         "app/lib/shell/recorder_store.dart",
         "crates/audio/src/take_gain.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
-        "capture": "Capture actual OS interface channel counts/rates without a network mixer; verify PCM, bounded storage and device loss.",
+        "capture": "Capture actual OS interface channel counts/rates without a network mixer; verify PCM, bounded storage and device loss. Both Record and Playback use the track-and-waveform arrangement; live capture follows recorded frames and idle lanes use only the selected OS interface layout/rate. Unknown layouts remain unavailable. Verify differing interface/take channel counts and names, no-take startup, live waveforms and narrow windows without page-owned timers.",
         "shutdown": "On a confirmed Windows shutdown or sign-out, finalize active capture through the normal writer path before allowing the recorder host to exit, including with the UI hidden. A canceled shutdown must leave recording running. Verify failure reporting and checkpoint recovery after forced termination; never claim power-loss protection.",
         "provenance": "Save fresh provider-owned physical capture source/tap identities with the take when available; manual or unknown capture remains available without invented provenance.",
         "audio_gain": "Saved per-take -24 to +36 dB gain affects playback and PCM WAV exports, preserves raw PCM and native-take gain metadata, defaults to unity, clamps both polarities without wrap, and requires stopped transport. Verify quiet speech and clipping on hardware and both simulators."
