@@ -187,15 +187,20 @@ iPad/iPhone acceptance; those manual checks remain Testing needed.
 
 ## Desktop tray lifecycle
 
-Appearance & controls exposes saved Close to tray (default on), Windows Start at
-sign-in in the tray, and explicit Quit. Windows startup shortcuts use
-`--start-in-tray`; the installer, portable startup script and settings use the
+Appearance & controls exposes saved Close to tray (default on) and Windows Start
+at sign-in in the tray. Explicit Quit sits at the bottom left of the Settings sidebar
+(or the compact Settings overview). Preferences save without success messages.
+Windows startup shortcuts use `--start-in-tray`; the installer, portable startup script and settings use the
 same flag. The Windows runner suppresses its first-frame Show for that launch;
 Dart defers maximized-window restoration until activation. Existing enabled
 user startup shortcuts are updated to the current executable/flag. Regular app
 launches still show the UI. Windows double-click restores/focuses the window;
-right-click offers Show and Quit. On desktop panels without a usable tray,
-closing/minimizing must retain access to the UI rather than strand a hidden app.
+right-click offers Show and Quit. Background startup does not reveal an existing
+instance. The tray uses the bundled PNG: the GDI+ loader cannot decode the
+PNG-compressed frames in the ICO. The Windows runner forwards raw WM_CLOSE to
+Dart's saved close policy and only permits native termination after guarded Quit;
+nativeapi's raw WM_CLOSE observation cannot veto destruction.
+On desktop panels without a usable tray, closing/minimizing must retain access to the UI rather than strand a hidden app.
 
 UI/tray Quit shares the existing guarded stop/finalize flow. It additionally
 discovers a previously running local host when the shell uses Work offline,
@@ -207,6 +212,28 @@ exits the host process with code 0 and removes its private descriptor. This does
 not certify native Windows tray/shortcut operation or real driver teardown.
 Windows sign-in, close-to-tray, double-click, both Quit paths, recording finalization
 and Task Manager process exit still require manual target-PC acceptance.
+
+## Settings simplification
+
+Settings use standard switches through `ConsoleSwitch`; mixer performance keys
+retain their existing controls. Routine preference saves are silent. Repeated
+hints are removed; access-limit scope is available on hover, unavailable reasons
+remain visible, and deletion/reset scope stays in confirmation dialogs.
+Successful network mixer and remote-host connections always save their actual
+address and driver. The retired rememberRecents value is no longer read, so an
+older saved false value cannot disable remembering. Explicit Forget remains.
+Offline simulation is not added to network recents. No provider topology, range,
+fader law or native option defaults change, and hardware verification does not
+transfer between providers.
+
+Validation on 2026-12-01: Flutter 3.50.0 analysis and Linux debug build passed;
+manual Linux/Xvfb captures at 1280x800 and 900x640 covered Settings pages, standard
+switches with large targets on/off, and left-aligned Quit in the sidebar and
+compact overview. A tray-preference change persisted to isolated app storage.
+The Rust workspace suite passed (576 tests, 3 ignored); UI guard and integration
+inventory checks passed. Windows runner sources passed MinGW C++17 syntax
+checking against pinned Flutter headers. These checks do not replace Windows
+sign-in/tray/recording-exit acceptance on the target PC.
 
 ## Recorder header hierarchy
 

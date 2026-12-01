@@ -53,8 +53,6 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
     return DefaultTextStyle(
       style: TextStyle(fontFamily: AppDesign.font, color: palette.text, fontSize: AppDesign.controlLabel),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Control what can be edited on this device.', style: detailStyle),
-        const SizedBox(height: 24),
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -85,9 +83,6 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                       },
               ),
             ]),
-            const SizedBox(height: 6),
-            Text('Use a four-character passcode to protect these settings.',
-                style: detailStyle),
             if (!locked && widget.store.accessHasPasscode) ...[
               const SizedBox(height: 8),
               ConsoleActionGroup(children: [
@@ -130,28 +125,29 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                             _run(() => widget.store.setAllAccessBlocked(false))),
               ]),
             ]),
-        const SizedBox(height: 8),
-        Text('Turn on a limit to block edits.', style: detailStyle),
         if (_error != null)
           Padding(
               padding: const EdgeInsets.only(top: 12),
               child: Text(_error!, style: TextStyle(color: palette.mute))),
         const SizedBox(height: 12),
         for (final option in options) ...[
-          ConsolePreferenceRow(
-            label: option.label,
-            description:
-                '${option.coverage}${option.available ? '' : ' · Not currently available'}',
-            trailing: ConsoleToggle(
-            label: option.label,
-            value: blocked.contains(option.key),
-            onChanged: _saving ||
-                    locked ||
-                    (!option.available && !blocked.contains(option.key))
-                ? null
-                : (value) => _run(
-                    () => widget.store.setAccessBlocked(option.key, value)),
-          )),
+          Tooltip(
+            message: option.coverage,
+            child: ConsolePreferenceRow(
+              label: option.label,
+              description: option.available ? null : 'Not currently available',
+              trailing: ConsoleSwitch(
+                label: option.label,
+                value: blocked.contains(option.key),
+                onChanged: _saving ||
+                        locked ||
+                        (!option.available && !blocked.contains(option.key))
+                    ? null
+                    : (value) => _run(
+                        () => widget.store.setAccessBlocked(option.key, value)),
+              ),
+            ),
+          ),
           Divider(height: 1, color: palette.line),
         ],
         const SizedBox(height: 20),

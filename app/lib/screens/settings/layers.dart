@@ -42,14 +42,6 @@ class _LayersSection extends StatelessWidget {
                   color: ConsolePalette.of(context).text,
                 ),
               ),
-              subtitle: Text(
-                'Follows bank paging',
-                style: TextStyle(
-                  fontFamily: AppDesign.font,
-                  fontSize: AppDesign.body,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ),
               trailing: allActive
                   ? Icon(Icons.check, color: ConsolePalette.of(context).accent)
                   : null,
@@ -98,12 +90,10 @@ class _LayersSection extends StatelessWidget {
                             await showMixerLayerRename(context, layer);
                           case 'duplicate':
                             await duplicateMixerLayer(layer);
-                            toast('Preference saved');
                           case 'delete':
                             await deleteMixerLayer(layer.id,
                                 activeSelection: activeKey,
                                 activate: activate);
-                            toast('Preference saved');
                         }
                       }),
                       itemBuilder: (context) => const [
@@ -135,7 +125,6 @@ class _LayersSection extends StatelessWidget {
                     channelKeys: const [],
                   );
                   await saveMixerLayer(layer);
-                  toast('Preference saved');
                   if (context.mounted) {
                     await showMixerLayerEditor(context,
                         layer: layer, channels: channels);

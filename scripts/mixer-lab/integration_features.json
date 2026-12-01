@@ -7,7 +7,10 @@
       "scope": "provider",
       "shared_paths": [
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/connection.dart"
+        "app/lib/screens/connection.dart",
+        "app/lib/screens/start.dart",
+        "app/lib/shell/app_router.dart",
+        "app/lib/settings/recents.dart"
       ],
       "engine_contracts": [
         "claims_device",
@@ -34,7 +37,8 @@
         "discover"
       ],
       "acceptance": {
-        "identity": "Identify exact model and firmware; reject incompatible models; reconnect without retaining another desk state."
+        "identity": "Identify exact model and firmware; reject incompatible models; reconnect without retaining another desk state.",
+        "saved_connections": "Successful network connections always save the actual address and driver in recent mixers, including installations with the retired rememberRecents preference disabled. Explicit Forget removes entries. Check differing provider identities and the remote-host path; offline simulation must not add a network mixer."
       },
       "required_evidence": [
         "unit",
@@ -991,6 +995,8 @@
         "app/lib/boot/desktop_host_native.dart",
         "app/lib/main.dart",
         "app/lib/screens/settings/appearance.dart",
+        "app/lib/screens/settings/navigation.dart",
+        "app/windows/runner/flutter_window.h",
         "app/windows/runner/flutter_window.cpp",
         "app/windows/runner/main.cpp"
       ],
@@ -1002,7 +1008,7 @@
         "isolation": "One input stream supplies recording first and a separate bounded monitor queue. Saturate, stall, disconnect and reconfigure monitoring while recording; raw capture must remain intact and incomplete capture must never be published complete. Start/stop takes without reopening live input.",
         "clocking": "Verify bounded asynchronous resampling between independent capture and endpoint clocks, counted starvation/overflow and re-prime, and a loaded three-hour ASIO-to-cable run without unexplained discontinuities; measure actual latency and CPU headroom.",
         "startup": "Restore the exact saved input identity/layout/rate and output endpoint without UI polling, retry absence with backoff, recover cable loss without restarting active recording, and honor explicit Stop and routing recovery gates. Verify Windows sign-in startup on the target PC.",
-        "desktop": "Windows sign-in launches to tray; double-click restores UI; Close honors the saved tray preference; UI and tray Quit finalize capture, close owned helpers and the local recorder host even from Work offline, and never terminate a remote host or unrelated process. Missing tray support must keep a visible/minimized window. Verify Windows startup, tray actions and Task Manager process exit."
+        "desktop": "Windows sign-in launches to tray without revealing an existing instance; double-click restores UI; title-bar, Alt+F4 and taskbar Close honor the saved tray preference; UI and tray Quit finalize capture, close owned helpers and the local recorder host even from Work offline, and never terminate a remote host or unrelated process. Missing tray support must keep a visible/minimized window. Verify Windows startup, tray actions and Task Manager process exit."
       },
       "required_evidence": [
         "unit",

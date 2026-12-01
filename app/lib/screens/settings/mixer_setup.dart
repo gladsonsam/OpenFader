@@ -15,9 +15,9 @@ class _MixerSetupDetail extends StatelessWidget {
     }
     final surfaces = controls.map((row) => row.surface).toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      const _Note('These settings apply to the connected mixer.'),
       for (final surface in surfaces) ...[
         _Section(
+            first: surface == surfaces.first,
             title: switch (surface) {
               'bus_link' || 'bus_link_state' => 'Bus links',
               'link_policy_state' || 'link_policy' => 'Link preferences',
@@ -59,10 +59,6 @@ class _MixerSetupDetail extends StatelessWidget {
         if (surface == 'usb_interface')
           const _Note(
               'Changes the connected computer’s USB audio channel count.'),
-        if (surface == 'bus_link_state')
-          const _Note('Bus link status is read-only.'),
-        if (surface == 'link_policy_state')
-          const _Note('Link preference status is read-only.'),
       ],
     ]);
   }

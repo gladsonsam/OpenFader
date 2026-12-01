@@ -84,7 +84,6 @@ class _AboutDetail extends StatelessWidget {
           children: [
             _LinkRow(
               label: 'Source code',
-              desc: 'github.com/gladsonsam/OpenFader',
               onTap: () => _open(_repo),
             ),
             _LinkRow(

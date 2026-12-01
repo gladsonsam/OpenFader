@@ -215,7 +215,7 @@
     },
     "input_monitoring": {
       "state": "partial",
-      "reason": "One persistent input stream feeds independent raw recording and monitoring queues. Stereo routing, smoothed gain/pan/mute, asynchronous drift-corrected Windows WASAPI output, exact-device persistence, unattended restore/retry and injected UI are implemented. Physical Windows ASIO/VB-Cable soak and both required iOS simulators remain Testing needed; no native macOS/Linux monitor-output backend is implemented. Saved desktop close-to-tray, Windows sign-in-to-tray, double-click activation and explicit local-host cleanup on Quit are implemented. Real Windows startup/tray/Task Manager and simulator acceptance remain Testing needed.",
+      "reason": "One persistent input stream feeds independent raw recording and monitoring queues. Stereo routing, smoothed gain/pan/mute, asynchronous drift-corrected Windows WASAPI output, exact-device persistence, unattended restore/retry and injected UI are implemented. Physical Windows ASIO/VB-Cable soak and both required iOS simulators remain Testing needed; no native macOS/Linux monitor-output backend is implemented. Desktop tray uses a PNG compatible with the Windows image loader; raw Windows close requests route through the saved tray policy and guarded Quit. Background sign-in does not activate an existing instance. Settings sidebar Quit and explicit local-host cleanup are implemented. Real Windows startup/tray/Task Manager and simulator acceptance remain Testing needed.",
       "references": [
         "crates/audio/src/monitor.rs",
         "crates/audio/src/capture_session.rs",
@@ -231,6 +231,8 @@
         "app/lib/boot/desktop_host_native.dart",
         "app/lib/main.dart",
         "app/lib/screens/settings/appearance.dart",
+        "app/lib/screens/settings/navigation.dart",
+        "app/windows/runner/flutter_window.h",
         "app/windows/runner/flutter_window.cpp",
         "app/windows/runner/main.cpp"
       ]

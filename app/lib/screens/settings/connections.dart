@@ -34,7 +34,6 @@ class _ConnectionsDetail extends StatelessWidget {
                 value: prefs.autoFind,
                 onChanged: (v) async {
                   await prefs.setAutoFind(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -45,18 +44,6 @@ class _ConnectionsDetail extends StatelessWidget {
                 value: prefs.reconnectLast,
                 onChanged: (v) async {
                   await prefs.setReconnectLast(v);
-                  toast('Preference saved');
-                },
-              ),
-            ),
-            _PrefRow(
-              label: 'Remember recent mixers',
-              trailing: _Toggle(
-                label: 'Remember recent mixers',
-                value: prefs.rememberRecents,
-                onChanged: (v) async {
-                  await prefs.setRemember(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -71,7 +58,6 @@ class _ConnectionsDetail extends StatelessWidget {
                 ],
                 onChanged: (v) async {
                   await prefs.setStartupDest(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -83,7 +69,6 @@ class _ConnectionsDetail extends StatelessWidget {
             if (recents.isEmpty)
               const _PrefRow(
                 label: 'No saved mixers',
-                desc: 'Mixers you connect to will appear here.',
                 trailing: SizedBox.shrink(),
               ),
             for (final r in recents)
@@ -103,7 +88,6 @@ class _ConnectionsDetail extends StatelessWidget {
               ),
           ],
         ),
-        const _Note('Your device and mixer must be on the same network.'),
         _Section(
           title: 'Available mixer types',
           children: [

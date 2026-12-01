@@ -29,7 +29,7 @@ class _Toggle extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ConsoleToggle(
+  Widget build(BuildContext context) => ConsoleSwitch(
       label: label,
       value: value,
       onChanged: (value) =>
