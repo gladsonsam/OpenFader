@@ -17,7 +17,6 @@ import '../core/native_library_store.dart';
 import '../ui/console.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
-import 'recorder_levels.dart';
 import 'recorder_monitor.dart';
 import 'recorder_takes.dart';
 
@@ -559,7 +558,7 @@ class _RecorderPageState extends State<RecorderPage> {
     if (store.error != null) _fail(store.error!);
   }
 
-  /// Record is the default view; Playback shows the open take's arrangement.
+  /// Record and Playback share the arrangement with their own transport controls.
   bool _playbackView = false;
 
   Map<String, dynamic> _snapshotLinks = {};
@@ -1809,7 +1808,6 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _openTools(
     BuildContext anchor, {
-    required bool playbackView,
     required Map<String, dynamic>? take,
     required bool prepared,
     required bool enabled,
@@ -1844,9 +1842,10 @@ class _RecorderPageState extends State<RecorderPage> {
         enabled: store.connected,
         reason: 'Reconnect the recorder computer first.',
       ),
-      if (take != null && prepared && playbackView) ...[
+      if (recording || take != null || recorderChannelCount(s0) > 0) ...[
         const PopupMenuDivider(),
-        _menuItem('fit', 'Show whole take'),
+        _menuItem('fit', recording || take == null ? 'Fit timeline' : 'Show whole take'),
+        if (recording) _menuItem('follow', 'Follow recording'),
         _menuItem('zoom_in', 'Zoom in'),
         _menuItem('zoom_out', 'Zoom out'),
         _menuItem(
@@ -1991,8 +1990,8 @@ class _RecorderPageState extends State<RecorderPage> {
       // The restore panel owns the only return action while manual routing is out.
       final manualRestore = recovery && s['manual_routing'] == true;
       final recording = transport == 'recording';
-      // Recording-first: the Record view is the default. Playback is the
-      // arrangement for the open take; soundcheck and recovery imply it.
+      // Record is the default transport mode. Both modes share the track
+      // arrangement; soundcheck and recovery imply Playback controls.
       final playbackView =
           !recording && (soundcheck || recovery || _playbackView);
       final selectedTake = s['selected_take_id'];
@@ -2155,7 +2154,7 @@ class _RecorderPageState extends State<RecorderPage> {
             label: 'Record',
             toggle: true,
             on: !playbackView,
-            foreground: p.mute,
+            foreground: playbackView ? p.mute : p.onAccent,
             width: _modeKeyWidth,
             onPressed: !playbackView
                 ? () {}
@@ -2185,7 +2184,6 @@ class _RecorderPageState extends State<RecorderPage> {
           width: _toolsKeyWidth,
           onPressed: () => _openTools(
             anchor,
-            playbackView: playbackView,
             take: take,
             prepared: prepared,
             enabled: enabled,
@@ -2397,8 +2395,6 @@ class _RecorderPageState extends State<RecorderPage> {
             ? 'Monitor · ${monitorState.error}'
             : recordReason != null && !recording && store.connected
             ? 'Recording · $recordReason'
-            : !recording
-            ? 'Input levels show while recording.'
             : null;
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -2406,11 +2402,18 @@ class _RecorderPageState extends State<RecorderPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Expanded(
-                child: RecorderLevels(
+                child: RecorderArrangement(
                   store: store,
-                  channels: channels,
-                  names: names,
-                  recording: recording,
+                  previewTakeId: previewId,
+                  inputChannels: channels,
+                  inputNames: names,
+                  inputSampleRate: (device?['sample_rate'] as num?)?.toDouble(),
+                  takeName: take != null ? _takeName(take) : recordTitle,
+                  enlargeWaveforms: _enlargeWaveforms,
+                  fitRequest: _fitTimelineRequest,
+                  zoomRequest: _zoomTimelineRequest,
+                  followRequest: _followTimelineRequest,
+                  onLoopSelection: (start, end, total) {},
                 ),
               ),
               const SizedBox(height: AppDesign.spaceSm),

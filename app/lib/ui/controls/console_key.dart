@@ -11,10 +11,10 @@ import '../motion.dart';
 /// Colour a [ConsoleKey] takes when it is on. An off key is always the matte
 /// neutral body; tones never tint the off state.
 enum ConsoleKeyTone {
-  /// Selected/pale key.
+  /// Default selected key, filled with the accent.
   neutral,
 
-  /// Same as neutral; named for call sites that mean "selected".
+  /// Legacy alias for the default selected accent.
   pale,
 
   /// Accent (lime by default). Green is the ON colour.
@@ -103,12 +103,8 @@ class RubberKeySkin {
   }) {
     if (!on) return RubberKeySkin.off(p);
     return switch (tone) {
-      ConsoleKeyTone.neutral || ConsoleKeyTone.pale => RubberKeySkin.filled(
-        p,
-        p.keyPale,
-        p.onKeyPale,
-        edge: p.keyPaleEdge,
-      ),
+      ConsoleKeyTone.neutral ||
+      ConsoleKeyTone.pale ||
       ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accent, p.onAccent),
       ConsoleKeyTone.danger ||
       ConsoleKeyTone.mute => RubberKeySkin.filled(p, p.mute, p.onDanger),
