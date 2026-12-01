@@ -325,7 +325,30 @@ class _ProcessingSend extends StatelessWidget {
     String levelText(double value, double floor) => value <= floor
         ? '-∞ dB'
         : '${value > 0 ? '+' : ''}${value.toStringAsFixed(1)} dB';
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+    final choices = send.destinationControls
+        .where((control) => control.choices.isNotEmpty)
+        .toList();
+    final selectors = [
+      for (final control in choices)
+        _SendDestinationChoice(
+          key: ValueKey((
+            store.connectionEpoch,
+            store.controlAccessEpoch,
+            store.stripKey,
+            control.target,
+            control.surface,
+            control.id,
+          )),
+          store: store,
+          control: control,
+        ),
+    ];
+    // Keep useful fader travel before placing selectors on the same row.
+    final minInlineWidth = AppDesign.inlineLabelWidth + AppDesign.spaceSm +
+        AppDesign.touchTarget * 4 +
+        choices.length * (AppDesign.compactSelectMaxWidth + AppDesign.spaceSm);
+    Widget content(bool inlineSelectors) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ValueListenableBuilder<double?>(
           valueListenable: store.sendParamNote(send.slot, 'level'),
           builder: (context, db, _) {
@@ -379,14 +402,33 @@ class _ProcessingSend extends StatelessWidget {
                   store.setSendLevel(send.slot, v);
                   focusSend();
                 },
-                trailing: _ProcessingButton(
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  if (inlineSelectors)
+                    for (final selector in selectors) ...[
+                      selector,
+                      const SizedBox(width: AppDesign.spaceSm),
+                    ],
+                  _ProcessingButton(
                     label: 'M',
                     active: send.muted,
                     semanticsLabel: '${send.destName} mute',
                     onTap: send.canMute
                         ? () => store.setSendMute(send.slot, !send.muted)
-                        : null));
+                        : null),
+                ]));
           }),
+      if (!inlineSelectors && selectors.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: AppDesign.spaceXs),
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: AppDesign.spaceSm,
+              runSpacing: AppDesign.spaceXs,
+              children: selectors,
+            ),
+          ),
+        ),
       if (store.supports('send${send.slot}_pan'))
         ValueListenableBuilder<double?>(
             valueListenable: store.sendParamNote(send.slot, 'pan'),
@@ -471,7 +513,7 @@ class _ProcessingSend extends StatelessWidget {
                     store.cmdParam('send${send.slot}_pre', !value);
                   }
                 })),
-      for (final control in send.destinationControls)
+      for (final control in send.destinationControls.where((c) => c.choices.isEmpty))
         Padding(
             padding: const EdgeInsets.only(top: 6),
             child: _ProcessingButton(
@@ -494,6 +536,107 @@ class _ProcessingSend extends StatelessWidget {
                             control: control))
                     : null)),
     ]);
+    return LayoutBuilder(builder: (context, box) =>
+        content(box.maxWidth >= minInlineWidth));
+  }
+}
+
+/// Provider-owned destination choices keep their shared scope and guarded writes.
+class _SendDestinationChoice extends StatefulWidget {
+  const _SendDestinationChoice({
+    super.key,
+    required this.store,
+    required this.control,
+  });
+  final ChannelStore store;
+  final DestinationControlVm control;
+
+  @override
+  State<_SendDestinationChoice> createState() => _SendDestinationChoiceState();
+}
+
+class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
+  bool _sending = false;
+  String? _error;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = widget.store;
+    final control = widget.control;
+    final epoch = store.connectionEpoch;
+    final accessEpoch = store.controlAccessEpoch;
+    final stripKey = store.stripKey;
+    final editable = store.destinationControlIsCurrent(control);
+    final valueLabel = control.valueLabel ?? 'Unavailable';
+    final status = _sending
+        ? 'Sending…'
+        : control.authority == 'accepted'
+        ? '$valueLabel (unconfirmed)'
+        : valueLabel;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        Semantics(
+          label: '${control.destinationName} ${control.label}',
+          hint: 'Shared by all inputs feeding this destination',
+          child: ConsoleSelect<double>(
+            key: ValueKey(control),
+            label:
+                '${control.label} · ${control.destinationName}. Affects all inputs feeding this destination.',
+            value: control.value ?? double.nan,
+            displayLabel: status,
+            maxWidth: AppDesign.compactSelectMaxWidth,
+            options: [
+              for (final choice in control.choices)
+                (choice.value, choice.label),
+            ],
+            onChanged: !editable || _sending
+                ? null
+                : (value) async {
+                    if (store.connectionEpoch != epoch ||
+                        store.controlAccessEpoch != accessEpoch ||
+                        store.stripKey != stripKey ||
+                        !store.destinationControlIsCurrent(control)) {
+                      if (mounted) {
+                        setState(() => _error = 'Setting changed. Reopen the menu.');
+                      }
+                      return;
+                    }
+                    if (value == control.value) return;
+                    setState(() {
+                      _sending = true;
+                      _error = null;
+                    });
+                    String? error;
+                    try {
+                      error = await store.setDestinationControl(control, value);
+                    } catch (failure) {
+                      error = 'Could not change ${control.label}: $failure';
+                    }
+                    if (mounted) {
+                      setState(() {
+                        _sending = false;
+                        _error = error;
+                      });
+                    }
+                  },
+          ),
+        ),
+        if (_error != null || !editable)
+          SizedBox(
+            width: AppDesign.compactSelectMaxWidth,
+            child: Semantics(
+              liveRegion: true,
+              child: ConsoleText(
+                _error ?? 'Connection or access unavailable',
+                role: ConsoleTextRole.caption,
+                tone: ConsoleTextTone.muted,
+              ),
+            ),
+          ),
+      ],
+    );
   }
 }
 
