@@ -1,4 +1,4 @@
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'dart:async';
 import 'dart:io';
 import '../boot/desktop_host.dart';
@@ -52,7 +52,8 @@ class ShellRecorderStore extends RecorderStore {
       _pending ||
       _gate.pending ||
       _uncertain ||
-      _state['soundcheck_pending'] == true;
+      _state['soundcheck_pending'] == true ||
+      _state['monitor_pending'] == true;
   @override
   String? get error => _error;
   @override
@@ -222,7 +223,9 @@ class ShellRecorderStore extends RecorderStore {
         }
         return (result, null);
       } catch (e) {
-        return (null, '$path: $e');
+        debugPrint('Recorder $path refresh failed: $e');
+        return (null,
+            'The recorder computer could not be reached. Check its connection and retry.');
       }
     }
 
@@ -254,7 +257,7 @@ class ShellRecorderStore extends RecorderStore {
         }
       }
       final deviceResult = results[1].$1;
-      _devices = _list(deviceResult?['devices']);
+      if (deviceResult != null) _devices = _list(deviceResult['devices']);
       if (deviceResult != null) {
         _state = {
           ..._state,
@@ -281,7 +284,7 @@ class ShellRecorderStore extends RecorderStore {
           results.map((result) => result.$2).whereType<String>().toList();
       if (_error == null || _error!.startsWith('Recorder host:')) {
         _error =
-            failures.isEmpty ? null : 'Recorder host: ${failures.join('; ')}';
+            failures.isEmpty ? null : 'Recorder host: ${failures.first}';
       }
     } finally {
       _refreshing = false;
@@ -359,15 +362,21 @@ class ShellRecorderStore extends RecorderStore {
             commandInstance != null) {
           _uncertainTransferInstance = commandInstance;
         }
-        _error =
-            'Command $action response timed out: $e. Host outcome is unknown; waiting for host state.';
+        debugPrint('Recorder command $action timed out: $e');
+        _error = 'The recorder is taking longer than expected. Waiting for its status before allowing another action.';
       } catch (e) {
         // Permission and command validation failures do not disconnect a
         // reachable host. The refresh below still detects a lost transport.
         if (e is IOException) _connected = false;
-        _error = action == 'set_capture_channel_names' && e is StateError
-            ? e.message.toString()
-            : 'Command $action failed: $e';
+        debugPrint('Recorder command $action failed: $e');
+        final detail = e is StateError ? e.message.toString() : '$e';
+        _error = detail == 'unknown action'
+            ? 'The recorder service needs an update. Quit OpenFader on the recorder computer, then reopen the updated app.'
+            : detail == 'capture active'
+            ? 'Stop recording before starting playback.'
+            : e is IOException
+            ? 'The recorder computer disconnected. Reconnect before trying again.'
+            : detail;
       } finally {
         _transferring = false;
         _notify();

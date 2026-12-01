@@ -87,7 +87,7 @@ impl CaptureClient {
                     if let Some(object) = value.as_object_mut() {
                         object.insert("request_seq".into(), json!(sequence));
                     }
-                    let result = exchange(
+                    let mut result = exchange(
                         &mut child,
                         &value,
                         request.state,
@@ -101,7 +101,9 @@ impl CaptureClient {
                     let terminal = (result.is_err() && request.terminal)
                         || request.state == "STOPPED" && result.is_ok();
                     if request.state == "STOPPED" && result.is_ok() {
-                        let _ = child.stop(request.deadline);
+                        if let Err(error) = child.stop(request.deadline) {
+                            result = Err(format!("capture helper exit unconfirmed: {error}"));
+                        }
                     }
                     let _ = request.reply.send(result);
                     if terminal {

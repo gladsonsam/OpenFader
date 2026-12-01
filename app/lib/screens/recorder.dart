@@ -1200,6 +1200,14 @@ class _RecorderPageState extends State<RecorderPage> {
     };
   }
 
+  String? get _playbackUnavailableReason {
+    final caps = store.state['capabilities'];
+    if (caps is Map && caps['prepare_playback'] == true) return null;
+    return caps is Map && caps['prepare_playback'] == false
+        ? 'Playback is unavailable on this recorder host.'
+        : 'Quit OpenFader on the recorder computer, then reopen the updated app to enable playback.';
+  }
+
   Future<void> _playSelected(String? takeId) async {
     if (_startingPlay || store.pending) return;
     void message(String text) => _fail(text);
@@ -1210,6 +1218,10 @@ class _RecorderPageState extends State<RecorderPage> {
       await store.command(
         store.state['transport'] == 'playing' ? 'pause' : 'play',
       );
+      return;
+    }
+    if (_playbackUnavailableReason != null) {
+      message(_playbackUnavailableReason!);
       return;
     }
     if (takeId == null) {
@@ -1225,7 +1237,12 @@ class _RecorderPageState extends State<RecorderPage> {
     }
     setState(() => _startingPlay = true);
     try {
-      await store.refreshDevices();
+      // The monitor owns the input stream. Use the host's current device list;
+      // re-enumerating an active ASIO interface is intentionally unavailable.
+      final monitor = store.state['monitor'];
+      if (monitor is! Map || monitor['active'] != true) {
+        await store.refreshDevices();
+      }
       if (!mounted) return;
       final devices = store.devices
           .where(
@@ -2074,6 +2091,7 @@ class _RecorderPageState extends State<RecorderPage> {
           !recovery &&
           !_startingPlay &&
           !_transferBusy &&
+          (soundcheck || _playbackUnavailableReason == null) &&
           (take?['complete'] == true || soundcheck);
       final canSeek =
           enabled && prepared && caps['seek'] == true && take != null;
@@ -2094,6 +2112,8 @@ class _RecorderPageState extends State<RecorderPage> {
           ? 'Wait for the transfer to finish.'
           : s['available'] != true
           ? '${s['unavailable_reason'] ?? 'Recorder unavailable.'}'
+          : _playbackUnavailableReason != null && !soundcheck
+          ? _playbackUnavailableReason
           : take?['complete'] != true && !soundcheck
           ? 'Open a saved take first.'
           : null;
