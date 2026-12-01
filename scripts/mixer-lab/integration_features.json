@@ -411,7 +411,8 @@
       "shared_paths": [
         "crates/engine/src/drivers.rs",
         "app/lib/mixer/store.dart",
-        "app/lib/mixer/components/banks.dart"
+        "app/lib/mixer/components/banks.dart",
+        "app/lib/screens/processing_assignments.dart"
       ],
       "engine_contracts": [
         "canonical_send_field",
@@ -425,7 +426,7 @@
         "send_destination"
       ],
       "acceptance": {
-        "destinations": "Expose every advertised bus/aux/matrix/main send with actual destination labels, ranges, tap choices and stereo behaviour.",
+        "destinations": "Expose every advertised bus/aux/matrix/main send with actual destination labels, ranges, tap choices and stereo behaviour. Choice-based shared destination controls use compact per-send dropdowns, inline where fader travel fits and wrapped below otherwise. Preserve provider choice values, all-input scope, guarded readback, stale-menu rejection and visible errors; unavailable values must not inherit defaults.",
         "mix_selector": "Show the selected mix name at full rail width and keep quick rows for the primary main and advertised aux mixes. Put remaining accessible outputs under More and preserve selection at short viewport heights."
       },
       "required_evidence": [

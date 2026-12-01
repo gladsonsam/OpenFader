@@ -145,9 +145,10 @@
     },
     "sends": {
       "state": "implemented",
-      "reason": "Send controls use the mixer\u2019s destination list. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Send controls use the mixer\u2019s destination list. Shared destination choices use compact dropdowns with provider-owned values and guarded writes; layout adapts to the send surface width. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
       "public_note": "Send controls use the mixer\u2019s destination list.",
       "references": [
+        "app/lib/screens/processing_assignments.dart",
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
         "crates/engine/src/drivers.rs",

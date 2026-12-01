@@ -235,6 +235,31 @@ inventory checks passed. Windows runner sources passed MinGW C++17 syntax
 checking against pinned Flutter headers. These checks do not replace Windows
 sign-in/tray/recording-exit acceptance on the target PC.
 
+## Channel send source layout
+
+Shared destination choices use compact per-send dropdowns instead of repeated
+full-width source/detail panels. Layout uses the allocated send width and
+retains fader travel first; narrow sends wrap the selector below the fader.
+Options and numeric values come only from the provider descriptor. A tooltip
+and semantics preserve the all-inputs destination scope; unknown values remain
+unavailable and accepted values remain explicitly unconfirmed. Numeric-only
+controls retain their existing editor rather than inventing enum choices.
+Selection retains connection/access/strip and descriptor guards, waits for the
+existing destination-control write/readback result and shows failures in place.
+Menu state is keyed by the descriptor so an open stale menu cannot target a
+new setting. No send law, native mapping or protocol test changes were made.
+
+Linux manual visual review on 2026-12-01 used the actual send widgets in a
+removed, temporary preview fixture at 1280x800, 900x640 and 480x640, with large
+targets on/off and long destination names. It covered the DL32S advertised
+Pre DSP/Pre Fader choices, the differing FX Post Fader/Pre Fader choice set,
+different destination counts, selected values, unavailable state and rejected
+writes. This is UI fixture evidence, not native write/readback or hardware
+acceptance. DL32S has no matching lab emulator; physical verification remains
+Testing needed. Simulator sends do not inherit the DL32S source controls.
+Flutter analysis, Linux debug build, UI guard, integration inventory and the
+Rust workspace suite (576 passed, 3 ignored) passed.
+
 ## Recorder header hierarchy
 
 The normal Recorder header has two persistent rows at wide and compact widths:

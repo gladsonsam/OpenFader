@@ -77,7 +77,8 @@
     },
     "sends": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "Shared destination-choice dropdown UI is implemented, but this simulator does not advertise the DL32S auxiliary source descriptors. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "references": ["app/lib/screens/processing_assignments.dart"]
     },
     "groups": {
       "state": "unreviewed",
