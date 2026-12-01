@@ -3,6 +3,8 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
+#include <flutter/encodable_value.h>
 
 #include <memory>
 
@@ -26,6 +28,8 @@ class FlutterWindow : public Win32Window {
   // The project to run.
   flutter::DartProject project_;
   bool start_hidden_;
+  bool allow_close_ = false;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> desktop_channel_;
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;

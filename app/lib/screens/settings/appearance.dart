@@ -2,8 +2,8 @@ part of '../settings.dart';
 
 class _AppearanceDetail extends StatelessWidget {
   final SettingsStore store;
-  final DesktopIntegration? desktop;
   final void Function(String) toast;
+  final DesktopIntegration? desktop;
   const _AppearanceDetail({
     required this.store,
     required this.toast,
@@ -18,7 +18,7 @@ class _AppearanceDetail extends StatelessWidget {
       children: [
         if (desktop != null) _DesktopBehavior(desktop: desktop!),
         _Section(
-          first: true,
+          first: desktop == null,
           title: 'Display',
           children: [
             _PrefRow(
@@ -33,7 +33,6 @@ class _AppearanceDetail extends StatelessWidget {
                 ],
                 onChanged: (v) async {
                   await prefs.setAppearance(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -50,7 +49,6 @@ class _AppearanceDetail extends StatelessWidget {
                 ],
                 onChanged: (v) async {
                   await prefs.setAccent(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -66,7 +64,6 @@ class _AppearanceDetail extends StatelessWidget {
                 ],
                 onChanged: (v) async {
                   await prefs.setInterfaceSize(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -77,7 +74,6 @@ class _AppearanceDetail extends StatelessWidget {
                 value: prefs.keepAwake,
                 onChanged: (v) async {
                   await prefs.setKeepAwake(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -94,7 +90,6 @@ class _AppearanceDetail extends StatelessWidget {
                 options: const [('30', '30 fps'), ('60', '60 fps')],
                 onChanged: (v) async {
                   await prefs.setMeterRate(int.parse(v));
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -110,7 +105,6 @@ class _AppearanceDetail extends StatelessWidget {
                 ],
                 onChanged: (v) async {
                   await prefs.setPeakHold(int.parse(v));
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -121,7 +115,6 @@ class _AppearanceDetail extends StatelessWidget {
                 value: prefs.holdClips,
                 onChanged: (v) async {
                   await prefs.setHoldClips(v);
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -137,13 +130,12 @@ class _AppearanceDetail extends StatelessWidget {
                 value: prefs.largeTargets,
                 onChanged: (v) async {
                   await prefs.setLargeTargets(v);
-                  toast('Preference saved');
                 },
               ),
             ),
           ],
         ),
-        _StripLayoutSection(store: store, toast: toast),
+        _StripLayoutSection(store: store),
         _LayersSection(store: store, toast: toast),
       ],
     );
@@ -159,41 +151,37 @@ class _DesktopBehavior extends StatefulWidget {
 
 class _DesktopBehaviorState extends State<_DesktopBehavior> {
   @override
-  Widget build(BuildContext context) => _Section(
-    first: true,
-    title: 'Desktop behavior',
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      _PrefRow(
-        label: 'Close to tray',
-        trailing: _Toggle(
-          label: 'Close to tray',
-          value: widget.desktop.closeToTray,
-          onChanged: (value) async {
-            await widget.desktop.setCloseToTray(value);
-            if (mounted) setState(() {});
-          },
-        ),
-      ),
-      if (widget.desktop.startupSupported)
-        _PrefRow(
-          label: 'Start at sign-in in the tray',
-          trailing: _Toggle(
-            label: 'Start at sign-in in the tray',
-            value: widget.desktop.startAtSignIn,
-            onChanged: (value) async {
-              await widget.desktop.setStartAtSignIn(value);
-              if (mounted) setState(() {});
-            },
+      _Section(
+        first: true,
+        title: 'Desktop behavior',
+        children: [
+          _PrefRow(
+            label: 'Close to tray',
+            trailing: _Toggle(
+              label: 'Close to tray',
+              value: widget.desktop.closeToTray,
+              onChanged: (value) async {
+                await widget.desktop.setCloseToTray(value);
+                if (mounted) setState(() {});
+              },
+            ),
           ),
-        ),
-      const ConsoleText(
-        'Use the tray menu to open OpenFader, or double-click its icon on Windows. Quit stops recording and closes the local recorder host.',
-        tone: ConsoleTextTone.muted,
-      ),
-      ConsoleButton(
-        label: 'Quit OpenFader',
-        icon: Icons.power_settings_new,
-        onPressed: widget.desktop.requestQuit,
+          if (widget.desktop.startupSupported)
+            _PrefRow(
+              label: 'Start at sign-in in the tray',
+              trailing: _Toggle(
+                label: 'Start at sign-in in the tray',
+                value: widget.desktop.startAtSignIn,
+                onChanged: (value) async {
+                  await widget.desktop.setStartAtSignIn(value);
+                  if (mounted) setState(() {});
+                },
+              ),
+            ),
+        ],
       ),
     ],
   );

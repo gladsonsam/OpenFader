@@ -528,11 +528,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       if (!mounted) return;
       final prefsService = PrefsService.instance;
-      if (prefsService.rememberRecents) {
-        await RecentMixers.instance.remember(
-            'OpenFader server', endpoint.toString(),
-            driver: MixerType.server.driver);
-      }
+      await RecentMixers.instance.remember(
+          'OpenFader server', endpoint.toString(),
+          driver: MixerType.server.driver);
       await RecentMixers.rememberLastConnection(
           endpoint.toString(), MixerType.server.driver);
       await prefsService.setLastMixerAddr(endpoint.toString());

@@ -133,8 +133,6 @@ class PrefsService extends ChangeNotifier {
   /// connect. Keeps a cold start from re-dialling a desk the user just left.
   bool get reconnectArmed =>
       _prefs?.getBool('openfader.reconnectArmed') ?? true;
-  bool get rememberRecents =>
-      _prefs?.getBool('openfader.rememberRecents') ?? true;
   String get startupDest =>
       _prefs?.getString('openfader.startupDest') ?? 'connections';
   String get lastMixerAddr =>
@@ -320,10 +318,6 @@ class PrefsService extends ChangeNotifier {
   Future<void> setAutoFind(bool v) => _set('openfader.autoFind', v);
   Future<void> setReconnectLast(bool v) => _set('openfader.reconnectLast', v);
   Future<void> setReconnectArmed(bool v) => _set('openfader.reconnectArmed', v);
-  Future<void> setRemember(bool v) async {
-    await _set('openfader.rememberRecents', v);
-  }
-
   Future<void> setStartupDest(String v) => _set('openfader.startupDest', v);
   Future<void> setLastMixerAddr(String v) => _set('openfader.lastMixerAddr', v);
   Future<void> setAppearance(String v) {

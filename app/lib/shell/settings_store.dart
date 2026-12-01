@@ -211,7 +211,6 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         'autoFind': prefs.autoFind,
         'reconnectLast': prefs.reconnectLast,
         'reconnectArmed': prefs.reconnectArmed,
-        'rememberRecents': prefs.rememberRecents,
         'startupDest': prefs.startupDest,
         'interfaceSize': prefs.interfaceSize,
         'keepAwake': prefs.keepAwake,

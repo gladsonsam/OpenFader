@@ -71,8 +71,8 @@ class RecentMixers extends ChangeNotifier {
     notifyListeners();
   }
 
-  // Separate from recents: reconnect-last keeps its type even when the
-  // user has disabled the recent-mixers list.
+  // Separate from recents: reconnect-last keeps its type even after an entry
+  // is explicitly forgotten from the recent-mixers list.
   static const _lastConnectionKey = 'openfader.lastConnectionType';
 
   static Future<void> rememberLastConnection(String addr, String driver) async {
@@ -100,7 +100,7 @@ class RecentMixers extends ChangeNotifier {
     return 'auto';
   }
 
-  /// Record a successful connection, most recent first. The caller enables remembering.
+  /// Record every successful network connection, most recent first.
   Future<void> remember(String name, String addr, {String? driver}) async {
     if (addr.isEmpty) return;
     final i = _items.indexWhere((r) => r.addr == addr);

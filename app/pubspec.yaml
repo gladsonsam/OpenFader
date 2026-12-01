@@ -42,7 +42,6 @@ flutter:
     - assets/mixer/
     - assets/brand/open-fader-logo.svg
     - assets/brand/open-fader-logo-32.png
-    - assets/brand/open-fader-tray.ico
   fonts:
     - family: Barlow
       fonts:

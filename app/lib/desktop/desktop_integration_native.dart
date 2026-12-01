@@ -92,7 +92,9 @@ class DesktopIntegration {
     if (!supported) return null;
     final desktop = DesktopIntegration._();
     _native.setMethodCallHandler((call) async {
-      if (call.method == 'requestQuit') {
+      if (call.method == 'requestClose') {
+        await (desktop.closeToTray ? desktop._hide() : desktop.requestQuit());
+      } else if (call.method == 'requestQuit') {
         await desktop.requestQuit();
       }
     });
@@ -127,9 +129,9 @@ class DesktopIntegration {
         if (icon == null) throw StateError('Native tray unavailable');
         desktop._trayIcon = icon;
         final image = tray.ImageAsset.fromAsset(
-          Platform.isWindows
-              ? 'assets/brand/open-fader-tray.ico'
-              : 'assets/brand/open-fader-logo-32.png',
+          // The native image loader uses GDI+ on Windows, which cannot read
+          // the PNG-compressed frames in our ICO. Use the bundled PNG.
+          'assets/brand/open-fader-logo-32.png',
         );
         if (image == null) throw StateError('Tray image unavailable');
         icon.icon = image;
@@ -364,7 +366,7 @@ class DesktopIntegration {
       }
       // Native termination is enabled only after the shell has acknowledged
       // host shutdown. Cmd+Q and the macOS application menu use the same path.
-      if (Platform.isMacOS) {
+      if (Platform.isMacOS || Platform.isWindows) {
         await _native.invokeMethod<void>('terminate');
       } else if (Platform.isLinux) {
         // The embedded engine has already disconnected. Exit the process
@@ -490,6 +492,9 @@ class DesktopIntegration {
   void _onWindowEvent(WindowEvent event) {
     switch (event) {
       case WindowCloseRequestedEvent():
+        // Windows forwards raw WM_CLOSE from the runner; it is an observation,
+        // not a cancellable request. Do not launch a second hide/quit action.
+        if (Platform.isWindows && !event.request.isCancelable) return;
         // Title-bar close and window-manager shortcuts share the guarded path.
         event.request.cancel();
         unawaited(closeToTray ? _hide() : requestQuit());

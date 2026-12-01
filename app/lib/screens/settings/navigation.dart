@@ -4,8 +4,13 @@ class _Sidebar extends StatelessWidget {
   final SettingsSection active;
   final ValueChanged<SettingsSection> onSelect;
   final VoidCallback onHome;
-  const _Sidebar(
-      {required this.active, required this.onSelect, required this.onHome});
+  final Future<void> Function()? onQuit;
+  const _Sidebar({
+    required this.active,
+    required this.onSelect,
+    required this.onHome,
+    this.onQuit,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -18,68 +23,86 @@ class _Sidebar extends StatelessWidget {
           right: BorderSide(color: ConsolePalette.of(context).line),
         ),
       ),
-      child: SingleChildScrollView(
-          child: Column(
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (final s in SettingsSection.values)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: Semantics(
-                button: true,
-                selected: s == active,
-                label: s.label,
-                onTap: () => onSelect(s),
-                child: GestureDetector(
-                  onTap: () => onSelect(s),
-                  behavior: HitTestBehavior.opaque,
-                  child: CustomPaint(
-                    painter: s == active
-                        ? RubberKeyPainter(
-                            skin: RubberKeySkin.resolve(
-                              ConsolePalette.of(context),
-                              tone: ConsoleKeyTone.pale,
-                              on: true,
-                            ),
-                          )
-                        : null,
-                    child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 12,
-                    ),
-                    constraints: const BoxConstraints(minHeight: 56),
-                    child: Row(
-                      children: [
-                        _SettingsIcon(
-                          s.icon,
-                          size: 22,
-                          color: s == active
-                              ? ConsolePalette.of(context).onKeyPale
-                              : ConsolePalette.of(context).mutedText,
-                        ),
-                        const SizedBox(width: AppDesign.spaceLg),
-                        Expanded(
-                          child: Text(
-                            s.label,
-                            style: TextStyle(
-                              fontFamily: AppDesign.font,
-                              fontSize: AppDesign.controlLabel,
-                              fontWeight: FontWeight.w500,
-                              color: s == active
-                                  ? ConsolePalette.of(context).onKeyPale
-                                  : ConsolePalette.of(context).mutedText,
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final s in SettingsSection.values)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: Semantics(
+                        button: true,
+                        selected: s == active,
+                        label: s.label,
+                        onTap: () => onSelect(s),
+                        child: GestureDetector(
+                          onTap: () => onSelect(s),
+                          behavior: HitTestBehavior.opaque,
+                          child: CustomPaint(
+                            painter: s == active
+                                ? RubberKeyPainter(
+                                    skin: RubberKeySkin.resolve(
+                                      ConsolePalette.of(context),
+                                      tone: ConsoleKeyTone.pale,
+                                      on: true,
+                                    ),
+                                  )
+                                : null,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                              constraints: const BoxConstraints(minHeight: 56),
+                              child: Row(
+                                children: [
+                                  _SettingsIcon(
+                                    s.icon,
+                                    size: 22,
+                                    color: s == active
+                                        ? ConsolePalette.of(context).onKeyPale
+                                        : ConsolePalette.of(context).mutedText,
+                                  ),
+                                  const SizedBox(width: AppDesign.spaceLg),
+                                  Expanded(
+                                    child: Text(
+                                      s.label,
+                                      style: TextStyle(
+                                        fontFamily: AppDesign.font,
+                                        fontSize: AppDesign.controlLabel,
+                                        fontWeight: FontWeight.w500,
+                                        color: s == active
+                                            ? ConsolePalette.of(context)
+                                                  .onKeyPale
+                                            : ConsolePalette.of(context)
+                                                  .mutedText,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                  )),
-                ),
+                ],
               ),
             ),
+          ),
+          if (onQuit != null) ...[
+            const SizedBox(height: AppDesign.spaceMd),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: _SettingsQuit(onQuit: onQuit!),
+            ),
+          ],
         ],
-      )),
+      ),
     );
   }
 }
@@ -172,4 +195,21 @@ class _OverviewCard extends StatelessWidget {
           ),
         ),
       );
+}
+
+class _SettingsQuit extends StatelessWidget {
+  const _SettingsQuit({required this.onQuit});
+  final Future<void> Function() onQuit;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: 'Stop recording and close the local recorder host',
+    child: ConsoleButton(
+      label: 'Quit OpenFader',
+      icon: Icons.power_settings_new,
+      variant: ConsoleButtonVariant.quiet,
+      size: ConsoleButtonSize.regular,
+      onPressed: onQuit,
+    ),
+  );
 }

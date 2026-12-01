@@ -55,16 +55,6 @@ class _MixesDetail extends StatelessWidget {
                         color: ConsolePalette.of(context).text,
                       ),
                     ),
-                    SizedBox(height: wide ? 7 : 4),
-                    Text(
-                      'Import a mix, or open the offline mixer to prepare one.',
-                      style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.body,
-                        height: wide ? 1.4 : 21 / 15,
-                        color: ConsolePalette.of(context).mutedText,
-                      ),
-                    ),
                   ],
                 ),
               )
@@ -131,7 +121,6 @@ class _MixesDetail extends StatelessWidget {
                       DateTime.now().toIso8601String(),
                     );
                   }
-                  toast('Preference saved');
                 },
               ),
             ),
@@ -179,7 +168,7 @@ class _MixesDetail extends StatelessWidget {
           ),
         ),
         const _Note(
-          'Backups contain local mixes only. Processor presets and local scenes/shows are not included. Keep an exported backup somewhere safe before deleting mixes or resetting app data.',
+          'Backups exclude processor presets and scenes/shows.',
         ),
       ],
     );

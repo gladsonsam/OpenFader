@@ -54,7 +54,6 @@ class _DataDetail extends StatelessWidget {
           children: [
             _ActionRow(
               label: 'Clear cache',
-              desc: 'Remove temporary app files. Your mixes stay saved.',
               onTap: () => confirm(
                 title: 'Clear cache?',
                 body:
@@ -68,7 +67,6 @@ class _DataDetail extends StatelessWidget {
             ),
             _ActionRow(
               label: 'Forget saved mixers',
-              desc: 'Remove mixer names and addresses from this device.',
               onTap: () => confirm(
                 title: 'Forget saved mixers?',
                 body:
@@ -82,7 +80,6 @@ class _DataDetail extends StatelessWidget {
             ),
             _ActionRow(
               label: 'Reset preferences',
-              desc: 'Restore display and connection defaults.',
               onTap: () => confirm(
                 title: 'Reset preferences?',
                 body:
@@ -101,8 +98,6 @@ class _DataDetail extends StatelessWidget {
           children: [
             _ActionRow(
               label: 'Delete local mixes',
-              desc:
-                  'Remove local mixes and backups; keep scenes/shows and processor presets.',
               danger: true,
               onTap: () => confirm(
                 title: 'Delete local mixes?',
@@ -117,8 +112,6 @@ class _DataDetail extends StatelessWidget {
             ),
             _ActionRow(
               label: 'Reset all app data',
-              desc:
-                  'Remove local mixes, scenes/shows, processor presets and preferences. Access policy is preserved; unlock it first.',
               danger: true,
               onTap: () => confirm(
                 title: 'Reset all app data?',
@@ -132,9 +125,6 @@ class _DataDetail extends StatelessWidget {
               ),
             ),
           ],
-        ),
-        const _Note(
-          'These actions affect this device. They do not reset a connected mixer.',
         ),
       ],
     );

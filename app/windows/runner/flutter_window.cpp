@@ -30,6 +30,26 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
+  desktop_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "openfader/desktop",
+          &flutter::StandardMethodCodec::GetInstance());
+  desktop_channel_->SetMethodCallHandler(
+      [this](const auto& call, auto result) {
+        if (call.method_name() == "terminate") {
+          // Dart has confirmed recording/host shutdown. Close on the next
+          // message-loop turn, after this method response has been sent.
+          if (!PostMessageW(GetHandle(), WM_CLOSE, 0, 0)) {
+            result->Error("close_failed", "Could not post window close");
+            return;
+          }
+          allow_close_ = true;
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     if (!start_hidden_) this->Show();
   });
@@ -43,6 +63,7 @@ bool FlutterWindow::OnCreate() {
 }
 
 void FlutterWindow::OnDestroy() {
+  desktop_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -57,11 +78,15 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   static const UINT update_quit = RegisterWindowMessageW(
       L"OpenFader.UpdateQuit.72F47CF8-58B0-4C0D-848A-B1CB33E768F7");
   if (update_quit && message == update_quit && flutter_controller_) {
-    flutter::MethodChannel<flutter::EncodableValue> channel(
-        flutter_controller_->engine()->messenger(), "openfader/desktop",
-        &flutter::StandardMethodCodec::GetInstance());
-    channel.InvokeMethod("requestQuit", nullptr);
+    desktop_channel_->InvokeMethod("requestQuit", nullptr);
     return 0x4f465131;  // Acknowledges protocol support, not completion.
+  }
+  // Raw WM_CLOSE is not cancellable through nativeapi's event listener.
+  // Own it here so title-bar, Alt+F4 and taskbar Close all honor the saved
+  // tray preference and the same guarded Quit path.
+  if (message == WM_CLOSE && !allow_close_) {
+    if (desktop_channel_) desktop_channel_->InvokeMethod("requestClose", nullptr);
+    return 0;
   }
   // Give Flutter, including plugins, an opportunity to handle window messages.
   if (flutter_controller_) {
