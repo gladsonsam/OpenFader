@@ -207,10 +207,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final engine = widget.store.engine;
     final recorder = _recorder.state['transport'];
     widget.desktop?.updateStatus([
-      engine.connected ? 'Connected · ${engine.driver}' : 'Disconnected',
+      engine.connected ? 'Connected, ${engine.driver}' : 'Disconnected',
       if (recorder == 'recording') 'Recording',
       if (recorder == 'playing') 'Playing',
-    ].join(' · '));
+    ].join(', '));
   }
 
   Future<bool> _prepareDesktopQuit() async {

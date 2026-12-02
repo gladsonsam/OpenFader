@@ -32,7 +32,7 @@ class U4SendRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('S${send.slot} · ${send.destName}',
+                Text('S${send.slot}, ${send.destName}',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(

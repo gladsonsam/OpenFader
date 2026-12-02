@@ -255,10 +255,10 @@ mixin _AppStoreAppearance on _AppStoreContext {
     final local = iconEditError(target);
     if (local != null) return local;
     if (_nativeIconValue(target, value) == null) {
-      return 'OpenFader only · no exact native mapping for this selection.';
+      return 'OpenFader only, no exact native mapping for this selection.';
     }
     if (!_stripParamApplies(target.channel, 'icon')) {
-      return 'OpenFader only · native icons are unavailable for this strip.';
+      return 'OpenFader only, native icons are unavailable for this strip.';
     }
     return _appearanceEditError(target, 'icon');
   }
@@ -339,7 +339,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
           true,
           value.kind == ChannelIconKind.followProvider
               ? 'Saved on this device. Using the mixer icon when mapped.'
-              : 'Saved on this device · OpenFader only.');
+              : 'Saved on this device, OpenFader only.');
     }
     final nativeError = nativeIconEditError(target, value);
     if (nativeError != null) {

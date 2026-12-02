@@ -167,7 +167,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
       child: ConsoleDialog(
         scrollable: false,
         maxWidth: 760,
-        title: '${widget.target.name} · Graphic EQ draft',
+        title: '${widget.target.name}, Graphic EQ draft',
         content: SizedBox(
           width: 760,
           child: SingleChildScrollView(
@@ -179,7 +179,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  'Local proposal · ${_min.toStringAsFixed(1)} to ${_max.toStringAsFixed(1)} dB',
+                  'Local proposal, ${_min.toStringAsFixed(1)} to ${_max.toStringAsFixed(1)} dB',
                   style: TextStyle(color: palette.mutedText),
                 ),
                 const SizedBox(height: 8),

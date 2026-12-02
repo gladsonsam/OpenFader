@@ -333,7 +333,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                                 : Text(
                                     reason == null
                                         ? _value(item)
-                                        : '${_value(item)} · $reason',
+                                        : '${_value(item)}, $reason',
                                     style: AppDesign.type(
                                       AppDesign.body,
                                       color: palette.mutedText,

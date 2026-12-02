@@ -315,7 +315,7 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
                 const SizedBox(height: AppDesign.spaceXs),
                 ConsoleText(
                   '${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
-                  'channels · ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz',
+                  'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz',
                   role: ConsoleTextRole.caption,
                   tone: ConsoleTextTone.muted,
                 ),
@@ -655,7 +655,7 @@ class _ChannelEditor extends StatelessWidget {
                 child: ConsoleText(
                   name == null || name!.isEmpty
                       ? 'Input ${index + 1}'
-                      : '${index + 1} · $name',
+                      : '${index + 1}, $name',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   tone: channel.enabled

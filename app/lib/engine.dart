@@ -224,7 +224,7 @@ class AudioSpectrumFrame {
   /// Provider human text supplies the source name; no selector mapping here.
   String get label {
     final name = source.replaceFirst(RegExp(r'\s*\(shared\)$'), '');
-    return 'RTA · $name${isShared ? ' · shared' : ''}';
+    return 'RTA, $name${isShared ? ', shared' : ''}';
   }
 
   static AudioSpectrumFrame? fromJson(Map<String, dynamic> e) {

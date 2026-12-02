@@ -595,7 +595,7 @@ class _NameEditorState extends State<_NameEditor> {
             }
           }),
       const SizedBox(height: AppDesign.spaceMd),
-      _option(_colorSent ? 'Color · sent' : 'Color', Icons.palette_outlined,
+      _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
           () => _appearance(false),
           reason: colorError,
           leading: color?.rgb == null
@@ -612,7 +612,7 @@ class _NameEditorState extends State<_NameEditor> {
           reason: assignments.isEmpty
               ? 'This channel has no available assignments.'
               : null),
-      _option(_iconSaved ? 'Icon · saved on device' : 'Icon',
+      _option(_iconSaved ? 'Icon, saved on device' : 'Icon',
           Icons.image_outlined, () => _appearance(true),
           reason: iconError),
       _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),

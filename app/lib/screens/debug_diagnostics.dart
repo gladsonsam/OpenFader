@@ -27,7 +27,7 @@ class DebugDiagnostics extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Provider diagnostics${data == null ? '' : ' · ${data.driver}'}',
+          'Provider diagnostics${data == null ? '' : ', ${data.driver}'}',
           style: style.copyWith(fontSize: AppDesign.caption, color: palette.accent),
         ),
         if (data == null)
@@ -66,7 +66,7 @@ class DebugDiagnostics extends StatelessWidget {
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: SelectableText(
-                  '${row.key}${row.label == null ? '' : ' · ${row.label}'}\n${row.value}\n${row.status}',
+                  '${row.key}${row.label == null ? '' : ', ${row.label}'}\n${row.value}\n${row.status}',
                   style: style,
                 ),
               ),

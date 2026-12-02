@@ -1039,6 +1039,8 @@ struct RemoteHost {
     web_listener: tokio::sync::Mutex<Option<RemoteListener>>,
     web_clients: std::sync::Mutex<std::collections::HashSet<String>>,
     web_dir: Option<PathBuf>,
+    web_preferences: Option<PathBuf>,
+    web_startup_error: std::sync::Mutex<Option<String>>,
     microphone_authorized: std::sync::atomic::AtomicBool,
 }
 /// The desktop toggle and headless CLI start the same native TLS service.
@@ -1108,7 +1110,7 @@ async fn remote_admin(
                     Json(serde_json::json!({"error":"Invalid browser address or port"})),
                 );
             };
-            if let Err(error) = web_host::enable(&app, ip, port).await {
+            if let Err(error) = web_host::set_enabled(&app, ip, port, listener.is_some()).await {
                 return (
                     StatusCode::CONFLICT,
                     Json(serde_json::json!({"error":error})),
@@ -1117,7 +1119,14 @@ async fn remote_admin(
             web_host::status(&app).await
         }
         ("POST", "/api/remote/v1/web_disable") => {
+            if let Err(error) = web_host::save_preference(&app, None) {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({"error":error})),
+                );
+            }
             web_host::disable(&app, listener.is_some()).await;
+            *app.remote.web_startup_error.lock().unwrap() = None;
             web_host::status(&app).await
         }
         ("POST", "/api/remote/v1/password") => {
@@ -1505,7 +1514,7 @@ pub async fn run_with_full(
         .transpose()?;
     let remote = Arc::new(RemoteHost {
         access: {
-            if let Some(root) = remote_settings_dir {
+            if let Some(root) = remote_settings_dir.as_ref() {
                 remote_access::RemoteAccess::new(&remote_access::FileIdentity(
                     root.join("remote-identity.json"),
                 ))?
@@ -1518,6 +1527,11 @@ pub async fn run_with_full(
         web_listener: tokio::sync::Mutex::new(None),
         web_clients: std::sync::Mutex::new(Default::default()),
         web_dir: web_host::resolve_dir(opts.web_dir.clone()),
+        web_preferences: remote_settings_dir
+            .as_ref()
+            .filter(|_| desktop_instance.is_some())
+            .map(|root| root.join("web-host.json")),
+        web_startup_error: std::sync::Mutex::new(None),
         // Only macOS requires authorization relayed from the desktop UI. ASIO
         // reports its own device access failures when the stream is opened.
         microphone_authorized: std::sync::atomic::AtomicBool::new(!cfg!(target_os = "macos")),
@@ -1592,6 +1606,12 @@ pub async fn run_with_full(
                 let _ = task.await;
             }
             return Err(anyhow::Error::msg(error));
+        }
+    }
+    if opts.web_port.is_none() {
+        if let Err(error) = web_host::restore(&state).await {
+            eprintln!("openfader-serve: {error}");
+            *remote.web_startup_error.lock().unwrap() = Some(error);
         }
     }
     let app = app.with_state(state.clone());
@@ -1900,6 +1920,8 @@ mod remote_router_tests {
             web_listener: Mutex::new(None),
             web_clients: std::sync::Mutex::new(Default::default()),
             web_dir: None,
+            web_preferences: None,
+            web_startup_error: std::sync::Mutex::new(None),
             microphone_authorized: std::sync::atomic::AtomicBool::new(false),
         });
         let app = AppState {
@@ -1979,6 +2001,8 @@ mod remote_router_tests {
             web_listener: tokio::sync::Mutex::new(None),
             web_clients: std::sync::Mutex::new(Default::default()),
             web_dir: None,
+            web_preferences: None,
+            web_startup_error: std::sync::Mutex::new(None),
             microphone_authorized: std::sync::atomic::AtomicBool::new(false),
         });
         let app = AppState {

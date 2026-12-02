@@ -103,7 +103,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       }
       final found = engine.devices.length;
       _lastScan =
-          '${complete?['operation']} · $found ${found == 1 ? 'mixer' : 'mixers'} · ${_fmtTime(DateTime.now())}';
+          '${complete?['operation']}, $found ${found == 1 ? 'mixer' : 'mixers'}, ${_fmtTime(DateTime.now())}';
       WifiNet.scanStop();
       notifyListeners();
     }
@@ -124,18 +124,18 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get title {
-    if (_probing) return 'Connecting · ${_lastMixerType.label}';
-    if (_recovery.active) return 'Reconnecting · ${engine.linkName}';
+    if (_probing) return 'Connecting, ${_lastMixerType.label}';
+    if (_recovery.active) return 'Reconnecting, ${engine.linkName}';
     if (engine.linkState == 'reconnecting') {
-      return 'Connection lost · ${engine.linkName}';
+      return 'Connection lost, ${engine.linkName}';
     }
     if (_isSim && engine.connected) return 'Working offline';
     if (!isConnected) {
       return 'No mixer connected';
     }
-    final link = engine.linkState.isEmpty ? '' : ' · ${engine.linkState}';
-    final name = engine.linkName.isEmpty ? '' : ' · ${engine.linkName}';
-    return 'Connected · desk ${engine.driver}$link$name';
+    final link = engine.linkState.isEmpty ? '' : ', ${engine.linkState}';
+    final name = engine.linkName.isEmpty ? '' : ', ${engine.linkName}';
+    return 'Connected, desk ${engine.driver}$link$name';
   }
 
   @override
@@ -148,10 +148,10 @@ class ShellConnectionStore extends ShellStoreAdapter
           : 'driver=${engine.driver} - scan/probe the desk Wi-Fi.';
     }
     if (_isSim) {
-      return 'SIMULATOR - ${engine.strips.length} strips · no desk hardware · '
+      return 'SIMULATOR - ${engine.strips.length} strips, no desk hardware, '
           'link=${engine.linkState.isEmpty ? '-' : engine.linkState}';
     }
-    return '${engine.strips.length} strips · '
+    return '${engine.strips.length} strips, '
         'link=${engine.linkState.isEmpty ? '-' : engine.linkState} '
         '${engine.linkName} ${engine.linkIp}';
   }
@@ -210,7 +210,7 @@ class ShellConnectionStore extends ShellStoreAdapter
             mixerType: MixerType.automatic,
             sub: [d.model, d.ip, d.firmware]
                 .where((s) => s.isNotEmpty)
-                .join(' · '),
+                .join(', '),
             state: d.state == 'connected' && !engine.connected
                 ? 'available'
                 : d.state,
@@ -256,7 +256,7 @@ class ShellConnectionStore extends ShellStoreAdapter
             ? ''
             : '${engine.sampleRate % 1000 == 0 ? engine.sampleRate ~/ 1000 : (engine.sampleRate / 1000).toStringAsFixed(1)} kHz',
         '${engine.strips.length} strips'
-      ].where((s) => s.isNotEmpty).join(' · ');
+      ].where((s) => s.isNotEmpty).join(', ');
 
   @override
   int get clientCount => engine.clientCount;

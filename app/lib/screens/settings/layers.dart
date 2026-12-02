@@ -61,9 +61,9 @@ class _LayersSection extends StatelessWidget {
                   ),
                 ),
                 subtitle: Text(
-                  '${mixerChannelCount(layer.channelKeys.length)} · '
+                  '${mixerChannelCount(layer.channelKeys.length)}, '
                   '${layer.effectiveStripsPerPage} per page'
-                  '${layer.deviceHint == null ? '' : ' · ${layer.deviceHint}'}',
+                  '${layer.deviceHint == null ? '' : ', ${layer.deviceHint}'}',
                   style: TextStyle(
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.body,

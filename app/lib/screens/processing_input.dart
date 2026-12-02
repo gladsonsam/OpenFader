@@ -843,7 +843,7 @@ class _InputPreampControl extends StatelessWidget {
                     : value == null || !store.supports(leaf)
                         ? 'Loading…'
                         : range == null
-                            ? '${readout(value)} · range unavailable'
+                            ? '${readout(value)}, range unavailable'
                             : readout(value));
     void focusPreamp() {
       if (!enabled) return;

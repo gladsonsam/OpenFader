@@ -673,9 +673,9 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
                 overflow: TextOverflow.ellipsis,
                 style: mixerType(context, 17)),
             subtitle: Text(
-                '${mixerChannelCount(layer.channelKeys.length)} · '
+                '${mixerChannelCount(layer.channelKeys.length)}, '
                 '${layer.effectiveStripsPerPage} per page'
-                '${layer.deviceHint == null ? '' : ' · ${layer.deviceHint}'}',
+                '${layer.deviceHint == null ? '' : ', ${layer.deviceHint}'}',
                 style: mixerType(context, 13, color: palette.mutedText)),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               if (activeLayer.id == layer.id)
@@ -851,7 +851,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
         padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset, 16,
             MixerLayerMetrics.inset, MixerLayerMetrics.tightGap),
         child: Text(
-            '${mixerChannelCount(_draftOptions.length)} · drag to reorder',
+            '${mixerChannelCount(_draftOptions.length)}, drag to reorder',
             style: mixerType(context, 13, color: palette.mutedText)),
       ),
     ]);

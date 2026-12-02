@@ -123,7 +123,7 @@ class _TrackMappingDialogState extends State<_TrackMappingDialog> {
 
   String _track(int track) => widget.trackNames[track] == null
       ? 'Track ${track + 1}'
-      : '${track + 1} · ${widget.trackNames[track]}';
+      : '${track + 1}, ${widget.trackNames[track]}';
 
   String _option(int value) =>
       _options.where((o) => o.$1 == value).firstOrNull?.$2 ?? '$value';
@@ -164,7 +164,7 @@ class _TrackMappingDialogState extends State<_TrackMappingDialog> {
                 children: [
                   if (conflicts > 0)
                     TextSpan(
-                      text: ' · $conflicts in conflict',
+                      text: ', $conflicts in conflict',
                       style: TextStyle(
                         color: consoleTextColor(
                           context,
@@ -540,7 +540,7 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _adjustGain(Map<String, dynamic> take) async {
     final gain = await showConsoleSelection<double>(
       context,
-      title: 'Take gain · playback and WAV export',
+      title: 'Take gain, playback and WAV export',
       options: [
         for (final db in [-24, -12, -6, 0, 6, 12, 18, 24, 30, 36])
           ConsoleSelectionOption(
@@ -720,7 +720,7 @@ class _RecorderPageState extends State<RecorderPage> {
         for (final slot in view.slots)
           ConsoleSelectionOption(
             label:
-                '${slot['slot']} · ${slot['name'] == '' ? '(unnamed)' : slot['name']}',
+                '${slot['slot']}, ${slot['name'] == '' ? '(unnamed)' : slot['name']}',
             value: slot,
           ),
         if (_snapshotLinks.containsKey(takeId))
@@ -1279,8 +1279,8 @@ class _RecorderPageState extends State<RecorderPage> {
               ConsoleSelectionOption(
                 label: '${d['name']}',
                 detail: matchesRate(d)
-                    ? '${d['output_channels']} outputs · ${d['sample_rate']} Hz'
-                    : '${d['sample_rate']} Hz · set it to $takeRate Hz to use it',
+                    ? '${d['output_channels']} outputs, ${d['sample_rate']} Hz'
+                    : '${d['sample_rate']} Hz, set it to $takeRate Hz to use it',
                 value: '${d['id']}',
                 enabled: matchesRate(d),
               ),
@@ -1353,7 +1353,7 @@ class _RecorderPageState extends State<RecorderPage> {
             title: 'Manual playback',
             header: [
               ConsoleText(
-                '${selected['name']} · $takeRate Hz · $outputs outputs',
+                '${selected['name']}, $takeRate Hz, $outputs outputs',
                 weight: FontWeight.w600,
               ),
               ConsoleText(
@@ -1461,7 +1461,7 @@ class _RecorderPageState extends State<RecorderPage> {
         micros,
         isUtc: true,
       ).toLocal();
-      return ' · ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      return ', ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     } catch (_) {
       return '';
     }
@@ -1613,7 +1613,7 @@ class _RecorderPageState extends State<RecorderPage> {
       await showConsoleDialog<void>(
         context,
         builder: (context) => ConsoleDialog(
-          title: 'Take details · ${take['id']}',
+          title: 'Take details, ${take['id']}',
           scrollable: false,
           content: SizedBox(
             width: 600,
@@ -1622,11 +1622,11 @@ class _RecorderPageState extends State<RecorderPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Manifest: ${manifest['frames']} frames · ${manifest['sample_rate']} Hz · ${manifest['channels']} channels · complete ${manifest['complete']}',
+                    'Manifest: ${manifest['frames']} frames, ${manifest['sample_rate']} Hz, ${manifest['channels']} channels, complete ${manifest['complete']}',
                   ),
                   for (final h in data['wav_headers'] as List)
                     Text(
-                      'WAV ${h['file']}: ${h['channels']} channels · ${h['bits_per_sample']} bit · ${h['sample_rate']} Hz · ${h['frames']} frames',
+                      'WAV ${h['file']}: ${h['channels']} channels, ${h['bits_per_sample']} bit, ${h['sample_rate']} Hz, ${h['frames']} frames',
                     ),
                   Text(
                     'Measured frames ${data['start_frame']}–${data['end_frame']} (end exclusive), normalized PCM',
@@ -1670,35 +1670,9 @@ class _RecorderPageState extends State<RecorderPage> {
   @override
   Widget build(BuildContext context) => _workspace(context);
 
-  /// Feedback for the last action, shown under the transport that started it.
+  /// Operation results appear above the workspace without moving transport.
   Widget _notice(InlineFeedbackController controller, ConsoleTextTone tone) =>
-      ValueListenableBuilder<String?>(
-        valueListenable: controller,
-        builder: (context, message, _) => message == null
-            ? const SizedBox.shrink()
-            : Padding(
-                padding: const EdgeInsets.only(left: AppDesign.spaceLg),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Semantics(
-                        liveRegion: true,
-                        child: ConsoleText(
-                          message,
-                          role: ConsoleTextRole.caption,
-                          tone: tone,
-                        ),
-                      ),
-                    ),
-                    ConsoleIconButton(
-                      label: 'Dismiss message',
-                      onPressed: controller.clear,
-                      child: const Icon(Icons.close, size: 18),
-                    ),
-                  ],
-                ),
-              ),
-      );
+      InlineFeedbackView(controller: controller);
 
   /// Width of the Record / Stop key and of the transport keys in playback.
   static const double _recordKeyWidth = 220;
@@ -1767,7 +1741,7 @@ class _RecorderPageState extends State<RecorderPage> {
       store: store,
       currentId: currentId,
       nameOf: _takeName,
-      dateOf: (take) => _takeDate(take['id']).replaceFirst(' · ', ''),
+      dateOf: (take) => _takeDate(take['id']).replaceFirst(', ', ''),
       durationOf: (take) => _hms(take['duration_frames'], take['sample_rate']),
       reasons: RecorderTakeReasons(
         open: store.pending
@@ -1853,6 +1827,7 @@ class _RecorderPageState extends State<RecorderPage> {
         enabled: !recording,
         reason: 'Stop recording first.',
       ),
+      if (store.canAdminRemote) _menuItem('web_access', 'Web access'),
       _menuItem(
         'monitor',
         'Input monitor',
@@ -1861,7 +1836,10 @@ class _RecorderPageState extends State<RecorderPage> {
       ),
       if (recording || take != null || recorderChannelCount(s0) > 0) ...[
         const PopupMenuDivider(),
-        _menuItem('fit', recording || take == null ? 'Fit timeline' : 'Show whole take'),
+        _menuItem(
+          'fit',
+          recording || take == null ? 'Fit timeline' : 'Show whole take',
+        ),
         if (recording) _menuItem('follow', 'Follow recording'),
         _menuItem('zoom_in', 'Zoom in'),
         _menuItem('zoom_out', 'Zoom out'),
@@ -1948,6 +1926,17 @@ class _RecorderPageState extends State<RecorderPage> {
                     ? (take!['manifest'] as Map)['audio_gain_db'] as num? ?? 0
                     : 0)
               : null,
+        );
+      case 'web_access':
+        await showConsoleDialog<void>(
+          context,
+          builder: (_) => ListenableBuilder(
+            listenable: store,
+            builder: (context, _) => ConsoleDialog(
+              title: 'Web access',
+              content: _RemoteAdminPanel(store: store),
+            ),
+          ),
         );
       case 'monitor':
         await showRecorderMonitor(context, store);
@@ -2151,7 +2140,7 @@ class _RecorderPageState extends State<RecorderPage> {
         ?kHz,
         '24-bit',
         if (channels > 0) '$channels ch',
-      ].join(' · ');
+      ].join(', ');
       final remaining = _remaining(
         s['disk_free_bytes'],
         channels,
@@ -2412,9 +2401,9 @@ class _RecorderPageState extends State<RecorderPage> {
       if (!playbackView) {
         final monitorState = RecorderMonitorSummary.fromState(s);
         final note = monitorState.error != null
-            ? 'Monitor · ${monitorState.error}'
+            ? 'Monitor, ${monitorState.error}'
             : recordReason != null && !recording && store.connected
-            ? 'Recording · $recordReason'
+            ? 'Recording, $recordReason'
             : null;
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -2439,7 +2428,7 @@ class _RecorderPageState extends State<RecorderPage> {
               const SizedBox(height: AppDesign.spaceSm),
               RecorderStatusBar(
                 device: device != null
-                    ? 'Input · ${device['name']}'
+                    ? 'Input, ${device['name']}'
                     : 'No audio interface',
                 note: note,
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
@@ -2526,41 +2515,18 @@ class _RecorderPageState extends State<RecorderPage> {
                 tone: ConsoleTextTone.warning,
               ),
             ),
-          if (!store.connected ||
-              store.error != null ||
-              s['error'] != null ||
-              s['control_error'] != null ||
-              s['capture_error'] != null)
-            ValueListenableBuilder<String?>(
-              valueListenable: _problem,
-              builder: (context, shown, _) {
-                final hostError = !store.connected
-                    ? 'Recorder host unavailable. Check that it is running on '
-                          'the recorder computer.'
-                    : store.error ??
-                          (s['control_error'] != null
-                              ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
-                              : s['capture_error'] != null
-                              ? 'Recording problem: ${s['capture_error']}'
-                              : 'Recorder host error: ${s['error']}');
-                // Action failures already quote the host error beside the action.
-                if (store.error != null &&
-                    shown?.contains(store.error!) == true) {
-                  return const SizedBox.shrink();
-                }
-                return Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppDesign.spaceLg,
-                    vertical: AppDesign.spaceXs,
-                  ),
-                  child: ConsoleText(
-                    hostError,
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.warning,
-                  ),
-                );
-              },
-            ),
+          ConsoleFeedback(
+            message: !store.connected
+                ? 'Recorder host unavailable. Check the recorder computer.'
+                : store.error ??
+                      (s['control_error'] != null
+                          ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
+                          : s['capture_error'] != null
+                          ? 'Recording problem: ${s['capture_error']}'
+                          : s['error'] != null
+                          ? 'Recorder host error: ${s['error']}'
+                          : null),
+          ),
           if (manualRestore)
             panel(
               child: Column(
@@ -2813,8 +2779,8 @@ class _RecorderPageState extends State<RecorderPage> {
                     value: '${item['id']}',
                     label: '${item['name']}',
                     detail:
-                        '${item['input_channels']} inputs · '
-                        '${item['output_channels']} outputs · ${item['sample_rate']} Hz',
+                        '${item['input_channels']} inputs, '
+                        '${item['output_channels']} outputs, ${item['sample_rate']} Hz',
                   ),
               ],
             );
@@ -2904,9 +2870,9 @@ class _RecorderPageState extends State<RecorderPage> {
                               weight: FontWeight.w600,
                             ),
                             ConsoleText(
-                              '${device['input_channels']} inputs · '
-                              '${device['output_channels']} outputs · ${device['sample_rate']} Hz'
-                              '${s['disk_free_bytes'] is num ? ' · ${((s['disk_free_bytes'] as num) / 1073741824).toStringAsFixed(1)} GB free' : ''}',
+                              '${device['input_channels']} inputs, '
+                              '${device['output_channels']} outputs, ${device['sample_rate']} Hz'
+                              '${s['disk_free_bytes'] is num ? ', ${((s['disk_free_bytes'] as num) / 1073741824).toStringAsFixed(1)} GB free' : ''}',
                               tone: ConsoleTextTone.muted,
                             ),
                             const SizedBox(height: AppDesign.spaceSm),
@@ -2927,11 +2893,7 @@ class _RecorderPageState extends State<RecorderPage> {
                               tone: ConsoleTextTone.muted,
                             ),
                         ],
-                        if (store.error != null)
-                          ConsoleText(
-                            store.error!,
-                            tone: ConsoleTextTone.warning,
-                          ),
+                        ConsoleFeedback(message: store.error),
                       ],
                     ),
                   ),
@@ -3165,7 +3127,7 @@ class _CaptureNamesDialogState extends State<_CaptureNamesDialog> {
               )
               .toList();
           return ConsoleDialog(
-            title: 'Choose input channel · ${inputs.length} inputs',
+            title: 'Choose input channel, ${inputs.length} inputs',
             scrollable: false,
             content: SizedBox(
               width: 440,
@@ -3188,7 +3150,7 @@ class _CaptureNamesDialogState extends State<_CaptureNamesDialog> {
                             itemCount: matches.length,
                             itemBuilder: (context, i) => ListTile(
                               title: Text(
-                                '${matches[i].key + 1} · ${matches[i].value}',
+                                '${matches[i].key + 1}, ${matches[i].value}',
                               ),
                               onTap: () =>
                                   Navigator.pop(context, matches[i].value),
@@ -3449,7 +3411,7 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
                   Padding(
                     padding: const EdgeInsets.only(top: 12),
                     child: Text(
-                      'Records all ${device['input_channels']} inputs · ${device['sample_rate']} Hz',
+                      'Records all ${device['input_channels']} inputs, ${device['sample_rate']} Hz',
                       style: TextStyle(color: p.mutedText),
                     ),
                   ),
@@ -3505,14 +3467,44 @@ class _PrepareTakeDialogState extends State<_PrepareTakeDialog> {
   );
 }
 
-class _RemoteAdminPanel extends StatefulWidget {
+class _RemoteAdminPanel extends StatelessWidget {
   const _RemoteAdminPanel({required this.store});
   final RecorderStore store;
   @override
-  State<_RemoteAdminPanel> createState() => _RemoteAdminPanelState();
+  Widget build(BuildContext context) => SizedBox(
+    width: AppDesign.dialogMaxWidth,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _WebHostingSettings(store: store),
+        const SizedBox(height: AppDesign.spaceSm),
+        ConsoleButton(
+          label: 'Access settings',
+          variant: ConsoleButtonVariant.quiet,
+          onPressed: () => showConsoleDialog<void>(
+            context,
+            builder: (_) => ListenableBuilder(
+              listenable: store,
+              builder: (context, _) => ConsoleDialog(
+                title: 'Access settings',
+                content: _RemoteAccessOptions(store: store),
+              ),
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
 }
 
-class _RemoteAdminPanelState extends State<_RemoteAdminPanel> {
+class _RemoteAccessOptions extends StatefulWidget {
+  const _RemoteAccessOptions({required this.store});
+  final RecorderStore store;
+  @override
+  State<_RemoteAccessOptions> createState() => _RemoteAccessOptionsState();
+}
+
+class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
   final password = TextEditingController();
   @override
   void dispose() {
@@ -3530,15 +3522,11 @@ class _RemoteAdminPanelState extends State<_RemoteAdminPanel> {
       children: [
         Text(
           enabled
-              ? 'App connections enabled · port ${store.remoteStatus['port']}'
+              ? 'App connections enabled, port ${store.remoteStatus['port']}'
               : 'App connections disabled',
           style: TextStyle(color: p.mutedText),
         ),
         const SizedBox(height: 8),
-        Text(
-          'Other OpenFader apps connect to this computer’s address, port ${store.remoteStatus['port'] ?? 8845}.',
-          style: TextStyle(color: p.mutedText),
-        ),
         const SizedBox(height: 8),
         Text(
           store.remoteStatus['password_required'] == true
@@ -3555,15 +3543,12 @@ class _RemoteAdminPanelState extends State<_RemoteAdminPanel> {
           enabled: !store.remotePending,
           style: TextStyle(color: p.text),
           decoration: const InputDecoration(
-            labelText: 'Optional server password',
+            labelText: 'Server password',
+            helperText: 'Changing this disconnects clients.',
           ),
           onChanged: (_) => setState(() {}),
         ),
         const SizedBox(height: 8),
-        Text(
-          'Also used for browser access. Changing it disconnects clients.',
-          style: TextStyle(color: p.mutedText),
-        ),
         const SizedBox(height: 12),
         ConsoleActionGroup(
           children: [
@@ -3618,13 +3603,7 @@ class _RemoteAdminPanelState extends State<_RemoteAdminPanel> {
             ),
           ],
         ),
-        if (store.remoteError != null)
-          ConsoleText(store.remoteError!, tone: ConsoleTextTone.warning),
-        const SizedBox(height: 16),
-        Divider(color: p.linePanel),
-        const SizedBox(height: 8),
-        _WebHostingSettings(store: store),
-        const SizedBox(height: 16),
+        const SizedBox(height: AppDesign.spaceMd),
         Text(
           'Authorized clients',
           style: TextStyle(color: p.text, fontWeight: FontWeight.bold),
@@ -3659,14 +3638,40 @@ class _WebHostingSettings extends StatefulWidget {
 }
 
 class _WebHostingSettingsState extends State<_WebHostingSettings> {
-  final _feedback = InlineFeedbackController();
-  final _port = TextEditingController(text: '8846');
-  bool _portDirty = false;
+  String? _lastError;
+  @override
+  void initState() {
+    super.initState();
+    widget.store.addListener(_onStore);
+    _onStore();
+  }
+
+  @override
+  void didUpdateWidget(_WebHostingSettings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onStore);
+      widget.store.addListener(_onStore);
+      _lastError = null;
+      _onStore();
+    }
+  }
+
+  void _onStore() {
+    final error =
+        widget.store.remoteError ??
+        widget.store.remoteStatus['web_reason'] as String?;
+    if (error != null && error != _lastError) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) showConsoleFeedback(context, error);
+      });
+    }
+    _lastError = error;
+  }
 
   @override
   void dispose() {
-    _feedback.dispose();
-    _port.dispose();
+    widget.store.removeListener(_onStore);
     super.dispose();
   }
 
@@ -3674,117 +3679,63 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final status = store.remoteStatus;
-    final palette = ConsolePalette.of(context);
     final enabled = status['web_enabled'] == true;
     final available = status['web_assets_available'] == true;
-    final serverPort = status['web_port'];
-    if (!_portDirty &&
-        serverPort is num &&
-        _port.text != serverPort.toString()) {
-      _port.text = serverPort.toString();
-    }
-    final port = int.tryParse(_port.text);
-    final validPort = port != null && port >= 1 && port <= 65535;
-    final reason = status['web_reason'];
-    final urls = status['web_urls'] is List
-        ? (status['web_urls'] as List)
-              .whereType<String>()
-              .where((url) => url.isNotEmpty)
-              .toList()
-        : const <String>[];
+    final urls =
+        (status['web_urls'] as List?)?.whereType<String>().toList() ??
+        const <String>[];
+    final address = urls.firstOrNull;
+    final reason = status['web_reason'] as String?;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        InlineFeedbackView(controller: _feedback),
-        ConsolePreferenceRow(
-          label: 'Host browser app',
-          description: enabled
-              ? 'Browser access is enabled'
-              : 'Open OpenFader in a browser on another device',
-          trailing: ConsoleToggle(
-          label: 'Host browser app',
-          value: enabled,
-          onChanged:
-              store.remotePending || !enabled && (!available || !validPort)
-              ? null
-              : (value) async {
-                  await store.remoteAction(
-                    value ? 'web_enable' : 'web_disable',
-                    value ? _port.text : null,
-                  );
-                  if (mounted && store.remoteError == null) {
-                    setState(() => _portDirty = false);
-                  }
-                },
-        )),
-        const SizedBox(height: 8),
-        TextField(
-          controller: _port,
-          enabled: !enabled && !store.remotePending,
-          keyboardType: TextInputType.number,
-          decoration: InputDecoration(
-            labelText: 'Browser port',
-            helperText: enabled
-                ? 'Turn off browser hosting to change its port.'
-                : 'Default 8846 · separate from app connections',
-            errorText: validPort ? null : 'Enter a port from 1 to 65535.',
-          ),
-          onChanged: (_) => setState(() => _portDirty = true),
-        ),
-        const SizedBox(height: 12),
-        Text(
-          'Uses the server password above.',
-          style: TextStyle(color: palette.mutedText),
-        ),
-        if (reason is String && reason.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Text(
-            reason,
-            style: TextStyle(
-              color: available ? palette.mutedText : palette.amber,
-            ),
-          ),
-        ] else if (!available) ...[
-          const SizedBox(height: 8),
-          Text(
-            'This host build does not include the browser app.',
-            style: TextStyle(color: palette.amber),
-          ),
-        ],
-        if (enabled) ...[
-          const SizedBox(height: 12),
-          Text(
-            'Open in a browser',
-            style: TextStyle(color: palette.text, fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 4),
-          if (urls.isEmpty)
-            Text(
-              'Use http://<this computer’s LAN IP or hostname>:${status['web_port'] ?? _port.text}',
-              style: TextStyle(color: palette.mutedText),
-            ),
-          for (final url in urls)
-            Row(
-              children: [
-                Expanded(
-                  child: SelectableText(
-                    url,
-                    style: TextStyle(color: palette.text),
+        Tooltip(
+          message: !enabled && !available
+              ? reason ?? 'Browser app unavailable'
+              : 'Remembers your choice on this computer',
+          child: ConsoleButton(
+            label: store.remotePending
+                ? 'Please wait…'
+                : enabled
+                ? 'Stop web access'
+                : 'Start web access',
+            onPressed: store.remotePending || !enabled && !available
+                ? null
+                : () => store.remoteAction(
+                    enabled ? 'web_disable' : 'web_enable',
                   ),
+          ),
+        ),
+        const SizedBox(height: AppDesign.spaceSm),
+        SizedBox(
+          height: AppDesign.touchTarget,
+          child: Row(
+            children: [
+              Expanded(
+                child: ConsoleText(
+                  address ?? 'Browser address',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  tone: address == null
+                      ? ConsoleTextTone.muted
+                      : ConsoleTextTone.normal,
                 ),
-                ConsoleIconButton(
-                  label: 'Copy browser address',
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: url));
-                    if (context.mounted) {
-                      _feedback.show('Browser address copied');
-                    }
-                  },
-                  child: const Icon(Icons.copy, size: 18),
-                ),
-              ],
-            ),
-        ],
+              ),
+              ConsoleIconButton(
+                label: 'Copy browser address',
+                onPressed: address == null
+                    ? null
+                    : () async {
+                        await Clipboard.setData(ClipboardData(text: address));
+                        if (context.mounted) {
+                          showConsoleFeedback(context, 'Address copied');
+                        }
+                      },
+                child: const Icon(Icons.copy),
+              ),
+            ],
+          ),
+        ),
       ],
     );
   }

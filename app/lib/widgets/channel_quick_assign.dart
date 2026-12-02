@@ -48,7 +48,7 @@ class _QuickAssignState extends State<_QuickAssign> {
           canPop: !_pending,
           child: ConsoleDialog(
             scrollable: false,
-            title: 'Channel ${widget.target.channel + 1} · Quick Assign',
+            title: 'Channel ${widget.target.channel + 1}, Quick Assign',
             content: SizedBox(
               width: 320,
               child: ConstrainedBox(

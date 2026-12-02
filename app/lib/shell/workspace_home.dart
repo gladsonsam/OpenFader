@@ -42,7 +42,7 @@ class WorkspaceHome extends StatelessWidget {
             VoidCallback action) =>
         ConsoleNavigationTile(
             label: title,
-            detail: subtitle,
+
             leading: Icon(icon),
             showChevron: false,
             outlined: true,
@@ -118,18 +118,12 @@ class WorkspaceHome extends StatelessWidget {
                                 onConnections),
                           ]),
                       const SizedBox(height: AppDesign.spaceLg),
-                      if (serverError.isNotEmpty) ...[
-                        Text('Server connection: $serverError',
-                            style: TextStyle(color: palette.text)),
-                        if (onReloadServer != null)
-                          Align(
-                              alignment: Alignment.centerLeft,
-                              child: ConsoleButton(
-                                  label: 'Reload / sign in',
-                                  variant: ConsoleButtonVariant.quiet,
-                                  onPressed: onReloadServer)),
-                        const SizedBox(height: AppDesign.spaceSm),
-                      ],
+                      ConsoleFeedback(message: serverError),
+                      if (onReloadServer != null)
+                        Align(alignment: Alignment.centerLeft,
+                          child: ConsoleButton(label: 'Server sign in',
+                            variant: ConsoleButtonVariant.quiet,
+                            onPressed: serverError.isEmpty ? null : onReloadServer)),
                       Row(children: [
                         Expanded(
                             child: Align(

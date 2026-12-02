@@ -243,8 +243,8 @@ class _MixerFaderState extends State<MixerFader> {
                   height: geometry.capHeight + geometry.touchPad * 2,
                   child: Tooltip(
                     message: widget.onUnity == null
-                        ? '${ch.levelLabel} · unity reset requires an unmuted level within 12 dB of 0'
-                        : '${ch.levelLabel} · double-tap for unity',
+                        ? '${ch.levelLabel}, unity reset requires an unmuted level within 12 dB of 0'
+                        : '${ch.levelLabel}, double-tap for unity',
                     triggerMode: TooltipTriggerMode.manual,
                     child: RawGestureDetector(
                       gestures: {

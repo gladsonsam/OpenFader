@@ -27,7 +27,7 @@ class ConnectionRecovery extends ChangeNotifier {
   String get status => _exhausted
       ? 'Automatic reconnect stopped after $_attempt attempts. Use Retry or connect again.'
       : active
-          ? 'Reconnecting to ${_target?.host} · attempt ${_attempt + (_running ? 0 : 1)} of ${_delays.length}…'
+          ? 'Reconnecting to ${_target?.host}, attempt ${_attempt + (_running ? 0 : 1)} of ${_delays.length}…'
           : '';
 
   void cancel() {

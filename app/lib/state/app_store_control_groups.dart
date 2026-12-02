@@ -55,6 +55,6 @@ extension _ControlGroupInfluence on _AppStoreContext {
         : off
             ? '−∞'
             : effective.toStringAsFixed(1);
-    return '${labels.join(' + ')} · effective $gain dB${muted ? ' · muted' : !muteKnown ? ' · mute -' : ''}';
+    return '${labels.join(' + ')}, effective $gain dB${muted ? ', muted' : !muteKnown ? ', mute -' : ''}';
   }
 }

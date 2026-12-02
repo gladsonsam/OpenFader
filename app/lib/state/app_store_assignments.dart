@@ -26,7 +26,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final family = member[1] == 'view' ? 'View' : 'Control group';
     final label = engine.parameterMetadata[id]?['label'] as String?;
     final identity = '$family ${member[2]}';
-    return label == null || label == id ? identity : '$identity · $label';
+    return label == null || label == id ? identity : '$identity, $label';
   }
 
   bool _assignmentParamApplies(ChannelNameTarget target, String id) {

@@ -52,7 +52,7 @@ class OutputLevelMeter extends StatelessWidget {
                                     i < value.compressorGr!.reductionDb!.length;
                                     i++)
                                   '${value.compressorGr!.reductionDb!.length == 2 ? (i == 0 ? "L " : "R ") : ""}${value.compressorGr!.reductionDb![i].toStringAsFixed(1)} dB',
-                              ].join(' · ')}',
+                              ].join(', ')}',
                       ),
                     ),
                   for (var i = 0; i < value.levels.length; i++)
