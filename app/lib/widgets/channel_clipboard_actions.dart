@@ -90,7 +90,7 @@ class _ChannelClipboardActionsState extends State<ChannelClipboardActions> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Divider(),
-              const Text('Channel clipboard · DSP only'),
+              const Text('Channel clipboard, DSP only'),
               const SizedBox(height: 8),
               const Text(channelProcessingScope),
               const SizedBox(height: AppDesign.spaceSm),

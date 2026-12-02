@@ -96,7 +96,7 @@ class _MixerPanState extends State<MixerPan> {
           onDecrease:
               widget.onChanged == null ? null : () => _send(widget.value - .05),
           child: Tooltip(
-              message: '${panText(widget.value)} · double-tap to centre',
+              message: '${panText(widget.value)}, double-tap to centre',
               triggerMode: TooltipTriggerMode.manual,
               child: GestureDetector(
                   behavior: HitTestBehavior.opaque,

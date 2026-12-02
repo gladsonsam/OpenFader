@@ -71,7 +71,6 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   MixerType _pendingType = MixerType.automatic;
   bool _wasProbing = false;
   String? _lastError;
-  String? _feedback;
   bool _scannedOnce = false;
 
   @override
@@ -83,8 +82,22 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _scannedOnce) return;
       _scannedOnce = true;
+      if (widget.serverError?.isNotEmpty == true) {
+        _showFeedback(widget.serverError!);
+      }
       if (_prefs.autoFind) widget.store.scan();
     });
+  }
+
+  @override
+  void didUpdateWidget(ConnectionsStartScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.serverError != oldWidget.serverError &&
+        widget.serverError?.isNotEmpty == true) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _showFeedback(widget.serverError!);
+      });
+    }
   }
 
   @override
@@ -97,7 +110,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
 
   void _showFeedback(String msg) {
     if (!mounted) return;
-    setState(() => _feedback = msg);
+    showConsoleFeedback(context, msg);
   }
 
   List<_Row> _rows() {
@@ -264,20 +277,6 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                       child: Column(mainAxisSize: MainAxisSize.min, children: [
                         _Brand(wide: wide),
                         SizedBox(height: wide ? 56 : 36),
-                        if (widget.serverError?.isNotEmpty == true)
-                          Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Semantics(
-                                  liveRegion: true,
-                                  child: Text(widget.serverError!,
-                                      textAlign: TextAlign.center))),
-                        if (_feedback != null)
-                          Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Semantics(
-                                  liveRegion: true,
-                                  child: Text(_feedback!,
-                                      textAlign: TextAlign.center))),
                         _Box(
                           wide: wide,
                           title: _rows().any((r) => r.discovered)
@@ -292,7 +291,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                           pending: _pending,
                           progress:
                               _store.probing ? _store.connectionProgress : null,
-                          onRetry: !_store.probing && _store.lastProbe != null
+                          onRetry: !_store.probing && (_store.lastProbe?.isNotEmpty ?? false)
                               ? _retryConnection
                               : null,
                           onConnect: _connectRow,
@@ -444,58 +443,14 @@ class _Box extends StatelessWidget {
                             style: AppDesign.type(wide ? 27 : 21,
                                 weight: FontWeight.w500,
                                 color: ConsolePalette.of(context).text))),
+                    Tooltip(message: progress ?? error ?? (onRetry == null
+                            ? 'Choose a mixer first' : 'Retry connection'),
+                        child: ConsoleIconButton(label: 'Retry connection',
+                            onPressed: onRetry, child: const Icon(Icons.refresh))),
                   ],
                 ),
               ),
               Divider(color: ConsolePalette.of(context).line, height: 1),
-              if (refreshing)
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: wide ? 28 : 20, vertical: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text('Scanning for mixers…',
-                          style: AppDesign.type(wide ? 18 : 15,
-                              color: ConsolePalette.of(context).mutedText)),
-                      const SizedBox(height: 8),
-                      LinearProgressIndicator(
-                        minHeight: 3,
-                        color: ConsolePalette.of(context).accent,
-                        backgroundColor: ConsolePalette.of(context).line,
-                      ),
-                    ],
-                  ),
-                ),
-              if (progress != null)
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: wide ? 28 : 20, vertical: 10),
-                  child: Text(progress!,
-                      style: AppDesign.type(wide ? 18 : 15,
-                          color: ConsolePalette.of(context).mutedText)),
-                ),
-              if (error != null)
-                Padding(
-                  padding: EdgeInsets.symmetric(
-                      horizontal: wide ? 28 : 20, vertical: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(error!,
-                          style: AppDesign.type(wide ? 18 : 15,
-                              color: ConsolePalette.of(context).mute)),
-                      if (onRetry != null)
-                        ConsoleButton(
-                          label: 'Retry connection',
-                          variant: ConsoleButtonVariant.quiet,
-                          accent: ConsolePalette.of(context).accent,
-                          onPressed: onRetry,
-                        ),
-                    ],
-                  ),
-                ),
               if (rows.isEmpty)
                 Padding(
                   padding: EdgeInsets.symmetric(
@@ -504,8 +459,8 @@ class _Box extends StatelessWidget {
                       refreshing
                           ? 'Scanning for mixers…'
                           : scanned
-                              ? 'No mixers found. Check Wi-Fi or Add manually.'
-                              : 'No mixers yet - Discover or Add manually.',
+                              ? 'No mixers found'
+                              : 'No recent mixers',
                       style: AppDesign.type(wide ? 23 : 17,
                           color: ConsolePalette.of(context).mutedText)),
                 )
@@ -591,7 +546,7 @@ class _DeviceRow extends StatelessWidget {
                 SizedBox(height: wide ? 8 : 7),
                 Text(
                     row.mixerType == MixerType.dl32s
-                        ? 'Mackie DL32S · ${row.addr}'
+                        ? 'Mackie DL32S, ${row.addr}'
                         : row.discovered
                             ? 'Discovered - ${row.addr}'
                             : row.addr,

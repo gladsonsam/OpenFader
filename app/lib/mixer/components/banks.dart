@@ -528,7 +528,7 @@ Future<void> showCustomMixerViews(
                     ListTile(
                         title: Text(view.name),
                         subtitle: Text(
-                            '${view.stripKeys.length} channels · saved order'),
+                            '${view.stripKeys.length} channels, saved order'),
                         trailing: const Icon(Icons.edit_outlined),
                         onTap: () =>
                             _editCustomView(context, controller, view)),

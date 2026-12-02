@@ -87,6 +87,14 @@ class ShellRecorderStore extends RecorderStore {
   Map<String, dynamic> _remoteStatus = {};
   List<String> _remoteClients = [];
   String? _remoteError;
+  String _accessError(Object error) {
+    if (error is HostRequestException) return error.message;
+    if (error is TimeoutException) return 'The recorder computer did not respond. Try again.';
+    if (error is SocketException) return 'Cannot reach the recorder computer.';
+    if (error is StateError) return error.message.toString();
+    if (error is ArgumentError) return error.message?.toString() ?? 'Invalid access setting.';
+    return 'Could not update access settings. Try again.';
+  }
   bool _remotePending = false, _remoteRefreshing = false;
   DateTime _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -115,7 +123,7 @@ class ShellRecorderStore extends RecorderStore {
           ? (clients['clients'] as List).whereType<String>().toList()
           : [];
     } catch (e) {
-      _remoteError = 'Remote administration: $e';
+      _remoteError = _accessError(e);
     } finally {
       _remoteRefreshing = false;
       _notify();
@@ -146,12 +154,7 @@ class ShellRecorderStore extends RecorderStore {
         case 'enable':
           body = {'ip': '0.0.0.0'};
         case 'web_enable':
-          final port = int.tryParse(value ?? '');
-          if (port == null || port < 1 || port > 65535) {
-            throw ArgumentError(
-                'Enter a browser hosting port from 1 to 65535.');
-          }
-          body = {'port': port};
+          body = {};
         case 'password':
           body = {'password': value ?? ''};
         case 'revoke':
@@ -161,7 +164,7 @@ class ShellRecorderStore extends RecorderStore {
       }
       await (host as DesktopHost).remoteAdminRequest(action, body: body);
     } catch (e) {
-      _remoteError = 'Remote administration: $e';
+      _remoteError = _accessError(e);
     } finally {
       _remotePending = false;
       _notify();

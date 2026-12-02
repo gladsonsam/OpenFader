@@ -392,7 +392,7 @@ class RecorderStatusBar extends StatelessWidget {
             ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 140),
               child: Tooltip(
-                message: 'Monitor output · $output',
+                message: 'Monitor output, $output',
                 child: ConsoleText(
                   output,
                   role: ConsoleTextRole.caption,

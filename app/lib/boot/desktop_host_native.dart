@@ -253,16 +253,16 @@ class DesktopHost implements HostTransport {
           .bind(response)
           .join()
           .timeout(const Duration(seconds: 4));
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
-          'Remote administration HTTP ${response.statusCode}: $text',
-        );
-      }
       final value = jsonDecode(text);
       if (value is! Map) {
         throw const FormatException('Invalid administration response');
       }
-      if (value['error'] != null) throw StateError('${value['error']}');
+      if (value['error'] is String && (value['error'] as String).isNotEmpty) {
+        throw HostRequestException(value['error'] as String);
+      }
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw const HostRequestException('Could not update access settings. Try again.');
+      }
       return Map<String, dynamic>.from(value);
     } finally {
       client.close(force: true);

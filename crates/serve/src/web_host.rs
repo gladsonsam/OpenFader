@@ -237,6 +237,85 @@ fn router(app: AppState) -> Router {
         .layer(middleware::from_fn_with_state(app.clone(), origin_guard))
         .with_state(app)
 }
+pub(super) fn save_preference(
+    app: &AppState,
+    address: Option<std::net::SocketAddr>,
+) -> Result<(), String> {
+    let Some(path) = &app.remote.web_preferences else {
+        return Ok(());
+    };
+    let save = || -> anyhow::Result<()> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| anyhow::anyhow!("Invalid settings directory"))?;
+        std::fs::create_dir_all(parent)?;
+        let temporary = path.with_extension("tmp");
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        }
+        use std::io::Write;
+        let mut file = options.open(&temporary)?;
+        file.write_all(&serde_json::to_vec(
+            &address.map(|address| address.to_string()),
+        )?)?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)?;
+        #[cfg(unix)]
+        std::fs::File::open(parent)?.sync_all()?;
+        Ok(())
+    };
+    save().map_err(|e| format!("Could not save web server setting: {e}"))
+}
+
+pub(super) async fn set_enabled(
+    app: &AppState,
+    ip: std::net::IpAddr,
+    port: u16,
+    native_enabled: bool,
+) -> Result<(), String> {
+    let already_enabled = app.remote.web_listener.lock().await.is_some();
+    enable(app, ip, port).await?;
+    let address = app
+        .remote
+        .web_listener
+        .lock()
+        .await
+        .as_ref()
+        .map(|(a, _, _)| *a);
+    if let Err(error) = save_preference(app, address) {
+        if !already_enabled {
+            disable(app, native_enabled).await;
+        }
+        return Err(error);
+    }
+    *app.remote.web_startup_error.lock().unwrap() = None;
+    Ok(())
+}
+
+pub(super) async fn restore(app: &AppState) -> Result<(), String> {
+    let Some(path) = &app.remote.web_preferences else {
+        return Ok(());
+    };
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("Could not read web server setting: {error}")),
+    };
+    let preference: Option<String> = serde_json::from_slice(&bytes)
+        .map_err(|e| format!("Could not read web server setting: {e}"))?;
+    if let Some(preference) = preference {
+        let address: std::net::SocketAddr = preference
+            .parse()
+            .map_err(|e| format!("Could not read web server address: {e}"))?;
+        enable(app, address.ip(), address.port()).await?;
+    }
+    Ok(())
+}
+
 pub(super) async fn status(app: &AppState) -> serde_json::Value {
     let listener = app.remote.web_listener.lock().await;
     let available = app
@@ -258,7 +337,7 @@ pub(super) async fn status(app: &AppState) -> serde_json::Value {
             }
         })
         .unwrap_or_default();
-    serde_json::json!({"web_enabled":listener.is_some(),"web_port":listener.as_ref().map(|(a,_,_)|a.port()),"web_bind":listener.as_ref().map(|(a,_,_)|a.ip().to_string()),"web_urls":urls,"web_assets_available":available,"web_reason":if available {None} else {Some("Flutter web assets are unavailable. Build and bundle the web app before enabling browser hosting.")}})
+    serde_json::json!({"web_enabled":listener.is_some(),"web_port":listener.as_ref().map(|(a,_,_)|a.port()),"web_bind":listener.as_ref().map(|(a,_,_)|a.ip().to_string()),"web_urls":urls,"web_assets_available":available,"web_reason":if !available {Some("Browser app is missing from this installation".to_owned())} else {app.remote.web_startup_error.lock().unwrap().clone()}})
 }
 pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> Result<(), String> {
     let Some(dir) = app
@@ -281,7 +360,11 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
     }
     let bound = tokio::net::TcpListener::bind((ip, port))
         .await
-        .map_err(|e| format!("Could not bind browser port: {e}"))?;
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AddrInUse => format!("Port {port} is already in use. Stop the other server and try again."),
+            std::io::ErrorKind::PermissionDenied => format!("Permission denied for browser port {port}."),
+            _ => format!("Could not start web access on port {port}: {e}"),
+        })?;
     let addr = bound.local_addr().map_err(|e| e.to_string())?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
     let mut state = app.clone();
@@ -341,6 +424,8 @@ mod tests {
             web_listener: Mutex::new(None),
             web_clients: std::sync::Mutex::new(HashSet::new()),
             web_dir: Some(root.clone()),
+            web_preferences: Some(root.join("web-host.json")),
+            web_startup_error: std::sync::Mutex::new(None),
             microphone_authorized: std::sync::atomic::AtomicBool::new(false),
         });
         (
@@ -382,6 +467,41 @@ mod tests {
             .next()
             .unwrap()
             .to_owned()
+    }
+
+    #[tokio::test]
+    async fn hosting_choice_survives_restart_and_stop() {
+        let (app, root) = fixture("restore");
+        let ip = "127.0.0.1".parse().unwrap();
+        set_enabled(&app, ip, 0, false).await.unwrap();
+        let address = app.remote.web_listener.lock().await.as_ref().unwrap().0;
+        disable(&app, false).await;
+        restore(&app).await.unwrap();
+        assert_eq!(
+            app.remote.web_listener.lock().await.as_ref().unwrap().0,
+            address
+        );
+        assert!(request(address, "GET", "/", "", "")
+            .await
+            .contains("flutter fixture index"));
+        save_preference(&app, None).unwrap();
+        disable(&app, false).await;
+        restore(&app).await.unwrap();
+        assert!(!status(&app).await["web_enabled"].as_bool().unwrap());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[tokio::test]
+    async fn saved_hosting_failure_keeps_admin_host_available() {
+        let (app, root) = fixture("restore-failure");
+        let occupied = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        save_preference(&app, Some(occupied.local_addr().unwrap())).unwrap();
+        assert!(restore(&app).await.unwrap_err().contains("already in use"));
+        assert_eq!(status(&app).await["web_enabled"], false);
+        drop(occupied);
+        restore(&app).await.unwrap();
+        disable(&app, false).await;
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[tokio::test]

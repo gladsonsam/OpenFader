@@ -192,7 +192,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                           const SizedBox(height: 8),
                           if (target != null)
                             ConsoleText(
-                                '${target.name} · ${target.driver.toUpperCase()}',
+                                '${target.name}, ${target.driver.toUpperCase()}',
                                 role: ConsoleTextRole.controlLabel),
                           const SizedBox(height: 8),
                           ConsoleButton(
@@ -249,7 +249,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                                   role: ConsoleTextRole
                                                       .sectionTitle),
                                               ConsoleText(
-                                                  'User preset · ${preset.values.length} settings',
+                                                  'User preset, ${preset.values.length} settings',
                                                   role: ConsoleTextRole
                                                       .smallLabel,
                                                   tone: ConsoleTextTone.muted),
@@ -275,28 +275,13 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                               ]),
                                             ]);
                                       })),
-                          if (_busy)
-                            Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: const ConsoleText('Please wait…',
-                                    tone: ConsoleTextTone.muted)),
-                          if (_result != null)
-                            Padding(
-                                padding: const EdgeInsets.only(top: 8),
-                                child: ConsoleText(_result!)),
-                          if (_error != null || unavailable != null)
-                            Flexible(
-                                child: SingleChildScrollView(
-                                    padding: const EdgeInsets.only(top: 8),
-                                    child: ConsoleText(_error ?? unavailable!,
-                                        tone: ConsoleTextTone.danger))),
+                          ConsoleFeedback(message: _error ?? unavailable ?? _result),
                         ])),
                 actions: [
-                  if (_error != null && !_busy && unavailable == null)
-                    ConsoleButton(
+                  ConsoleButton(
                         label: 'Reload',
                         size: ConsoleButtonSize.regular,
-                        onPressed: () {
+                        onPressed: _busy || unavailable != null ? null : () {
                           setState(() => _error = null);
                           _load();
                         }),

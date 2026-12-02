@@ -92,7 +92,7 @@ class DestinationControlVm {
 
   String get destinationName => targetName == null || targetName!.isEmpty
       ? targetLabel
-      : '$targetLabel · $targetName';
+      : '$targetLabel, $targetName';
   String? get valueLabel {
     for (final choice in choices) {
       if (choice.value == value) return choice.label;

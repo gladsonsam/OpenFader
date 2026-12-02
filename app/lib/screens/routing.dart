@@ -128,7 +128,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                          '${tile.mode ? 'Input mode ·' : 'Route'} ${strip.name}',
+                          '${tile.mode ? 'Input mode,' : 'Route'} ${strip.name}',
                           style: Theme.of(context).textTheme.titleLarge),
                       const SizedBox(height: AppDesign.spaceLg),
                       Text('Current${tile.mode ? ' mode' : ''}: ${strip.src}'),
@@ -307,7 +307,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
               contentPadding: EdgeInsets.zero,
               title: const Text('1:1'),
               subtitle:
-                  Text('${store.groupLabel(store.groups.first)} · in order'))),
+                  Text('${store.groupLabel(store.groups.first)}, in order'))),
       PopupMenuItem(
           height: 56,
           value: 'reverse',
@@ -315,7 +315,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
               contentPadding: EdgeInsets.zero,
               title: const Text('Reverse 1:1'),
               subtitle: Text(
-                  '${store.groupLabel(store.groups.first)} · reverse order'))),
+                  '${store.groupLabel(store.groups.first)}, reverse order'))),
       if (_pickedTarget == store.target &&
           _pickedStrip != null &&
           _pickedSource != null)
@@ -549,7 +549,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                             .textTheme
                                             .titleLarge),
                                     const SizedBox(height: AppDesign.spaceXs),
-                                    Text('Current · ${strip.src}',
+                                    Text('Current, ${strip.src}',
                                         style: TextStyle(color: p.mutedText)),
                                   ])),
                               ConsoleIconButton(

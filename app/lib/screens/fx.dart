@@ -260,7 +260,7 @@ class _U4FxPageState extends State<U4FxPage> {
       target: target.slot == null
           ? target.controls.first.targetName ??
               target.controls.first.targetLabel
-          : '${target.slot!.name} · ${store.typeLabel(target.slot!.type)}',
+          : '${target.slot!.name}, ${store.typeLabel(target.slot!.type)}',
       label: native?.label ?? knob?.label ?? 'Select a control',
       value: native?.valueLabel ?? knob?.text ?? '-',
       unconfirmed:
@@ -472,7 +472,7 @@ class _NativeFxDetail extends StatelessWidget {
     final session = store.controlSession;
     final choice = await showCompactChoiceDialog<DestinationChoiceVm>(
         context: anchor,
-        title: '${control.label} · ${control.destinationName}',
+        title: '${control.label}, ${control.destinationName}',
         choices: control.choices,
         label: (choice) => choice.label,
         selected: (choice) => choice.value == control.value,
@@ -626,7 +626,7 @@ class _LegacyFxDetail extends StatelessWidget {
     return ConsolePanel(
         child:
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('FX ${slot.slot} · ${store.typeLabel(slot.type)}',
+      Text('FX ${slot.slot}, ${store.typeLabel(slot.type)}',
           style: TextStyle(
               fontSize: AppDesign.sectionTitle, fontWeight: FontWeight.w600, color: palette.text)),
       if (store.stateControlsSupported) ...[
@@ -661,7 +661,7 @@ class _LegacyFxDetail extends StatelessWidget {
                 store.slots[store.selected].type == slot.type;
             final type = await showCompactChoiceDialog<String>(
                 context: context,
-                title: '${slot.name} · Effect type',
+                title: '${slot.name}, Effect type',
                 choices: options,
                 label: store.typeLabel,
                 selected: (type) => type == slot.type,

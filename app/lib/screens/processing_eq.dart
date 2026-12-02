@@ -425,7 +425,7 @@ class _EqTabState extends State<_EqTab> {
                     child: ConsoleKey(
           expand: true,
                         label: store.audioSpectrum.value?.isShared == true
-                            ? 'RTA · shared'
+                            ? 'Shared RTA'
                             : 'RTA',
                         toggle: true,
                         on: available && _showRta,

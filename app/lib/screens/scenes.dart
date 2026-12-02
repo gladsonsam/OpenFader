@@ -457,7 +457,7 @@ class _NativeSnapshotsSection extends StatelessWidget {
                 view.current == null
                     ? 'No native recall slot reported.'
                     : 'Last reported slot ${view.current}'
-                        '${reportedName == null ? '' : ' · $reportedName'}',
+                        '${reportedName == null ? '' : ', $reportedName'}',
                 style: TextStyle(
                     fontSize: AppDesign.smallLabel,
                     fontWeight: FontWeight.w600,

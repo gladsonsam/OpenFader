@@ -583,7 +583,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
           child: ConsoleSelect<double>(
             key: ValueKey(control),
             label:
-                '${control.label} · ${control.destinationName}. Affects all inputs feeding this destination.',
+                '${control.label}, ${control.destinationName}. Affects all inputs feeding this destination.',
             value: control.value ?? double.nan,
             displayLabel: status,
             maxWidth: AppDesign.compactSelectMaxWidth,
