@@ -37,6 +37,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   List<DestinationControlVm> get mixerSetupControls =>
       List.unmodifiable(engine.destinationControls.where((row) =>
+          row.surface == 'global' ||
           row.surface == 'automix_settings' ||
           row.surface == 'bus_link_state' ||
           row.surface == 'bus_link' ||

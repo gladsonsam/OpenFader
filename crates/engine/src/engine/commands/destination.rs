@@ -2,6 +2,39 @@
 
 use super::*;
 
+/// Browser JSON encoders serialize whole-valued floats as integers. Preserve
+/// exact descriptor comparison while accepting that representation change.
+/// Large revision/generation integers must never be rounded through f64.
+fn guard_value_matches(captured: &Value, current: &Value) -> bool {
+    match (captured, current) {
+        (Value::Number(a), Value::Number(b)) => {
+            if a == b {
+                return true;
+            }
+            let (integer, float) = if a.is_f64() && !b.is_f64() {
+                (b, a)
+            } else if b.is_f64() && !a.is_f64() {
+                (a, b)
+            } else {
+                return false;
+            };
+            const MAX_EXACT: i64 = (1_i64 << 53) - 1;
+            integer.as_i64().is_some_and(|n| {
+                (-MAX_EXACT..=MAX_EXACT).contains(&n) && float.as_f64() == Some(n as f64)
+            })
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            a.len() == b.len() && a.iter().zip(b).all(|(a, b)| guard_value_matches(a, b))
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            a.len() == b.len()
+                && a.iter()
+                    .all(|(key, value)| b.get(key).is_some_and(|v| guard_value_matches(value, v)))
+        }
+        _ => captured == current,
+    }
+}
+
 impl Engine {
     // A provider with a bus strip family exposes the same masters through
     // strip commands. Admit both the target and known linked members before
@@ -257,7 +290,9 @@ impl Engine {
                                 && row.generation.is_some()
                                 && !guard.is_empty()
                                 && guard.len() <= 64
-                                && guard == serialized,
+                                && guard.len() == serialized.len()
+                                && guard.iter().zip(&serialized)
+                                    .all(|(a, b)| guard_value_matches(a, b)),
                             "Shared control changed; reopen the control."
                         );
                         let receipt = if row.surface == "solo" {
