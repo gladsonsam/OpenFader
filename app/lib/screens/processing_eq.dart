@@ -379,9 +379,11 @@ class _EqTabState extends State<_EqTab> {
         decoration: BoxDecoration(
             border: Border(
                 top: BorderSide(color: ConsolePalette.of(context).linePanel))),
-        child: Row(children: [
+        child: LayoutBuilder(builder: (context, bounds) {
+          final unit = (bounds.maxWidth - AppDesign.spaceSm) / 8;
+          return Row(children: [
           SizedBox(
-              width: AppDesign.touchTarget * 2,
+              width: math.min(AppDesign.touchTarget * 2, unit * 2),
               child: ConsoleKey(
           expand: true,
                   label: 'EQ',
@@ -393,7 +395,7 @@ class _EqTabState extends State<_EqTab> {
                   onPressed: () => store.setEqOn(!store.eq.on))),
           const SizedBox(width: AppDesign.spaceSm),
           SizedBox(
-              width: AppDesign.touchTarget * 3,
+              width: math.min(AppDesign.touchTarget * 3, unit * 3),
               child: ConsoleKey(
           expand: true,
                   label: 'Presets',
@@ -418,24 +420,25 @@ class _EqTabState extends State<_EqTab> {
               builder: (context, _) {
                 final available = store.audioSpectrum.value != null ||
                     store.spectrum.value.isNotEmpty;
-                if (!available) return const SizedBox.shrink();
                 return SizedBox(
-                    width: AppDesign.touchTarget * 3,
+                    width: math.min(AppDesign.touchTarget * 3, unit * 3),
                     child: ConsoleKey(
           expand: true,
                         label: store.audioSpectrum.value?.isShared == true
                             ? 'RTA · shared'
                             : 'RTA',
                         toggle: true,
-                        on: _showRta,
+                        on: available && _showRta,
                         tone: ConsoleKeyTone.accent,
                         size: size,
-                        onPressed: () {
+                        unavailableReason: store.spectrumUnavailableReason,
+                        onPressed: !available ? null : () {
                           store.resetAudioSpectrumPeaks();
                           setState(() => _showRta = !_showRta);
                         }));
               }),
-        ]));
+        ]);
+        }));
   }
 
   Widget _plot(ChannelStore store, ChannelEqVm eq, bool large) {

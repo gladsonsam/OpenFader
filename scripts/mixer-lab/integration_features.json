@@ -530,11 +530,16 @@
       "scope": "provider",
       "shared_paths": [
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/meters.dart"
+        "app/lib/screens/meters.dart",
+        "app/lib/screens/channel.dart",
+        "app/lib/screens/processing_dynamics.dart",
+        "app/lib/screens/processing_eq.dart",
+        "app/lib/state/app_store_meters.dart"
       ],
       "engine_contracts": [
         "demo_spectrum",
         "dyn_gr",
+        "dynamics_meter_channels",
         "gr_channel_count",
         "meter_taps",
         "output_meter_targets",
@@ -551,7 +556,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "telemetry": "Validate input/output meter targets, units, freshness, dropouts and reconnect; use the shell-owned poll loop only."
+        "telemetry": "Validate input/output meter targets, units, freshness, dropouts and reconnect; use the shell-owned poll loop only.",
+        "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ."
       },
       "required_evidence": [
         "unit",

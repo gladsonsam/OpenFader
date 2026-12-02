@@ -649,6 +649,10 @@ impl MixerDriver for Dl32sDriver {
         self.telemetry_poll_dynamics_meters()
     }
 
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        Some((0..openfader_transport::mackie::dl32s_meters::INPUT_COUNT as u16).collect())
+    }
+
     /// Passive shared RTA: the desk's source selected on the desk,
     /// followed read-only — no acquisition, no restore writes. Returns the
     /// global (`strip: None`) frame for the confirmed selector 5000
