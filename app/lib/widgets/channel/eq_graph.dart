@@ -622,6 +622,11 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
   @override
   Widget build(BuildContext context) {
     return U4GraphTouchSurface(
+      // Empty graph space belongs to page navigation/scrolling. A node owns
+      // its edit immediately; a second finger retains the Q gesture.
+      capturePointer: (event) =>
+          _pointers.keys.any((pointer) => pointer != event.pointer) ||
+          _hitBand(event.localPosition) != null,
       onDown: _down,
       onMove: _move,
       onUp: _up,

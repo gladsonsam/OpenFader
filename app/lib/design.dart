@@ -27,6 +27,12 @@ abstract final class AppDesign {
   static const touchTarget = 44.0;
   static const controlHeight = 48.0;
 
+  /// Page navigation accepts a deliberate drag or a shorter, quick flick.
+  static const pageSwipeDistance = touchTarget;
+  static const pageFlingDistance = spaceXl;
+  static const pageFlingVelocity = 450.0;
+  static const pageDragFeedback = .25;
+
   /// Draggable graph node (EQ band, gate/compressor handle). One size for every
   /// graph; held is the base radius times [graphNodeHeldScale].
   static const graphNodeRadius = 22.0;
