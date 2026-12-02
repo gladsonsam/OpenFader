@@ -73,7 +73,7 @@ class MixerTypeField extends StatelessWidget {
 class ConnDevice {
   final String id;
   final String name;
-  final String sub; // model · ip · fw
+  final String sub; // model, ip, fw
   final String state;
   final bool connected;
   final MixerType mixerType;
@@ -210,21 +210,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                       ],
                     ],
                   ),
-                  if (store.lastScan != 'never')
-                    Padding(
-                      padding: const EdgeInsets.only(top: AppDesign.spaceXs),
-                      child: Text('Last search: ${store.lastScan}',
-                          style: TextStyle(fontSize: AppDesign.minorText, color: palette.mutedText)),
-                    ),
-                  if (store.scanning)
-                    Padding(
-                      padding: EdgeInsets.only(top: 4),
-                      child: Text('Waiting for mixers to reply…',
-                          style: TextStyle(
-                              fontSize: AppDesign.caption,
-                              color: ConsolePalette.of(context).textSecondary)),
-                    ),
-                  if (store.scanError != null) _ErrorBanner(store: store),
+                  ConsoleFeedback(message: store.scanError),
                   const SizedBox(height: AppDesign.spaceLg),
                   Text('AVAILABLE MIXERS',
                       style: TextStyle(
@@ -345,51 +331,6 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
   }
 }
 
-class _ErrorBanner extends StatelessWidget {
-  final ConnectionStore store;
-  const _ErrorBanner({required this.store});
-
-  @override
-  Widget build(BuildContext context) {
-    final err = store.scanError ?? '';
-    final canRetry = (store.lastProbe ?? '').isNotEmpty && !store.probing;
-    return Container(
-      margin: const EdgeInsets.only(top: 8),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: ConsolePalette.of(context).errorContainer,
-        border: Border.all(color: ConsolePalette.of(context).mute),
-        borderRadius: const BorderRadius.all(Radius.circular(10)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text('DESK LINK FAILED',
-              style: TextStyle(
-                  fontSize: AppDesign.minorText,
-                  fontWeight: FontWeight.w700,
-                  color: ConsolePalette.of(context).onErrorContainer)),
-          const SizedBox(height: AppDesign.spaceXs),
-          Text(err,
-              style: TextStyle(
-                  fontSize: AppDesign.caption,
-                  color: ConsolePalette.of(context).onErrorContainer)),
-          const SizedBox(height: AppDesign.spaceSm),
-          ConsoleActionGroup(children: [
-            if (canRetry)
-              _Btn(
-                  label:
-                      'Retry ${store.lastMixerType.label} · ${store.lastProbe}',
-                  primary: true,
-                  onTap: store.retryProbe),
-            _Btn(label: 'Rescan', onTap: store.scan),
-            _Btn(label: 'Dismiss', onTap: store.clearError),
-          ]),
-        ],
-      ),
-    );
-  }
-}
 
 class _StatusCard extends StatelessWidget {
   final ConnectionStore store;
@@ -551,7 +492,7 @@ class _InfoCard extends StatelessWidget {
           _line(context, 'link', store.linkInfo),
           _line(context, 'desk', store.deskInfo),
           _line(context, 'clients',
-              '${store.clientCount}${store.writers.isEmpty ? '' : ' · ${store.writers.join(',')}'}'),
+              '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}'),
           const SizedBox(height: 6),
           GestureDetector(
             onTap: store.requestInfo,

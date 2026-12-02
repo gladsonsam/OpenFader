@@ -1,65 +1,85 @@
 import 'package:material_ui/material_ui.dart';
+
 import '../ui/console.dart';
 
-/// Below this width the dismiss button moves under the message.
-const _stackedDismissWidth = 240.0;
-
-/// Persistent operation feedback, placed in the surface that owns the action.
+/// Operation feedback shown without changing the owning surface's layout.
 class InlineFeedbackController extends ValueNotifier<String?> {
   InlineFeedbackController() : super(null);
-  void show(String message) => value = message;
+  void show(String message) {
+    if (value == message) {
+      notifyListeners();
+    } else {
+      value = message;
+    }
+  }
+
   void clear() => value = null;
 }
 
-class InlineFeedbackView extends StatelessWidget {
-  const InlineFeedbackView(
-      {super.key, required this.controller, this.safeBottom = false});
+class InlineFeedbackView extends StatefulWidget {
+  const InlineFeedbackView({
+    super.key,
+    required this.controller,
+    this.child = const SizedBox.shrink(),
+  });
   final InlineFeedbackController controller;
-  final bool safeBottom;
+  final Widget child;
+  @override
+  State<InlineFeedbackView> createState() => _InlineFeedbackViewState();
+}
+
+class _InlineFeedbackViewState extends State<InlineFeedbackView> {
+  VoidCallback? _dismiss;
+  int _revision = 0;
+  @override
+  void initState() {
+    super.initState();
+    widget.controller.addListener(_changed);
+    _changed();
+  }
 
   @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String?>(
-      valueListenable: controller,
-      builder: (context, message, _) {
-        if (message == null) return const SizedBox.shrink();
-        return Material(
-            type: MaterialType.transparency,
-            child: SafeArea(
-                top: false,
-                bottom: safeBottom,
-                child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                    child: LayoutBuilder(builder: (context, constraints) {
-                      final text = Semantics(
-                          liveRegion: true,
-                          child: Text(message,
-                              style: TextStyle(
-                                  color: ConsolePalette.of(context).text)));
-                      final dismiss = ConsoleIconButton(
-                          label: 'Dismiss message',
-                          onPressed: controller.clear,
-                          child: const Icon(Icons.close));
-                      if (constraints.maxWidth < _stackedDismissWidth) {
-                        return Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [text, dismiss]);
-                      }
-                      return Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [Expanded(child: text), dismiss]);
-                    }))));
-      });
+  void didUpdateWidget(InlineFeedbackView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      oldWidget.controller.removeListener(_changed);
+      widget.controller.addListener(_changed);
+      _changed();
+    }
+  }
+
+  void _changed() {
+    final revision = ++_revision;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || revision != _revision) return;
+      _dismiss?.call();
+      final message = widget.controller.value;
+      _dismiss = message == null ? null : showConsoleFeedback(context, message);
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_changed);
+    _dismiss?.call();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class InlineFeedbackScope extends StatefulWidget {
-  const InlineFeedbackScope(
-      {super.key, required this.builder, this.expand = false, this.controller});
+  const InlineFeedbackScope({
+    super.key,
+    required this.builder,
+    this.expand = false,
+    this.controller,
+  });
   final WidgetBuilder builder;
   final bool expand;
   final InlineFeedbackController? controller;
-
   static void show(BuildContext context, String message) {
     final state = context.findAncestorStateOfType<_InlineFeedbackScopeState>();
     assert(state != null, 'Inline feedback requires a local scope');
@@ -73,7 +93,6 @@ class InlineFeedbackScope extends StatefulWidget {
 class _InlineFeedbackScopeState extends State<InlineFeedbackScope> {
   late final _owned = InlineFeedbackController();
   InlineFeedbackController get _controller => widget.controller ?? _owned;
-
   @override
   void dispose() {
     _owned.dispose();
@@ -81,26 +100,10 @@ class _InlineFeedbackScopeState extends State<InlineFeedbackScope> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    if (!widget.expand) {
-      return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Builder(builder: widget.builder),
-            InlineFeedbackView(controller: _controller),
-          ]);
-    }
-    return LayoutBuilder(
-        builder: (context, constraints) =>
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Expanded(child: Builder(builder: widget.builder)),
-              ConstrainedBox(
-                  constraints:
-                      BoxConstraints(maxHeight: constraints.maxHeight * .3),
-                  child: SingleChildScrollView(
-                      child: InlineFeedbackView(
-                          controller: _controller, safeBottom: true))),
-            ]));
-  }
+  Widget build(BuildContext context) => InlineFeedbackView(
+    controller: _controller,
+    child: widget.expand
+        ? SizedBox.expand(child: Builder(builder: widget.builder))
+        : Builder(builder: widget.builder),
+  );
 }

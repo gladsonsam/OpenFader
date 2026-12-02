@@ -34,10 +34,10 @@ class OutputProcessingGraph extends StatelessWidget {
       children: [
         Text(
           surface == 'output_peq'
-              ? 'Band positions · frequency / gain'
+              ? 'Band positions, frequency / gain'
               : surface == 'output_geq'
-                  ? 'Graphic EQ · band gain'
-                  : 'Transfer reference · input / output',
+                  ? 'Graphic EQ, band gain'
+                  : 'Transfer reference, input / output',
           style: TextStyle(color: palette.mutedText),
         ),
         if (controls.any((control) => control.authority == 'accepted'))

@@ -201,14 +201,19 @@
       ]
     },
     "remote_recorder": {
-      "state": "implemented",
-      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate.",
+      "state": "partial",
+      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Desktop browser hosting has a persistent start/stop choice and transient overlay feedback; Linux host restart, saved disable, bind-failure and fixed-layout UI checks pass; other desktop platforms remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/serve/src/web_host.rs",
+        "app/lib/widgets/inline_feedback.dart",
+        "app/lib/ui/overlays/console_feedback.dart",
+        "app/lib/boot/desktop_host_native.dart",
+        "app/lib/boot/host_transport.dart"
       ]
     },
     "input_monitoring": {

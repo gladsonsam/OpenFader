@@ -116,8 +116,8 @@ class ChannelToolbar extends StatelessWidget {
                                                     ? 'Main LR'
                                                     : store.stripKey
                                                             .startsWith('bus/')
-                                                        ? 'Bus ${int.tryParse(store.stripKey.split('/').last) ?? store.channelNumber} · ${store.displayName}'
-                                                        : 'Ch ${store.channelNumber} · ${store.displayName}',
+                                                        ? 'Bus ${int.tryParse(store.stripKey.split('/').last) ?? store.channelNumber}, ${store.displayName}'
+                                                        : 'Ch ${store.channelNumber}, ${store.displayName}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: AppDesign.type(
@@ -128,7 +128,7 @@ class ChannelToolbar extends StatelessWidget {
                                             Text(
                                                 focus == null
                                                     ? 'Fader'
-                                                    : '${focus.title} · ${focus.label}',
+                                                    : '${focus.title}, ${focus.label}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: AppDesign.type(

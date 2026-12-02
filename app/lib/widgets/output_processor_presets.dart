@@ -176,7 +176,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
             final enabled = !_busy && !_recallSucceeded && error == null;
             return ConsoleDialog(
                 scrollable: false,
-                title: '${widget.target.kind!.label} · ${widget.target.name}',
+                title: '${widget.target.kind!.label}, ${widget.target.name}',
                 content: SizedBox(
                     width: 520,
                     child: SingleChildScrollView(
@@ -187,12 +187,8 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                           const Text(
                               'Recall or paste applies this processor only. Bypass/on states and global temperature stay unchanged. Writes are ordered; cancellation stops before the next setting. Changes already sent are not rolled back.'),
                           const SizedBox(height: 12),
-                          if (error != null) Text(error),
-                          if (error == null && _recallSucceeded)
-                            const Text(
-                                'Close and reopen presets to use the updated processor state.'),
-                          if (_message != null) Text(_message!),
-                          if (_busy) const LinearProgressIndicator(),
+                          ConsoleFeedback(message: error ?? _message ?? (_recallSucceeded ?
+                            'Reopen presets to use the updated processor state.' : null)),
                           TextField(
                               controller: _name,
                               enabled: enabled,

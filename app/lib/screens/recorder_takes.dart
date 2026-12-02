@@ -146,7 +146,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                               if (date.isNotEmpty) date,
                               if (tracks > 0) '$tracks tracks',
                               if (!complete) 'Recovery needed',
-                            ].join(' · '),
+                            ].join(', '),
                             duration: complete ? widget.durationOf(take) : '',
                             onSelect: complete
                                 ? () => setState(() => _selected = id)

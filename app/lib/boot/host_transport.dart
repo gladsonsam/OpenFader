@@ -11,3 +11,11 @@ abstract interface class HostTransport implements EngineApi {
   /// Remote hosts reject this operation.
   Future<void> quitHost();
 }
+
+/// A host-provided message suitable for presenting to the user.
+class HostRequestException implements Exception {
+  const HostRequestException(this.message);
+  final String message;
+  @override
+  String toString() => message;
+}

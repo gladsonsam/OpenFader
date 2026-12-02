@@ -67,7 +67,7 @@ class NativeLibrarySection extends StatelessWidget {
           return ConsoleDialog(
             scrollable: false,
             maxWidth: 560,
-            title: 'Recall scope · ${slot['slot']}',
+            title: 'Recall scope, ${slot['slot']}',
             content: SizedBox(
               width: 560,
               child: SingleChildScrollView(
@@ -471,7 +471,7 @@ class NativeLibrarySection extends StatelessWidget {
                     : null,
               ),
             Text(
-              '${view.authority} · ${view.complete ? 'complete provider index' : 'partial observed index'} · '
+              '${view.authority}, ${view.complete ? 'complete provider index' : 'partial observed index'}, '
               '${view.capacityLabel}',
               style: TextStyle(color: palette.mutedText),
             ),
@@ -484,7 +484,7 @@ class NativeLibrarySection extends StatelessWidget {
             if (view.banks.isEmpty) ...[
               if (view.guard['default_slot'] != null)
                 ConsoleButton(
-                  label: '0 · Default - recall only',
+                  label: '0, Default - recall only',
                   onPressed:
                       enabled &&
                           view.connected &&
@@ -512,8 +512,8 @@ class NativeLibrarySection extends StatelessWidget {
                     spacing: 8,
                     children: [
                       Text(
-                        '${slot['slot']} · ${slot['name'] == '' ? '(unnamed)' : slot['name']}'
-                        '${view.guard['current'] == slot['slot'] ? ' · last reported recall' : ''}',
+                        '${slot['slot']}, ${slot['name'] == '' ? '(unnamed)' : slot['name']}'
+                        '${view.guard['current'] == slot['slot'] ? ', last reported recall' : ''}',
                         style: TextStyle(color: palette.text),
                       ),
                       if (view.supports('set_scope'))
@@ -706,7 +706,7 @@ class _DescriptorBanks extends StatelessWidget {
     TextStyle sub = TextStyle(color: palette.mutedText, fontSize: AppDesign.caption);
     Widget bankTitle(String t, String? extra) => Padding(
       padding: const EdgeInsets.only(top: 10),
-      child: Text(extra == null ? t : '$t · $extra', style: head),
+      child: Text(extra == null ? t : '$t, $extra', style: head),
     );
     Widget bankRow(String label, List<Widget> buttons) => Padding(
       padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
@@ -725,9 +725,9 @@ class _DescriptorBanks extends StatelessWidget {
       final name = (row['name'] as String).isEmpty ? '(unnamed)' : row['name'];
       final prefix = bank.bank == null ? '' : '${bank.bank} ';
       if (bank.rowKey == 'position') {
-        return '$prefix${row['position']} · №${row['number']} · $name';
+        return '$prefix${row['position']}, №${row['number']}, $name';
       }
-      return '$prefix${row['slot']} · $name';
+      return '$prefix${row['slot']}, $name';
     }
 
     Object rowKeyOf(NativeBankDescriptor bank, Map<String, dynamic> row) =>

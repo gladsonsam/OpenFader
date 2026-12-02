@@ -980,12 +980,18 @@
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/serve/src/web_host.rs",
+        "app/lib/widgets/inline_feedback.dart",
+        "app/lib/ui/overlays/console_feedback.dart",
+        "app/lib/boot/desktop_host_native.dart",
+        "app/lib/boot/host_transport.dart"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
-        "remote": "Phones/tablets control a reachable recorder host; local-only operations stay explicit and authentication/connection errors remain visible."
+        "remote": "Phones/tablets control a reachable recorder host; local-only operations stay explicit and authentication/connection errors remain visible.",
+        "hosting": "Desktop browser hosting uses one start/stop action, restores the saved choice after a host restart, and reports asset, bind and persistence failures without shifting controls. Disabling persists across restart; authentication and revocation still apply."
       },
       "required_evidence": [
         "unit",

@@ -76,7 +76,7 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
         return PopScope(
             canPop: !_sending,
             child: ConsoleDialog(
-                title: '${control.label} · ${control.destinationName}',
+                title: '${control.label}, ${control.destinationName}',
                 content: SizedBox(
                     width: 420,
                     child: Column(
