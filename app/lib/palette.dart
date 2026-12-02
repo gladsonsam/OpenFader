@@ -118,8 +118,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get onKeyPale => const Color(0xff1c1c1c);
   Color get keyPaleEdge => const Color(0xffa6a6a1);
   Color get keyHighlight => const Color(0x40ffffff);
-  Color get keyGrainLight => const Color(0x0fffffff);
-  Color get keyGrainDark => const Color(0x14000000);
   Color get keyEdgeShade => const Color(0xff000000);
   Color bandColor(int band) => switch (band) {
         0 => pair(0xffa8e05f, 0xff507d12),
