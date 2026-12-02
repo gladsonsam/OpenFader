@@ -93,9 +93,9 @@
       ]
     },
     "processing": {
-      "state": "implemented",
-      "reason": "Input EQ, gate and compressor controls are implemented for supported processor models. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Input EQ, gate and compressor controls are implemented for supported processor models.",
+      "state": "partial",
+      "reason": "EQ, gate and compressor controls are wired for described processor models. The advertised EQ model enum has no verified named choices or dedicated selector. Return-family controls are schema-derived; input-channel hardware evidence does not verify return processing. Exact-model parity remains incomplete.",
+      "public_note": "EQ, gate and compressor controls are available. Some native model controls remain unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -103,7 +103,11 @@
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
-        "crates/proto-dl32s/src/addrs.rs"
+        "crates/proto-dl32s/src/addrs.rs",
+        "app/lib/screens/processing_eq.dart",
+        "app/lib/screens/processing_dynamics.dart",
+        "crates/proto-dl32s/src/metadata.rs",
+        "crates/proto-dl32s/src/strips.rs"
       ]
     },
     "preamps": {
@@ -215,8 +219,17 @@
       "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
     },
     "console_controls": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Provider-owned solo, monitor, oscillator and talkback configuration descriptors are exposed through Mixer setup and the guarded destination editor. Full native-console browser and local momentary/auto talkback gestures are not wired. Exact-model hardware and manual UI verification remain Testing needed.",
+      "references": [
+        "crates/proto-dl32s/src/global_controls.rs",
+        "crates/core/src/global_controls.rs",
+        "app/lib/shell/settings_store.dart",
+        "app/lib/screens/settings/mixer_setup.dart",
+        "app/lib/widgets/destination_control_editor.dart",
+        "app/lib/state/app_store_destinations.dart",
+        "crates/engine/src/engine/commands/destination.rs"
+      ]
     },
     "recorder_names": {
       "state": "partial",

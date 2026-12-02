@@ -13,12 +13,19 @@ class _MixerSetupDetail extends StatelessWidget {
     if (controls.isEmpty) {
       return const _Note('No setup controls are available for this mixer.');
     }
-    final surfaces = controls.map((row) => row.surface).toSet();
+    // Global controls share a wire surface, but each provider target is a
+    // separate configuration group (and has its own write/readback guard).
+    final groups = controls
+        .map((row) => (row.surface, row.surface == 'global' ? row.target : ''))
+        .toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      for (final surface in surfaces) ...[
+      for (final (surface, target) in groups) ...[
         _Section(
-            first: surface == surfaces.first,
+            first: (surface, target) == groups.first,
             title: switch (surface) {
+              'global' => controls
+                  .firstWhere((row) => row.surface == surface && row.target == target)
+                  .targetLabel,
               'bus_link' || 'bus_link_state' => 'Bus links',
               'link_policy_state' || 'link_policy' => 'Link preferences',
               'usb_interface' => 'Audio / USB',
@@ -30,14 +37,18 @@ class _MixerSetupDetail extends StatelessWidget {
             },
             children: [
               for (final control
-                  in controls.where((row) => row.surface == surface))
+                  in controls.where((row) => row.surface == surface &&
+                      (surface != 'global' || row.target == target)))
                 _PrefRow(
                     label: control.label,
                     trailing: surface == 'bus_link_state' ||
                             surface == 'link_policy_state'
                         ? _ValueText(control.valueLabel ?? 'Unavailable')
-                        : ConsoleButton(
+                        : ConsoleKey(
                             label: control.valueLabel ?? 'Unavailable',
+                            semanticLabel: '${control.label}, ${control.valueLabel ?? 'Unavailable'}',
+                            unavailableReason:
+                                'Fresh mixer readback and control access are required.',
                             onPressed: store.mixerSetupControlIsCurrent(control)
                                 ? () => showConsoleDialog<void>(
                                     context,
