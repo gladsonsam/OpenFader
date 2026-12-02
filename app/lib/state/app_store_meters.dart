@@ -9,6 +9,7 @@ abstract interface class _AppStoreMetersContract {
   void _clearAudioSpectrumPeaks();
   void _syncMeters(double nowMs);
   void _syncSpectrum();
+  void _syncSelectedChannelMeters();
   ValueNotifier<double> get _masterMeter;
   Map<String, ValueNotifier<double>> get _busMeters;
   ValueNotifier<double> get _levelDb;
@@ -98,12 +99,20 @@ mixin _AppStoreMeters on _AppStoreContext {
     for (final entry in _outputMeters.entries) {
       entry.value.value = engine.outputMeter(entry.key);
     }
-    // Open-channel feeds.
+    _syncSelectedChannelMeters();
+    _syncSpectrum();
+  }
+
+  @override
+  void _syncSelectedChannelMeters() {
     final ci = engine.strips.indexWhere((s) => s.ch == _channel);
     final lv = ci >= 0 && ci < _meters.length ? _meters[ci].value : double.nan;
     _levelDb.value = _linToDb(lv);
     _automixGain.value = engine.freshAutomixGain(_channel);
-    final dynamics = engine.dynamicsMeters[_channel];
+    final channels = engine.dynamicsMeterChannels;
+    final dynamics = channels == null || channels.contains(_channel)
+        ? engine.dynamicsMeters[_channel]
+        : null;
     _dynamicsMeters.value = dynamics == null
         ? null
         : ChannelDynamicsMetersVm(
@@ -114,8 +123,6 @@ mixin _AppStoreMeters on _AppStoreContext {
             compReduction: dynamics['comp_reduction']!,
             compOut: dynamics['comp_out']!,
           );
-
-    _syncSpectrum();
   }
 
   @override
@@ -332,6 +339,22 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   bool get hasDynamicsMeters => engine.dynamicsMetersSupported;
+
+  @override
+  String? get dynamicsMetersUnavailableReason {
+    if (!hasDynamicsMeters) return null;
+    final channels = engine.dynamicsMeterChannels;
+    if (channels != null && !channels.contains(_channel)) {
+      return 'Processor metering is unavailable for this channel.';
+    }
+    return _dynamicsMeters.value == null
+        ? 'Waiting for processor meter data.'
+        : null;
+  }
+
+  @override
+  String get spectrumUnavailableReason =>
+      mixerProviderPolicy(engine.driver).channelSpectrumUnavailableReason;
 
   @override
   ValueListenable<ChannelDynamicsMetersVm?> get dynamicsMeters =>

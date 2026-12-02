@@ -532,6 +532,7 @@ class EngineState {
   }
 
   bool dynamicsMetersSupported = false;
+  Set<int>? dynamicsMeterChannels;
   Map<int, Map<String, double>> dynamicsMeters = {};
   Map<int, double> grGate = {};
   Map<int, double> grComp = {};
@@ -680,6 +681,7 @@ class EngineState {
     audioSpectrum = null;
     _audioSpectrumEpoch = null;
     dynamicsMetersSupported = false;
+    dynamicsMeterChannels = null;
     dynamicsMeters.clear();
     grGate.clear();
     grComp.clear();
@@ -909,6 +911,10 @@ class EngineState {
         if (!nativeCaps.supported) _nativeSnapshots = null;
         _nativeSnapshotsCaps = nativeCaps;
         dynamicsMetersSupported = e['dynamics_meters'] == true;
+        final dynamicsChannels = e['dynamics_meter_channels'];
+        dynamicsMeterChannels = dynamicsChannels is List
+            ? dynamicsChannels.whereType<int>().where((ch) => ch >= 0).toSet()
+            : null;
         meterTaps = {
           for (final tap in e['meter_taps'] as List? ?? const [])
             if (tap is String) tap,

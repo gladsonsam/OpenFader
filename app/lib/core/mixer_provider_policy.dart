@@ -27,6 +27,7 @@ abstract class MixerProviderPolicy {
   String? get preampStateLeaf => null;
   bool get meterSpectrumTarget => false;
   bool get channelSpectrumTarget => false;
+  String get channelSpectrumUnavailableReason => 'No RTA data for this channel.';
   bool get masterChannelProcessing => false;
   bool get syntheticSpectrum => false;
   bool get offlineValues => false;
@@ -130,6 +131,9 @@ class X32ProviderPolicy extends MixerProviderPolicy {
 
 class Dl32sProviderPolicy extends MixerProviderPolicy {
   const Dl32sProviderPolicy();
+  @override
+  String get channelSpectrumUnavailableReason =>
+      'RTA follows the source selected in Master Fader.';
   @override
   int get legacyAuxCount => 8;
   @override

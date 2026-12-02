@@ -975,6 +975,12 @@ pub trait MixerDriver: Send + Sync {
         None
     }
 
+    /// Exact strips with independent processor IN/GR/OUT telemetry.
+    /// None means coverage is undeclared, not that every strip is supported.
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        None
+    }
+
     // ---- snapshot / info ----
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         anyhow::bail!("{}: snapshot not supported", self.name())

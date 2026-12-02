@@ -175,16 +175,21 @@
       ]
     },
     "meters": {
-      "state": "implemented",
-      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Live channel meters are implemented.",
+      "state": "partial",
+      "reason": "Input dynamics telemetry covers CH1\u201332 only; Return and FX-return processor IN/GR/OUT are not integrated. Return level meters use a separate feed. RTA passively follows the source selected in Master Fader; automatic channel acquisition is unavailable. Preview/detail consistency and channel coverage require fresh manual UI and exact-model hardware verification.",
+      "public_note": "Channel levels are available. Return dynamics meters and automatic RTA source selection are unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
         "crates/engine/src/drivers.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "crates/proto-dl32s/src/telemetry.rs",
+        "crates/transport/src/mackie/dl32s_meters.rs",
+        "app/lib/screens/processing_dynamics.dart",
+        "app/lib/screens/processing_eq.dart",
+        "app/lib/state/app_store_meters.dart"
       ]
     },
     "fx": {

@@ -93,7 +93,9 @@ abstract class ChannelStore extends ChangeNotifier
 
   void resetAudioSpectrumPeaks() {}
   void setChannelSpectrumActive(bool active, {Object? owner}) {}
+  String get spectrumUnavailableReason => 'No RTA data for this channel.';
   bool get hasDynamicsMeters => false;
+  String? get dynamicsMetersUnavailableReason => null;
   ValueListenable<ChannelDynamicsMetersVm?> get dynamicsMeters =>
       const AlwaysStoppedAnimation<ChannelDynamicsMetersVm?>(null);
   ValueListenable<double?> get automixGain =>
@@ -804,11 +806,23 @@ class _NavPreview extends StatelessWidget {
         final color = kind == DynKind.gate
             ? ConsolePalette.of(context).accent
             : ConsolePalette.of(context).processingPurple;
-        return ValueListenableBuilder<double>(
-            valueListenable: store.levelDb,
-            builder: (context, db, _) => IgnorePointer(
-                child: U4DynGraph(
-                    dyn: dyn, levelDb: db, color: color, onThreshold: (_) {})));
+        return ListenableBuilder(
+            listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
+            builder: (context, _) {
+              final meters = store.dynamicsMeters.value;
+              final db = store.hasDynamicsMeters
+                  ? (kind == DynKind.gate ? meters?.gateIn : meters?.compIn) ??
+                      double.nan
+                  : store.levelDb.value;
+              return Tooltip(
+                  message: store.dynamicsMetersUnavailableReason ?? '',
+                  child: IgnorePointer(
+                      child: U4DynGraph(
+                          dyn: dyn,
+                          levelDb: db,
+                          color: color,
+                          onThreshold: (_) {})));
+            });
       case ChannelTab.eq:
         return SizedBox.expand(
             child: CustomPaint(

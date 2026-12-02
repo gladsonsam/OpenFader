@@ -122,6 +122,7 @@ fn examples() -> Vec<(String, Value)> {
                 channel_processing_guard: false,
                 stereo_pairs: Vec::new(),
                 dynamics_meters: false,
+                dynamics_meter_channels: None,
                 driver: "sim".to_string(),
                 params: vec![
                     openfader_engine::protocol::ParamDef {

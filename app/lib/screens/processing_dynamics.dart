@@ -213,7 +213,18 @@ class _DynTab extends StatelessWidget {
           preferredGraphHeight:
               (compact ? 282 : 700 * scale) + footerHeight,
           minGraphHeight: 160 + footerHeight,
-          header: const SizedBox.shrink(),
+          header: ValueListenableBuilder<ChannelDynamicsMetersVm?>(
+              valueListenable: store.dynamicsMeters,
+              builder: (context, _, _) {
+                final reason = store.dynamicsMetersUnavailableReason;
+                return reason == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+                        child: ConsoleText(reason,
+                            role: ConsoleTextRole.caption,
+                            tone: ConsoleTextTone.muted));
+              }),
           graph: DecoratedBox(
               decoration: BoxDecoration(
                   color: p.panel,
