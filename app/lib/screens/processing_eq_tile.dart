@@ -79,6 +79,12 @@ class _EqValueTileState extends State<_EqValueTile> {
             enabled: enabled,
             label: widget.label,
             value: enabled ? '${widget.text} ${widget.unit}'.trim() : null,
+            increasedValue: enabled
+                ? (v + step).clamp(widget.min, widget.max).toStringAsPrecision(3)
+                : null,
+            decreasedValue: enabled
+                ? (v - step).clamp(widget.min, widget.max).toStringAsPrecision(3)
+                : null,
             hint: enabled
                 ? (reset != null ? 'Double-tap to reset to $reset' : null)
                 : widget.unavailableReason,

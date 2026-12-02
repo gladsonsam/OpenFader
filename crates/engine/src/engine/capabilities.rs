@@ -153,6 +153,7 @@ impl Engine {
             stereo_pairs: self.drv(&driver).stereo_pairs(),
             meter_taps: self.driver_meter_taps(&driver),
             dynamics_meters: self.drv(&driver).poll_dynamics_meters().is_some(),
+            dynamics_meter_channels: self.drv(&driver).dynamics_meter_channels(),
             fx: self.fx_caps(&driver),
             routing: self.routing_caps(&driver),
             groups: self.groups_caps(&driver),

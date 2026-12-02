@@ -135,6 +135,7 @@ mixin _AppStoreChannel on _AppStoreContext {
       return;
     }
     _channel = ch;
+    _syncSelectedChannelMeters();
     engine.clearAudioSpectrum();
     engine.spectrum.clear();
     _spectrum.value = const [];

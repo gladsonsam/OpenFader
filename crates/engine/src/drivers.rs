@@ -1085,6 +1085,9 @@ pub trait DynDriver: Send + Sync {
     fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
         None
     }
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        None
+    }
     fn dyn_gr(&self) -> bool {
         false
     }
@@ -1406,6 +1409,9 @@ macro_rules! impl_dyn_driver {
         fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> { MixerDriver::poll_output_meters(self) }
         fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
             MixerDriver::poll_dynamics_meters(self)
+        }
+        fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+            MixerDriver::dynamics_meter_channels(self)
         }
         fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
             MixerDriver::poll_spectrum(self)
