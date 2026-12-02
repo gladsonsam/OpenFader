@@ -232,7 +232,10 @@
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
         "app/lib/mixer/components/processing.dart",
-        "app/lib/mixer/components/strip.dart"
+        "app/lib/mixer/components/strip.dart",
+        "app/lib/widgets/channel/eq_graph.dart",
+        "app/lib/widgets/channel/graph_touch_surface.dart",
+        "app/lib/mixer/controller.dart"
       ],
       "engine_contracts": [
         "automix_gain_param",
@@ -240,7 +243,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "processing": "Read/write every advertised input EQ, filter, delay, gate and compressor option with correct units, scopes and guard behaviour; expose missing domains."
+        "processing": "Read/write every advertised input EQ, filter, delay, gate and compressor option with correct units, scopes and guard behaviour; expose missing domains.",
+        "navigation": "Horizontal swipes step through the current provider bank/layer channel order; vertical flicks advance Input/Gate/Comp/EQ, skipping unsupported processors and stopping at boundaries. Fast vertical flicks work inside scrollable pages; slow drags retain scrolling. Blank EQ graph areas permit navigation while node drags and two-finger Q edits retain ownership. Verify short flicks, rapid alternating/repeated swipes, cancellation, reconnect/strip changes, reduced motion and no unintended parameter writes using differing provider descriptors; perform manual pointer checks without frontend suites."
       },
       "required_evidence": [
         "unit",
