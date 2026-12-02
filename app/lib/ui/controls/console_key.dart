@@ -1,6 +1,4 @@
 import 'dart:math' as math;
-import 'dart:typed_data';
-import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -52,17 +50,12 @@ class RubberKeySkin {
   final Color? edge;
   final Color? border;
   final Color highlight;
-  final Color grainLight, grainDark;
-  final bool grain;
   const RubberKeySkin({
     required this.fill,
     required this.text,
     this.edge,
     this.border,
     required this.highlight,
-    required this.grainLight,
-    required this.grainDark,
-    this.grain = true,
   });
 
   /// Matte off body.
@@ -70,15 +63,11 @@ class RubberKeySkin {
     ConsolePalette p, {
     Color? border,
     Color? text,
-    bool grain = true,
   }) => RubberKeySkin(
     fill: p.keyFill,
     text: text ?? p.text,
     border: border ?? p.keyBorder,
     highlight: p.keyHighlight,
-    grainLight: p.keyGrainLight,
-    grainDark: p.keyGrainDark,
-    grain: grain,
   );
 
   /// Solid on body of any [fill]; the base edge is a darker shade of it.
@@ -92,8 +81,6 @@ class RubberKeySkin {
     text: text,
     edge: edge ?? Color.lerp(fill, p.keyEdgeShade, .4),
     highlight: p.keyHighlight,
-    grainLight: p.keyGrainLight,
-    grainDark: p.keyGrainDark,
   );
 
   factory RubberKeySkin.resolve(
@@ -113,7 +100,7 @@ class RubberKeySkin {
   }
 
   RubberKeySkin disabled(ConsolePalette p) =>
-      RubberKeySkin.off(p, text: p.mutedText, grain: false);
+      RubberKeySkin.off(p, text: p.mutedText);
 
   @override
   bool operator ==(Object other) =>
@@ -122,10 +109,7 @@ class RubberKeySkin {
       other.text == text &&
       other.edge == edge &&
       other.border == border &&
-      other.highlight == highlight &&
-      other.grainLight == grainLight &&
-      other.grainDark == grainDark &&
-      other.grain == grain;
+      other.highlight == highlight;
   @override
   int get hashCode => Object.hash(
     fill,
@@ -133,26 +117,10 @@ class RubberKeySkin {
     edge,
     border,
     highlight,
-    grainLight,
-    grainDark,
-    grain,
   );
 }
 
-/// Deterministic noise offsets for one grain tile, built once.
-final Float32List _grainA = _noise(11, 70);
-final Float32List _grainB = _noise(29, 70);
-Float32List _noise(int seed, int count) {
-  var s = seed;
-  final out = Float32List(count * 2);
-  for (var i = 0; i < out.length; i++) {
-    s = (s * 1103515245 + 12345) & 0x7fffffff;
-    out[i] = (s % 4800) / 100;
-  }
-  return out;
-}
-
-/// Paints the rubber body: matte grain with hairline when off; a solid fill
+/// Paints the rubber body: smooth fill with hairline when off; a solid fill
 /// over a darker base-edge band with a light top highlight when on.
 class RubberKeyPainter extends CustomPainter {
   final RubberKeySkin skin;
@@ -179,7 +147,6 @@ class RubberKeyPainter extends CustomPainter {
     canvas.clipRRect(body);
     if (raised) canvas.drawRRect(body, Paint()..color = skin.edge!);
     canvas.drawRRect(face, Paint()..color = fill);
-    if (skin.grain) _grain(canvas, face.outerRect);
     if (raised) {
       final r = radius.topLeft.x;
       canvas.drawLine(
@@ -200,28 +167,6 @@ class RubberKeyPainter extends CustomPainter {
           ..color = skin.border!,
       );
     }
-  }
-
-  void _grain(Canvas canvas, Rect r) {
-    final light = Paint()
-      ..color = skin.grainLight
-      ..strokeWidth = 1;
-    final dark = Paint()
-      ..color = skin.grainDark
-      ..strokeWidth = 1;
-    const t = AppDesign.keyGrainTile;
-    canvas.save();
-    canvas.clipRect(r);
-    for (var y = r.top; y < r.bottom; y += t) {
-      for (var x = r.left; x < r.right; x += t) {
-        canvas.save();
-        canvas.translate(x, y);
-        canvas.drawRawPoints(ui.PointMode.points, _grainA, light);
-        canvas.drawRawPoints(ui.PointMode.points, _grainB, dark);
-        canvas.restore();
-      }
-    }
-    canvas.restore();
   }
 
   @override
@@ -331,9 +276,6 @@ class ConsoleKey extends StatelessWidget {
               edge: skin.edge,
               border: skin.border,
               highlight: skin.highlight,
-              grainLight: skin.grainLight,
-              grainDark: skin.grainDark,
-              grain: skin.grain,
             )
           : RubberKeySkin.off(p, text: foreground);
     }
