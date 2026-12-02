@@ -1409,7 +1409,7 @@ class _LaneKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final skin = RubberKeySkin.off(p, text: p.mutedText, grain: false);
+    final skin = RubberKeySkin.off(p, text: p.mutedText);
     const keySize = Size(
       AppDesign.keyCompactHeight,
       AppDesign.keyCompactHeight - AppDesign.spaceSm,

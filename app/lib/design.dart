@@ -50,12 +50,11 @@ abstract final class AppDesign {
   static const actionHeroHeight = controlHeight;
   static const actionRadius = 8.0;
 
-  /// Rubber key: visual heights, base-edge band, hairline and grain tile.
+  /// Rubber key: visual heights, base-edge band and hairline.
   static const keyCompactHeight = 32.0;
   static const keyRegularHeight = 40.0;
   static const keyEdgeBand = 3.0;
   static const keyHairline = 1.0;
-  static const keyGrainTile = 48.0;
   /// Name column of an inline slider row (send name, then track, then key).
   static const inlineLabelWidth = 96.0;
   /// Smallest slider track an inline row may keep before the grid drops a column.
