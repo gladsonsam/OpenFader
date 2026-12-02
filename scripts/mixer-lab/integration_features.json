@@ -713,7 +713,10 @@
       "scope": "provider",
       "shared_paths": [
         "crates/core/src/lib.rs",
-        "app/lib/screens/debug.dart"
+        "app/lib/screens/debug.dart",
+        "app/lib/shell/settings_store.dart",
+        "app/lib/screens/settings/mixer_setup.dart",
+        "crates/engine/src/engine/commands/destination.rs"
       ],
       "engine_contracts": [
         "console_control_write",
@@ -722,7 +725,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "console": "Browse advertised native control descriptors with correct enum/range/type and guarded verified writes."
+        "console": "Browse advertised native control descriptors with correct enum/range/type and guarded verified writes.",
+        "shared_globals": "Every advertised shared global destination control is reachable in Mixer setup, grouped by provider target. Show unavailable readback, preserve access/session/revision guards and await independent write confirmation. Verify providers with differing or absent global controls. Browser JSON round-trips may encode 2.0 as 2; identical numeric values must pass while changed values, metadata, revisions and generations still fail, including integers beyond the JavaScript exact range."
       },
       "required_evidence": [
         "unit",
