@@ -58,12 +58,12 @@ A computer running OpenFader can host the mixer connection for other devices.
 In **Tools**, **Recorder & takes**, open **Audio setup** and expand **Remote server**.
 Set an optional server password, then enable access for app clients or browser clients.
 
-- In another OpenFader app, add a server using the computer's IP address or hostname and its app port.
+- In another OpenFader app, use **Discover** on Connections. Select **Connect** for an app server or **Open in browser** for a browser server. You can also add an app server manually using the computer's address and app port.
 - In a browser, open the browser address shown on the computer, such as `http://192.168.1.20:8846`.
 
 The browser loads the same OpenFader app and connects to the server's current mixer session.
 If the server has a password, enter it before connecting. With no password set, it connects directly.
-Keep the hosting computer running and both devices on the same network.
+Keep the hosting computer running and both devices on the same network. If local discovery is unavailable on your device or network, use the displayed address.
 
 ### Run the same server in Docker
 

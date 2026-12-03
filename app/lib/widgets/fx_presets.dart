@@ -19,19 +19,34 @@ class FxPresetActions extends StatelessWidget {
       return;
     }
     final action = await showAnchoredMenu<String>(anchor, [
-      const PopupMenuItem(value: 'store', child: Text('Store')),
+      PopupMenuItem(
+        value: 'store',
+        enabled: store.fxPresetCaptureError(captured) == null,
+        child: Tooltip(
+          message: store.fxPresetCaptureError(captured) ?? '',
+          child: const Text('Store'),
+        ),
+      ),
       const PopupMenuItem(value: 'library', child: Text('Recall / Manage')),
-      const PopupMenuItem(value: 'copy', child: Text('Copy')),
+      PopupMenuItem(
+        value: 'copy',
+        enabled: store.fxPresetCaptureError(captured) == null,
+        child: Tooltip(
+          message: store.fxPresetCaptureError(captured) ?? '',
+          child: const Text('Copy'),
+        ),
+      ),
       PopupMenuItem(
         value: 'paste',
         enabled: store.canPasteFxPreset(captured),
         child: const Text('Paste'),
       ),
-      const PopupMenuItem<String>(
-        enabled: false,
+      PopupMenuItem<String>(
+        value: 'reset',
+        enabled: store.resetFxError(captured) == null,
         child: Tooltip(
-          message: 'Verified reset values are unavailable.',
-          child: Text('Reset unavailable'),
+          message: store.resetFxError(captured) ?? 'Reset this FX slot.',
+          child: const Text('Reset'),
         ),
       ),
     ]);
@@ -63,6 +78,45 @@ class FxPresetActions extends StatelessWidget {
         error = store.copyFxPreset(captured);
       case 'paste':
         error = await store.pasteFxPreset(captured);
+      case 'reset':
+        final confirmed = await showAnchoredPopover<bool>(
+          anchor,
+          (context) => ConsolePanel(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ConsoleText(
+                    'Reset FX',
+                    role: ConsoleTextRole.sectionTitle,
+                  ),
+                  const SizedBox(height: AppDesign.spaceSm),
+                  const ConsoleText(
+                    'Restore native reset values and select None for this FX slot?',
+                  ),
+                  const SizedBox(height: AppDesign.spaceSm),
+                  ConsoleActionGroup(
+                    children: [
+                      ConsoleButton(
+                        label: 'Cancel',
+                        onPressed: () => Navigator.of(context).pop(false),
+                      ),
+                      ConsoleButton(
+                        label: 'Reset',
+                        icon: Icons.restore,
+                        onPressed: () => Navigator.of(context).pop(true),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          width: AppDesign.dialogMaxWidth,
+        );
+        if (confirmed != true || !anchor.mounted) return;
+        error = await store.resetFx(captured);
     }
     if (anchor.mounted) {
       InlineFeedbackScope.show(

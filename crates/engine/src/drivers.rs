@@ -551,6 +551,15 @@ pub trait DynDriver: Send + Sync {
         anyhow::bail!("guarded processor recall not supported")
     }
     fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> { Vec::new() }
+    /// Targets with a currently witnessed, provider-owned native reset recipe.
+    fn fx_reset_targets(&self) -> Vec<String> { Vec::new() }
+    async fn reset_fx_guarded(
+        &self, target: &str, snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let _ = (target, snapshot, context);
+        anyhow::bail!("Verified native FX reset unavailable for this provider")
+    }
     async fn apply_fx_preset_guarded(
         &self, target: &str, values: &openfader_core::fx::FxPresetValues,
         snapshot: &[openfader_core::destinations::DestinationControl],
@@ -1459,6 +1468,10 @@ macro_rules! impl_dyn_driver {
     async fn set_destination_control_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl]) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
         MixerDriver::set_destination_control_guarded(self, target, control, value, expected, snapshot).await
     }
+        fn fx_reset_targets(&self) -> Vec<String> { MixerDriver::fx_reset_targets(self) }
+        async fn reset_fx_guarded(&self, target: &str, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
+            MixerDriver::reset_fx_guarded(self, target, snapshot, context).await
+        }
         fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> { MixerDriver::factory_fx_presets(self) }
         async fn apply_fx_preset_guarded(&self, target: &str, values: &openfader_core::fx::FxPresetValues, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
             MixerDriver::apply_fx_preset_guarded(self, target, values, snapshot, context).await

@@ -435,6 +435,55 @@ class DeviceEntry {
   });
 }
 
+/// A native HTTPS or browser HTTP endpoint hint, never a mixer capability.
+class ServerEntry {
+  final String id;
+  final String name;
+  final String url;
+  final bool opensBrowser;
+  const ServerEntry({
+    required this.id,
+    required this.name,
+    required this.url,
+    required this.opensBrowser,
+  });
+
+  static ServerEntry? fromMap(Map node) {
+    final uri = Uri.tryParse(
+      node['url'] is String ? node['url'] as String : '',
+    );
+    final port = node['port'];
+    final browser = node['transport'] == 'browser';
+    if (node['kind'] != 'server' ||
+        node['id'] is! String ||
+        uri == null ||
+        uri.scheme != (browser ? 'http' : 'https') ||
+        uri.host.isEmpty ||
+        (node['transport'] != null &&
+            node['transport'] != 'native' &&
+            !browser) ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasQuery ||
+        uri.hasFragment ||
+        (uri.path.isNotEmpty && uri.path != '/') ||
+        port is! int ||
+        port < 1 ||
+        port > 65535 ||
+        uri.port != port ||
+        uri.host != node['ip']) {
+      return null;
+    }
+    return ServerEntry(
+      id: node['id'] as String,
+      name: node['name'] is String
+          ? node['name'] as String
+          : 'OpenFader server',
+      url: uri.replace(path: '').toString(),
+      opensBrowser: browser,
+    );
+  }
+}
+
 class FxSlot {
   final int slot;
   final String type;
@@ -599,7 +648,11 @@ class EngineState {
 
   List<FxSlot> fx = [];
   List<Map<String, dynamic>> routing = [];
+  List<Map<String, dynamic>> factoryProcessorPresets = const [];
   List<DeviceEntry> devices = [];
+  List<ServerEntry> servers = [];
+  String? serverDiscoveryRequest;
+  String? serverDiscoveryError;
   List<OfflineChange> offlineDiff = [];
   String linkState = '';
   String linkName = '';
@@ -641,6 +694,7 @@ class EngineState {
   /// Full advertised catalogue rows; availability is separate from hydration.
   Map<String, Map<String, dynamic>> parameterMetadata = {};
   List<FxPreset> factoryFxPresets = const [];
+  Set<String> fxResetTargets = const {};
   List<DestinationControlVm> destinationControls = const [];
   Set<String> meterTaps = {};
   int meterSeq = 0;
@@ -665,8 +719,10 @@ class EngineState {
     channelProcessingGuard = false;
     supportedParams.clear();
     parameterMetadata = {};
+    factoryProcessorPresets = const [];
     destinationControls = const [];
     factoryFxPresets = const [];
+    fxResetTargets = const {};
     meterTaps.clear();
     strips = [];
     topology = [];
@@ -768,6 +824,7 @@ class EngineState {
         consoleControlNodes.clear();
         destinationControls = const [];
         factoryFxPresets = const [];
+        fxResetTargets = const {};
         routing = [];
         fx = [];
         mainFader = null;
@@ -808,13 +865,22 @@ class EngineState {
         final epoch = e['epoch'];
         final rows = e['controls'];
         if (epoch is! int || epoch != _syncEpoch || rows is! List) return false;
+        final rawResetTargets = e['fx_reset_targets'] ?? const [];
+        if (rawResetTargets is! List ||
+            rawResetTargets.any((v) => v is! String || v.isEmpty)) {
+          return false;
+        }
+        final resetTargets = rawResetTargets.cast<String>().toSet();
+        if (resetTargets.length != rawResetTargets.length) return false;
         final factories = <FxPreset>[];
         final rawFactories = e['factory_fx_presets'] ?? const [];
         if (rawFactories is! List) return false;
         try {
           for (final row in rawFactories) {
             if (row is! Map<String, dynamic>) return false;
-            factories.add(FxPreset.fromJson(row, factory: true, provider: driver));
+            factories.add(
+              FxPreset.fromJson(row, factory: true, provider: driver),
+            );
           }
         } on FormatException {
           return false;
@@ -831,8 +897,21 @@ class EngineState {
           }
           controls.add(control);
         }
+        if (resetTargets.any(
+          (target) => !controls.any(
+            (c) =>
+                c.target == target && c.surface == 'fx' && c.id == 'algorithm',
+          ),
+        )) {
+          return false;
+        }
+        final resetChanged =
+            fxResetTargets.length != resetTargets.length ||
+            !fxResetTargets.containsAll(resetTargets);
+        fxResetTargets = Set.unmodifiable(resetTargets);
         factoryFxPresets = List.unmodifiable(factories);
-        if (controls.length == destinationControls.length &&
+        if (!resetChanged &&
+            controls.length == destinationControls.length &&
             Iterable.generate(controls.length)
                 .every((i) => controls[i] == destinationControls[i])) {
           return false;
@@ -918,6 +997,14 @@ class EngineState {
         if (nextDriver != driver) _resetDesk();
         driver = nextDriver;
         capsReady = true;
+        final factory = e['factory_processor_presets'];
+        factoryProcessorPresets = factory is List
+            ? List.unmodifiable([
+                for (final item in factory)
+                  if (item is Map<String, dynamic>)
+                    Map<String, dynamic>.unmodifiable(item),
+              ])
+            : const [];
         inputProcessorGuard = e['input_processor_guard'] == true;
         channelProcessingGuard = e['channel_processing_guard'] == true;
         final nativeCaps = NativeSnapshotsVm.fromCaps(
@@ -999,7 +1086,8 @@ class EngineState {
           var valid = raw is List;
           if (raw is List) {
             for (final item in raw) {
-              if (item is! Map || item['processor'] is! String ||
+              if (item is! Map ||
+                  item['processor'] is! String ||
                   (item['processor'] as String).isEmpty ||
                   !seen.add(item['processor'] as String) ||
                   item['strip_keys'] is! List) {
@@ -1007,16 +1095,25 @@ class EngineState {
                 break;
               }
               final keys = item['strip_keys'] as List;
-              if (keys.any((key) => key is! String || key.isEmpty || !known.contains(key)) ||
+              if (keys.any(
+                    (key) =>
+                        key is! String || key.isEmpty || !known.contains(key),
+                  ) ||
                   keys.toSet().length != keys.length) {
                 valid = false;
                 break;
               }
-              parsed.add(GuardedProcessorTargets(item['processor'] as String,
-                  Set<String>.unmodifiable(keys.cast<String>())));
+              parsed.add(
+                GuardedProcessorTargets(
+                  item['processor'] as String,
+                  Set<String>.unmodifiable(keys.cast<String>()),
+                ),
+              );
             }
           }
-          guardedProcessorTargets = valid ? List.unmodifiable(parsed) : const [];
+          guardedProcessorTargets = valid
+              ? List.unmodifiable(parsed)
+              : const [];
         }
         final rawPairs = e['stereo_pairs'];
         final parsedPairs = <List<int>>[];
@@ -1097,21 +1194,25 @@ class EngineState {
             'comp_out',
           ]) {
             final value = row[key];
-            if (value is num && value.isFinite) values[key] = value.toDouble();
+            if (value is num &&
+                value.isFinite &&
+                (!key.endsWith('_reduction') || value >= 0)) {
+              values[key] = value.toDouble();
+            }
           }
-          if (values.length != 6 ||
-              values['gate_reduction']! < 0 ||
-              values['comp_reduction']! < 0) {
-            continue;
-          }
+          // Keep gate-only, comp-only and partial measured rows. Missing values
+          // stay absent, including unsupported processors; never insert zeros.
+          if (values.isEmpty) continue;
           final rawChannel = row['ch'] as num;
           if (!rawChannel.isFinite || rawChannel < 0 || rawChannel % 1 != 0) {
             continue;
           }
           final ch = rawChannel.toInt();
           dynamicsMeters[ch] = values;
-          grGate[ch] = values['gate_reduction']!;
-          grComp[ch] = values['comp_reduction']!;
+          final gateReduction = values['gate_reduction'];
+          final compReduction = values['comp_reduction'];
+          if (gateReduction != null) grGate[ch] = gateReduction;
+          if (compReduction != null) grComp[ch] = compReduction;
         }
         return false;
       case 'automix_gain':
@@ -1290,6 +1391,19 @@ class EngineState {
             if (p is Map)
               {for (final kv in p.entries) kv.key.toString(): kv.value},
         ];
+        return true;
+      case 'servers':
+        if (e['request_id'] != serverDiscoveryRequest) return false;
+        final raw = e['list'];
+        final found = <String, ServerEntry>{};
+        if (raw is List) {
+          for (final node in raw.whereType<Map>()) {
+            final server = ServerEntry.fromMap(node);
+            if (server != null) found[server.url] = server;
+          }
+        }
+        servers = found.values.toList();
+        serverDiscoveryError = e['error'] as String?;
         return true;
       case 'devices':
         final raw = (e['list'] as List?) ?? const [];

@@ -419,6 +419,18 @@ class FakeSimEngine implements EngineApi {
         return;
       case 'refresh_devices':
       case 'discover_devices':
+        if (c['cmd'] == 'discover_devices') {
+          _mailbox.add(
+            jsonEncode({
+              'type': 'servers',
+              'request_id': c['request_id'],
+              'list': [],
+              'scanned_at': 0,
+              'error':
+                  'Server discovery is unavailable in the fallback engine.',
+            }),
+          );
+        }
         _mailbox.add(
           jsonEncode({'type': 'devices', 'list': [], 'scanned_at': 0}),
         );

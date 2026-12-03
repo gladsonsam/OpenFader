@@ -6,31 +6,57 @@ import 'core/fx_presets.dart';
 import 'core/local_library.dart';
 
 class Cmds {
+  static String fxReset(String requestId, FxPresetTarget target) => jsonEncode({
+    'cmd': 'fx_reset',
+    'request_id': requestId,
+    'epoch': target.controls.first.epoch,
+    'target': target.target,
+    'guard': target.controls.map((r) => r.descriptor).toList(),
+  });
+
   static String fxPreset(
-    String requestId, FxPresetTarget target, FxPresetValues values,
+    String requestId,
+    FxPresetTarget target,
+    FxPresetValues values,
   ) => jsonEncode({
-    'cmd': 'fx_preset', 'request_id': requestId,
-    'epoch': target.controls.first.epoch, 'target': target.target,
+    'cmd': 'fx_preset',
+    'request_id': requestId,
+    'epoch': target.controls.first.epoch,
+    'target': target.target,
     'values': values.toJson(),
     'guard': target.controls.map((r) => r.descriptor).toList(),
   });
 
   static String consoleControls(String requestId, String path) => jsonEncode({
-        'cmd': 'console_controls', 'request_id': requestId, 'path': path,
-      });
-  static String consoleControlSet(String requestId, int epoch, String path,
-          Object? value, Object revision) => jsonEncode({
-        'cmd': 'console_control_set', 'request_id': requestId, 'epoch': epoch,
-        'path': path, 'value': value, 'revision': revision,
-      });
+    'cmd': 'console_controls',
+    'request_id': requestId,
+    'path': path,
+  });
+  static String consoleControlSet(
+    String requestId,
+    int epoch,
+    String path,
+    Object? value,
+    Object revision,
+  ) => jsonEncode({
+    'cmd': 'console_control_set',
+    'request_id': requestId,
+    'epoch': epoch,
+    'path': path,
+    'value': value,
+    'revision': revision,
+  });
   static String connectSim() => '{"cmd":"connect","driver":"sim"}';
   static String connect([String driver = 'sim', String? addr]) => addr == null
       ? '{"cmd":"connect","driver":${_q(driver)}}'
       : '{"cmd":"connect","driver":${_q(driver)},"addr":${_q(addr)}}';
   static String scan() => '{"cmd":"scan"}';
   static String refreshDevices(String requestId, List<String> hosts) =>
-      jsonEncode(
-          {'cmd': 'refresh_devices', 'request_id': requestId, 'hosts': hosts});
+      jsonEncode({
+        'cmd': 'refresh_devices',
+        'request_id': requestId,
+        'hosts': hosts,
+      });
 
   /// Local storage only; does not probe, connect, or disconnect a mixer.
   static String forgetSavedMixers(String requestId) {
@@ -65,31 +91,44 @@ class Cmds {
   static String param(int ch, String field, Object value) =>
       '{"cmd":"param","ch":$ch,"field":${_q(field)},"value":${jsonEncode(value)}}';
   static String destinationParam(
-          String requestId, DestinationControlVm target, double value,
-          {List<DestinationControlVm>? guard}) =>
-      jsonEncode({
-        'cmd': 'destination_param',
-        if (guard != null) 'guard': guard.map((c) => c.descriptor).toList(),
-        'request_id': requestId,
-        'target': target.target,
-        'control': target.id,
-        'epoch': target.epoch,
-        'expected': target.wireValue(target.value ?? double.nan) ??
-            (throw ArgumentError.value(target.value, 'expected',
-                'Destination value is outside its wire domain')),
-        'value': target.wireValue(value) ??
-            (throw ArgumentError.value(value, 'value',
-                'Destination value is outside its wire domain')),
-      });
+    String requestId,
+    DestinationControlVm target,
+    double value, {
+    List<DestinationControlVm>? guard,
+  }) => jsonEncode({
+    'cmd': 'destination_param',
+    if (guard != null) 'guard': guard.map((c) => c.descriptor).toList(),
+    'request_id': requestId,
+    'target': target.target,
+    'control': target.id,
+    'epoch': target.epoch,
+    'expected':
+        target.wireValue(target.value ?? double.nan) ??
+        (throw ArgumentError.value(
+          target.value,
+          'expected',
+          'Destination value is outside its wire domain',
+        )),
+    'value':
+        target.wireValue(value) ??
+        (throw ArgumentError.value(
+          value,
+          'value',
+          'Destination value is outside its wire domain',
+        )),
+  });
   static String paramGuarded(
-          int ch, String field, Object value, Map<String, Object> expect) =>
-      jsonEncode({
-        'cmd': 'param_guarded',
-        'ch': ch,
-        'field': field,
-        'value': value,
-        'expect': expect
-      });
+    int ch,
+    String field,
+    Object value,
+    Map<String, Object> expect,
+  ) => jsonEncode({
+    'cmd': 'param_guarded',
+    'ch': ch,
+    'field': field,
+    'value': value,
+    'expect': expect,
+  });
   static String spectrumTarget(int? ch) =>
       '{"cmd":"spectrum_target","ch":${ch ?? 'null'}}';
   static String focus(List<int> chs) => chs.length == 1
@@ -100,7 +139,10 @@ class Cmds {
   static String listShows() => '{"cmd":"list_shows"}';
   static String localLibraryStatus() => '{"cmd":"local_library_status"}';
   static String localLibraryMutate(
-      String requestId, int expectedRevision, LocalLibraryAction action) {
+    String requestId,
+    int expectedRevision,
+    LocalLibraryAction action,
+  ) {
     if (requestId.isEmpty || expectedRevision < 0) {
       throw ArgumentError('A request id and current revision are required');
     }
@@ -134,8 +176,12 @@ class Cmds {
       '{"cmd":"fx_bypass","slot":$slot,"bypass":$bypass}';
   static String fxOn(int slot, bool on) =>
       '{"cmd":"fx_on","slot":$slot,"on":$on}';
-  static String patchSet(int strip, String group, int index,
-          {String target = ''}) =>
+  static String patchSet(
+    int strip,
+    String group,
+    int index, {
+    String target = '',
+  }) =>
       '{"cmd":"patch_set","strip":$strip,"group":${_q(group)},"index":$index,"target":${_q(target)}}';
   static String patchClear(int strip, {String target = ''}) =>
       '{"cmd":"patch_clear","strip":$strip,"target":${_q(target)}}';

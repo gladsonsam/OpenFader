@@ -36,16 +36,19 @@
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
         "app/lib/screens/connection.dart",
-        "app/lib/ui/controls/console_select.dart"
+        "app/lib/ui/controls/console_select.dart",
+        "app/lib/engine.dart",
+        "app/lib/shell/connection_store.dart"
       ],
       "acceptance": {
-        "manual_connection_ui": "Inspect manual connection at realistic device sizes: labels above controls, no redundant Automatic helper, correct model/server choices, unchanged staged values and honest validation. Verify Open mixer returns to the current connection without a duplicate home back button. UI review does not establish automatic model identification on this exact firmware."
+        "manual_connection_ui": "Inspect manual connection at realistic device sizes: labels above controls, no redundant Automatic helper, correct model/server choices, unchanged staged values and honest validation. Verify Open mixer returns to the current connection without a duplicate home back button. UI review does not establish automatic model identification on this exact firmware.",
+        "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently."
       }
     },
     "catalogue": {
       "state": "implemented",
-      "reason": "The app uses the provider\u2019s channel topology and control ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "The app uses the provider\u2019s channel topology and control ranges.",
+      "reason": "The app uses the provider’s channel topology and control ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "The app uses the provider’s channel topology and control ranges.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -91,8 +94,8 @@
     },
     "fader_law": {
       "state": "implemented",
-      "reason": "The mixer\u2019s registered fader law is used for level readouts. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "The mixer\u2019s registered fader law is used for level readouts.",
+      "reason": "The mixer’s registered fader law is used for level readouts. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "The mixer’s registered fader law is used for level readouts.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -119,7 +122,10 @@
         "app/lib/screens/processing_dynamics.dart",
         "crates/proto-dl32s/src/metadata.rs",
         "crates/proto-dl32s/src/strips.rs"
-      ]
+      ],
+      "acceptance": {
+        "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate."
+      }
     },
     "preamps": {
       "state": "implemented",
@@ -136,12 +142,21 @@
       ]
     },
     "stereo_links": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Input and Return stereo links have directional guarded read/write wiring. Aux and Subgroup pairs expose read-only observed directional link state through provider descriptors; writable bus copy semantics remain unverified.",
+      "references": [
+        "crates/proto-dl32s/src/assignments.rs",
+        "crates/proto-dl32s/src/solo.rs",
+        "app/lib/core/destination_controls.dart",
+        "app/lib/screens/settings/mixer_setup.dart"
+      ],
+      "acceptance": {
+        "links": "Verify both directions, asymmetric/unknown readback, names, preserved preamp/source fields and unlink behavior on exact hardware. Aux/Subgroup state is read only; do not infer writable copy semantics from inputs."
+      }
     },
     "input_routing": {
       "state": "implemented",
-      "reason": "Provider-owned routing exposes a direct A/B toggle and an adjacent edit action for bank source dropdowns. Source names and patch-bank labels come from provider descriptors. Clear/restore and stale-bank guards are retained. Physical linked-input and recovery acceptance remains separate.",
+      "reason": "Provider-owned routing exposes a direct A/B toggle and an adjacent source control opening an anchored bank-assignment popup. Source names and patch-bank labels come from provider descriptors. Clear/restore and stale-bank guards are retained. Physical linked-input and recovery acceptance remains separate.",
       "public_note": "Input source routing is integrated; available patch points depend on the model.",
       "references": [
         "crates/proto-dl32s/src/lib.rs",
@@ -154,7 +169,8 @@
         "crates/proto-dl32s/src/metadata.rs"
       ],
       "acceptance": {
-        "input_banks": "On the physical DL32S verify separate A/B patch edits, active A/B switching, truthful active-source labels, unchanged dormant bank and preamp/source guards, stale dialog rejection and exact restoration. Also inspect single-bank providers and unavailable choices at default/narrow sizes and both target densities. Verify the compact Source controls at realistic phone, tablet and desktop viewports, including dropdowns, locked/read-only banks and providers without A/B selection. When the source dropdown wraps, A/B must share the full row equally."
+        "input_banks": "On the physical DL32S verify separate A/B patch edits, active A/B switching, truthful active-source labels, unchanged dormant bank and preamp/source guards, stale dialog rejection and exact restoration. Also inspect single-bank providers and unavailable choices at default/narrow sizes and both target densities. Verify the compact Source controls at realistic phone, tablet and desktop viewports, including dropdowns, locked/read-only banks and providers without A/B selection. When the source dropdown wraps, A/B must share the full row equally.",
+        "anchored_pickers": "Source bank and routing pickers open beside the actual pointer/keyboard trigger, with bounded scrolling, live source labels, full hit targets, unchanged confirmations and stale/access guards. No center-bottom choice sheets. Inspect realistic phone/tablet/desktop and keyboard/edge triggers."
       }
     },
     "output_routing": {
@@ -168,8 +184,8 @@
     },
     "sends": {
       "state": "implemented",
-      "reason": "Send controls use the mixer\u2019s destination list. Shared destination choices use compact dropdowns with provider-owned values and guarded writes; layout adapts to the send surface width. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Send controls use the mixer\u2019s destination list.",
+      "reason": "Send controls use the mixer’s destination list. Shared destination choices use compact dropdowns with provider-owned values and guarded writes; layout adapts to the send surface width. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "Send controls use the mixer’s destination list.",
       "references": [
         "app/lib/screens/processing_assignments.dart",
         "crates/proto-dl32s/src/driver.rs",
@@ -196,20 +212,22 @@
     },
     "solo": {
       "state": "partial",
-      "reason": "Solo control is implemented for supported strips. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Solo is available for input channels; output solo is unavailable.",
+      "reason": "Provider-owned solo descriptors and UI consumers cover Input, Return, FX send/return, Aux, Subgroup and VCA. Exact-family native behavior and linked-pair acceptance remain partial.",
+      "public_note": "Solo controls are integrated for advertised destinations.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
         "crates/engine/src/drivers.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "crates/proto-dl32s/src/solo.rs",
+        "app/lib/core/destination_controls.dart"
       ]
     },
     "meters": {
       "state": "partial",
-      "reason": "Input dynamics telemetry covers CH1\u201332 only; Return and FX-return processor IN/GR/OUT are not integrated. Return level meters use a separate feed. EQ views automatically acquire known input/Return 1\u20132 analyzer feeds using a client-owned, revision-witnessed lease. Release restores only unchanged owned state; peer and ABA changes relinquish restoration. Enable/source controls stay internal. Telemetry is unavailable while enable is unknown/off and clears on enable/source changes. Exact-model acceptance remains partial. Preview/detail consistency and channel coverage require fresh manual UI and exact-model hardware verification.",
+      "reason": "Input CH1–32 dynamics and Return1/2 compressor IN/GR/OUT telemetry are wired through independently nullable fields. Return gates and FX-return dynamics are unavailable. The 307-word request preserves the prior 301-word prefix and appends verified Return compressor addresses259–261 and263–265; shorter shapes withdraw absent telemetry. Native compressor enable/threshold response corroborates Return measurements without acoustic calibration. EQ analyzer ownership/following is implemented; failure/reconnect, partial-frame runtime and complete exact-family acceptance remain Testing needed.",
       "public_note": "Channel levels and input/Return analyzer following are integrated. Return dynamics meters are unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
@@ -228,20 +246,29 @@
         "crates/transport/src/mackie/dl32s_meters.rs",
         "app/lib/screens/processing_dynamics.dart",
         "app/lib/screens/processing_eq.dart",
-        "app/lib/state/app_store_meters.dart"
+        "app/lib/state/app_store_meters.dart",
+        "app/lib/engine.dart",
+        "app/lib/core/channel_views.dart"
       ],
       "acceptance": {
-        "shared_rta": "On physical DL32S verify automatic input/Return 1\u20132 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
+        "shared_rta": "On physical DL32S verify automatic input/Return 1–2 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
       }
     },
     "fx": {
       "state": "partial",
-      "reason": "Effect selection and parameter controls are implemented; a whole-slot on/bypass control is not integrated.",
+      "reason": "Provider-owned FX selection, parameters, guarded user presets, clipboard and 70 immutable factory presets are wired. Complete known active fields use serialized writes, selector-first cross-algorithm ordering and independent complete readback with untouched sibling/revision guards. Recall can recover a known None/invalid active-field slot; capture remains strict. Reset templates are limited to physically inspected Plate and Tape Echo source algorithms; other resets remain unavailable. Native mute means Return mute; whole-slot bypass remains unverified. Aggregate runtime and exact-model acceptance remain incomplete.",
       "public_note": "Effect selection and parameters are available. Whole-slot on/bypass is unavailable.",
       "references": [
         "crates/proto-dl32s/src/lib.rs",
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/fx.dart"
+        "app/lib/screens/fx.dart",
+        "crates/proto-dl32s/src/fx.rs",
+        "crates/proto-dl32s/src/fx/writes.rs",
+        "crates/proto-dl32s/src/fx/factory.rs",
+        "app/lib/state/app_store_fx_presets.dart",
+        "app/lib/widgets/fx_presets.dart",
+        "crates/proto-dl32s/src/fx/reset.rs",
+        "crates/proto-dl32s/src/fx/reset-provenance.md"
       ]
     },
     "local_scenes": {
@@ -253,8 +280,18 @@
       "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
     },
     "processor_presets": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Local guarded processor presets and clipboard are wired. Provider factory catalogue admits20 explicit-model0 EQ and8 compressor candidates against native schemas; unsupported/missing-model and legacy records stay excluded. Native Brass - Mid Scoop confirms representative direct Q/frequency/gain mapping and preserved HPF enable. Full catalogue and return-family acceptance remains incomplete.",
+      "references": [
+        "app/lib/core/processor_presets.dart",
+        "app/lib/state/app_store_presets.dart",
+        "app/lib/widgets/processor_preset_library.dart",
+        "crates/proto-dl32s/src/factory_processor_presets.rs",
+        "scripts/mixer-lab/factory-processor-presets/PROVENANCE.md"
+      ],
+      "acceptance": {
+        "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer’s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
+      }
     },
     "console_controls": {
       "state": "partial",
@@ -296,13 +333,13 @@
       ],
       "public_note": "Testing needed. Requires matching USB audio interface and successful routing readback.",
       "acceptance": {
-        "routing": "On DL32S hardware verify default 1\u201332 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery in the running app. On DL32S hardware verify default 1\u201332 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery on both required simulators."
+        "routing": "On DL32S hardware verify default 1–32 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery in the running app. On DL32S hardware verify default 1–32 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery on both required simulators."
       }
     },
     "pan_balance": {
       "state": "implemented",
-      "reason": "Pan and balance controls use the provider\u2019s supported strips and ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Pan and balance controls use the provider\u2019s supported strips and ranges.",
+      "reason": "Pan and balance controls use the provider’s supported strips and ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "Pan and balance controls use the provider’s supported strips and ranges.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -313,8 +350,21 @@
       ]
     },
     "output_processing": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Provider-owned Main/Aux/Subgroup output processing is wired. Native Main, Aux1 and Subgroup1 inspection confirms outer-band shelf Q is inactive while Bell exposes Q; generic fixed dependency descriptors, native validation and shape-first guarded preset transitions implement this behavior. Full output domains and exact-model acceptance remain incomplete.",
+      "references": [
+        "crates/proto-dl32s/src/output_processing.rs",
+        "crates/proto-dl32s/src/output_processing/map.rs",
+        "crates/core/src/destinations.rs",
+        "crates/engine/src/engine/commands/destination.rs",
+        "app/lib/core/destination_controls.dart",
+        "app/lib/screens/output_processing.dart",
+        "app/lib/state/app_store_output_presets.dart",
+        "app/lib/state/app_store_destinations.dart"
+      ],
+      "acceptance": {
+        "shape_applicability": "On exact hardware verify Main/Aux/Subgroup Bell/Shelf visibility, native rejection of dormant Q, independent shape/value readback, retained Q, shape-first preset recall in both directions, malformed/legacy presets and peer/ABA shape changes. Preserve complete dormant-state witnesses; do not refresh untouched siblings after one write. Inspect default/narrow and both target densities."
+      }
     }
   },
   "evidence": [],

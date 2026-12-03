@@ -433,7 +433,9 @@ mixin _AppStorePresets on _AppStoreContext {
       if (!_presetCompatible(target, parsed)) continue;
       final fields = _presetFields(target);
       if (fields.any((field) => !parsed.values.containsKey(field)) ||
-          parsed.values.keys.any((field) => !fields.contains(field))) continue;
+          parsed.values.keys.any((field) => !fields.contains(field))) {
+        continue;
+      }
       factory.add(
         ProcessorPreset(
           id: parsed.id,
@@ -560,8 +562,9 @@ mixin _AppStorePresets on _AppStoreContext {
       ProcessorPresetTarget target, String id, String name) async {
     try {
       final preset = await _findProcessorPreset(target, id);
-      if (preset.isFactory)
+      if (preset.isFactory) {
         return 'Factory presets are read-only. Copy this preset first.';
+      }
       final error =
           presetTargetError(target) ?? validateProcessorPresetName(name);
       if (error != null) return error;
@@ -578,8 +581,9 @@ mixin _AppStorePresets on _AppStoreContext {
       ProcessorPresetTarget target, String id) async {
     try {
       final preset = await _findProcessorPreset(target, id);
-      if (preset.isFactory)
+      if (preset.isFactory) {
         return 'Factory presets are read-only. Copy this preset first.';
+      }
       final error = presetTargetError(target);
       if (error != null) return error;
       await _processorPresets.delete(id);

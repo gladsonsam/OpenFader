@@ -1162,6 +1162,15 @@ pub trait MixerDriver: Send + Sync {
 
     /// Complete provider-owned algorithm parameters; excludes routing and mute.
     fn factory_fx_presets(&self) -> Vec<fx::FxFactoryPreset> { Vec::new() }
+    /// Targets with a currently witnessed, provider-owned native reset recipe.
+    fn fx_reset_targets(&self) -> Vec<String> { Vec::new() }
+    async fn reset_fx_guarded(
+        &self, target: &str, snapshot: &[destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let _ = (target, snapshot, context);
+        anyhow::bail!("Verified native FX reset unavailable for this provider")
+    }
     async fn apply_fx_preset_guarded(
         &self, target: &str, values: &fx::FxPresetValues,
         snapshot: &[destinations::DestinationControl],

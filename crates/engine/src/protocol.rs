@@ -356,6 +356,13 @@ pub enum Cmd {
         values: openfader_core::fx::FxPresetValues,
         guard: Vec<serde_json::Value>,
     },
+    /// Provider-owned native reset, admitted only for explicitly witnessed sources.
+    FxReset {
+        request_id: String,
+        epoch: u64,
+        target: String,
+        guard: Vec<serde_json::Value>,
+    },
     /// Captured destination-wide edit; distinct from strip-local send taps.
     DestinationParam {
         /// Complete original processor descriptors for a guarded recall step.
@@ -496,6 +503,7 @@ impl Cmd {
             "bus_fader",
             "destination_param",
             "fx_preset",
+            "fx_reset",
             "bus_mute",
             "subgroup_fader",
             "subgroup_mute",
@@ -993,6 +1001,8 @@ pub enum Event {
     },
     /// Provider-described controls shared by all sends to a destination.
     DestinationControls {
+        #[serde(default)]
+        fx_reset_targets: Vec<String>,
         #[serde(default)]
         factory_fx_presets: Vec<openfader_core::fx::FxFactoryPreset>,
         epoch: u64,

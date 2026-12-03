@@ -5,6 +5,7 @@
 import '../core/channel_name.dart';
 import '../core/destination_controls.dart';
 import '../core/processor_presets.dart';
+
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -18,7 +19,6 @@ import '../core/audio_spectrum_peaks.dart';
 import '../engine.dart' show AudioSpectrumFrame;
 import '../settings/prefs.dart';
 import '../mixer/geometry.dart';
-import '../widgets/mobile_reference_width.dart';
 import '../widgets/processing_layout.dart';
 import '../widgets/channel/graph_node.dart';
 import '../widgets/channel/eq_shape_glyph.dart';
@@ -89,7 +89,8 @@ abstract class ChannelStore extends ChangeNotifier
 
   ValueListenable<AudioSpectrumPeaks> get audioSpectrumPeaks =>
       const AlwaysStoppedAnimation<AudioSpectrumPeaks>(
-          AudioSpectrumPeaks.empty());
+        AudioSpectrumPeaks.empty(),
+      );
 
   void resetAudioSpectrumPeaks() {}
   bool get canTargetChannelSpectrum => false;
@@ -119,7 +120,9 @@ abstract class ChannelStore extends ChangeNotifier
   List<ChannelInputSourceVm> get inputSourcePatches =>
       inputSource == null ? const [] : [inputSource!];
   void setInputSource(
-      ChannelInputSourceVm snapshot, ChannelInputSourceChoice choice) {}
+    ChannelInputSourceVm snapshot,
+    ChannelInputSourceChoice choice,
+  ) {}
   ChannelSourceModeVm? get sourceMode => null;
   void setSourceMode(ChannelSourceModeVm snapshot, int mode) {}
 
@@ -147,8 +150,9 @@ abstract class ChannelStore extends ChangeNotifier
   List<DestinationControlVm> get inputInserts => const [];
   ChannelInsertVm? get inputInsert => null;
   Future<String?> setInputInsert(
-          ChannelInsertVm snapshot, double value) async =>
-      'Insert control unavailable.';
+    ChannelInsertVm snapshot,
+    double value,
+  ) async => 'Insert control unavailable.';
   List<DestinationControlVm> get automixSettings => const [];
   ChannelEqVm get eq;
   ChannelDynVm get gate;
@@ -156,8 +160,9 @@ abstract class ChannelStore extends ChangeNotifier
   List<ChannelSendVm> get sends;
   bool destinationControlIsCurrent(DestinationControlVm control) => false;
   Future<String?> setDestinationControl(
-          DestinationControlVm control, double value) async =>
-      'Destination control unavailable.';
+    DestinationControlVm control,
+    double value,
+  ) async => 'Destination control unavailable.';
   int get subgroupCount;
   int get muteGroupCount;
   String muteGroupLabel(int g);
@@ -206,16 +211,17 @@ class ChannelFocus {
   double get max => resolveRange?.call()?.last ?? _max;
   final ValueChanged<double> apply;
 
-  const ChannelFocus(
-      {required this.title,
-      required this.label,
-      required this.text,
-      this.entryText,
-      this.valueListenable,
-      required this._min,
-      required this._max,
-      this.resolveRange,
-      required this.apply});
+  const ChannelFocus({
+    required this.title,
+    required this.label,
+    required this.text,
+    this.entryText,
+    this.valueListenable,
+    required this._min,
+    required this._max,
+    this.resolveRange,
+    required this.apply,
+  });
 }
 
 class ChannelPage extends StatefulWidget {
@@ -230,13 +236,14 @@ class ChannelPage extends StatefulWidget {
   /// Positive steps select the next channel in the shell's bank/layer order.
   final ValueChanged<int>? onChannelStep;
 
-  const ChannelPage(
-      {super.key,
-      required this.stripKey,
-      required this.store,
-      this.mixerControls,
-      this.controlFocus,
-      this.onChannelStep});
+  const ChannelPage({
+    super.key,
+    required this.stripKey,
+    required this.store,
+    this.mixerControls,
+    this.controlFocus,
+    this.onChannelStep,
+  });
 
   @override
   State<ChannelPage> createState() => _ChannelPageState();
@@ -297,8 +304,9 @@ class _ChannelPageState extends State<ChannelPage> {
     // Advancing brings the next processor in from below on an up swipe.
     _motionDirection = tab.index >= store.tab.index ? 1 : -1;
     store.setTab(tab);
-    _focus.value =
-        tab == ChannelTab.eq ? eqFreqFocus(store, store.eq.selectedBand) : null;
+    _focus.value = tab == ChannelTab.eq
+        ? eqFreqFocus(store, store.eq.selectedBand)
+        : null;
   }
 
   ChannelTab _navigationTab(ChannelStore store) =>
@@ -312,8 +320,12 @@ class _ChannelPageState extends State<ChannelPage> {
   }
 
   void _finishSwipe(
-      ChannelStore store, Axis axis, double distance, double velocity,
-      {bool flickOnly = false}) {
+    ChannelStore store,
+    Axis axis,
+    double distance,
+    double velocity, {
+    bool flickOnly = false,
+  }) {
     if (!mounted) return;
     final start = _swipeTab;
     _swipeTab = null;
@@ -326,7 +338,8 @@ class _ChannelPageState extends State<ChannelPage> {
         store.connectionEpoch != _swipeEpoch) {
       return;
     }
-    final flick = distance.abs() >= AppDesign.pageFlingDistance &&
+    final flick =
+        distance.abs() >= AppDesign.pageFlingDistance &&
         velocity.abs() >= AppDesign.pageFlingVelocity &&
         velocity.sign == distance.sign;
     if (!flick && (flickOnly || distance.abs() < AppDesign.pageSwipeDistance)) {
@@ -350,10 +363,13 @@ class _ChannelPageState extends State<ChannelPage> {
 
   void _previewSwipe(Axis axis, double distance) {
     if (!mounted || _swipeMultiTouch || _swipeTab == null) return;
-    final shift = (distance * AppDesign.pageDragFeedback)
-        .clamp(-AppDesign.pageSwipeDistance, AppDesign.pageSwipeDistance);
-    _swipeFeedback.value =
-        axis == Axis.horizontal ? Offset(shift, 0) : Offset(0, shift);
+    final shift = (distance * AppDesign.pageDragFeedback).clamp(
+      -AppDesign.pageSwipeDistance,
+      AppDesign.pageSwipeDistance,
+    );
+    _swipeFeedback.value = axis == Axis.horizontal
+        ? Offset(shift, 0)
+        : Offset(0, shift);
   }
 
   bool _trackScrollEdge(ScrollNotification notification) {
@@ -376,7 +392,8 @@ class _ChannelPageState extends State<ChannelPage> {
     final delta = details.delta.dy;
     // A deliberate outward drag at a boundary can navigate at any speed.
     // Within a long page only a fast flick navigates; slow drags still scroll.
-    final outward = (_scrollStartedAtTop &&
+    final outward =
+        (_scrollStartedAtTop &&
             notification.metrics.extentBefore <= .5 &&
             delta > 0) ||
         (_scrollStartedAtBottom &&
@@ -411,8 +428,11 @@ class _ChannelPageState extends State<ChannelPage> {
     }
   }
 
-  void _endSwipePointer(ChannelStore store, PointerEvent event,
-      {bool trackPosition = true}) {
+  void _endSwipePointer(
+    ChannelStore store,
+    PointerEvent event, {
+    bool trackPosition = true,
+  }) {
     if (trackPosition) {
       _swipeVelocity?.addPosition(event.timeStamp, event.position);
     }
@@ -430,8 +450,13 @@ class _ChannelPageState extends State<ChannelPage> {
         return;
       }
       if (scroll) {
-        _finishSwipe(store, Axis.vertical, distance, velocity,
-            flickOnly: flickOnly);
+        _finishSwipe(
+          store,
+          Axis.vertical,
+          distance,
+          velocity,
+          flickOnly: flickOnly,
+        );
       } else {
         _swipeTab = null;
         _swipeFeedback.value = Offset.zero;
@@ -447,7 +472,9 @@ class _ChannelPageState extends State<ChannelPage> {
       onPointerUp: (event) => _endSwipePointer(store, event),
       onPointerPanZoomStart: (event) => _startSwipePointer(store, event),
       onPointerPanZoomUpdate: (event) => _swipeVelocity?.addPosition(
-          event.timeStamp, event.position + event.pan),
+        event.timeStamp,
+        event.position + event.pan,
+      ),
       onPointerPanZoomEnd: (event) =>
           _endSwipePointer(store, event, trackPosition: false),
       onPointerCancel: (event) {
@@ -469,15 +496,23 @@ class _ChannelPageState extends State<ChannelPage> {
             _swipeDistance += details.delta.dx;
             _previewSwipe(Axis.horizontal, _swipeDistance);
           },
-          onHorizontalDragEnd: (details) => _finishSwipe(store, Axis.horizontal,
-              _swipeDistance, details.primaryVelocity ?? 0),
+          onHorizontalDragEnd: (details) => _finishSwipe(
+            store,
+            Axis.horizontal,
+            _swipeDistance,
+            details.primaryVelocity ?? 0,
+          ),
           onVerticalDragStart: (_) => _swipeDistance = 0,
           onVerticalDragUpdate: (details) {
             _swipeDistance += details.delta.dy;
             _previewSwipe(Axis.vertical, _swipeDistance);
           },
-          onVerticalDragEnd: (details) => _finishSwipe(store, Axis.vertical,
-              _swipeDistance, details.primaryVelocity ?? 0),
+          onVerticalDragEnd: (details) => _finishSwipe(
+            store,
+            Axis.vertical,
+            _swipeDistance,
+            details.primaryVelocity ?? 0,
+          ),
           child: child,
         ),
       ),
@@ -494,97 +529,132 @@ class _ChannelPageState extends State<ChannelPage> {
           listenable: Listenable.merge([widget.store, PrefsService.instance]),
           builder: (context, _) {
             final store = widget.store;
-            final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+            final wide =
+                MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
             final selectedTab = _availableTabs(store).contains(store.tab)
                 ? store.tab
                 : ChannelTab.input;
             final tabContent = switch (selectedTab) {
-              ChannelTab.input =>
-                _InputTab(store: store, onFocus: (f) => _focus.value = f),
-              ChannelTab.eq =>
-                _EqTab(store: store, onFocus: (f) => _focus.value = f),
+              ChannelTab.input => _InputTab(
+                store: store,
+                onFocus: (f) => _focus.value = f,
+              ),
+              ChannelTab.eq => _EqTab(
+                store: store,
+                onFocus: (f) => _focus.value = f,
+              ),
               ChannelTab.gate => _DynTab(
-                  store: store,
-                  onFocus: (f) => _focus.value = f,
-                  kind: DynKind.gate),
+                store: store,
+                onFocus: (f) => _focus.value = f,
+                kind: DynKind.gate,
+              ),
               ChannelTab.comp => _DynTab(
-                  store: store,
-                  onFocus: (f) => _focus.value = f,
-                  kind: DynKind.comp),
+                store: store,
+                onFocus: (f) => _focus.value = f,
+                kind: DynKind.comp,
+              ),
             };
-            final content = LayoutBuilder(builder: (context, viewport) {
-              return SingleChildScrollView(
-                controller: _contentScroll,
-                // Gate and Compressor share geometry and scroll position.
-                key: PageStorageKey(selectedTab == ChannelTab.gate ||
-                        selectedTab == ChannelTab.comp
-                    ? 'processing-dynamics'
-                    : 'processing-${selectedTab.name}'),
-                child: ConstrainedBox(
+            final content = LayoutBuilder(
+              builder: (context, viewport) {
+                return SingleChildScrollView(
+                  controller: _contentScroll,
+                  // Gate and Compressor share geometry and scroll position.
+                  key: PageStorageKey(
+                    selectedTab == ChannelTab.gate ||
+                            selectedTab == ChannelTab.comp
+                        ? 'processing-dynamics'
+                        : 'processing-${selectedTab.name}',
+                  ),
+                  child: ConstrainedBox(
                     constraints: BoxConstraints(minHeight: viewport.maxHeight),
                     child: KeyedSubtree(
-                        key: ValueKey((store.stripKey, selectedTab)),
-                        child: wide
-                            ? Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: tabContent)
-                            : MobileReferenceWidth(
-                                referenceWidth: 362,
-                                child: Padding(
-                                    padding:
-                                        const EdgeInsets.fromLTRB(8, 12, 8, 20),
-                                    child: tabContent)))),
-              );
-            });
-            return LayoutBuilder(builder: (context, bounds) {
-              final stripWidth = wide
-                  ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
-                      MixerGeometry.railWidth(bounds.maxWidth)
-                  : bounds.maxWidth * 104 / 466;
-              return Row(
+                      key: ValueKey((store.stripKey, selectedTab)),
+                      child: wide
+                          ? Padding(
+                              padding: const EdgeInsets.all(12),
+                              child: tabContent,
+                            )
+                          : Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppDesign.spaceSm,
+                                vertical: AppDesign.spaceMd,
+                              ),
+                              child: tabContent,
+                            ),
+                    ),
+                  ),
+                );
+              },
+            );
+            return LayoutBuilder(
+              builder: (context, bounds) {
+                final stripWidth = wide
+                    ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
+                          MixerGeometry.railWidth(bounds.maxWidth)
+                    : bounds.maxWidth * 104 / 466;
+                return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Expanded(
-                        child: _swipeNavigation(
-                            store,
-                            Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                      child: _swipeNavigation(
+                        store,
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (wide)
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  8,
+                                  12,
+                                  8,
+                                  12,
+                                ),
+                                child: SizedBox(
+                                  width: (bounds.maxWidth * 178 / 1823).clamp(
+                                    128.0,
+                                    178.0,
+                                  ),
+                                  child: _SideMenu(
+                                    store: store,
+                                    tab: selectedTab,
+                                    onTab: (t) => _switchTab(store, t),
+                                  ),
+                                ),
+                              ),
+                            Expanded(
+                              child: Column(
                                 children: [
-                                  if (wide)
-                                    Padding(
-                                        padding: const EdgeInsets.fromLTRB(
-                                            8, 12, 8, 12),
-                                        child: SizedBox(
-                                            width: (bounds.maxWidth * 178 / 1823)
-                                                .clamp(128.0, 178.0),
-                                            child: _SideMenu(
-                                                store: store,
-                                                tab: selectedTab,
-                                                onTab: (t) =>
-                                                    _switchTab(store, t)))),
                                   Expanded(
-                                      child: Column(children: [
-                                    Expanded(
-                                        child: _ChannelContentMotion(
-                                            identity: (
-                                          store.connectionEpoch,
-                                          store.stripKey,
-                                          selectedTab
-                                        ),
-                                            direction: _motionDirection,
-                                            axis: _motionAxis,
-                                            dragOffset: _swipeFeedback,
-                                            child: content)),
-                                    if (!wide)
-                                      _BottomNav(
-                                          store: store,
-                                          tab: selectedTab,
-                                          onTab: (t) => _switchTab(store, t)),
-                                  ])),
-                                ]))),
+                                    child: _ChannelContentMotion(
+                                      identity: (
+                                        store.connectionEpoch,
+                                        store.stripKey,
+                                        selectedTab,
+                                      ),
+                                      direction: _motionDirection,
+                                      axis: _motionAxis,
+                                      dragOffset: _swipeFeedback,
+                                      child: content,
+                                    ),
+                                  ),
+                                  if (!wide)
+                                    _BottomNav(
+                                      store: store,
+                                      tab: selectedTab,
+                                      onTab: (t) => _switchTab(store, t),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                     SizedBox(width: stripWidth, child: widget.mixerControls),
-                  ]);
-            });
+                  ],
+                );
+              },
+            );
           },
         ),
       ),
@@ -600,12 +670,13 @@ class _ChannelContentMotion extends StatefulWidget {
   final Axis axis;
   final ValueListenable<Offset> dragOffset;
   final Widget child;
-  const _ChannelContentMotion(
-      {required this.identity,
-      required this.direction,
-      required this.axis,
-      required this.dragOffset,
-      required this.child});
+  const _ChannelContentMotion({
+    required this.identity,
+    required this.direction,
+    required this.axis,
+    required this.dragOffset,
+    required this.child,
+  });
 
   @override
   State<_ChannelContentMotion> createState() => _ChannelContentMotionState();
@@ -614,7 +685,10 @@ class _ChannelContentMotion extends StatefulWidget {
 class _ChannelContentMotionState extends State<_ChannelContentMotion>
     with SingleTickerProviderStateMixin {
   late final _animation = AnimationController(
-      vsync: this, duration: ConsoleMotion.page, value: 1);
+    vsync: this,
+    duration: ConsoleMotion.page,
+    value: 1,
+  );
   double _direction = 1;
   Axis _axis = Axis.vertical;
 
@@ -640,46 +714,50 @@ class _ChannelContentMotionState extends State<_ChannelContentMotion>
 
   @override
   Widget build(BuildContext context) => ClipRect(
-      child: ValueListenableBuilder<Offset>(
-          valueListenable: widget.dragOffset,
-          builder: (context, offset, child) => TweenAnimationBuilder<Offset>(
-              tween: Tween(end: offset),
-              duration: offset == Offset.zero &&
-                      !MediaQuery.disableAnimationsOf(context)
-                  ? ConsoleMotion.state
-                  : Duration.zero,
-              curve: Curves.easeOutCubic,
-              child: child,
-              builder: (context, shift, child) => Transform.translate(
-                  offset: MediaQuery.disableAnimationsOf(context)
-                      ? Offset.zero
-                      : shift,
-                  child: child)),
+    child: ValueListenableBuilder<Offset>(
+      valueListenable: widget.dragOffset,
+      builder: (context, offset, child) => TweenAnimationBuilder<Offset>(
+        tween: Tween(end: offset),
+        duration:
+            offset == Offset.zero && !MediaQuery.disableAnimationsOf(context)
+            ? ConsoleMotion.state
+            : Duration.zero,
+        curve: Curves.easeOutCubic,
+        child: child,
+        builder: (context, shift, child) => Transform.translate(
+          offset: MediaQuery.disableAnimationsOf(context) ? Offset.zero : shift,
+          child: child,
+        ),
+      ),
       child: AnimatedBuilder(
-          animation: _animation,
-          child: widget.child,
-          builder: (context, child) {
-            final progress = MediaQuery.disableAnimationsOf(context)
-                ? 1.0
-                : Curves.easeOutCubic.transform(_animation.value);
-            return FractionalTranslation(
-                translation: _axis == Axis.vertical
-                    ? Offset(0, (1 - progress) * .12 * _direction)
-                    : Offset((1 - progress) * .12 * _direction, 0),
-                child: Opacity(opacity: .65 + .35 * progress, child: child));
-          })));
+        animation: _animation,
+        child: widget.child,
+        builder: (context, child) {
+          final progress = MediaQuery.disableAnimationsOf(context)
+              ? 1.0
+              : Curves.easeOutCubic.transform(_animation.value);
+          return FractionalTranslation(
+            translation: _axis == Axis.vertical
+                ? Offset(0, (1 - progress) * .12 * _direction)
+                : Offset((1 - progress) * .12 * _direction, 0),
+            child: Opacity(opacity: .65 + .35 * progress, child: child),
+          );
+        },
+      ),
+    ),
+  );
 }
 
 List<ChannelTab> _availableTabs(ChannelStore store) => [
-      for (final tab in _tabOrder)
-        if (switch (tab) {
-          ChannelTab.input => true,
-          ChannelTab.gate => store.paramApplies('gate_on'),
-          ChannelTab.comp => store.paramApplies('comp_on'),
-          ChannelTab.eq => store.paramApplies('eq_on'),
-        })
-          tab,
-    ];
+  for (final tab in _tabOrder)
+    if (switch (tab) {
+      ChannelTab.input => true,
+      ChannelTab.gate => store.paramApplies('gate_on'),
+      ChannelTab.comp => store.paramApplies('comp_on'),
+      ChannelTab.eq => store.paramApplies('eq_on'),
+    })
+      tab,
+];
 
 const _tabOrder = [
   ChannelTab.input,
@@ -696,18 +774,21 @@ const _tabLabels = {
 };
 
 bool _tabOff(ChannelStore store, ChannelTab tab) => switch (tab) {
-      ChannelTab.input => false,
-      ChannelTab.gate => !store.gate.on,
-      ChannelTab.comp => !store.comp.on,
-      ChannelTab.eq => !store.eq.on,
-    };
+  ChannelTab.input => false,
+  ChannelTab.gate => !store.gate.on,
+  ChannelTab.comp => !store.comp.on,
+  ChannelTab.eq => !store.eq.on,
+};
 
 class _SideMenu extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final ValueChanged<ChannelTab> onTab;
-  const _SideMenu(
-      {required this.store, required this.tab, required this.onTab});
+  const _SideMenu({
+    required this.store,
+    required this.tab,
+    required this.onTab,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -718,35 +799,42 @@ class _SideMenu extends StatelessWidget {
         color: ConsolePalette.of(context).panel,
         borderRadius: BorderRadius.all(Radius.circular(18)),
         border: Border.fromBorderSide(
-            BorderSide(color: ConsolePalette.of(context).lineHeader)),
+          BorderSide(color: ConsolePalette.of(context).lineHeader),
+        ),
       ),
-      child: LayoutBuilder(builder: (context, constraints) {
-        final tabs = _availableTabs(store);
-        final textScaler = MediaQuery.textScalerOf(context);
-        final minimumHeight = textScaler.scale(24) * 1.2 +
-            textScaler.scale(13) * 1.2 +
-            22 +
-            8 +
-            48;
-        final height = math.max(minimumHeight,
-            (constraints.maxHeight / tabs.length).clamp(110.0, 190.0));
-        return SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final t in tabs)
-                SizedBox(
-                  height: height,
-                  child: _MenuRow(
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final tabs = _availableTabs(store);
+          final textScaler = MediaQuery.textScalerOf(context);
+          final minimumHeight =
+              textScaler.scale(24) * 1.2 +
+              textScaler.scale(13) * 1.2 +
+              22 +
+              8 +
+              48;
+          final height = math.max(
+            minimumHeight,
+            (constraints.maxHeight / tabs.length).clamp(110.0, 190.0),
+          );
+          return SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final t in tabs)
+                  SizedBox(
+                    height: height,
+                    child: _MenuRow(
                       store: store,
                       tab: t,
                       active: t == tab,
-                      onTap: () => onTab(t)),
-                ),
-            ],
-          ),
-        );
-      }),
+                      onTap: () => onTab(t),
+                    ),
+                  ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -756,11 +844,12 @@ class _MenuRow extends StatelessWidget {
   final ChannelTab tab;
   final bool active;
   final VoidCallback onTap;
-  const _MenuRow(
-      {required this.store,
-      required this.tab,
-      required this.active,
-      required this.onTap});
+  const _MenuRow({
+    required this.store,
+    required this.tab,
+    required this.active,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -788,42 +877,51 @@ class _MenuRow extends StatelessWidget {
                   : ConsolePalette.of(context).tileBg,
               borderRadius: AppDesign.radius,
               border: Border.all(
-                  color: active
-                      ? ConsolePalette.of(context).accent.withValues(alpha: 0.27)
-                      : ConsolePalette.of(context).tileBorder),
+                color: active
+                    ? ConsolePalette.of(context).accent.withValues(alpha: 0.27)
+                    : ConsolePalette.of(context).tileBorder,
+              ),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(_tabLabels[tab]!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontFamily: AppDesign.font,
-                        fontSize: AppDesign.entryValue,
-                        fontWeight: FontWeight.w600,
-                        color: active
-                            ? ConsolePalette.of(context).accent
-                            : off
-                                ? ConsolePalette.of(context).mutedText
-                                : ConsolePalette.of(context).textSecondary)),
+                Text(
+                  _tabLabels[tab]!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: AppDesign.font,
+                    fontSize: AppDesign.entryValue,
+                    fontWeight: FontWeight.w600,
+                    color: active
+                        ? ConsolePalette.of(context).accent
+                        : off
+                        ? ConsolePalette.of(context).mutedText
+                        : ConsolePalette.of(context).textSecondary,
+                  ),
+                ),
                 if (status != null)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(status ? 'On' : 'Off',
-                        style: TextStyle(
-                            fontFamily: AppDesign.font,
-                            fontSize: AppDesign.smallLabel,
-                            fontWeight: FontWeight.w600,
-                            color: ConsolePalette.of(context).mutedText)),
+                    child: Text(
+                      status ? 'On' : 'Off',
+                      style: TextStyle(
+                        fontFamily: AppDesign.font,
+                        fontSize: AppDesign.smallLabel,
+                        fontWeight: FontWeight.w600,
+                        color: ConsolePalette.of(context).mutedText,
+                      ),
+                    ),
                   ),
                 const SizedBox(height: 8),
                 Expanded(
-                    child: Opacity(
-                        opacity: off && !ConsolePalette.of(context).isLight
-                            ? 0.35
-                            : 1,
-                        child: _NavPreview(store: store, tab: tab))),
+                  child: Opacity(
+                    opacity: off && !ConsolePalette.of(context).isLight
+                        ? 0.35
+                        : 1,
+                    child: _NavPreview(store: store, tab: tab),
+                  ),
+                ),
               ],
             ),
           ),
@@ -849,38 +947,49 @@ class _NavPreview extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
-              color: ConsolePalette.of(context).panel,
-              borderRadius: BorderRadius.circular(8)),
+            color: ConsolePalette.of(context).panel,
+            borderRadius: BorderRadius.circular(8),
+          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Container(
-                  height: 12,
-                  decoration: BoxDecoration(
-                      color: ConsolePalette.of(context).chip,
-                      borderRadius: BorderRadius.circular(3),
+                height: 12,
+                decoration: BoxDecoration(
+                  color: ConsolePalette.of(context).chip,
+                  borderRadius: BorderRadius.circular(3),
+                  border: Border.all(
+                    color: ConsolePalette.of(context).lineCtl,
+                    width: 1.5,
+                  ),
+                ),
+                child: FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: (gain / 60).clamp(0.05, 1.0),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: ConsolePalette.of(context).selectionFill,
                       border: Border.all(
-                          color: ConsolePalette.of(context).lineCtl,
-                          width: 1.5)),
-                  child: FractionallySizedBox(
-                      alignment: Alignment.centerLeft,
-                      widthFactor: (gain / 60).clamp(0.05, 1.0),
-                      child: Container(
-                          decoration: BoxDecoration(
-                              color: ConsolePalette.of(context).selectionFill,
-                              border: Border.all(
-                                  color: ConsolePalette.of(context).accent))))),
+                        color: ConsolePalette.of(context).accent,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               const SizedBox(height: 4),
-              Text('48V',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                      fontFamily: AppDesign.font,
-                      fontSize: AppDesign.caption,
-                      fontWeight: FontWeight.w700,
-                      color: phantom
-                          ? ConsolePalette.of(context).phantom
-                          : ConsolePalette.of(context).textSubtle)),
+              Text(
+                '48V',
+                textAlign: TextAlign.right,
+                style: TextStyle(
+                  fontFamily: AppDesign.font,
+                  fontSize: AppDesign.caption,
+                  fontWeight: FontWeight.w700,
+                  color: phantom
+                      ? ConsolePalette.of(context).phantom
+                      : ConsolePalette.of(context).textSubtle,
+                ),
+              ),
             ],
           ),
         );
@@ -892,27 +1001,32 @@ class _NavPreview extends StatelessWidget {
             ? ConsolePalette.of(context).accent
             : ConsolePalette.of(context).processingPurple;
         return ListenableBuilder(
-            listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
-            builder: (context, _) {
-              final meters = store.dynamicsMeters.value;
-              final db = store.hasDynamicsMeters
-                  ? (kind == DynKind.gate ? meters?.gateIn : meters?.compIn) ??
+          listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
+          builder: (context, _) {
+            final meters = store.dynamicsMeters.value;
+            final db = store.hasDynamicsMeters
+                ? (kind == DynKind.gate ? meters?.gateIn : meters?.compIn) ??
                       double.nan
-                  : store.levelDb.value;
-              return Tooltip(
-                  message: store.dynamicsMetersUnavailableReason ?? '',
-                  child: IgnorePointer(
-                      child: U4DynGraph(
-                          dyn: dyn,
-                          levelDb: db,
-                          color: color,
-                          onThreshold: (_) {})));
-            });
+                : store.levelDb.value;
+            return Tooltip(
+              message: store.dynamicsMetersUnavailableReason ?? '',
+              child: IgnorePointer(
+                child: U4DynGraph(
+                  dyn: dyn,
+                  levelDb: db,
+                  color: color,
+                  onThreshold: (_) {},
+                ),
+              ),
+            );
+          },
+        );
       case ChannelTab.eq:
         return SizedBox.expand(
-            child: CustomPaint(
-                painter:
-                    _EqPreviewPainter(store.eq, ConsolePalette.of(context))));
+          child: CustomPaint(
+            painter: _EqPreviewPainter(store.eq, ConsolePalette.of(context)),
+          ),
+        );
     }
   }
 }
@@ -921,37 +1035,41 @@ class _BottomNav extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
   final ValueChanged<ChannelTab> onTab;
-  const _BottomNav(
-      {required this.store, required this.tab, required this.onTab});
+  const _BottomNav({
+    required this.store,
+    required this.tab,
+    required this.onTab,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return MobileReferenceWidth(
-        referenceWidth: 362,
-        child: Container(
-          height: math.max(112,
-              MediaQuery.textScalerOf(context).scale(15) * 1.3 + 14 + 8 + 48),
-          decoration: BoxDecoration(
-            color: ConsolePalette.of(context).panel,
-            border:
-                Border(top: BorderSide(color: ConsolePalette.of(context).line)),
-          ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (var i = 0; i < _availableTabs(store).length; i++) ...[
-                Expanded(
-                    child: _BottomCell(
-                        store: store,
-                        tab: _availableTabs(store)[i],
-                        active: _availableTabs(store)[i] == tab,
-                        onTap: () => onTab(_availableTabs(store)[i]))),
-                if (i < _availableTabs(store).length - 1)
-                  Container(width: 1, color: ConsolePalette.of(context).line),
-              ],
-            ],
-          ),
-        ));
+    return Container(
+      height: math.max(
+        112,
+        MediaQuery.textScalerOf(context).scale(15) * 1.3 + 14 + 8 + 48,
+      ),
+      decoration: BoxDecoration(
+        color: ConsolePalette.of(context).panel,
+        border: Border(top: BorderSide(color: ConsolePalette.of(context).line)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < _availableTabs(store).length; i++) ...[
+            Expanded(
+              child: _BottomCell(
+                store: store,
+                tab: _availableTabs(store)[i],
+                active: _availableTabs(store)[i] == tab,
+                onTap: () => onTab(_availableTabs(store)[i]),
+              ),
+            ),
+            if (i < _availableTabs(store).length - 1)
+              Container(width: 1, color: ConsolePalette.of(context).line),
+          ],
+        ],
+      ),
+    );
   }
 }
 
@@ -960,11 +1078,12 @@ class _BottomCell extends StatelessWidget {
   final ChannelTab tab;
   final bool active;
   final VoidCallback onTap;
-  const _BottomCell(
-      {required this.store,
-      required this.tab,
-      required this.active,
-      required this.onTap});
+  const _BottomCell({
+    required this.store,
+    required this.tab,
+    required this.active,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -984,25 +1103,34 @@ class _BottomCell extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(_tabLabels[tab]!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                      fontFamily: AppDesign.font,
-                      fontSize: AppDesign.body,
-                      fontWeight: FontWeight.w600,
-                      color: active
-                          ? ConsolePalette.of(context).accent
-                          : off
-                              ? ConsolePalette.of(context).mutedText
-                              : ConsolePalette.of(context).mutedText)),
+              Text(
+                _tabLabels[tab]!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: AppDesign.font,
+                  fontSize: AppDesign.body,
+                  fontWeight: FontWeight.w600,
+                  color: active
+                      ? ConsolePalette.of(context).accent
+                      : off
+                      ? ConsolePalette.of(context).mutedText
+                      : ConsolePalette.of(context).mutedText,
+                ),
+              ),
               const SizedBox(height: 7),
               Expanded(
-                  child: Opacity(
-                      opacity:
-                          off && !ConsolePalette.of(context).isLight ? 0.35 : 1,
-                      child: _PhoneNavPreview(
-                          store: store, tab: tab, active: active))),
+                child: Opacity(
+                  opacity: off && !ConsolePalette.of(context).isLight
+                      ? 0.35
+                      : 1,
+                  child: _PhoneNavPreview(
+                    store: store,
+                    tab: tab,
+                    active: active,
+                  ),
+                ),
+              ),
             ],
           ),
         ),

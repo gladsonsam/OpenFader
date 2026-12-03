@@ -92,7 +92,7 @@ desk protocol tests were added or expanded.
 
 ## Remaining audit findings
 
-- Return/FX-return independent dynamics IN/GR/OUT telemetry is not integrated.
+- Return1/2 compressor IN/GR/OUT is now wired through nullable telemetry; FX-return dynamics remain unavailable. Final runtime acceptance is pending.
 - RTA now follows known input and Return 1–2 channels automatically. Unknown original analyzer sources, unidentified target families, multi-client conflicts and failure/reconnect acceptance remain separate.
 - FX `mute` is return mute, not evidence of processor bypass. Whole-slot bypass
   has no verified mapping and must not be invented.
@@ -328,3 +328,225 @@ Server discovery implementation is delegated to an isolated worktree, using
 GPT-6.1 Sol Medium. Task `node:delegated-task:command%3Amcp%3A9f7ff562-a19e-424b-a0f9-e7e27597d94e%3Adelegate-task%3A865f06ba-2837-4945-9edb-e9604f713e53`.
 The coordinator owns Flutter mapping, integration accounting and final checks.
 All earlier delegates are complete or cancelled; this server delegate is working.
+
+
+## Feature implementation pass (validation deferred)
+
+The owner requested feature code and wiring before a consolidated build/error
+pass. Subsequent implementation has not been claimed visually accepted or built.
+
+- Backend server discovery merged from delegate 706e7a9 (parent 1923475): enabled
+  native HTTPS and browser HTTP listeners advertise their actual endpoints;
+  desktop administration stays private. Discovery runs beside mixer scanning and
+  has no mixer dependency. Flutter parses distinct server hints, correlates scan
+  requests, deduplicates endpoints, routes native rows through existing trust and
+  pairing, and opens browser rows externally. A remote client cannot silently
+  attempt a nested native server connection. Server discovery does not enable
+  listeners or confer trust. Agent evidence is under
+  `/tmp/openfader-server-discovery-evidence/`. Linux isolated discovery and
+  withdrawal passed; iOS raw multicast requires Apple-approved entitlement and
+  provisioning or a native Bonjour adapter. Phone/other-platform acceptance is
+  not transferred from Linux.
+- Read-only output-link descriptors and accurate Return mute labels merged from
+  delegate 56119c2 (parent 713ebf1). Seven Aux/Subgroup pairs retain both observed
+  directional flags, unknown state, revisions and connection generation. Shared
+  Rust and Flutter reject writes and exclude read-only controls from presets.
+  Mixer setup displays these values. These observations do not establish native
+  writable linking/copy semantics.
+- Source assignments now use an anchored popup with A/B rows and existing exact
+  snapshot guards. Routing source selection, single-route confirmation and batch
+  review use bounded anchored popups, with pointer-position/keyboard-focus anchors;
+  preview and stale-operation guards remain. No routing write was made here.
+- Phone processing no longer scales a fixed reference-width control surface;
+  controls and navigation lay out at their allocated width. Physical phone and
+  visual acceptance remain pending; the failed emulator is not a visual pass.
+
+Both new implementation delegates are complete; no child remains working. The
+output-link delegate task is
+`node:delegated-task:command%3Amcp%3A9f7ff562-a19e-424b-a0f9-e7e27597d94e%3Adelegate-task%3Adc4dd3cb-e3f2-46c3-81a5-deee657f83f0`.
+No production church-PC app or service was replaced. Coordinator is using Master
+Fader computer access for remaining native semantics rather than inferring maps.
+
+
+## Native output shelf/Q behavior
+
+Master Fader was inspected through church-PC computer use, with independent
+native captures. Main Band1 Bell→Shelf changed only parameter PID4416 2→3;
+Q4419 stayed retained and the native Q slider disappeared. Subgroup1 Band1
+Shelf→Bell changed only4070 3→2 and exposed Q; its baseline Shelf showed no Q
+for Bands1/4. Aux1 Bell→low/high Shelf changed only4506 2→3 and4494 2→4;
+both Q sliders disappeared and retained Q words stayed unchanged. Changes were
+made at existing zero band gain. Original shapes were restored immediately.
+Evidence: `/tmp/openfader-dl32s-pre-output-shelf-20261203/observed.json`,
+`/tmp/openfader-dl32s-main-shelf-words.json`,
+`/tmp/openfader-dl32s-subgroup-bell-words.json`,
+`/tmp/openfader-dl32s-aux-shelf-words.json`, and
+`/tmp/openfader-dl32s-live-ui/master-fader-aux-shelf-q-hidden.png`.
+
+Implementation is delegated to GPT-6.1 Sol Medium in an isolated worktree:
+`node:delegated-task:command%3Amcp%3A9f7ff562-a19e-424b-a0f9-e7e27597d94e%3Adelegate-task%3A1c6d26cf-ae5a-413b-b0a1-a0b782f08931`.
+It owns driver applicability, generic conditional presentation and guarded
+cross-shape preset transitions. Compilation remains deferred. Other delegates
+are complete; this output-EQ delegate is working.
+
+
+## Native FX presets and transaction ordering
+
+Master Fader's visible FX1 Mute changed only parameter3755 1→0, confirming return
+mute semantics; it was restored. Factory preset data was decoded as functional
+parameter facts from the installed application's data resource region. No artwork,
+UI/QML or proprietary implementation code is included. Source executable length
+78,779,904; SHA256 `AF30706CFD0BC65E5C33F425C5A7A5436301FEAE27E250BA2472FC6DB21E0F58`;
+file/product-version metadata was absent. Region offset6,553,600 length393,216,
+SHA256 `45bdd6790da220714288a4b5611821b5f849f68d4a2f3c3b20452082991aa8d0`.
+Research `/tmp/openfader-factory-preset-research/PROVENANCE.md` records194 complete
+preset records from388 Qt-validated binary JSON blocks, including70 generic FX.
+
+On muted FX1, native Cathedral - Huge recall emitted only four parameter changes
+and algorithm8 last. Eight explicit factory fields stayed at old native values
+although the native UI displayed the factory values. Independent fresh-session
+snapshot and explicit system GET confirmed that mismatch. A real Decay drag
+changed3632 to the displayed new engineering value. Do not substitute native UI
+or factory defaults for actual readback.
+
+An explicit complete known-schema13-pair sparse transaction (12 active fields,
+algorithm8) confirmed every requested raw word and preserved every unrequested
+parameter. A subsequent restore with selector LAST clamped old Plate decay to4
+under the still-active Cathedral domain, proving order matters. That word was
+corrected after restoring Plate, then selector-FIRST transactions were checked
+Plate2→Cathedral8 and Cathedral8→original Plate2. Both independently matched all
+13 requested words. Final full capture
+`/tmp/openfader-dl32s-post-fx-selector-first-20261203/observed.json` matches all
+5,364 original words,75 names,raw firmware/info, and stored ZIP byte-for-byte.
+Evidence: `/tmp/openfader-selector-first-fx-preset-dispatch.json`,
+`openfader-selector-first-fx-preset-readback.json`,
+`openfader-selector-first-fx-restore-dispatch.json`; earlier partial native recall
+is in `openfader-master-fader-fx-preset-pushes.jsonl` and research comparison.
+These are parameter/readback checks, not acoustic DSP-transfer measurements.
+
+Two implementation delegates are now working: guarded FX user/factory presets
+and clipboard (`dde6891d-6533-4077-8e54-0059c64e3097`), and provider-owned immutable
+input processor factory catalogue (`82260b27-0b44-489d-b620-d994deebc68e`). The data
+research and output-EQ applicability delegates are complete; output EQ merged as
+8a541c5. Parent added conditional admission and factory-catalogue parsing/reset.
+Compilation remains deferred under the owner's instruction.
+
+
+## Return compressor telemetry and native FX Reset research
+
+Return meter probing independently observed addresses259/260/261 and263/264/265
+as compressor IN/GR/OUT. Native Return1–2 compressor enable plus a threshold
+change produced matching nonzero GR and lower output readings; the original
+enable and raw threshold were restored. Full capture
+`/tmp/openfader-dl32s-post-return-comp-20261203/observed.json` matched baseline
+values and names. Evidence: `/tmp/openfader-return-meters-baseline.json`,
+`/tmp/openfader-return-comp-native-words.json`,
+`/tmp/openfader-return-meters-comp-on.json`. This corroborates parameter-dependent
+response, not acoustic calibration. No gate readings or FX-return inference.
+
+Return telemetry delegate `b4a0d3e9-7ba3-47b8-9264-3606624846a5` completed
+commit edc638e, integrated as e616573. Six dynamics fields are independently
+optional through Rust and Flutter. The307-word shape preserves301 existing
+addresses and appends six Return readings; older/shorter shapes withdraw
+missing data. Parent applied the precise engine parser patch, preserving partial
+rows and cache replacement. Static checks only so far; aggregate runtime pending.
+All earlier T3 delegates are complete or cancelled.
+
+Native Reset FX was executed on muted FX1 Plate and FX2 Tape Echo through
+Windows MCP. Plate resets source-bank words2–13 to independently observed
+values and selects None. Tape Echo sets word1=1, word2=250ms, word4=20,
+word5=20000Hz and selects None; other words remain unchanged. These differing
+observations do not establish a universal reset template. Exact raw captures:
+`/tmp/openfader-native-plate-reset-words.json`,
+`/tmp/openfader-native-tape-reset-words.json`. Plate was restored with
+selector first and its original12 fields; the full post-Plate-reset capture
+matched every baseline value/name/firmware/info. Tape Echo restoration writes
+selector first and its original altered words; independent full comparison
+is tracked below. Native reset templates are delegated narrowly to a shared
+GPT-6.1 Sol Medium worker `verified_fx_reset`; no builds or hardware access.
+Parent owns all hardware operations and final integration.
+
+Tape Echo full post-restoration capture `/tmp/openfader-dl32s-post-native-tape-reset-20261203/observed.json` matches all baseline values, names, firmware and info. No persistent mixer state changes from these Reset investigations.
+
+Bounded Reset worker completed shared code: provider default-deny reset hooks,
+explicit currently-ready reset targets, guarded command and generic anchored
+confirmation. Tape Echo dormant word3 was then deliberately set333 under muted
+return; native Reset restored250. The explicit template now includes this word.
+The full post-probe restoration capture matches all baseline values, names,
+firmware and info. Evidence: `/tmp/openfader-native-tape-reset-dormant-probe.json`
+and `/tmp/openfader-dl32s-post-native-tape-dormant-20261203/observed.json`.
+All launched workers are now complete or cancelled; none remain working.
+Aggregate verification starts after stopping the isolated Linux UI/host and
+local DL32S development tunnel. Church PC/production hosts remain untouched.
+
+
+## Consolidated feature integration and UI follow-up
+
+The feature batch compiled and passed workspace tests:592 passed, zero failed,
+four ignored (including the isolated multicast fixture); the discovery worker
+ran its isolated fixture separately. Current logs:
+`/tmp/openfader-parity-final-cargo.log`,
+`/tmp/openfader-parity-final-clippy.log`,
+`/tmp/openfader-parity-chrome-analyze.log`,
+`/tmp/openfader-parity-chrome-linux-build.log`. UI guard and matrix check pass.
+No new frontend or desk protocol tests were added.
+
+The first live reconnect exposed nine Boolean Sweep enable values in the
+embedded FX catalogue, which a typed f32 map rejected and panicked session tasks.
+The import now canonicalizes only those named Boolean enable values to native
+0/1; malformed embedded data fails closed without a session panic. Independent
+read-only engine replay now reports28 processor factory rows,70 FX factory rows,
+870 destination controls, reset targets FX1/2 at the restored baseline, and
+Return compressor rows with null gate fields. Capture:
+`/tmp/openfader-host-batch-events.json`.
+
+Through the freshly built Linux app, muted FX1 Copy → Reset → Paste succeeded.
+Fresh independent full type5 readback exactly matched the prior Master Fader
+Plate Reset snapshot. The complete post-Paste5364-word/name/firmware/info capture
+then matched baseline: `/tmp/openfader-dl32s-post-ui-reset-paste-20261203/observed.json`.
+This verifies the representative guarded Reset, clipboard and recall-from-None
+path, not every factory preset, algorithm or slot combination.
+
+The FX header now puts effect selection and Presets in one compact row.
+The popup stays beside its actual bounded trigger, and Reset confirmation is
+anchored there. Screenshots: `fx-compact-final-1280.png`,
+`fx-menu-final-1280.png`, `fx-reset-confirm-final.png`,
+`fx-reset-none-result.png`, `fx-paste-restore-result.png`,
+`fx-library-final-1280.png` in `/tmp/openfader-dl32s-live-ui/`.
+
+Bare channel/routing waiting labels are replaced by shared ConsoleStatus
+interstitials with icon, progress semantics and reduced-motion handling.
+Before channel topology arrives, unusable strip/master placeholders are hidden.
+Empty layers retain their real Edit action. The shell also styles real
+reconnection/disconnection states and keeps a Connections action available.
+Actual same-mixer reconnection frames show the loading panel and then restore
+real channel state; no manufactured meter or channel fixture was injected.
+
+The owner found the preceding4-pixel chrome reduction too subtle. The new
+desktop bar is60px (previous72px) and large color tape36px (previous44px).
+Logo geometry no longer forces the old tall row; hit targets stay at least44px.
+Name text uses the16px control role so two lines fit36px, while the combined
+identity/name target stays larger than44px. Tier reservation thresholds remain
+unchanged; recovered height goes to fader travel. Live screenshots at1280×800,
+1024×768 and1280×720 were inspected, including two-line GTR Acoustic at the
+short laptop height. Evidence: `chrome-before-further-*.png`,
+`chrome-after-further-*.png`, `loading-mixer-final-*.png` in the live UI directory.
+Phone and small-target acceptance for this final batch remain outstanding.
+
+Final menu follow-up: the source-bank popup was inspected at1024×768 and
+1280×800 (`qa-source-popup-*.png`), and CH7/Mic Pre8 routing confirmation was
+inspected beside the actual cell at both sizes (`qa-route-popup-*-final.png`).
+It was dismissed without dispatch; baseline routing remains unchanged.
+Mixer setup read-only Subgroup/Aux pair rows were inspected at both sizes
+(`qa-setup-link-rows-*.png`). A few immediate post-resize/transient frames were
+excluded; the listed final captures were allowed to settle. Current1280×720
+name tape shows GTR Acoustic on two lines without clipping.
+The before/after and actual reconnect captures were displayed inline through
+`/tmp/openfader-chrome-comparison.html`. Shared loading, reconnection and
+disconnection panels preserve a direct Connections action; initial topology
+and membership loading are distinct from an empty saved layer.
+
+Remaining goal work includes broader native family/endpoint acceptance, writable
+Aux/Subgroup link semantics, whole-show restoration/import, missing supported
+factory families and unsupported-algorithm reset evidence, additional console
+controls and platform/USB/soundcheck acceptance. No100% parity claim is made.

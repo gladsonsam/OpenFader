@@ -194,13 +194,14 @@ impl Engine {
         policy: &Policy,
     ) -> anyhow::Result<Option<Event>> {
         match cmd {
-            Cmd::FxPreset {
-                request_id,
-                epoch,
-                target,
-                values,
-                guard,
-            } => {
+            cmd @ (Cmd::FxReset { .. } | Cmd::FxPreset { .. }) => {
+                let (request_id, epoch, target, guard, values) = match cmd {
+                    Cmd::FxReset { request_id, epoch, target, guard } =>
+                        (request_id, epoch, target, guard, None),
+                    Cmd::FxPreset { request_id, epoch, target, guard, values } =>
+                        (request_id, epoch, target, guard, Some(values)),
+                    _ => unreachable!(),
+                };
                 let result: anyhow::Result<()> = async {
                     anyhow::ensure!(
                         !request_id.is_empty() && request_id.len() <= 128,
@@ -236,9 +237,13 @@ impl Engine {
                                 .all(|(a, b)| guard_value_matches(a, b)),
                         "FX preset source changed or unavailable; reopen presets"
                     );
-                    driver
-                        .apply_fx_preset_guarded(&target, &values, &block, &context)
-                        .await?;
+                    if let Some(values) = values {
+                        driver.apply_fx_preset_guarded(&target, &values, &block, &context).await?;
+                    } else {
+                        anyhow::ensure!(driver.fx_reset_targets().contains(&target),
+                            "Verified native FX reset unavailable for this source algorithm");
+                        driver.reset_fx_guarded(&target, &block, &context).await?;
+                    }
                     anyhow::ensure!(
                         context(),
                         "FX access or connection changed; result uncertain"

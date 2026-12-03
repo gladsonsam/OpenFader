@@ -385,6 +385,7 @@ impl Engine {
                                         .is_some_and(|last| !last.1.is_empty());
                                 if emit {
                                     engine.broadcast(Event::DestinationControls {
+                                        fx_reset_targets: engine.active_drv().fx_reset_targets(),
                                         factory_fx_presets: engine.active_drv().factory_fx_presets(),
                                         epoch: generation,
                                         controls: Self::destination_rows(&destination_key.1),
