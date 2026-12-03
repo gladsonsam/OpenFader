@@ -1127,8 +1127,19 @@ pub enum Event {
         list: Vec<DeviceDesc>,
         scanned_at: u64,
     },
-    /// Explicit completion, including empty results and unavailable transports.
-    /// The requester's `devices` frame is queued before this event.
+    /// Untrusted server hints, separate from mixer devices. Native URLs use
+    /// HTTPS; browser URLs must open in the browser to preserve same-origin auth.
+    /// Emitted on discover_devices (correlated ID) and scan (null ID), including
+    /// empty results and transport failures. Never auto-connect or trust a TLS
+    /// fingerprint based on this frame. URLs contain no credentials or paths.
+    Servers {
+        request_id: Option<String>,
+        list: Vec<openfader_transport::server_discovery::DiscoveredServer>,
+        scanned_at: u64,
+        error: Option<String>,
+    },
+    /// Explicit mixer completion. A server transport failure is reported on
+    /// the separate correlated servers event, without discarding mixer rows.
     DeviceOperationComplete {
         request_id: String,
         operation: String,
@@ -1408,6 +1419,7 @@ impl Event {
             Event::Recalled { .. } => "recalled",
             Event::Hello { .. } => "hello",
             Event::Devices { .. } => "devices",
+            Event::Servers { .. } => "servers",
             Event::DeviceOperationComplete { .. } => "device_operation_complete",
             Event::Link { .. } => "link",
             Event::Info { .. } => "info",

@@ -361,8 +361,12 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
     let bound = tokio::net::TcpListener::bind((ip, port))
         .await
         .map_err(|e| match e.kind() {
-            std::io::ErrorKind::AddrInUse => format!("Port {port} is already in use. Stop the other server and try again."),
-            std::io::ErrorKind::PermissionDenied => format!("Permission denied for browser port {port}."),
+            std::io::ErrorKind::AddrInUse => {
+                format!("Port {port} is already in use. Stop the other server and try again.")
+            }
+            std::io::ErrorKind::PermissionDenied => {
+                format!("Permission denied for browser port {port}.")
+            }
             _ => format!("Could not start web access on port {port}: {e}"),
         })?;
     let addr = bound.local_addr().map_err(|e| e.to_string())?;
@@ -374,6 +378,18 @@ pub(super) async fn enable(app: &AppState, ip: std::net::IpAddr, port: u16) -> R
     let router = router(state);
     app.remote.access.set_enabled(true);
     let task = tokio::spawn(async move {
+        // Advertise only after assets and the explicitly enabled listener exist.
+        // This cookie/same-origin endpoint is labelled browser-only, never native.
+        let _advertisement =
+            match openfader_transport::server_discovery::ServerAdvertisement::start_browser(addr) {
+                Ok(advertisement) => advertisement,
+                Err(error) => {
+                    eprintln!(
+                        "openfader-serve: browser discovery advertisement unavailable: {error}"
+                    );
+                    None
+                }
+            };
         let _ = axum::serve(bound, router)
             .with_graceful_shutdown(async {
                 let _ = stopped.await;
