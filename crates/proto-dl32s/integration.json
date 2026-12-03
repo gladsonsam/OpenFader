@@ -47,8 +47,8 @@
     },
     "catalogue": {
       "state": "implemented",
-      "reason": "The app uses the provider’s channel topology and control ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "The app uses the provider’s channel topology and control ranges.",
+      "reason": "The app uses the provider\u2019s channel topology and control ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "The app uses the provider\u2019s channel topology and control ranges.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -94,8 +94,8 @@
     },
     "fader_law": {
       "state": "implemented",
-      "reason": "The mixer’s registered fader law is used for level readouts. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "The mixer’s registered fader law is used for level readouts.",
+      "reason": "The mixer\u2019s registered fader law is used for level readouts. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "The mixer\u2019s registered fader law is used for level readouts.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -121,7 +121,10 @@
         "app/lib/screens/processing_eq.dart",
         "app/lib/screens/processing_dynamics.dart",
         "crates/proto-dl32s/src/metadata.rs",
-        "crates/proto-dl32s/src/strips.rs"
+        "crates/proto-dl32s/src/strips.rs",
+        "crates/proto-dl32s/src/native_refresh.rs",
+        "crates/transport/src/mackie/session/values.rs",
+        "crates/transport/src/mackie/session/receive.rs"
       ],
       "acceptance": {
         "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate."
@@ -143,15 +146,26 @@
     },
     "stereo_links": {
       "state": "partial",
-      "reason": "Input and Return stereo links have directional guarded read/write wiring. Aux and Subgroup pairs expose read-only observed directional link state through provider descriptors; writable bus copy semantics remain unverified.",
+      "reason": "Input/Return directional links and stable-target Aux/Subgroup output relationships are wired. Native and Master-Fader-absent Subgroup5/6 and Aux7/8 captures establish source-direction firmware copies, left active records and deferred unlink copies. Shared commands, member scope, queued witnesses, canonical processing/master/send selection and provider link operations are implemented; aggregate software/UI/runtime acceptance remains pending. Input subgroup assignment alias behavior and output-link scene persistence remain unavailable or incomplete.",
       "references": [
         "crates/proto-dl32s/src/assignments.rs",
         "crates/proto-dl32s/src/solo.rs",
         "app/lib/core/destination_controls.dart",
-        "app/lib/screens/settings/mixer_setup.dart"
+        "app/lib/screens/settings/mixer_setup.dart",
+        "crates/proto-dl32s/src/output_processing.rs",
+        "crates/proto-dl32s/src/output_processing/readback.rs",
+        "crates/proto-dl32s/src/output_links.rs",
+        "crates/core/src/output_relationships.rs",
+        "app/lib/core/output_relationships.dart",
+        "app/lib/state/app_store_output_relationships.dart",
+        "crates/engine/src/engine/commands/destination.rs",
+        "crates/transport/src/mackie/session/receive.rs",
+        "crates/proto-dl32s/src/native_refresh.rs",
+        "crates/transport/src/mackie/session/values.rs"
       ],
       "acceptance": {
-        "links": "Verify both directions, asymmetric/unknown readback, names, preserved preamp/source fields and unlink behavior on exact hardware. Aux/Subgroup state is read only; do not infer writable copy semantics from inputs."
+        "links": "On exact firmware verify both source directions/unlink on each advertised family, native copy footprint and retained dormant records, fresh complete readback, queued peer/ABA/session/policy/lock changes, reconnect and uncertain-result recovery. Inspect canonical target remapping and overlapping preset/manual operations at realistic default/narrow/short viewports and both densities. Do not transfer representative pair evidence to untested physical endpoints.",
+        "freshness": "Reject native out-of-domain Bool payloads as unavailable; exact correlated GET replies supply readback. Verify representative values, entire link witnesses and names while307-word metering is active. External malformed bulk recovery must be explicitly checked; pending words must not become editable from stale display continuity."
       }
     },
     "input_routing": {
@@ -183,9 +197,9 @@
       ]
     },
     "sends": {
-      "state": "implemented",
-      "reason": "Send controls use the mixer’s destination list. Shared destination choices use compact dropdowns with provider-owned values and guarded writes; layout adapts to the send surface width. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Send controls use the mixer’s destination list.",
+      "state": "partial",
+      "reason": "Provider send controls and destination choices are wired. Stable output relationship witnesses now guard source and destination members, native canonical linked Aux sends and scene dispatch. Representative Aux7/8 native and firmware-only captures establish left active level/mute and independent pan with Use LR Pan disabled. Full family/endpoint and queued-access acceptance remains incomplete.",
+      "public_note": "Send controls use the mixer\u2019s destination list.",
       "references": [
         "app/lib/screens/processing_assignments.dart",
         "crates/proto-dl32s/src/driver.rs",
@@ -193,8 +207,18 @@
         "crates/engine/src/drivers.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
-      ]
+        "app/lib/state/app_store_strips.dart",
+        "crates/proto-dl32s/src/input.rs",
+        "crates/proto-dl32s/src/output_links.rs",
+        "crates/engine/src/engine/commands/input.rs",
+        "app/lib/state/app_store_output_relationships.dart",
+        "crates/proto-dl32s/src/native_refresh.rs",
+        "crates/transport/src/mackie/session/values.rs",
+        "crates/transport/src/mackie/session/receive.rs"
+      ],
+      "acceptance": {
+        "linked_destinations": "Verify input, Return and FX Return send families independently across both source link and destination link changes. Use LR Pan enabled must not edit a dormant independent send pan; unknown authority must remain unavailable. Preserve legacy unpaired-provider behavior."
+      }
     },
     "groups": {
       "state": "unreviewed",
@@ -227,7 +251,7 @@
     },
     "meters": {
       "state": "partial",
-      "reason": "Input CH1–32 dynamics and Return1/2 compressor IN/GR/OUT telemetry are wired through independently nullable fields. Return gates and FX-return dynamics are unavailable. The 307-word request preserves the prior 301-word prefix and appends verified Return compressor addresses259–261 and263–265; shorter shapes withdraw absent telemetry. Native compressor enable/threshold response corroborates Return measurements without acoustic calibration. EQ analyzer ownership/following is implemented; failure/reconnect, partial-frame runtime and complete exact-family acceptance remain Testing needed.",
+      "reason": "Input CH1\u201332 dynamics and Return1/2 compressor IN/GR/OUT telemetry are wired through independently nullable fields. Return gates and FX-return dynamics are unavailable. The 307-word request preserves the prior 301-word prefix and appends verified Return compressor addresses259\u2013261 and263\u2013265; shorter shapes withdraw absent telemetry. Native compressor enable/threshold response corroborates Return measurements without acoustic calibration. EQ analyzer ownership/following is implemented; failure/reconnect, partial-frame runtime and complete exact-family acceptance remain Testing needed.",
       "public_note": "Channel levels and input/Return analyzer following are integrated. Return dynamics meters are unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
@@ -248,10 +272,13 @@
         "app/lib/screens/processing_eq.dart",
         "app/lib/state/app_store_meters.dart",
         "app/lib/engine.dart",
-        "app/lib/core/channel_views.dart"
+        "app/lib/core/channel_views.dart",
+        "crates/proto-dl32s/src/native_refresh.rs",
+        "crates/transport/src/mackie/session/values.rs",
+        "crates/transport/src/mackie/session/receive.rs"
       ],
       "acceptance": {
-        "shared_rta": "On physical DL32S verify automatic input/Return 1–2 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
+        "shared_rta": "On physical DL32S verify automatic input/Return 1\u20132 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
       }
     },
     "fx": {
@@ -273,7 +300,11 @@
     },
     "local_scenes": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "Local scenes exist but exact-model end-to-end acceptance remains unreviewed. Output-destination relationship witnesses now guard affected send/assignment dispatch and skip dormant send records; full output Aux/Subgroup strip/DSP/link persistence is absent and must not be implied.",
+      "references": [
+        "crates/engine/src/engine/scene_recall.rs",
+        "crates/proto-dl32s/src/output_links.rs"
+      ]
     },
     "native_library": {
       "state": "unreviewed",
@@ -290,7 +321,7 @@
         "scripts/mixer-lab/factory-processor-presets/PROVENANCE.md"
       ],
       "acceptance": {
-        "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer’s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
+        "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer\u2019s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
       }
     },
     "console_controls": {
@@ -333,13 +364,13 @@
       ],
       "public_note": "Testing needed. Requires matching USB audio interface and successful routing readback.",
       "acceptance": {
-        "routing": "On DL32S hardware verify default 1–32 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery in the running app. On DL32S hardware verify default 1–32 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery on both required simulators."
+        "routing": "On DL32S hardware verify default 1\u201332 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery in the running app. On DL32S hardware verify default 1\u201332 playback and reordered or partial Mic Pre USB sends, including an uncaptured live input and a reserved live USB return. Check Input B assignments, A/B selection, PCM, linked inputs and restoration of nondefault patches. Verify independent readback and disconnect recovery on both required simulators."
       }
     },
     "pan_balance": {
       "state": "implemented",
-      "reason": "Pan and balance controls use the provider’s supported strips and ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Pan and balance controls use the provider’s supported strips and ranges.",
+      "reason": "Pan and balance controls use the provider\u2019s supported strips and ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "Pan and balance controls use the provider\u2019s supported strips and ranges.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -351,7 +382,7 @@
     },
     "output_processing": {
       "state": "partial",
-      "reason": "Provider-owned Main/Aux/Subgroup output processing is wired. Native Main, Aux1 and Subgroup1 inspection confirms outer-band shelf Q is inactive while Bell exposes Q; generic fixed dependency descriptors, native validation and shape-first guarded preset transitions implement this behavior. Full output domains and exact-model acceptance remain incomplete.",
+      "reason": "Provider-owned Main/Aux/Subgroup output processing is wired. Native Main, Aux1 and Subgroup1 inspection confirms outer-band shelf Q is inactive while Bell exposes Q; generic fixed dependency descriptors, native validation and shape-first guarded preset transitions implement this behavior. Full output domains and exact-model acceptance remain incomplete. Bounded socket-lane authority/session guards and both pair-link revision witnesses are now implemented but await aggregate/runtime checks. Canonical linked-output projection and local/server member scope are implemented through the optional relationship contract; aggregate/runtime validation remains pending.",
       "references": [
         "crates/proto-dl32s/src/output_processing.rs",
         "crates/proto-dl32s/src/output_processing/map.rs",
@@ -360,10 +391,14 @@
         "app/lib/core/destination_controls.dart",
         "app/lib/screens/output_processing.dart",
         "app/lib/state/app_store_output_presets.dart",
-        "app/lib/state/app_store_destinations.dart"
+        "app/lib/state/app_store_destinations.dart",
+        "crates/proto-dl32s/src/native_refresh.rs",
+        "crates/transport/src/mackie/session/values.rs",
+        "crates/transport/src/mackie/session/receive.rs"
       ],
       "acceptance": {
-        "shape_applicability": "On exact hardware verify Main/Aux/Subgroup Bell/Shelf visibility, native rejection of dormant Q, independent shape/value readback, retained Q, shape-first preset recall in both directions, malformed/legacy presets and peer/ABA shape changes. Preserve complete dormant-state witnesses; do not refresh untouched siblings after one write. Inspect default/narrow and both target densities."
+        "shape_applicability": "On exact hardware verify Main/Aux/Subgroup Bell/Shelf visibility, native rejection of dormant Q, independent shape/value readback, retained Q, shape-first preset recall in both directions, malformed/legacy presets and peer/ABA shape changes. Preserve complete dormant-state witnesses; do not refresh untouched siblings after one write. Inspect default/narrow and both target densities.",
+        "relationship": "Verify linked processing edits and presets target the active native record, preserve dormant peers, reject old editors/queued commands after link changes, and check complete pair/native witnesses in the socket writer."
       }
     }
   },

@@ -159,6 +159,51 @@ impl Engine {
             .await
     }
 
+    pub(super) async fn dispatch_output_master(
+        &self,
+        target: &str,
+        field: &str,
+        value: f32,
+        writer: &str,
+        session: (&str, u64),
+        relationship: &Option<openfader_core::output_relationships::OutputRelationship>,
+    ) -> anyhow::Result<bool> {
+        let (driver_id, epoch) = session;
+        let members = relationship
+            .as_ref()
+            .map(|r| r.members.clone())
+            .unwrap_or_else(|| vec![target.to_owned()]);
+        let check = || -> anyhow::Result<()> {
+            anyhow::ensure!(
+                driver_id == self.active_driver()
+                    && epoch == self.connection_gen.load(Ordering::Acquire)
+                    && !self.reads_suspended.load(Ordering::Acquire),
+                "Mixer session changed"
+            );
+            self.check_output_relationship_witness(driver_id, target, "master", relationship)?;
+            let policy = self.policy_of(writer);
+            if field == "fader" {
+                policy.allow_master_fader(value)?;
+            } else {
+                policy.allow_master_mute()?;
+            }
+            self.check_target_control_scope(&members, writer)
+        };
+        check()?;
+        let handled = self
+            .drv(driver_id)
+            .set_output_master_guarded(target, field, value, relationship.as_ref(), &|| {
+                check().is_ok()
+            })
+            .await?;
+        anyhow::ensure!(
+            handled || relationship.is_none(),
+            "Guarded output master dispatch unavailable"
+        );
+        check()?;
+        Ok(handled)
+    }
+
     async fn admit_assignment_members(
         &self,
         ch: u16,
@@ -196,10 +241,19 @@ impl Engine {
         match cmd {
             cmd @ (Cmd::FxReset { .. } | Cmd::FxPreset { .. }) => {
                 let (request_id, epoch, target, guard, values) = match cmd {
-                    Cmd::FxReset { request_id, epoch, target, guard } =>
-                        (request_id, epoch, target, guard, None),
-                    Cmd::FxPreset { request_id, epoch, target, guard, values } =>
-                        (request_id, epoch, target, guard, Some(values)),
+                    Cmd::FxReset {
+                        request_id,
+                        epoch,
+                        target,
+                        guard,
+                    } => (request_id, epoch, target, guard, None),
+                    Cmd::FxPreset {
+                        request_id,
+                        epoch,
+                        target,
+                        guard,
+                        values,
+                    } => (request_id, epoch, target, guard, Some(values)),
                     _ => unreachable!(),
                 };
                 let result: anyhow::Result<()> = async {
@@ -238,10 +292,14 @@ impl Engine {
                         "FX preset source changed or unavailable; reopen presets"
                     );
                     if let Some(values) = values {
-                        driver.apply_fx_preset_guarded(&target, &values, &block, &context).await?;
+                        driver
+                            .apply_fx_preset_guarded(&target, &values, &block, &context)
+                            .await?;
                     } else {
-                        anyhow::ensure!(driver.fx_reset_targets().contains(&target),
-                            "Verified native FX reset unavailable for this source algorithm");
+                        anyhow::ensure!(
+                            driver.fx_reset_targets().contains(&target),
+                            "Verified native FX reset unavailable for this source algorithm"
+                        );
                         driver.reset_fx_guarded(&target, &block, &context).await?;
                     }
                     anyhow::ensure!(
@@ -270,6 +328,7 @@ impl Engine {
                 expected,
                 epoch,
                 guard,
+                output_relationship,
             } => {
                 let mut applied = None;
                 let result: anyhow::Result<()> = async {
@@ -297,6 +356,28 @@ impl Engine {
                         "Destination control is inactive or its dependency is unavailable."
                     );
                     anyhow::ensure!(!row.read_only, "Destination control is read-only.");
+                    let destination_family = if row.surface == "output_link" {
+                        None
+                    } else if row.surface.starts_with("output_") {
+                        Some("processing")
+                    } else if row.send_slot.is_some() {
+                        Some("tap")
+                    } else {
+                        None
+                    };
+                    if let Some(family) = destination_family {
+                        self.check_output_relationship_witness(
+                            &self.active_driver(),
+                            &target,
+                            family,
+                            &output_relationship,
+                        )?;
+                    } else {
+                        anyhow::ensure!(
+                            output_relationship.is_none(),
+                            "Unexpected output relationship guard"
+                        );
+                    }
                     if !matches!(row.surface.as_str(), "solo" | "input_insert") {
                         policy.allow_master()?;
                     }
@@ -326,7 +407,8 @@ impl Engine {
                                 | "clock_rate"
                                 | "midi_setup"
                                 | "mute_behavior"
-                        ) && !row.surface.starts_with("output_")
+                        ) && !(row.surface == "send" && control == "tap")
+                            && !row.surface.starts_with("output_")
                             && row.gesture.is_none())
                             || guard.is_some(),
                         "Shared control requires the current configuration guard."
@@ -357,6 +439,7 @@ impl Engine {
                                         | "mute_behavior"
                                 )
                                 || row.surface.starts_with("output_")
+                                || (row.surface == "send" && control == "tap")
                                 || row.gesture.is_some())
                                 && row.revision.is_some()
                                 && row.generation.is_some()
@@ -369,7 +452,77 @@ impl Engine {
                                     .all(|(a, b)| guard_value_matches(a, b)),
                             "Shared control changed; reopen the control."
                         );
-                        let receipt = if row.surface == "solo" {
+                        let receipt = if row.surface == "output_link" {
+                            let driver_id = self.active_driver();
+                            let relationships = driver.output_relationships();
+                            let relationship = relationships
+                                .iter()
+                                .find(|r| r.members.contains(&target))
+                                .ok_or_else(|| {
+                                    anyhow::anyhow!("Output relationship unavailable")
+                                })?;
+                            anyhow::ensure!(
+                                relationship.members == row.members
+                                    && relationship.members.len() == 2
+                                    && relationship.members[0] != relationship.members[1],
+                                "Output link scope changed"
+                            );
+                            let check = || -> anyhow::Result<()> {
+                                anyhow::ensure!(
+                                    driver_id == self.active_driver()
+                                        && epoch == self.connection_gen.load(Ordering::Acquire)
+                                        && !self.reads_suspended.load(Ordering::Acquire),
+                                    "Output link session changed"
+                                );
+                                let current = driver.output_relationships();
+                                anyhow::ensure!(
+                                    current.len() == relationships.len()
+                                        && current.iter().zip(&relationships).all(
+                                            |(now, before)| {
+                                                if before.id == relationship.id {
+                                                    now.id == before.id
+                                                        && now.generation == before.generation
+                                                        && now.members == before.members
+                                                } else {
+                                                    now == before
+                                                }
+                                            }
+                                        ),
+                                    "Output link identity or another pair changed"
+                                );
+                                self.policy_of(writer).allow_master_fader(1.0)?;
+                                self.check_target_control_scope(&row.members, writer)?;
+                                // Linking can copy sends, assignments and dormant data.
+                                for ch in 0..driver.strip_count() as u16 {
+                                    let policy = self.policy_of(writer);
+                                    policy.allow_assign(StripId(ch))?;
+                                    policy.allow_rename(StripId(ch))?;
+                                    policy.allow_fader(StripId(ch), 1.0)?;
+                                    anyhow::ensure!(
+                                        self.lock_holder(ch).is_none_or(|h| h == writer),
+                                        "Output link shared scope locked"
+                                    );
+                                }
+                                Ok(())
+                            };
+                            anyhow::ensure!(
+                                relationships == driver.output_relationships(),
+                                "Output link changed before dispatch"
+                            );
+                            check()?;
+                            Some(
+                                driver
+                                    .set_output_link_guarded(
+                                        &target,
+                                        &control,
+                                        value,
+                                        expected,
+                                        &block,
+                                        &|| check().is_ok(),
+                                    )
+                                    .await?,
+                            )
+                        } else if row.surface == "solo" {
                             self.check_solo_scope(&row.members, writer)?;
                             let driver_id = self.active_driver();
                             let context = || {
@@ -506,6 +659,41 @@ impl Engine {
                                     &|| check().is_ok(),
                                 )
                                 .await?
+                        } else if row.surface == "send" && control == "tap" {
+                            let driver_id = self.active_driver();
+                            let relationship =
+                                self.output_relationship_witness(&driver_id, &target, "tap")?;
+                            let members = relationship
+                                .as_ref()
+                                .map(|r| r.members.clone())
+                                .unwrap_or_else(|| row.members.clone());
+                            let check = || -> anyhow::Result<()> {
+                                anyhow::ensure!(
+                                    driver_id == self.active_driver()
+                                        && epoch == self.connection_gen.load(Ordering::Acquire)
+                                        && !self.reads_suspended.load(Ordering::Acquire),
+                                    "Output tap session changed"
+                                );
+                                self.check_output_relationship_witness(
+                                    &driver_id,
+                                    &target,
+                                    "tap",
+                                    &relationship,
+                                )?;
+                                self.policy_of(writer).allow_master()?;
+                                self.check_target_control_scope(&members, writer)
+                            };
+                            check()?;
+                            driver
+                                .set_output_processor_guarded(
+                                    &target,
+                                    &control,
+                                    value,
+                                    expected,
+                                    &block,
+                                    &|| check().is_ok(),
+                                )
+                                .await?
                         } else if row.surface.starts_with("output_")
                             || row.surface == "automix_settings"
                         {
@@ -545,6 +733,15 @@ impl Engine {
                                     && epoch == self.connection_gen.load(Ordering::Acquire)
                                     && !self.reads_suspended.load(Ordering::Acquire)
                                     && self.policy_of(writer).allow_master().is_ok()
+                                    && destination_family.is_none_or(|family| {
+                                        self.check_output_relationship_witness(
+                                            &driver_id,
+                                            &target,
+                                            family,
+                                            &output_relationship,
+                                        )
+                                        .is_ok()
+                                    })
                                     && (|| -> anyhow::Result<()> {
                                         let mut current = Vec::new();
                                         for key in &row.members {
@@ -696,7 +893,11 @@ impl Engine {
                     message,
                 }))
             }
-            Cmd::BusFader { bus, value } => {
+            Cmd::BusFader {
+                bus,
+                value,
+                output_relationship,
+            } => {
                 let value = openfader_core::validate_fader(value)?;
                 policy.allow_master_fader(value)?;
                 // Preserve the sibling for read failures. As in
@@ -705,6 +906,13 @@ impl Engine {
                 // This bus display frame does not establish verified proof.
                 let driver_id = self.active_driver();
                 let epoch = self.connection_gen.load(Ordering::Acquire);
+                let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
+                let relationship =
+                    self.output_relationship_witness(&driver_id, &target, "master")?;
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 let driver = self.drv(&driver_id);
                 let muted = driver.get_bus_mute(bus).await.ok();
                 if let Some(error) = self
@@ -713,15 +921,27 @@ impl Engine {
                 {
                     return Ok(Some(error));
                 }
-                self.dispatch_bus_master(
-                    bus,
-                    "fader",
-                    ParamValue::Float(value),
-                    writer,
-                    &driver_id,
-                    epoch,
-                )
-                .await?;
+                if !self
+                    .dispatch_output_master(
+                        &target,
+                        "fader",
+                        value,
+                        writer,
+                        (&driver_id, epoch),
+                        &relationship,
+                    )
+                    .await?
+                {
+                    self.dispatch_bus_master(
+                        bus,
+                        "fader",
+                        ParamValue::Float(value),
+                        writer,
+                        &driver_id,
+                        epoch,
+                    )
+                    .await?;
+                }
                 self.note_write(writer);
                 self.touch_holder_locks(writer);
                 out.push(match (self.bus_message(bus).await, muted) {
@@ -749,10 +969,21 @@ impl Engine {
                 });
                 Ok(None)
             }
-            Cmd::BusMute { bus, muted } => {
+            Cmd::BusMute {
+                bus,
+                muted,
+                output_relationship,
+            } => {
                 policy.allow_master_mute()?;
                 let driver_id = self.active_driver();
                 let epoch = self.connection_gen.load(Ordering::Acquire);
+                let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
+                let relationship =
+                    self.output_relationship_witness(&driver_id, &target, "master")?;
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 let driver = self.drv(&driver_id);
                 let fader = driver.get_bus_fader(bus).await.ok();
                 if let Some(error) = self
@@ -761,15 +992,27 @@ impl Engine {
                 {
                     return Ok(Some(error));
                 }
-                self.dispatch_bus_master(
-                    bus,
-                    "mute",
-                    ParamValue::Bool(muted),
-                    writer,
-                    &driver_id,
-                    epoch,
-                )
-                .await?;
+                if !self
+                    .dispatch_output_master(
+                        &target,
+                        "mute",
+                        if muted { 1.0 } else { 0.0 },
+                        writer,
+                        (&driver_id, epoch),
+                        &relationship,
+                    )
+                    .await?
+                {
+                    self.dispatch_bus_master(
+                        bus,
+                        "mute",
+                        ParamValue::Bool(muted),
+                        writer,
+                        &driver_id,
+                        epoch,
+                    )
+                    .await?;
+                }
                 self.note_write(writer);
                 self.touch_holder_locks(writer);
                 out.push(match (self.bus_message(bus).await, fader) {
@@ -795,11 +1038,38 @@ impl Engine {
                 Ok(None)
             }
             // R2 subgroup masters (0-based `group` over `0..subgroup_count()`).
-            Cmd::SubgroupFader { group, value } => {
+            Cmd::SubgroupFader {
+                group,
+                value,
+                output_relationship,
+            } => {
                 let value = openfader_core::validate_fader(value)?;
                 policy.allow_master_fader(value)?;
+                let driver_id = self.active_driver();
+                let epoch = self.connection_gen.load(Ordering::Acquire);
+                let target = openfader_core::strip_key("subgroup", u16::from(group) + 1);
+                let relationship =
+                    self.output_relationship_witness(&driver_id, &target, "master")?;
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 let muted = self.active_drv().get_subgroup_mute(group).await.ok();
-                self.active_drv().set_subgroup_fader(group, value).await?;
+                if !self
+                    .dispatch_output_master(
+                        &target,
+                        "fader",
+                        value,
+                        writer,
+                        (&driver_id, epoch),
+                        &relationship,
+                    )
+                    .await?
+                {
+                    self.drv(&driver_id)
+                        .set_subgroup_fader(group, value)
+                        .await?;
+                }
                 self.note_write(writer);
                 self.touch_holder_locks(writer);
                 out.push(match (self.subgroup_message(group).await, muted) {
@@ -814,10 +1084,35 @@ impl Engine {
                 });
                 Ok(None)
             }
-            Cmd::SubgroupMute { group, muted } => {
+            Cmd::SubgroupMute {
+                group,
+                muted,
+                output_relationship,
+            } => {
                 policy.allow_master_mute()?;
+                let driver_id = self.active_driver();
+                let epoch = self.connection_gen.load(Ordering::Acquire);
+                let target = openfader_core::strip_key("subgroup", u16::from(group) + 1);
+                let relationship =
+                    self.output_relationship_witness(&driver_id, &target, "master")?;
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 let fader = self.active_drv().get_subgroup_fader(group).await.ok();
-                self.active_drv().set_subgroup_mute(group, muted).await?;
+                if !self
+                    .dispatch_output_master(
+                        &target,
+                        "mute",
+                        if muted { 1.0 } else { 0.0 },
+                        writer,
+                        (&driver_id, epoch),
+                        &relationship,
+                    )
+                    .await?
+                {
+                    self.drv(&driver_id).set_subgroup_mute(group, muted).await?;
+                }
                 self.note_write(writer);
                 self.touch_holder_locks(writer);
                 out.push(match (self.subgroup_message(group).await, fader) {
@@ -838,14 +1133,71 @@ impl Engine {
                 group,
                 member,
                 key,
+                output_relationship,
             } => {
+                let driver_id = self.active_driver();
+                let epoch = self.connection_gen.load(Ordering::Acquire);
                 let ch = self.resolve_strip(ch, key.as_deref())?;
+                let target = openfader_core::strip_key("subgroup", u16::from(group) + 1);
+                let relationship =
+                    self.output_relationship_witness(&driver_id, &target, "assignment")?;
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 if let Some(error) = self.admit_assignment_members(ch, writer).await? {
                     return Ok(Some(error));
                 }
-                self.active_drv()
-                    .set_subgroup_assign(StripId(ch), group, member)
-                    .await?;
+                let driver = self.drv(&driver_id);
+                if let Some(relationship) = &relationship {
+                    anyhow::ensure!(
+                        driver.guarded_send_writes(),
+                        "Checked assignment dispatch unavailable"
+                    );
+                    let check = |members: &[StripId]| -> anyhow::Result<()> {
+                        anyhow::ensure!(
+                            driver_id == self.active_driver()
+                                && epoch == self.connection_gen.load(Ordering::Acquire)
+                                && !self.reads_suspended.load(Ordering::Acquire),
+                            "Assignment session changed"
+                        );
+                        self.check_output_relationship_witness(
+                            &driver_id,
+                            &target,
+                            "assignment",
+                            &Some(relationship.clone()),
+                        )?;
+                        self.check_target_control_scope(&relationship.members, writer)?;
+                        for source in members.iter().chain(std::iter::once(&StripId(ch))) {
+                            self.policy_of(writer).allow_assign(*source)?;
+                            anyhow::ensure!(
+                                self.lock_holder(source.0).is_none_or(|h| h == writer),
+                                "Assignment source locked"
+                            );
+                        }
+                        Ok(())
+                    };
+                    check(&[StripId(ch)])?;
+                    driver
+                        .set_param_guarded_checked(
+                            StripId(ch),
+                            &format!("sub{}", u16::from(group) + 1),
+                            ParamValue::Bool(member),
+                            &BTreeMap::new(),
+                            &check,
+                        )
+                        .await?;
+                } else {
+                    anyhow::ensure!(
+                        driver_id == self.active_driver()
+                            && epoch == self.connection_gen.load(Ordering::Acquire)
+                            && !self.reads_suspended.load(Ordering::Acquire),
+                        "Assignment session changed"
+                    );
+                    driver
+                        .set_subgroup_assign(StripId(ch), group, member)
+                        .await?;
+                }
                 self.note_write(writer);
                 self.touch_holder_locks(writer);
                 out.push(Event::SubgroupAssign {

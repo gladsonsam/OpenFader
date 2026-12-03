@@ -283,14 +283,14 @@ impl Dl32sDriver {
         );
         // Reserve a revision and hide the row BEFORE writing. ACK never creates
         // confirmed state. A subsequent push must release the reservation.
+        anyhow::ensure!(context(), "Output engine session or policy changed");
         let (observed, reservation) = {
             let mut native = self
                 .native
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-            // The native cache lock can also queue behind telemetry. Recheck
-            // engine authority after that wait, before reserving a write.
-            anyhow::ensure!(context(), "Output engine session or policy changed");
+            // Engine authority is checked outside this mutex and repeated
+            // outside it again in the final socket authorization callback.
             anyhow::ensure!(
                 session.is_alive()
                     && native.generation == expected.generation
@@ -350,9 +350,13 @@ impl Dl32sDriver {
             }
             anyhow::bail!("Output write not confirmed; result uncertain: {error}");
         }
-        session.request_value_snapshot().await.map_err(|e| {
-            anyhow::anyhow!("Output accepted but readback request failed; result uncertain: {e}")
-        })?;
+        crate::native_refresh::parameters(session, &[pid])
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!(
+                    "Output accepted but readback request failed; result uncertain: {e}"
+                )
+            })?;
         drop(guard);
         let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         loop {

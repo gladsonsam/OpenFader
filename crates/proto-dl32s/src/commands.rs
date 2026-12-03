@@ -1,5 +1,4 @@
 //! Native device, show, file and direct output commands.
-use crate::addrs::dl32s_inputs;
 use crate::{addrs, Dl32sDriver};
 use openfader_transport::mackie::{REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
 
@@ -35,101 +34,230 @@ impl Dl32sDriver {
     }
 
     pub async fn set_aux_mute(&self, channel: u32, aux: u32, muted: bool) -> anyhow::Result<()> {
-        let addr = dl32s_inputs().address(channel, &format!("aux{aux}_mute"))?;
-        let _ = aux; // validation via address table
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
-            .await
+        anyhow::ensure!((1..=32).contains(&channel), "Input channel unavailable");
+        self.input_set_param_guarded(
+            openfader_core::StripId(channel as u16 - 1),
+            &format!("aux{aux}_mute"),
+            openfader_core::ParamValue::Bool(muted),
+            &|_| Ok(()),
+        )
+        .await
     }
 
     pub async fn set_aux_fader_db(&self, channel: u32, aux: u32, db: f32) -> anyhow::Result<()> {
-        let db = db.clamp(-120.0, 10.0);
-        let addr = dl32s_inputs().address(channel, &format!("aux{aux}_level"))?;
-        let _ = aux;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_float(addr, db)
-            .await
+        anyhow::ensure!(
+            (1..=32).contains(&channel) && db.is_finite(),
+            "Input channel or level unavailable"
+        );
+        self.input_set_param_guarded(
+            openfader_core::StripId(channel as u16 - 1),
+            &format!("aux{aux}_level"),
+            openfader_core::ParamValue::Float(db.clamp(-120., 10.)),
+            &|_| Ok(()),
+        )
+        .await
     }
 
     pub async fn set_aux_pan(&self, channel: u32, aux: u32, pan: f32) -> anyhow::Result<()> {
-        let pan = pan.clamp(-1.0, 1.0);
-        let addr = dl32s_inputs().address(channel, &format!("aux{aux}_pan"))?;
-        let _ = aux;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_float(addr, pan)
-            .await
+        anyhow::ensure!(
+            (1..=32).contains(&channel) && pan.is_finite(),
+            "Input channel or pan unavailable"
+        );
+        self.input_set_param_guarded(
+            openfader_core::StripId(channel as u16 - 1),
+            &format!("aux{aux}_pan"),
+            openfader_core::ParamValue::Float(pan.clamp(-1., 1.)),
+            &|_| Ok(()),
+        )
+        .await
     }
 
     pub async fn set_subgroup_mute(&self, group: u32, muted: bool) -> anyhow::Result<()> {
-        let addr = addrs::dl32s_subgroups().address(group, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
-            .await
+        self.write_output_master_legacy(
+            &format!("subgroup/{group:02}"),
+            "mute",
+            u32::from(muted),
+            &|| true,
+        )
+        .await
     }
 
     pub async fn set_subgroup_fader_db(&self, group: u32, db: f32) -> anyhow::Result<()> {
-        let db = db.clamp(-120.0, 10.0);
-        let addr = addrs::dl32s_subgroups().address(group, "fader")?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_float(addr, db)
-            .await
+        anyhow::ensure!(db.is_finite(), "Master fader must be finite");
+        self.write_output_master_legacy(
+            &format!("subgroup/{group:02}"),
+            "fader",
+            db.clamp(-120., 10.).to_bits(),
+            &|| true,
+        )
+        .await
     }
 
     pub async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        let addr = addrs::dl32s_main().address(1, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
+        self.write_output_master_legacy("main", "mute", u32::from(muted), &|| true)
             .await
     }
 
     pub async fn set_main_fader_db(&self, db: f32) -> anyhow::Result<()> {
-        let db = db.clamp(-120.0, 10.0);
-        let addr = addrs::dl32s_main().address(1, "fader")?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_float(addr, db)
+        anyhow::ensure!(db.is_finite(), "Master fader must be finite");
+        self.write_output_master_legacy("main", "fader", db.clamp(-120., 10.).to_bits(), &|| true)
             .await
     }
 
     pub async fn set_auxmaster_mute(&self, aux: u32, muted: bool) -> anyhow::Result<()> {
-        let addr = addrs::dl32s_auxmasters().address(aux, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
-            .await
+        self.write_output_master_legacy(&format!("bus/{aux:02}"), "mute", u32::from(muted), &|| {
+            true
+        })
+        .await
     }
 
     pub async fn set_auxmaster_fader_db(&self, aux: u32, db: f32) -> anyhow::Result<()> {
-        let db = db.clamp(-120.0, 10.0);
-        let addr = addrs::dl32s_auxmasters().address(aux, "fader")?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_float(addr, db)
+        anyhow::ensure!(db.is_finite(), "Master fader must be finite");
+        self.write_output_master_legacy(
+            &format!("bus/{aux:02}"),
+            "fader",
+            db.clamp(-120., 10.).to_bits(),
+            &|| true,
+        )
+        .await
+    }
+
+    async fn write_output_master_legacy(
+        &self,
+        target: &str,
+        control: &str,
+        raw: u32,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let relationship = self
+            .native_output_relationships()
+            .into_iter()
+            .find(|r| r.members.iter().any(|m| m == target));
+        self.write_native_output_master(target, control, raw, relationship.as_ref(), context)
             .await
+    }
+
+    pub(super) async fn write_output_master(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<bool> {
+        if target != "main"
+            && !crate::output_links::pairs()
+                .iter()
+                .any(|p| p.members.iter().any(|m| m == target))
+        {
+            return Ok(false);
+        }
+        let raw = match control {
+            "mute" => {
+                anyhow::ensure!(matches!(value, 0. | 1.), "Invalid master mute");
+                value as u32
+            }
+            "fader" => addrs::DL32S_FADER_SCALE
+                .forward(openfader_core::validate_fader(value)?)
+                .to_bits(),
+            _ => anyhow::bail!("Output master control unavailable"),
+        };
+        self.write_native_output_master(target, control, raw, relationship, context)
+            .await?;
+        Ok(true)
+    }
+
+    async fn write_native_output_master(
+        &self,
+        target: &str,
+        control: &str,
+        raw: u32,
+        relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        use std::sync::atomic::Ordering;
+        let generation = self.generation.load(Ordering::Acquire);
+        let _write = self.output_write.lock().await;
+        let guard = self.session().await?;
+        let session = guard.as_ref().expect("checked session");
+        let (resolved, flags) = {
+            let native = self
+                .native
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
+            anyhow::ensure!(
+                native.generation == generation && native.view.connected,
+                "Output connection changed"
+            );
+            let current = native.output_links.for_target(target, generation);
+            anyhow::ensure!(
+                current.as_ref() == relationship,
+                "Output relationship changed; reopen master"
+            );
+            let resolved = if let Some(current) = current {
+                current
+                    .canonical_target(target, "master")
+                    .ok_or_else(|| anyhow::anyhow!("Output master relationship unavailable"))?
+                    .to_string()
+            } else {
+                target.to_string()
+            };
+            let flags = crate::output_links::pairs()
+                .iter()
+                .find(|p| p.members.iter().any(|m| m == target))
+                .map(|p| {
+                    let addresses = p.relationship_addresses();
+                    session
+                        .verified_value_snapshot(&addresses)
+                        .map(|v| (addresses, v))
+                        .ok_or_else(|| anyhow::anyhow!("Output link evidence unavailable"))
+                })
+                .transpose()?;
+            (resolved, flags)
+        };
+        let (table, channel) = if resolved == "main" {
+            (addrs::dl32s_main(), 1)
+        } else if let Some(n) = resolved.strip_prefix("subgroup/") {
+            (addrs::dl32s_subgroups(), n.parse::<u32>()?)
+        } else if let Some(n) = resolved.strip_prefix("bus/") {
+            (addrs::dl32s_auxmasters(), n.parse::<u32>()?)
+        } else {
+            anyhow::bail!("Unknown output master");
+        };
+        let address = table.address(channel, control)?;
+        let valid = || {
+            context()
+                && session.is_alive()
+                && self.generation.load(Ordering::Acquire) == generation
+                && flags
+                    .as_ref()
+                    .is_none_or(|(a, v)| session.verified_value_snapshot(a).as_ref() == Some(v))
+                && self.native.lock().is_ok_and(|n| {
+                    n.generation == generation
+                        && n.view.connected
+                        && n.output_links.for_target(target, generation).as_ref() == relationship
+                })
+        };
+        anyhow::ensure!(valid(), "Output master context changed");
+        session
+            .write_int_guarded(address, raw, VALUE_TYPE_PARAM, &valid)
+            .await?;
+        anyhow::ensure!(
+            context()
+                && session.is_alive()
+                && self.generation.load(Ordering::Acquire) == generation
+                && flags.as_ref().is_none_or(|(addresses, before)| session
+                    .verified_value_snapshot(addresses)
+                    .is_some_and(|now| now
+                        .iter()
+                        .zip(before)
+                        .all(|(now, old)| now.0 == old.0 && now.1 == old.1)))
+                && self.native.lock().is_ok_and(|n| n.generation == generation
+                    && n.view.connected
+                    && n.output_links.for_target(target, generation).as_ref() == relationship),
+            "Output master accepted; context changed, result uncertain"
+        );
+        Ok(())
     }
 
     pub async fn set_channel_name(&self, slot: u32, name: &str) -> anyhow::Result<()> {

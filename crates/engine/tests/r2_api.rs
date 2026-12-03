@@ -277,6 +277,7 @@ async fn connect_device_moves_link() {
             ch: 0,
             value: 0.5,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -369,6 +370,7 @@ async fn scene_save_recall_roundtrip_restores_plane() {
             ch: 0,
             value: 0.9,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -383,6 +385,7 @@ async fn scene_save_recall_roundtrip_restores_plane() {
                 field: field.to_string(),
                 value,
                 key: None,
+                output_relationship: None,
             })
             .await
             .unwrap();
@@ -407,6 +410,7 @@ async fn scene_save_recall_roundtrip_restores_plane() {
             ch: 0,
             value: 0.1,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -416,6 +420,7 @@ async fn scene_save_recall_roundtrip_restores_plane() {
             field: "eq1_gain".to_string(),
             value: json!(-5.0),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -529,6 +534,7 @@ async fn scene_recall_scope_filters_axes() {
             ch: 0,
             value: 0.9,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -537,6 +543,7 @@ async fn scene_recall_scope_filters_axes() {
             ch: 0,
             muted: true,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -546,6 +553,7 @@ async fn scene_recall_scope_filters_axes() {
             field: "eq1_gain".to_string(),
             value: json!(5.0),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -554,6 +562,7 @@ async fn scene_recall_scope_filters_axes() {
             ch: 1,
             value: 0.2,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -571,6 +580,7 @@ async fn scene_recall_scope_filters_axes() {
             ch: 0,
             value: 0.1,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -579,6 +589,7 @@ async fn scene_recall_scope_filters_axes() {
             ch: 0,
             muted: false,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -588,6 +599,7 @@ async fn scene_recall_scope_filters_axes() {
             field: "eq1_gain".to_string(),
             value: json!(-5.0),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -596,6 +608,7 @@ async fn scene_recall_scope_filters_axes() {
             ch: 1,
             value: 0.8,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -668,6 +681,7 @@ async fn scenes_persist_across_restart() {
             ch: 2,
             value: 0.77,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -986,6 +1000,7 @@ async fn offline_diff_push_flow() {
             ch: 1,
             value: 0.55,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -995,6 +1010,7 @@ async fn offline_diff_push_flow() {
             field: "gain".to_string(),
             value: json!(33.0),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1068,6 +1084,7 @@ async fn offline_diff_push_flow() {
             ch: 2,
             value: 0.11,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1271,6 +1288,7 @@ async fn pipelined_writes_still_preempt() {
             ch: i % 32,
             value: 0.5,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1287,6 +1305,7 @@ async fn pipelined_writes_still_preempt() {
                 ch,
                 value: v,
                 key: None,
+                output_relationship: None,
             })
             .await
             .unwrap();
@@ -1296,6 +1315,7 @@ async fn pipelined_writes_still_preempt() {
                 field: "gain".to_string(),
                 value: json!(20.0),
                 key: None,
+                output_relationship: None,
             })
             .await
             .unwrap();
@@ -1317,6 +1337,7 @@ async fn pipelined_writes_still_preempt() {
         ch: 7,
         value: 0.77,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -1352,6 +1373,7 @@ async fn masters_groups_files_roundtrip() {
         .send(Cmd::BusFader {
             bus: 0,
             value: 0.75,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1362,6 +1384,7 @@ async fn masters_groups_files_roundtrip() {
         .send(Cmd::BusMute {
             bus: 0,
             muted: true,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1381,6 +1404,7 @@ async fn masters_groups_files_roundtrip() {
         .send(Cmd::BusMute {
             bus: 0,
             muted: false,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1400,6 +1424,7 @@ async fn masters_groups_files_roundtrip() {
         .send(Cmd::SubgroupFader {
             group: 1,
             value: 0.7,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1413,6 +1438,7 @@ async fn masters_groups_files_roundtrip() {
         .send(Cmd::SubgroupMute {
             group: 1,
             muted: true,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1434,6 +1460,7 @@ async fn masters_groups_files_roundtrip() {
             group: 1,
             member: true,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1591,7 +1618,11 @@ async fn masters_reject_out_of_range_and_bad_input() {
     drain_snapshot(&mut client).await;
     // Bus 8 is out of range on sim (0..8); subgroup 6 out of range (0..6).
     client
-        .send(Cmd::BusFader { bus: 8, value: 0.5 })
+        .send(Cmd::BusFader {
+            bus: 8,
+            value: 0.5,
+            output_relationship: None,
+        })
         .await
         .unwrap();
     let err = wait_for(&mut client, |e| matches!(e, Event::Error { .. })).await;
@@ -1600,6 +1631,7 @@ async fn masters_reject_out_of_range_and_bad_input() {
         .send(Cmd::SubgroupMute {
             group: 6,
             muted: true,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1633,7 +1665,11 @@ async fn masters_reject_out_of_range_and_bad_input() {
     assert!(is_error_containing(&err, "not found"));
     engine.set_client_policy(&client.id, openfader_core::access::Policy::musician([0]));
     client
-        .send(Cmd::BusFader { bus: 0, value: 0.5 })
+        .send(Cmd::BusFader {
+            bus: 0,
+            value: 0.5,
+            output_relationship: None,
+        })
         .await
         .unwrap();
     let err = wait_for(&mut client, |e| matches!(e, Event::Error { .. })).await;
@@ -1747,6 +1783,7 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
             field: "lr_assign".to_string(),
             value: json!(false),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1764,6 +1801,7 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
             field: "automix_weight".to_string(),
             value: json!(0.25),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1780,6 +1818,7 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
             field: "send1_grpon".to_string(),
             value: json!(true),
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1838,13 +1877,21 @@ async fn selected_send_and_bus_master_do_not_change_lr_or_names() {
                 field: field.into(),
                 value: json!(value),
                 key: None,
+                output_relationship: None,
             })
             .await
             .unwrap();
         wait_for(&mut client, |e| matches!(e, Event::Param { ch: 0, field: f, value: v, .. } if f == field && v == &json!(value))).await;
     }
     for (bus, value) in [(0, 0.25), (1, 0.65)] {
-        client.send(Cmd::BusFader { bus, value }).await.unwrap();
+        client
+            .send(Cmd::BusFader {
+                bus,
+                value,
+                output_relationship: None,
+            })
+            .await
+            .unwrap();
         wait_for(&mut client, |e| matches!(e, Event::Bus {bus: b, fader, ..} if *b == bus && (*fader-value).abs()<1e-6)).await;
     }
     let mut observer = engine.attach(None).await;

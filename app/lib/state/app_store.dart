@@ -66,6 +66,7 @@ part 'app_store_channel.dart';
 part 'app_store_input.dart';
 part 'app_store_destinations.dart';
 part 'app_store_outputs.dart';
+part 'app_store_output_relationships.dart';
 part 'app_store_output_presets.dart';
 part 'app_store_fx_presets.dart';
 
@@ -89,6 +90,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         ChannelClipboardStore,
         OutputProcessingStore,
         _AppStoreOutputsContract,
+        _AppStoreOutputRelationshipsContract,
         _AppStoreOutputPresetsContract,
         _AppStoreFxPresetsContract,
         _AppStoreCoreContract,
@@ -150,6 +152,7 @@ class AppStore extends _AppStoreContext
         _AppStoreInput,
         _AppStoreDestinations,
         _AppStoreOutputs,
+        _AppStoreOutputRelationships,
         _AppStoreOutputPresets,
         _AppStoreFxPresets
     implements MixerStore, MetersStore, ChannelStore, OutputProcessingStore {

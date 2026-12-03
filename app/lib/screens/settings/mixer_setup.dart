@@ -48,7 +48,7 @@ class _MixerSetupDetail extends StatelessWidget {
                       (row) => row.surface == surface && row.target == target,
                     )
                     .targetLabel,
-              'bus_link' || 'bus_link_state' => 'Bus links',
+              'output_link' || 'bus_link' || 'bus_link_state' => 'Bus links',
               'link_policy_state' || 'link_policy' => 'Link preferences',
               'usb_interface' => 'Audio / USB',
               'safe_levels' => 'Safe Levels',
@@ -64,7 +64,9 @@ class _MixerSetupDetail extends StatelessWidget {
                     (surface != 'global' || row.target == target),
               ))
                 _PrefRow(
-                  label: control.label,
+                  label: surface == 'output_link'
+                      ? control.targetLabel
+                      : control.label,
                   trailing:
                       control.readOnly ||
                           surface == 'bus_link_state' ||

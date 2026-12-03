@@ -10,7 +10,7 @@ use tokio::net::tcp::OwnedReadHalf;
 pub(super) async fn rx_loop(
     mut read: OwnedReadHalf,
     write: Arc<Mutex<OwnedWriteHalf>>,
-    pending: Arc<StdMutex<HashMap<u8, oneshot::Sender<PendingResult>>>>,
+    pending: Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: Arc<Caches>,
 ) {
     let mut buf = Vec::with_capacity(65536);
@@ -39,7 +39,7 @@ pub(super) async fn rx_loop(
     }
     let senders: Vec<oneshot::Sender<PendingResult>> = pending
         .lock()
-        .map(|mut p| p.drain().map(|(_, tx)| tx).collect())
+        .map(|mut p| p.drain().map(|(_, request)| request.tx).collect())
         .unwrap_or_default();
     for tx in senders {
         let _ = tx.send(Err(RequestFailed("connection lost".into())));
@@ -86,6 +86,31 @@ fn dispatch_values(caches: &Caches, body: &[u8]) {
     let Some(blocks) = parse_value_blocks(body) else {
         return;
     };
+    admit_and_dispatch(caches, blocks);
+}
+
+fn admit_and_dispatch(caches: &Caches, blocks: Vec<ValueBlock>) -> bool {
+    let admission = caches.value_admission.lock().ok().and_then(|a| a.clone());
+    if admission.is_some_and(|admit| {
+        blocks
+            .iter()
+            .any(|b| !admit(b.value_type, b.start, &b.raws))
+    }) {
+        // Reject the complete payload, without changing any last valid raw,
+        // observed revision or receipt. A validated later GET must repair it.
+        for (kind, store) in [
+            (VALUE_TYPE_PARAM, &caches.values),
+            (VALUE_TYPE_MUTE_GROUP, &caches.type2_values),
+        ] {
+            let mut store = store.lock().expect("value cache poisoned");
+            for block in blocks.iter().filter(|b| b.value_type == kind) {
+                store
+                    .pending
+                    .extend((0..block.raws.len()).map(|i| block.start + i as u32));
+            }
+        }
+        return false;
+    }
     super::diagnostics::record_values(caches, &blocks);
     ingest_value_blocks(&caches.values, &blocks, VALUE_TYPE_PARAM);
     ingest_value_blocks(&caches.type2_values, &blocks, VALUE_TYPE_MUTE_GROUP);
@@ -96,12 +121,21 @@ fn dispatch_values(caches: &Caches, body: &[u8]) {
             raws: block.raws,
         });
     }
+    true
 }
 
 fn ingest_names(store: &StdMutex<NameStore>, pairs: &[(u32, String)]) {
     // One lock: desk insert + pending clear are atomic (same contract).
     if let Ok(mut s) = store.lock() {
         for (slot, name) in pairs {
+            s.sequence = s.sequence.wrapping_add(1);
+            let sequence = s.sequence;
+            let observed = s.observed.entry(*slot).or_insert((name.clone(), 0, 0));
+            if observed.0 != *name {
+                observed.0 = name.clone();
+                observed.1 = observed.1.wrapping_add(1);
+            }
+            observed.2 = sequence;
             s.received.insert(*slot, name.clone());
             s.names.insert(*slot, name.clone());
             s.pending.remove(slot);
@@ -110,27 +144,72 @@ fn ingest_names(store: &StdMutex<NameStore>, pairs: &[(u32, String)]) {
 }
 
 fn complete_pending(
-    pending: &Arc<StdMutex<HashMap<u8, oneshot::Sender<PendingResult>>>>,
+    pending: &Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     seq: u8,
     result: PendingResult,
 ) {
-    let tx = pending.lock().map(|mut p| p.remove(&seq)).unwrap_or(None);
-    if let Some(tx) = tx {
-        let _ = tx.send(result);
+    let request = pending.lock().map(|mut p| p.remove(&seq)).unwrap_or(None);
+    if let Some(request) = request {
+        let _ = request.tx.send(result);
     }
 }
 
 async fn dispatch(
     msg: Message,
     write: &Arc<Mutex<OwnedWriteHalf>>,
-    pending: &Arc<StdMutex<HashMap<u8, oneshot::Sender<PendingResult>>>>,
+    pending: &Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: &Caches,
 ) {
-    super::diagnostics::record_info(caches, &msg);
+    // Only a correlated range GET can promote a ShowStatus response into
+    // native values. Validate before ingestion, still in receive wire order.
+    let value_read = (msg.msg_type == MessageType::Response)
+        .then(|| {
+            pending
+                .lock()
+                .ok()
+                .and_then(|p| p.get(&msg.seq).and_then(|r| r.value_read))
+        })
+        .flatten();
+    if let Some(read) = value_read {
+        if !read.validate(&msg) {
+            complete_pending(
+                pending,
+                msg.seq,
+                Err(RequestFailed(
+                    "invalid correlated value GET response".into(),
+                )),
+            );
+            return;
+        }
+    }
+    if value_read.is_none() {
+        super::diagnostics::record_info(caches, &msg);
+    }
     if msg.msg_type != MessageType::Error {
-        if msg.command == Command::ChannelValues
-            || (msg.command == Command::ShowStatus && msg.msg_type == MessageType::Response)
-        {
+        if let Some(read) = value_read {
+            // GET response counts are ordinary explicit counts, independent
+            // of CHANNEL_VALUES sparse/stream marker bits.
+            let blocks = vec![ValueBlock {
+                start: read.start,
+                value_type: read.value_type,
+                raws: msg.body[8..]
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|word| u32::from_be_bytes(*word))
+                    .collect(),
+            }];
+            if !admit_and_dispatch(caches, blocks) {
+                complete_pending(
+                    pending,
+                    msg.seq,
+                    Err(RequestFailed(
+                        "native value GET payload rejected by provider schema".into(),
+                    )),
+                );
+                return;
+            }
+        } else if msg.command == Command::ChannelValues {
             dispatch_values(caches, &msg.body);
         }
         if msg.command == Command::ChannelNames && msg.body.len() > 8 {

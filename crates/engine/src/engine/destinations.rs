@@ -116,7 +116,9 @@ impl Engine {
     pub(super) fn destination_controls_message(&self) -> Option<Event> {
         let epoch = self.connection_gen.load(Ordering::Acquire);
         let controls = self.active_drv().destination_controls();
-        (!controls.is_empty()).then(|| Event::DestinationControls {
+        // Carry empty withdrawal frames as well as relationship-only snapshots.
+        Some(Event::DestinationControls {
+            output_relationships: self.active_drv().output_relationships(),
             fx_reset_targets: self.active_drv().fx_reset_targets(),
             factory_fx_presets: self.active_drv().factory_fx_presets(),
             epoch,

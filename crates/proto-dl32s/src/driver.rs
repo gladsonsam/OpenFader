@@ -68,10 +68,41 @@ impl MixerDriver for Dl32sDriver {
                         .filter(|row| row.target != "rta"),
                 );
                 controls.extend(native.solos.controls(generation));
-                controls.extend(native.solos.link_controls(generation));
+                controls.extend(native.output_links.controls(generation));
             }
         }
         controls
+    }
+
+    fn output_relationships(
+        &self,
+    ) -> Vec<openfader_core::output_relationships::OutputRelationship> {
+        self.native_output_relationships()
+    }
+
+    async fn set_output_link_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        self.write_output_link(target, control, value, expected, snapshot, context)
+            .await
+    }
+
+    async fn set_output_master_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<bool> {
+        self.write_output_master(target, control, value, relationship, context)
+            .await
     }
 
     fn fx_reset_targets(&self) -> Vec<String> {
@@ -120,6 +151,36 @@ impl MixerDriver for Dl32sDriver {
     ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
         self.write_target_solo(target, control, value, expected, snapshot, context)
             .await
+    }
+
+    async fn set_output_processor_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        if control == "tap" {
+            return self
+                .write_aux_control_checked(target, control, value, expected, snapshot, context)
+                .await
+                .map(Some);
+        }
+        anyhow::ensure!(
+            self.write_output_processing_checked(
+                target,
+                control,
+                value,
+                expected,
+                Some(snapshot),
+                context
+            )
+            .await?,
+            "Output processor unavailable"
+        );
+        Ok(None)
     }
 
     async fn set_destination_control_guarded(
@@ -449,14 +510,13 @@ impl MixerDriver for Dl32sDriver {
         member: bool,
     ) -> anyhow::Result<()> {
         let g = Self::dl_check_subgroup(group)?;
-        let (table, ch1) = crate::strips::resolve(ch)?;
-        let addr = table.address(ch1, &format!("sub{g}"))?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_int(addr, u32::from(member), VALUE_TYPE_PARAM)
-            .await
+        self.input_set_param_guarded(
+            ch,
+            &format!("sub{g}"),
+            ParamValue::Bool(member),
+            &|_| Ok(()),
+        )
+        .await
     }
 
     /// DISPLAY continuity read (inclusive).

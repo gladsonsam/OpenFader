@@ -34,6 +34,47 @@ impl std::error::Error for RequestFailed {}
 
 type PendingResult = Result<Message, RequestFailed>;
 
+#[derive(Clone, Copy)]
+struct ValueRead {
+    start: u32,
+    count: u32,
+    value_type: u8,
+}
+
+impl ValueRead {
+    fn request(command: Command, body: &[u8]) -> Option<Self> {
+        if command != Command::ShowStatus || body.len() != 8 {
+            return None;
+        }
+        let start = u32::from_be_bytes(body[..4].try_into().ok()?);
+        let meta = u32::from_be_bytes(body[4..].try_into().ok()?);
+        let count = meta >> 16;
+        let value_type = (meta >> 8) as u8;
+        ((1..=65535).contains(&start)
+            && count > 0
+            && start.checked_add(count - 1).is_some_and(|end| end <= 65535)
+            && matches!(value_type, VALUE_TYPE_PARAM | VALUE_TYPE_MUTE_GROUP)
+            && meta == ((count << 16) | (u32::from(value_type) << 8)))
+            .then_some(Self {
+                start,
+                count,
+                value_type,
+            })
+    }
+
+    fn validate(&self, message: &Message) -> bool {
+        message.msg_type == MessageType::Response
+            && message.command == Command::ShowStatus
+            && message.body.len() == (self.count as usize + 2) * 4
+            && message.body[..8] == build_read_request(self.start, self.count, self.value_type)
+    }
+}
+
+struct PendingRequest {
+    tx: oneshot::Sender<PendingResult>,
+    value_read: Option<ValueRead>,
+}
+
 /// Push caches shared between the session struct and its rx task.
 /// Value words with own-write provenance under ONE lock (R2 TOCTOU fix):
 /// the cached word and its pending mark update/read atomically, so a
@@ -53,12 +94,17 @@ struct ValueStore {
 /// Channel-name slots with own-write provenance under ONE lock (same
 /// atomicity contract as [`ValueStore`]).
 struct NameStore {
+    observed: HashMap<u32, (String, u64, u64)>,
+    sequence: u64,
     received: HashMap<u32, String>,
     names: HashMap<u32, String>,
     pending: HashSet<u32>,
 }
 
+type ValueAdmission = dyn Fn(u8, u32, &[u32]) -> bool + Send + Sync;
+
 struct Caches {
+    value_admission: StdMutex<Option<Arc<ValueAdmission>>>,
     values: StdMutex<ValueStore>,
     type2_values: StdMutex<ValueStore>,
     names: StdMutex<NameStore>,
@@ -119,12 +165,15 @@ impl Caches {
     fn fresh() -> Self {
         let (push_tx, _) = broadcast::channel(256);
         Self {
+            value_admission: StdMutex::new(None),
             values: StdMutex::new(ValueStore::default()),
             type2_values: StdMutex::new(ValueStore::default()),
             extra_values: StdMutex::default(),
             meter_blocks: StdMutex::default(),
             info_frames: StdMutex::default(),
             names: StdMutex::new(NameStore {
+                observed: HashMap::new(),
+                sequence: 0,
                 received: HashMap::new(),
                 names: HashMap::new(),
                 pending: HashSet::new(),
@@ -210,6 +259,56 @@ impl MackieValueCache {
             })
             .collect()
     }
+    /// Same-session type-2 evidence; ACKs cannot establish verification.
+    pub fn verified_type2_snapshot(&self, addresses: &[u32]) -> Option<Vec<(u32, u64, u64)>> {
+        let store = self.caches.type2_values.lock().ok()?;
+        addresses
+            .iter()
+            .map(|a| {
+                (!store.pending.contains(a))
+                    .then(|| store.observed.get(a).copied())
+                    .flatten()
+            })
+            .collect()
+    }
+
+    /// Name evidence preserves known blanks and observed ABA revisions.
+    /// Optimistic renames never advance these desk-received witnesses.
+    pub fn verified_names(&self, slots: &[u32]) -> Option<Vec<(String, u64, u64)>> {
+        let store = self.caches.names.lock().ok()?;
+        slots
+            .iter()
+            .map(|slot| {
+                (!store.pending.contains(slot))
+                    .then(|| store.observed.get(slot).cloned())
+                    .flatten()
+            })
+            .collect()
+    }
+
+    /// Receive baselines for an independent complete refresh after acceptance.
+    pub fn receipt_sequences(&self) -> (u64, u64, u64) {
+        let parameters = self
+            .caches
+            .values
+            .lock()
+            .expect("value cache poisoned")
+            .sequence;
+        let globals = self
+            .caches
+            .type2_values
+            .lock()
+            .expect("global cache poisoned")
+            .sequence;
+        let names = self
+            .caches
+            .names
+            .lock()
+            .expect("name cache poisoned")
+            .sequence;
+        (parameters, globals, names)
+    }
+
     /// Value, observed-change revision, receipt sequence; own ACKs are withheld.
     /// Revisions describe received transitions, not invisible/same-value peers.
     pub fn verified(&self, address: u32) -> Option<(u32, u64, u64)> {
@@ -228,7 +327,7 @@ pub struct MackieSession {
     file_lane: Mutex<()>,
     write: Arc<Mutex<OwnedWriteHalf>>,
     seq: StdMutex<u8>,
-    pending: Arc<StdMutex<HashMap<u8, oneshot::Sender<PendingResult>>>>,
+    pending: Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: Arc<Caches>,
     rx_task: JoinHandle<()>,
     keepalive_task: JoinHandle<()>,
@@ -251,7 +350,7 @@ impl MackieSession {
     /// Wrap an already-connected stream (used by tests with loopback pairs).
     pub async fn from_connected_stream(stream: TcpStream) -> anyhow::Result<Self> {
         let (read, write) = stream.into_split();
-        let pending: Arc<StdMutex<HashMap<u8, oneshot::Sender<PendingResult>>>> =
+        let pending: Arc<StdMutex<HashMap<u8, PendingRequest>>> =
             Arc::new(StdMutex::new(HashMap::new()));
         let caches = Arc::new(Caches::fresh());
         let write = Arc::new(Mutex::new(write));
@@ -292,6 +391,25 @@ impl MackieSession {
         Ok(this)
     }
 
+    /// Install provider-owned typed admission before publishing a session.
+    /// Rejected native payloads cannot advance evidence and remain unavailable
+    /// until a later admitted receive covers their complete addresses.
+    pub fn set_value_admission(
+        &self,
+        admission: impl Fn(u8, u32, &[u32]) -> bool + Send + Sync + 'static,
+    ) {
+        *self
+            .caches
+            .value_admission
+            .lock()
+            .expect("value admission poisoned") = Some(Arc::new(admission));
+        for store in [&self.caches.values, &self.caches.type2_values] {
+            let mut store = store.lock().expect("value cache poisoned");
+            let addresses = store.values.keys().copied().collect::<Vec<_>>();
+            store.pending.extend(addresses);
+        }
+    }
+
     /// Best-effort shutdown: stop the background tasks. Also runs on drop.
     pub fn close(&self) {
         self.rx_task.abort();
@@ -321,7 +439,7 @@ impl MackieSession {
         let senders: Vec<oneshot::Sender<PendingResult>> = {
             self.pending
                 .lock()
-                .map(|mut p| p.drain().map(|(_, tx)| tx).collect())
+                .map(|mut p| p.drain().map(|(_, request)| request.tx).collect())
                 .unwrap_or_default()
         };
         for tx in senders {
@@ -374,7 +492,15 @@ impl MackieSession {
             let seq = self.next_seq();
             self.pending
                 .lock()
-                .map(|mut p| p.insert(seq, tx))
+                .map(|mut p| {
+                    p.insert(
+                        seq,
+                        PendingRequest {
+                            tx,
+                            value_read: ValueRead::request(command, &body),
+                        },
+                    )
+                })
                 .expect("pending poisoned");
             let msg = Message::new(seq, MessageType::Request, command, body)?;
             let bytes = msg.encode();

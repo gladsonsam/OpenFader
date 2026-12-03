@@ -46,6 +46,8 @@ pub enum Cmd {
         /// stays required for wire compat; old clients never send `key`.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     #[serde(alias = "set_main_fader")]
     MainFader {
@@ -63,6 +65,8 @@ pub enum Cmd {
         /// Stable strip key (see [`Cmd::Fader`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 per-strip solo (`{"cmd":"solo","ch":0,"soloed":true}`, monitor
     /// bus only, never touches the FOH mix). Sim in-memory; X-Air
@@ -83,6 +87,8 @@ pub enum Cmd {
         /// Stable strip key (see [`Cmd::Fader`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// Apply only while captured parameter context still matches.
     ParamGuarded {
@@ -92,6 +98,8 @@ pub enum Cmd {
         #[serde(default)]
         key: Option<String>,
         expect: std::collections::BTreeMap<String, serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// Shared desk RTA interest while EQ is visible; null releases this client.
     SpectrumTarget {
@@ -375,6 +383,8 @@ pub enum Cmd {
         expected: f32,
         /// Captured SyncEpoch; stale dialogs cannot edit another session.
         epoch: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 mix-bus master fader (`{"cmd":"bus_fader","bus":0,"value":0.75}`):
     /// 0-based bus over `0..bus_count()` (sim/XR18 bus strips, DL32S aux
@@ -382,11 +392,15 @@ pub enum Cmd {
     BusFader {
         bus: u8,
         value: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 mix-bus master mute (`{"cmd":"bus_mute","bus":0,"muted":true}`).
     BusMute {
         bus: u8,
         muted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 subgroup master fader (`{"cmd":"subgroup_fader","group":0,
     /// "value":0.75}`): 0-based over `0..subgroup_count()` (sim in-memory,
@@ -394,11 +408,15 @@ pub enum Cmd {
     SubgroupFader {
         group: u8,
         value: f32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 subgroup master mute.
     SubgroupMute {
         group: u8,
         muted: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 channel -> subgroup membership (`{"cmd":"subgroup_assign","ch":0,
     /// "group":0,"member":true}`).
@@ -409,6 +427,8 @@ pub enum Cmd {
         /// Stable strip key (see [`Cmd::Fader`]).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        output_relationship: Option<openfader_core::output_relationships::OutputRelationship>,
     },
     /// R2 mute-group master mute (`{"cmd":"mute_group","group":0,
     /// "muted":true}`): 0-based over `0..mute_group_count()` (sim
@@ -1001,6 +1021,8 @@ pub enum Event {
     },
     /// Provider-described controls shared by all sends to a destination.
     DestinationControls {
+        #[serde(default)]
+        output_relationships: Vec<openfader_core::output_relationships::OutputRelationship>,
         #[serde(default)]
         fx_reset_targets: Vec<String>,
         #[serde(default)]

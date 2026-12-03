@@ -245,6 +245,7 @@ impl Engine {
                 value,
                 key,
                 expect,
+                output_relationship,
             } => {
                 anyhow::ensure!(
                     !expect.is_empty() && expect.len() <= 8,
@@ -260,6 +261,7 @@ impl Engine {
                         field,
                         value,
                         key,
+                        output_relationship,
                     },
                     Some(expected),
                 )

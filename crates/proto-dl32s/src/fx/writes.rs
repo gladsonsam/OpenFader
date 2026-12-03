@@ -12,8 +12,10 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
-        self.write_fx_transaction(target, control, value, expected, snapshot, context, None, false)
-            .await
+        self.write_fx_transaction(
+            target, control, value, expected, snapshot, context, None, false,
+        )
+        .await
     }
 
     pub(crate) async fn write_fx_preset_guarded(
@@ -45,13 +47,29 @@ impl Dl32sDriver {
     }
 
     pub(crate) async fn write_fx_reset_guarded(
-        &self, target: &str, snapshot: &[DestinationControl],
+        &self,
+        target: &str,
+        snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        let expected = snapshot.iter().find(|r| r.id == "algorithm")
-            .and_then(|r| r.current.as_ref()).filter(|v| v.verified)
-            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?.value;
-        self.write_fx_transaction(target, "algorithm", 0.0, expected, snapshot, context, None, true).await?;
+        let expected = snapshot
+            .iter()
+            .find(|r| r.id == "algorithm")
+            .and_then(|r| r.current.as_ref())
+            .filter(|v| v.verified)
+            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
+            .value;
+        self.write_fx_transaction(
+            target,
+            "algorithm",
+            0.0,
+            expected,
+            snapshot,
+            context,
+            None,
+            true,
+        )
+        .await?;
         Ok(())
     }
 
@@ -75,14 +93,14 @@ impl Dl32sDriver {
         let guard = self.session().await?;
         let session = guard.as_ref().expect("session checked");
         let addresses = banks::addresses(slot);
+        anyhow::ensure!(context(), "FX authority or session changed");
         let (before, operation, pairs) = {
             let mut native = self
                 .native
                 .lock()
                 .map_err(|_| anyhow::anyhow!("FX cache unavailable"))?;
             anyhow::ensure!(
-                context()
-                    && session.is_alive()
+                session.is_alive()
                     && native.generation == generation
                     && native.view.connected
                     && self.generation.load(Ordering::Acquire) == generation,
@@ -118,17 +136,22 @@ impl Dl32sDriver {
             let pairs = if reset {
                 // Active-domain reset words precede None. Never derive these
                 // from simulation or factory-preset defaults.
-                let words = reset::words(algorithm).ok_or_else(|| anyhow::anyhow!(
-                    "Verified native FX reset unavailable for this source algorithm"))?;
-                let mut pairs: Vec<_> = words.into_iter().map(|(word, raw)| (bank[word], raw)).collect();
+                let words = reset::words(algorithm).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Verified native FX reset unavailable for this source algorithm"
+                    )
+                })?;
+                let mut pairs: Vec<_> = words
+                    .into_iter()
+                    .map(|(word, raw)| (bank[word], raw))
+                    .collect();
                 pairs.push((bank[0], 0));
                 pairs
             } else if let Some(preset) = preset {
                 let schema = dl32s::algorithm(preset.algorithm)
                     .ok_or_else(|| anyhow::anyhow!("FX preset algorithm unsupported"))?;
                 anyhow::ensure!(
-                    !schema.fields.is_empty()
-                        && preset.parameters.len() == schema.fields.len(),
+                    !schema.fields.is_empty() && preset.parameters.len() == schema.fields.len(),
                     "Verified FX source and exact target field set required"
                 );
                 let mut pairs = Vec::with_capacity(schema.fields.len() + 1);
@@ -232,14 +255,14 @@ impl Dl32sDriver {
                     error
                 }
             })?;
+        anyhow::ensure!(context(), "FX session changed; result uncertain");
         {
             let mut n = self
                 .native
                 .lock()
                 .map_err(|_| anyhow::anyhow!("FX cache unavailable; result uncertain"))?;
             anyhow::ensure!(
-                context()
-                    && n.generation == generation
+                n.generation == generation
                     && n.view.connected
                     && self.generation.load(Ordering::Acquire) == generation,
                 "FX session changed; result uncertain"
@@ -251,9 +274,11 @@ impl Dl32sDriver {
                 .map(|a| (*a, session.observed_value_sequence(*a).unwrap_or(0)))
                 .collect();
         }
-        session.request_value_snapshot().await.map_err(|e| {
-            anyhow::anyhow!("FX accepted; fresh read failed: {e}; result uncertain")
-        })?;
+        crate::native_refresh::parameters(session, &addresses)
+            .await
+            .map_err(|e| {
+                anyhow::anyhow!("FX accepted; fresh read failed: {e}; result uncertain")
+            })?;
         drop(guard);
         let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         loop {
@@ -283,7 +308,8 @@ impl Dl32sDriver {
                                     && new.1 == old.1.wrapping_add(u64::from(old.0 != *raw)),
                                 "FX readback differs or changed again; result uncertain"
                             );
-                        } else if reset || preset.is_some()
+                        } else if reset
+                            || preset.is_some()
                             || control != "algorithm"
                             || !banks::BANKS[slot as usize - 1][1..].contains(a)
                         {
@@ -293,7 +319,7 @@ impl Dl32sDriver {
                             );
                         }
                     }
-                    return n
+                    let receipt = n
                         .fx
                         .rows(slot, generation)
                         .into_iter()
@@ -305,7 +331,13 @@ impl Dl32sDriver {
                         })
                         .ok_or_else(|| {
                             anyhow::anyhow!("FX readback encoding unavailable; result uncertain")
-                        });
+                        })?;
+                    drop(n);
+                    anyhow::ensure!(
+                        context(),
+                        "FX context changed after readback; result uncertain"
+                    );
+                    return Ok(receipt);
                 }
             }
             anyhow::ensure!(

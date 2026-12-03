@@ -22,6 +22,15 @@ mixin _AppStoreDestinations on _AppStoreContext {
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
       _accessDestinationAllowed(control) &&
+      (control.surface == 'output_link'
+          ? engine.outputRelationshipsValid &&
+                _outputRelationship(control.target) != null
+          : _destinationOutputFamily(control) == null ||
+                _captureOutputEdit(
+                      control.target,
+                      _destinationOutputFamily(control)!,
+                    )?.target ==
+                    control.target) &&
       !_presetDisposed &&
       _online &&
       engine.connected &&
@@ -64,8 +73,10 @@ mixin _AppStoreDestinations on _AppStoreContext {
               control.surface == 'fx' ||
               control.surface == 'routing' ||
               control.surface == 'input_insert' ||
+              (control.surface == 'send' && control.id == 'tap') ||
               control.surface == 'automix_settings' ||
               control.surface == 'bus_link' ||
+              control.surface == 'output_link' ||
               control.surface == 'link_policy' ||
               control.surface == 'usb_interface' ||
               control.surface == 'safe_levels' ||
@@ -117,8 +128,9 @@ mixin _AppStoreDestinations on _AppStoreContext {
   }
 
   @override
-  bool _destinationHasPending(String target) =>
-      _destinationEdits.values.any((edit) => edit.target.target == target);
+  bool _destinationHasPending(String target) => _destinationEdits.values.any(
+    (edit) => _outputScopesOverlap(edit.target.target, target),
+  );
 
   @override
   Future<String?> _sendDestinationControl(
@@ -127,6 +139,15 @@ mixin _AppStoreDestinations on _AppStoreContext {
     List<DestinationControlVm>? guard,
     void Function(DestinationControlVm)? onApplied,
   }) {
+    final family = _destinationOutputFamily(control);
+    final relationship = family == null || family == 'link'
+        ? null
+        : _captureOutputEdit(control.target, family);
+    if (family != null &&
+        family != 'link' &&
+        (relationship == null || relationship.target != control.target)) {
+      return Future.value('Output relationship changed. Reopen this control.');
+    }
     if (control.readOnly) {
       return Future.value('This mixer setting is read only.');
     }
@@ -170,7 +191,13 @@ mixin _AppStoreDestinations on _AppStoreContext {
     unawaited(
       _command(
         _clientId,
-        Cmds.destinationParam(id, control, wireValue, guard: guard),
+        Cmds.destinationParam(
+          id,
+          control,
+          wireValue,
+          guard: guard,
+          relationship: relationship?.relationship,
+        ),
       ).then(
         (_) {},
         onError: (Object error) {

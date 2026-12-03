@@ -303,7 +303,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "output_domains": "Enumerate actual buses, mains and matrices with their available EQ/GEQ, compressor/limiter and tap domains; unsupported processors expose a reason."
+        "output_domains": "Enumerate actual buses, mains and matrices with their available EQ/GEQ, compressor/limiter and tap domains; unsupported processors expose a reason.",
+        "queued_authority": "Every queued native write rechecks writer authority, originating session/generation, complete native processor words including dormant fields/modes and both pair link raw/revision witnesses inside the transport writer. Preserve exact independent readback, detect observed peer/ABA changes, and invalidate editors/recalls on link changes. Verify linked active representation separately from dormant peer records."
       },
       "required_evidence": [
         "unit",
@@ -318,7 +319,10 @@
       "scope": "provider",
       "shared_paths": [
         "crates/core/src/lib.rs",
-        "app/lib/screens/channel.dart"
+        "app/lib/screens/channel.dart",
+        "crates/core/src/output_relationships.rs",
+        "app/lib/core/output_relationships.dart",
+        "app/lib/engine.dart"
       ],
       "engine_contracts": [
         "capture_input_links_with_global",
@@ -327,12 +331,16 @@
         "guarded_link_writes",
         "input_pair_link",
         "linked_input_bank_guarded",
+        "output_relationships",
         "read_link_settings",
+        "set_output_link_guarded",
+        "set_output_master_guarded",
         "set_stereo_link"
       ],
       "required_hooks": [],
       "acceptance": {
-        "linked_members": "Identify all affected members, verify link readback and protect both strips during edits and recalls."
+        "linked_members": "Identify all affected members, verify link readback and protect both strips during edits and recalls.",
+        "output_relationships": "Use stable output target identities independent of input StripIds. Establish exact family-specific native operations and canonical active record, copied/retained state, link/unlink effects and master/send/assignment/preset scopes. Guard both member/dormant state and caller permissions in the socket lane; independently read back every expected effect. Native subgroup evidence does not transfer to Aux or other firmware."
       },
       "required_evidence": [
         "unit",

@@ -1,26 +1,44 @@
 //! Output edits and guarded recalls need independent originating-session evidence.
-use super::map::Spec;
+use super::{map::Spec, NativeWitness};
 use crate::Dl32sDriver;
-use openfader_transport::mackie::REQUEST_TIMEOUT;
+use openfader_transport::mackie::{MackieSession, MackieValueCache, REQUEST_TIMEOUT};
 use std::sync::atomic::Ordering;
+
+pub(super) struct ReadbackExpectation<'a> {
+    pub spec: &'a Spec,
+    pub generation: u64,
+    pub revision: u64,
+    pub value: f32,
+}
 
 impl Dl32sDriver {
     pub(super) async fn confirm_output_write(
         &self,
-        spec: &Spec,
-        generation: u64,
-        readback_revision: u64,
-        value: f32,
+        expected: ReadbackExpectation<'_>,
+        values: &MackieValueCache,
+        session: &MackieSession,
+        witness: &NativeWitness,
+        context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
+        let ReadbackExpectation {
+            spec,
+            generation,
+            revision: readback_revision,
+            value,
+        } = expected;
         // The caller requested the initialization value-space push after ACK
         // and released the session lock. Only native desk-push ingestion can
         // turn the accepted value into verified evidence.
         let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         loop {
             anyhow::ensure!(
-                self.generation.load(Ordering::Acquire) == generation,
+                context()
+                    && session.is_alive()
+                    && self.generation.load(Ordering::Acquire) == generation,
                 "Output connection changed after acceptance; result uncertain"
             );
+            witness.verify_siblings(values, spec)?;
+            let written_verified = witness.verify_written(values, spec, value)?;
             {
                 let native = self
                     .native
@@ -50,7 +68,14 @@ impl Dl32sDriver {
                         current.value == value,
                         "Output write accepted, but mixer readback differs; result uncertain"
                     );
-                    return Ok(());
+                    if written_verified {
+                        drop(native);
+                        anyhow::ensure!(
+                            context(),
+                            "Output context changed after readback; result uncertain"
+                        );
+                        return Ok(());
+                    }
                 }
             }
             anyhow::ensure!(
