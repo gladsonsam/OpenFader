@@ -17,6 +17,7 @@ pub mod global_controls;
 pub mod lan;
 pub mod link_settings;
 pub mod output_meters;
+pub mod output_relationships;
 pub mod params;
 pub mod routing;
 pub mod solo;
@@ -1140,6 +1141,39 @@ pub trait MixerDriver: Send + Sync {
     /// Empty means unsupported; never infer this from strip-local send taps.
     fn destination_controls(&self) -> Vec<destinations::DestinationControl> {
         Vec::new()
+    }
+
+    /// Explicit output relationships; empty means this provider has not opted in.
+    fn output_relationships(&self) -> Vec<output_relationships::OutputRelationship> {
+        Vec::new()
+    }
+
+    /// Link writes require provider-local relationship and session guards.
+    async fn set_output_link_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<destinations::DestinationControl> {
+        let _ = (target, control, value, expected, snapshot, context);
+        anyhow::bail!("guarded output linking unavailable")
+    }
+
+    /// Faders retain the core protocol scale; mute uses 0/1.
+    /// False means unhandled, permitting the caller's existing legacy path.
+    async fn set_output_master_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        relationship: Option<&output_relationships::OutputRelationship>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<bool> {
+        let _ = (target, control, value, relationship, context);
+        Ok(false)
     }
 
     /// Recall one processor setting with the entire captured block checked under

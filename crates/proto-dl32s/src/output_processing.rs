@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use openfader_core::destinations::{
     DestinationChoice, DestinationCondition, DestinationControl, DestinationRange, DestinationValue,
 };
-use openfader_transport::mackie::MackieSession;
+use openfader_transport::mackie::{MackieSession, MackieValueCache};
 
 use crate::Dl32sDriver;
 use std::sync::atomic::Ordering;
@@ -30,6 +30,7 @@ pub(crate) struct OutputProcessingCache {
     parameters: BTreeMap<(Bank, u32), Entry>,
     modes: BTreeMap<u32, u32>,
     names: BTreeMap<u32, String>,
+    links: crate::output_links::OutputLinks,
 }
 
 impl OutputProcessingCache {
@@ -109,8 +110,42 @@ impl OutputProcessingCache {
             .is_none_or(|address| self.modes.get(&address) == Some(&0))
     }
 
-    pub(crate) fn controls(&self, generation: u64) -> Vec<DestinationControl> {
+    pub(super) fn matches_readback(&self, values: &MackieValueCache, members: &[String]) -> bool {
         specs()
+            .iter()
+            .filter(|s| members.contains(&s.target))
+            .all(|spec| {
+                values.verified(spec.address).is_some_and(|word| {
+                    self.parameters
+                        .get(&(spec.bank, spec.address))
+                        .is_some_and(|entry| entry.current == spec.decode(word.0))
+                }) && spec.mode.is_none_or(|mode| {
+                    values
+                        .verified(mode)
+                        .is_some_and(|word| self.modes.get(&mode) == Some(&word.0))
+                }) && spec.name_slot.is_none_or(|slot| {
+                    values
+                        .verified_names(&[slot])
+                        .is_some_and(|names| self.names.get(&slot) == Some(&names[0].0))
+                })
+            })
+    }
+
+    pub(super) fn set_relationships(&mut self, links: crate::output_links::OutputLinks) {
+        self.links = links;
+    }
+
+    fn link_revision(&self, target: &str) -> Option<u64> {
+        let Some(relationship) = self.links.for_target(target, 0) else {
+            return Some(0);
+        };
+        (relationship.state
+            != openfader_core::output_relationships::OutputRelationshipState::Unknown)
+            .then_some(relationship.revision)
+    }
+
+    pub(crate) fn controls(&self, generation: u64) -> Vec<DestinationControl> {
+        let mut rows: Vec<_> = specs()
             .iter()
             .map(|spec| DestinationControl {
                 active_when: spec.dependency().map(|control| DestinationCondition {
@@ -120,7 +155,8 @@ impl OutputProcessingCache {
                 read_only: false,
                 members: Vec::new(),
                 generation: Some(generation),
-                revision: self.parameters.get(&(spec.bank, spec.address)).map(|entry| entry.revision),
+                revision: self.parameters.get(&(spec.bank, spec.address)).and_then(|entry|
+                    self.link_revision(&spec.target).map(|link| entry.revision.wrapping_add(link))),
                 preset: spec.bank != Bank::System && !spec.id.ends_with("_on"),
                 target: spec.target.clone(),
                 target_label: spec.target_label.clone(),
@@ -156,16 +192,16 @@ impl OutputProcessingCache {
                     decimals: 2,
                     step: None,
                 }),
-                current: self
-                    .ready(spec)
+                current: (self.link_revision(&spec.target).is_some() && self.ready(spec))
                     .then(|| {
                         self.parameters
                             .get(&(spec.bank, spec.address))
                             .and_then(|entry| entry.current.clone())
-                    })
-                    .flatten(),
+                    }).flatten(),
             })
-            .collect()
+            .collect();
+        self.links.project(&mut rows, generation, "processing");
+        rows
     }
 }
 
@@ -189,6 +225,20 @@ impl Dl32sDriver {
         expected: f32,
         snapshot: Option<&[DestinationControl]>,
     ) -> anyhow::Result<bool> {
+        self.write_output_processing_checked(target, control, value, expected, snapshot, &|| true)
+            .await
+    }
+
+    pub(crate) async fn write_output_processing_checked(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: Option<&[DestinationControl]>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<bool> {
+        anyhow::ensure!(context(), "Output processor context changed");
         let Some(spec) = specs()
             .iter()
             .find(|spec| spec.target == target && spec.id == control)
@@ -203,7 +253,12 @@ impl Dl32sDriver {
         let _output_write = self.output_write.lock().await;
         let guard = self.session().await?;
         let session = guard.as_ref().expect("checked above");
-        anyhow::ensure!(session.is_alive(), "Output processing session unavailable");
+        anyhow::ensure!(
+            context() && session.is_alive(),
+            "Output processing session unavailable or context changed"
+        );
+        let witness = NativeWitness::capture(session, spec)?;
+        let values = session.value_cache();
         anyhow::ensure!(
             self.generation.load(Ordering::Acquire) == generation,
             "Output connection changed while waiting to write"
@@ -220,7 +275,7 @@ impl Dl32sDriver {
             })
             .transpose()?;
         let mut dependency_guard = None;
-        let revision = {
+        let (revision, dispatch_rows) = {
             let mut native = self
                 .native
                 .lock()
@@ -243,8 +298,15 @@ impl Dl32sDriver {
                     "Output processor changed; recall stopped before the next write"
                 );
                 anyhow::ensure!(
-                    spec.bank != Bank::System && !spec.id.ends_with("_on"),
-                    "Control cannot be recalled"
+                    spec.bank != Bank::System,
+                    "Shared system output control is unavailable in this guarded path"
+                );
+            }
+            let relationship = native.output_links.for_target(target, generation);
+            if let Some(relationship) = relationship {
+                anyhow::ensure!(
+                    relationship.canonical_target(target, "processing") == Some(target),
+                    "Output processing target changed; reopen the canonical output"
                 );
             }
             let cache = &mut native.output_processing;
@@ -287,18 +349,56 @@ impl Dl32sDriver {
             );
             entry.current = None;
             entry.revision = entry.revision.wrapping_add(1);
-            entry.revision
+            let revision = entry.revision;
+            let rows = cache
+                .controls(generation)
+                .into_iter()
+                .filter(|row| row.target == target && row.surface == spec.surface)
+                .collect::<Vec<_>>();
+            (revision, rows)
         };
         session
-            .write_int(spec.address, spec.raw(value), spec.bank.value_type())
+            .write_int_guarded(
+                spec.address,
+                spec.raw(value),
+                spec.bank.value_type(),
+                &|| {
+                    if !context()
+                        || !session.is_alive()
+                        || self.generation.load(Ordering::Acquire) != generation
+                        || !witness.matches_dispatch(session)
+                    {
+                        return false;
+                    }
+                    self.native.lock().is_ok_and(|native| {
+                        native.generation == generation
+                            && native.view.connected
+                            && native
+                                .output_processing
+                                .controls(generation)
+                                .into_iter()
+                                .filter(|row| row.target == target && row.surface == spec.surface)
+                                .collect::<Vec<_>>()
+                                == dispatch_rows
+                    })
+                },
+            )
             .await?;
+        witness.verify_siblings(&values, spec)?;
+        // Engine authority can inspect provider relationships and re-enter
+        // native metadata. Never invoke it while holding the native mutex.
+        anyhow::ensure!(
+            context(),
+            "Output context changed while writing; result uncertain"
+        );
         let readback_revision = {
             let mut native = self
                 .native
                 .lock()
                 .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
             anyhow::ensure!(
-                self.generation.load(Ordering::Acquire) == generation
+                session.is_alive()
+                    && self.generation.load(Ordering::Acquire) == generation
                     && native.generation == generation
                     && native.view.connected,
                 "Output connection changed while writing; result uncertain"
@@ -365,24 +465,50 @@ impl Dl32sDriver {
         // Release the session before waiting for native ingestion: bulk
         // pushes may require that same lock for routed-preamp refresh. Keep
         // output_write held through confirmation to serialize local edits.
-        session.request_value_snapshot().await.map_err(|error| {
+        witness.refresh(session).await.map_err(|error| {
             anyhow::anyhow!(
                 "Output write accepted; readback request failed: {error}. Result uncertain"
             )
         })?;
+        let originating = std::sync::Arc::clone(session);
         drop(guard);
-        self.confirm_output_write(spec, generation, readback_revision, value)
-            .await?;
+        let readback_revision = readback_revision.wrapping_add(
+            self.native
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?
+                .output_processing
+                .link_revision(target)
+                .ok_or_else(|| anyhow::anyhow!("Output link unavailable; result uncertain"))?,
+        );
+        self.confirm_output_write(
+            readback::ReadbackExpectation {
+                spec,
+                generation,
+                revision: readback_revision,
+                value,
+            },
+            &values,
+            &originating,
+            &witness,
+            context,
+        )
+        .await?;
+        anyhow::ensure!(
+            context(),
+            "Output context changed during readback; result uncertain"
+        );
         let native = self
             .native
             .lock()
             .map_err(|_| anyhow::anyhow!("Output cache unavailable; result uncertain"))?;
         anyhow::ensure!(
-            self.generation.load(Ordering::Acquire) == generation
+            originating.is_alive()
+                && self.generation.load(Ordering::Acquire) == generation
                 && native.generation == generation
                 && native.view.connected,
             "Output connection changed during readback; result uncertain"
         );
+        witness.verify_siblings(&values, spec)?;
         let current = native.output_processing.controls(generation);
         anyhow::ensure!(
             current.iter().any(|row| row.target == target
@@ -409,6 +535,11 @@ impl Dl32sDriver {
                 "Output processor changed during readback; recall stopped, result uncertain"
             );
         }
+        drop(native);
+        anyhow::ensure!(
+            context(),
+            "Output context changed after readback; result uncertain"
+        );
         Ok(true)
     }
 }
@@ -440,4 +571,169 @@ fn verify_native_siblings(
         );
     }
     Ok(())
+}
+
+/// Complete known native DSP words for provider copy/readback recipes.
+/// Non-editable fixed band types and mode words remain part of the witness.
+pub(super) fn native_parameter_addresses(target: &str) -> std::collections::BTreeSet<u32> {
+    let mut addresses = std::collections::BTreeSet::new();
+    for row in specs()
+        .iter()
+        .filter(|row| row.target == target && row.bank == Bank::Parameter)
+    {
+        addresses.insert(row.address);
+        if let Some(mode) = row.mode {
+            addresses.insert(mode);
+        }
+        if matches!(row.id.as_str(), "eq2_gain" | "eq3_gain") {
+            addresses.insert(row.address - 1);
+        }
+    }
+    addresses
+}
+
+/// Pair metadata stays native. Main is intrinsically LR and has no link words.
+fn pair_addresses(target: &str) -> Option<[u32; 2]> {
+    crate::output_links::pairs()
+        .iter()
+        .find(|pair| pair.members.iter().any(|m| m == target))
+        .map(|pair| pair.flags)
+}
+
+/// Full actual block, including dormant shelf Q, modes and both link flags.
+/// Receipt sequences are exact at dispatch; same-value later pushes may refresh
+/// untouched words, but their observed-change revisions must never advance.
+struct NativeWitness {
+    addresses: Vec<u32>,
+    observed: Vec<(u32, u64, u64)>,
+    system: Vec<(u32, u32)>,
+}
+
+impl NativeWitness {
+    fn capture(session: &MackieSession, spec: &Spec) -> anyhow::Result<Self> {
+        let mut addresses = std::collections::BTreeSet::new();
+        let mut system = Vec::new();
+        for row in specs()
+            .iter()
+            .filter(|row| row.target == spec.target && row.surface == spec.surface)
+        {
+            match row.bank {
+                Bank::Parameter => {
+                    addresses.insert(row.address);
+                }
+                Bank::System => system.push((
+                    row.address,
+                    row.bank
+                        .verified(session, row.address)
+                        .ok_or_else(|| anyhow::anyhow!("Output system word unavailable"))?,
+                )),
+            }
+            if let Some(mode) = row.mode {
+                addresses.insert(mode);
+            }
+            // Middle-band shape words are fixed native fields omitted from
+            // editable descriptors, but remain part of the actual PEQ block.
+            if matches!(row.id.as_str(), "eq2_gain" | "eq3_gain") {
+                addresses.insert(row.address - 1);
+            }
+        }
+        if let Some(pair) = crate::output_links::pairs()
+            .iter()
+            .find(|p| p.members.contains(&spec.target))
+        {
+            addresses.extend(pair.relationship_addresses());
+        }
+        let addresses: Vec<_> = addresses.into_iter().collect();
+        let observed = session.verified_value_snapshot(&addresses).ok_or_else(|| {
+            anyhow::anyhow!("Waiting for complete output processor and link readback")
+        })?;
+        if let Some(links) = pair_addresses(&spec.target) {
+            anyhow::ensure!(
+                links.iter().all(|a| addresses
+                    .iter()
+                    .position(|v| v == a)
+                    .is_some_and(|i| observed[i].0 <= 1)),
+                "Output link flags unavailable"
+            );
+        }
+        Ok(Self {
+            addresses,
+            observed,
+            system,
+        })
+    }
+
+    async fn refresh(&self, session: &MackieSession) -> anyhow::Result<()> {
+        crate::native_refresh::parameters(session, &self.addresses).await?;
+        crate::native_refresh::globals(
+            session,
+            &self.system.iter().map(|row| row.0).collect::<Vec<_>>(),
+        )
+        .await
+    }
+
+    fn matches_dispatch(&self, session: &MackieSession) -> bool {
+        session.verified_value_snapshot(&self.addresses).as_ref() == Some(&self.observed)
+            && self
+                .system
+                .iter()
+                .all(|(a, raw)| session.cached_type2_verified(*a) == Some(*raw))
+    }
+
+    fn verify_siblings(&self, values: &MackieValueCache, spec: &Spec) -> anyhow::Result<()> {
+        let addresses: Vec<_> = self
+            .addresses
+            .iter()
+            .copied()
+            .filter(|a| spec.bank != Bank::Parameter || *a != spec.address)
+            .collect();
+        let current = values.verified_snapshot(&addresses).ok_or_else(|| {
+            anyhow::anyhow!("Output sibling or link readback unavailable; result uncertain")
+        })?;
+        anyhow::ensure!(
+            addresses.iter().zip(current).all(|(a, now)| {
+                let old = self.observed[self
+                    .addresses
+                    .iter()
+                    .position(|v| v == a)
+                    .expect("witness address")];
+                now.0 == old.0 && now.1 == old.1
+            }),
+            "Output sibling or link changed; result uncertain"
+        );
+        Ok(())
+    }
+
+    fn verify_written(
+        &self,
+        values: &MackieValueCache,
+        spec: &Spec,
+        value: f32,
+    ) -> anyhow::Result<bool> {
+        if spec.bank != Bank::Parameter {
+            return Ok(true);
+        }
+        let i = self
+            .addresses
+            .iter()
+            .position(|a| *a == spec.address)
+            .expect("written witness");
+        let old = self.observed[i];
+        let Some(now) = values.verified(spec.address) else {
+            return Ok(false);
+        };
+        let revision = old.1.wrapping_add(u64::from(old.0 != spec.raw(value)));
+        anyhow::ensure!(
+            now.1 <= revision,
+            "Output native word changed again; result uncertain"
+        );
+        if now.2 <= old.2 {
+            return Ok(false);
+        }
+        anyhow::ensure!(
+            now.0 == spec.raw(value) && now.1 == revision,
+            "Output fresh native readback differs; result uncertain"
+        );
+        Ok(true)
+    }
 }

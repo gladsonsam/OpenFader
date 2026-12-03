@@ -103,7 +103,7 @@ pub(super) fn specs() -> &'static [Spec] {
                     format!("Subgroup {n}"),
                     4041 + (n - 1) * 51,
                     true,
-                    None,
+                    Some(42 + n),
                 )
             }));
         for (target, target_label, base, subgroup, name_slot) in targets {

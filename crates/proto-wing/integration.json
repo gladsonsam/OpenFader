@@ -154,7 +154,7 @@
     },
     "stereo_links": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. The additive stable-output relationship contract is being implemented separately from input stereo_pairs; default hooks remain unsupported until the provider opts in with actual target/family semantics."
     },
     "input_routing": {
       "state": "implemented",

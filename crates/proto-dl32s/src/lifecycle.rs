@@ -120,6 +120,7 @@ impl Dl32sDriver {
     pub(super) async fn lifecycle_connect(&self, addr: &str) -> anyhow::Result<()> {
         addrs::model_status("dl32s")?;
         let session = MackieSession::connect(addr).await?;
+        crate::native_refresh::register_admission(&session);
         // Readiness gate: the wire init handshake is best-effort and
         // returns once the TCP exchange completes, but the live value
         // space only lands in the push cache as the mixer broadcasts it
@@ -147,6 +148,13 @@ impl Dl32sDriver {
             .await
         {
             eprintln!("dl32s: output GR/dynamics/RTA meter layout override failed (input meters continue, extended telemetry unavailable): {e:#}");
+        }
+        // Re-establish complete values after selecting the 307-word meter
+        // layout. Native monolithic sync can contain invalid Bool words;
+        // correlated bounded GET replies provide the initialization evidence.
+        if let Err(error) = crate::native_refresh::complete_values(&session).await {
+            session.close();
+            return Err(error.context("dl32s: bounded initial state readback failed"));
         }
         // Liveness recheck (r50): the layout override above awaited two
         // correlated round trips. Recheck BEFORE publishing the session or

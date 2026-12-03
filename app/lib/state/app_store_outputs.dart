@@ -6,19 +6,37 @@ abstract interface class _AppStoreOutputsContract {
   String get masterProcessingTarget;
   String get _primaryMainTarget;
   int get _outputContextRevision;
+  int get _outputRelationshipRevision;
   void _observeOutputProcessingContext();
 }
 
 mixin _AppStoreOutputs on _AppStoreContext {
   int _outputContextRevisionBase = 0;
   @override
+  int _outputRelationshipRevision = 0;
+  @override
   int get _outputContextRevision =>
       _outputContextRevisionBase + engine.nativeProofRevision;
   bool? _outputLastLocked;
+  List<OutputRelationship> _lastOutputRelationships = const [];
+  bool? _lastOutputRelationshipsValid;
 
   // Observe every engine frame, including lock/unlock within one poll batch.
   @override
   void _observeOutputProcessingContext() {
+    if (!listEquals(_lastOutputRelationships, engine.outputRelationships) ||
+        _lastOutputRelationshipsValid != engine.outputRelationshipsValid) {
+      _outputRelationshipRevision++;
+      _lastOutputRelationships = List.of(engine.outputRelationships);
+      _lastOutputRelationshipsValid = engine.outputRelationshipsValid;
+      _outputContextRevisionBase++;
+      _invalidateDerived();
+      final selected = _selectedOutputTarget;
+      if (selected != null) {
+        _selectedOutputTarget =
+            _canonicalOutput(selected, 'processing') ?? selected;
+      }
+    }
     if (_outputLastLocked != locked) {
       _outputLastLocked = locked;
       _outputContextRevisionBase++;
@@ -41,16 +59,22 @@ mixin _AppStoreOutputs on _AppStoreContext {
       });
 
   @override
-  String? get outputProcessingTarget => _outputProcessingTarget;
+  String? get outputProcessingTarget => _outputProcessingTarget == null
+      ? null
+      : _canonicalOutput(_outputProcessingTarget!, 'processing');
   @override
   List<DestinationControlVm> get outputProcessingControls => List.unmodifiable(
-        engine.destinationControls.where(
-          (control) => control.surface.startsWith('output_'),
-        ),
-      );
+    engine.destinationControls.where(
+      (control) =>
+          control.surface.startsWith('output_') &&
+          control.surface != 'output_link' &&
+          _canonicalOutput(control.target, 'processing') == control.target,
+    ),
+  );
 
   @override
-  String get masterProcessingTarget => _processingTargetForBus(_busId);
+  String get masterProcessingTarget =>
+      _canonicalOutput(_processingTargetForBus(_busId), 'processing') ?? '';
 
   @override
   String get _primaryMainTarget {
@@ -85,6 +109,9 @@ mixin _AppStoreOutputs on _AppStoreContext {
 
   @override
   void openOutputProcessing(String target) {
+    final canonical = _canonicalOutput(target, 'processing');
+    if (canonical == null) return;
+    target = canonical;
     if (!accessTargetAllowed(target) ||
         !accessFamilyAllowed(AccessFamily.masterDsp) ||
         !outputTargets.containsKey(target)) {

@@ -42,7 +42,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
 
   @override
   ChannelNameTarget? captureNameTarget([int? channel]) {
-    final ch = channel ?? _channel;
+    final ch = _canonicalParamChannel(channel ?? _channel, 'name');
+    if (ch == null) return null;
     for (final strip in engine.strips) {
       if (strip.ch != ch) continue;
       final rawName = ps.optimisticValue(_maps, ch, 'name');
@@ -62,10 +63,14 @@ mixin _AppStoreAppearance on _AppStoreContext {
         label = prefix is String && prefix.isNotEmpty ? '$prefix $index' : null;
       }
       final target = ChannelNameTarget(
-          engine.session, ch, strip.key, rawName is String ? rawName : null,
-          accessEpoch: controlAccessEpoch,
-          label: label,
-          iconScope: PrefsService.instance.channelIcons?.scope(engine.driver));
+        engine.session,
+        ch,
+        strip.key,
+        rawName is String ? rawName : null,
+        accessEpoch: controlAccessEpoch,
+        label: label,
+        iconScope: PrefsService.instance.channelIcons?.scope(engine.driver),
+      );
       return target;
     }
     return null;
@@ -382,16 +387,20 @@ mixin _AppStoreAppearance on _AppStoreContext {
   }
 
   Future<String?> _appearanceChannel(
-      ChannelNameTarget target, String field, Object value) async {
+    ChannelNameTarget target,
+    String field,
+    Object value,
+  ) async {
     final error = _appearanceEditError(target, field);
     if (error != null) return error;
     if (field == 'link'
         ? value is! bool
         : value is! double ||
-            !value.isFinite ||
-            !_appearanceChoices(target, field).contains(value)) {
+              !value.isFinite ||
+              !_appearanceChoices(target, field).contains(value)) {
       return 'Choose from the $field choices provided by this mixer.';
     }
+    final relationship = _paramOutputContext(target.channel, field);
     final key = ps.pendingKey(target.channel, field);
     if (_appearanceEdits.containsKey(key) || _maps.pending.containsKey(key)) {
       return 'A $field change is already pending.';
@@ -404,17 +413,30 @@ mixin _AppStoreAppearance on _AppStoreContext {
       // Linking copies a complete shared channel state through multiple
       // acknowledged writes; it needs a longer receipt budget than a swatch.
       deadline: _nowMs() + (field == 'link' ? 90000 : ps.confirmTimeoutMs),
-      done: done
+      done: done,
     );
     ps.noteOptimistic(_maps, target.channel, field, value, _nowMs());
     notifyListeners();
-    unawaited(Future<void>.sync(
-            () => _command(_clientId, Cmds.param(target.channel, field, value)))
-        .then((_) {}, onError: (Object e) {
-      if (identical(_appearanceEdits[key]?.done, done)) {
-        _finishAppearanceEdit(key, 'Could not send channel $field: $e');
-      }
-    }));
+    unawaited(
+      Future<void>.sync(
+        () => _command(
+          _clientId,
+          Cmds.param(
+            target.channel,
+            field,
+            value,
+            relationship: relationship?.relationship,
+          ),
+        ),
+      ).then(
+        (_) {},
+        onError: (Object e) {
+          if (identical(_appearanceEdits[key]?.done, done)) {
+            _finishAppearanceEdit(key, 'Could not send channel $field: $e');
+          }
+        },
+      ),
+    );
     return done.future;
   }
 
@@ -452,8 +474,10 @@ mixin _AppStoreAppearance on _AppStoreContext {
     if (unavailable != null) return unavailable;
     final rules = parameterTextRules(engine.parameterMetadata['name']);
     if ((!nameCanBeEmpty(target) && name.trim().isEmpty) ||
-        name.runes.any((r) =>
-            r < 32 || (r >= 127 && r <= 159) || (r >= 0xd800 && r <= 0xdfff))) {
+        name.runes.any(
+          (r) =>
+              r < 32 || (r >= 127 && r <= 159) || (r >= 0xd800 && r <= 0xdfff),
+        )) {
       return 'Enter a name without control characters or invalid Unicode.';
     }
     final maxBytes = rules?['max_utf8_bytes'];
@@ -467,6 +491,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
     }
     final current = ps.optimisticValue(_maps, target.channel, 'name');
     if (name == current) return 'The channel already has this name.';
+    final relationship = _paramOutputContext(target.channel, 'name');
     final key = ps.pendingKey(target.channel, 'name');
     if (_maps.pending.containsKey(key) || _nameEdits.containsKey(key)) {
       return 'A name change is already pending.';
@@ -476,14 +501,27 @@ mixin _AppStoreAppearance on _AppStoreContext {
     _nameEditValues[key] = name;
     _nameEditDeadlines[key] = _nowMs() + ps.confirmTimeoutMs;
     ps.noteOptimistic(_maps, target.channel, 'name', name, _nowMs());
-    unawaited(Future<void>.sync(
-            () => _command(_clientId, Cmds.param(target.channel, 'name', name)))
-        .then((_) {}, onError: (Object e) {
-      // A late transport failure must not cancel a newer edit of this channel.
-      if (identical(_nameEdits[key], done)) {
-        _finishNameEdit(key, 'Could not rename channel: $e');
-      }
-    }));
+    unawaited(
+      Future<void>.sync(
+        () => _command(
+          _clientId,
+          Cmds.param(
+            target.channel,
+            'name',
+            name,
+            relationship: relationship?.relationship,
+          ),
+        ),
+      ).then(
+        (_) {},
+        onError: (Object e) {
+          // A late transport failure must not cancel a newer edit of this channel.
+          if (identical(_nameEdits[key], done)) {
+            _finishNameEdit(key, 'Could not rename channel: $e');
+          }
+        },
+      ),
+    );
     return done.future;
   }
 }

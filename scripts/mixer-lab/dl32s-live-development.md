@@ -550,3 +550,243 @@ Remaining goal work includes broader native family/endpoint acceptance, writable
 Aux/Subgroup link semantics, whole-show restoration/import, missing supported
 factory families and unsupported-algorithm reset evidence, additional console
 controls and platform/USB/soundcheck acceptance. No100% parity claim is made.
+
+
+## Output-link native behavior — subgroup5/6
+
+The coordinating continuation inspected currentHEADc383e78, then captured
+`/tmp/openfader-dl32s-pre-output-link-research-20261203/observed.json`.
+The native Sub5/6 pair had both master faders at-120dB and unlinked.
+Seven parameter variations (pan, EQ gain, compressor threshold and color) plus
+temporary names OF Left/OF Right were applied only to this pair.
+All native gesture checks below used Windows MCP on the physical DL32S.
+
+- Link Sub5 overSub6 changed left pan4247 to0 and left flag4251 to1.
+  The dormant right settings/name stayed unchanged.
+- Native left-initiated unlink cleared4251 and copied active left pan, color,
+  threshold, EQ and name into the right member.
+- After restoring the exact varied pair, Link Sub6 overSub5 copied right EQ,
+  threshold, color and name into LEFT, set both flags4251/4302=1, and zeroed
+  both pans. The second flag is not an independent asymmetric-link error.
+- While right-initiated linked, native EQ gain, mute and fader edits changed
+  LEFT addresses4271,4245 and4246 only. Fader movement was performed with the
+  linked pair muted, and changed the fader from-120 to-52.6523dB.
+- Native unlink then cleared both flags, copied left mute/fader/edited EQ into
+  right, preserving the combined active settings. This does not establish Aux
+  send, subgroup assignment or untested field-family semantics.
+
+The full post-native-probe snapshot matched every original value and name after
+restoration. Both faders were restored before restoring the original mute states.
+`/tmp/openfader-dl32s-post-subgroup-link-research-20261203/observed.json`.
+
+To distinguish firmware copy from Master Fader client logic, Master Fader was
+gracefully closed, process count0 independently confirmed, and bounded raw probes
+were performed with both subgroup faders at the floor. With Master Fader absent:
+
+- Writing4251=1 linked from left. Writing4251=0 copied the changed left EQ into
+  right and unlinked; no explicit copy was sent.
+- Writing ONLY right flag4302=1 copied right pan/EQ/comp/color/name into left,
+  set BOTH flags1 and zeroed both pans. A following4251=1 was a no-op.
+- Writing ONLY left flag4251=0 cleared BOTH flags. A following4302=0 was a no-op.
+
+Thus the mixer firmware owns these representative native operations. An output
+link implementation must use the observed native operation, guard all affected
+stored and dormant state, and verify all side effects independently. It must not
+reuse the input routine's explicit early copy or assume Aux behavior from this.
+The raw probes restored the entire parameter bank and pair names. Full capture
+`/tmp/openfader-dl32s-post-raw-link-probes-20261203/observed.json` again matched
+the pre-research value/name snapshot. Master Fader was relaunched/maximized and
+reconnected to PCPF Mixer. Its Show Synchronization selected DL32S as source
+(download to the Windows app); Windows Machine was not selected. A fresh full
+parameter read after reconnection still matched the pre-research bank.
+
+All14 evidence artifacts and hashes are recorded in
+`/tmp/openfader-output-link-research-manifest.json`. Quick Python name snapshots
+cover the explicit ASCII pair names; their older decoder can omit an unrelated
+Unicode name. Full75-name restoration claims use the independent Rust captures.
+The pending-confirmation unlink capture was renamed
+`openfader-dl32s-subgroup-unlink-pending-confirm-20261203` and is not counted as
+a completed unlink.
+
+The read-only output_link_contract_audit worker completed: output destinations
+are not input StripIds, linked dormant DSP records currently need canonical
+projection, and master/send/preset/access paths need stable target relationships.
+No edits or hardware access by that worker. The output_dispatch_guards worker
+completed code-only changes in output_processing.rs, its readback module and
+driver.rs: explicit checked dispatch hook, socket-lane context/generation/session
+checks, complete parameter/revision/receipt witness including dormant Q and
+both pair flags, exact independent originating-session readback. Static rustfmt
+parsing and diff checks only; compilation/hardware acceptance of that code is
+deferred to the next consolidated batch. Parent also corrected the subgroup
+read-only state labels for valid[1,0] links and removed a blanket enable-control
+rejection from the shared manual/preset-guard path. Preset opt-in still excludes
+enables. System temperature controls remain outside that guarded path.
+Both workers are complete; none remain running.
+
+Next: independently probe Aux link/send/tap/mix copy behavior using Aux7/8 with
+muted/floor preconditions, then add a neutral stable-output relationship contract
+and guarded provider operations. Current native UI is on the Aux7 name popup
+showing Link Aux7 overAux8 and Copy Mix/Paste Mix; no Aux mutation performed.
+Copy Mix/Paste Mix is a newly observed parity gap and must be tracked separately
+from processor clipboard operations. Full goal remains active.
+
+## Aux7/8 and output relationship implementation continuation
+
+Windows MCP inspection of the physical PCPF Mixer (firmware response prefix
+`0106000100000002`; full response is preserved in the capture) established Aux7/8 separately from Subgroups. Both Aux
+masters were muted and placed at the floor before bounded DSP/send variations.
+Main LR and the supplied Return1/2 programme source were preserved. Native
+linking from left changed the left flag4981 and reset left independent send pans;
+the dormant right record remained stored. Linking from right5071 copied its
+settings into the LEFT active record and set both directional flags. Native
+linked edits independently changed left master fader4978, GEQ4994, CH7 send
+level705, independent send pan707 and shared tap4974. Native Use LR Pan initially
+redirected the pan gesture to input LR pan646; that one gesture was immediately
+restored to its original raw value. Turning Use LR Pan off changed4976; subsequent
+independent Aux pan used707. OpenFader must withhold independent Aux pan when
+Use LR Pan is on rather than edit its dormant value.
+
+Native unlink copies the active settings into the right record, including source
+send levels and mutes, master controls, tap, Use LR Pan, color, name, GEQ, filters,
+PEQ and delay. Right independent send pan is retained; it must not be fabricated
+from the left. Differing CH3, CH7 and Return1 send levels expose representative
+source copies in the full bank. These observations do not certify every physical
+source/endpoint or acoustically calibrate the DSP.
+
+Master Fader was then closed (process count0), and the same link operations were
+performed with ONE raw flag write per transition. The firmware independently
+performed the same copies. A separate floor-only master probe established Aux
+Use LR Mute(+1), output mute(+3) and integer icon(+5) copying. Changing Use LR Mute
+off itself seeds source mute records from LR, an observed native side effect.
+Subgroup right-link additionally proved mute(+0), fader(+1), LR assignment(+3)
+and icon(+4) copy into left, with both pans centered. Input subgroup assignment
+alias semantics remain unproved and are unavailable while linked.
+
+Evidence: `/tmp/openfader-aux-raw-link-probe.json`,
+`/tmp/openfader-output-master-copy-probe.json`,
+`/tmp/openfader-subgroup-master-copy-probe.json`, and the source-bound list of
+17 checksummed artifacts `/tmp/openfader-aux-link-research-manifest.json`.
+The output-master helper first restored every parameter but failed its assertion
+because name56 had not been restored; the immediately following subgroup helper
+restored the name before proceeding. A final independent Rust capture
+`/tmp/openfader-dl32s-post-output-master-copy-20261203/observed.json` matches
+ALL5364 original values and ALL75 names in the pre-Aux baseline. Master Fader was
+relaunched after this check. The capture `aux-right-linked-edits` raced the unlink
+transition and is excluded as a before witness; the fresh complete quick bank
+`/tmp/openfader-aux-right-linked-geq.json` establishes the actual pre-unlink values.
+The early pre-Aux capture included Aux8's staging mute and is likewise not the
+original restoration baseline; use `post-raw-link-probes`.
+
+Code-only workers added the optional stable-target output relationship contract,
+provider canonical projection and link transactions, engine gesture-time witnesses
+and scene send guards, and Flutter canonical/master/preset/access wiring. Output
+relationships are separate from input StripIds/stereo_pairs. Unknown/malformed
+relationships fail closed. Core/default providers opt out. Full native parameter,
+global and name witnesses retain dormant fields and observed ABA revisions;
+commands recheck authority in the serialized socket lane. Full output-link scene
+persistence remains absent. Backend integration and final runtime/gate/visual
+acceptance for this batch remain pending; none of these captures certify100%parity.
+
+### Live integration caught a native bulk-refresh fault
+
+The actual OpenFader Aux7/8 link UI first reported uncertainty despite the
+hardware link bit being accepted. A received raw observation for CH29 VCA3
+assignment3071 contained20250795 instead of a Bool. This was not waived as a
+false ABA. A loopback recorder captured the original incoming TCP bytes under
+307-word metering: a type5 bulk from1 contained3071=`0x013500ab` and3072=
+`0xff031308`, with a VALID body checksum, while earlier bulk replies and fresh
+independent reads supplied0. The words resemble a meter header; their precise
+firmware cause remains unproved. Checksum enforcement or ShowStatus packet
+classification alone would not repair this observed payload.
+
+`/tmp/openfader-live-wire-in.bin` and its `.analysis.json` retain the packet
+proof. Bounded native GET(0x12) replies match every5257 parameter and107 global
+word against baseline with307 meters active. Requests of128/256 returned a
+truncated count on this firmware; provider runs use64. Eight concurrent reads
+completed the entire plane in1.292seconds, compared with9.717seconds sequentially.
+Proofs: `/tmp/openfader-bounded-read-proof.json` and
+`/tmp/openfader-parallel-read-proof.json`. Names-only alternatives did not prove
+usable, so production retains full6 for same-session names and then repairs
+values with validated GETs; no candidate opcode was added.
+
+The provider now registers native Bool-domain admission. A malformed value
+payload is withheld in full and its covered words become unavailable until
+valid evidence returns; previous valid raw values/revisions are preserved,
+never coerced. Exact request-correlated GET shape validation occurs before
+native cache ingestion. Initial seed and whole-link transactions receive complete
+bounded repair; ordinary DSP/FX writes refresh only their guarded addresses.
+Whole links wait for all75 fresh name receipts before repairing values, preserving
+the observed native ordering. External unsolicited malformed bulk recovery still
+needs acceptance: pending words remain protected until admitted data, a targeted
+or whole repair, or reconnect. No automatic external-recall repair queue was added.
+
+With this path, actual UI left-link, unlink and right-link succeeded. The output
+picker collapsed the pair, and output processing showed only canonical Aux7–8.
+A real linked Band1gain gesture independently changed LEFT5047 to0.6666667 and
+left right5137 at0. The gesture then exposed a native mutex reentrancy defect:
+the output writer invoked the engine relationship callback while retaining the
+same native mutex that the callback reacquired. The isolated host was stopped;
+Aux7/8 remained muted at the floor and were independently unlinked for restoration.
+The provider worker is correcting callback lock ordering before final verification.
+
+### Callback correction and final representative UI result
+
+The provider fixed five callback-under-native-mutex sites (two output DSP,
+two FX and routing reservation) and repeated final authority after dropping
+cache guards. An independent read-only engine worker confirmed the reentrant
+EQ paths and found no additional reachable inversion in the inspected master,
+send, assignment, tap, link and solo paths. No checks were removed.
+The actual linked Aux7/8 Band1gain retry now completed with UI confirmation
+`0.67dB`, graph and output state remaining available. Independent readback
+`/tmp/openfader-lock-fixed-linked-eq-readback.json` showed5047=
+0.6666666865348816 and5137=0. A new authenticated observer received2000 events
+and live Return1/2 compressor rows after the edit, establishing that the host
+and telemetry continued. This is representative parameter/readback evidence,
+not acoustic calibration or every-family certification.
+
+Final source-direction Aux link/unlink and Subgroup5/6 right-link/unlink were
+exercised through actual Settings controls. A few click captures missed the
+small button; centred clicks opened the editor normally and are the accepted
+interaction evidence. The final independent capture
+`/tmp/openfader-dl32s-final-output-restored-20261203/observed.json` matched every
+original5364 value and all75 names in `pre-app-output-links`. Main/Return programme
+routing was preserved, and Windows Master Fader remained connected on Main with
+active meters. The isolated Linux host/tunnel were stopped before workspace tests.
+
+The user's silence-mark correction is committed as2ae795d: all ruler marks now
+use the same fader travel coordinates, so negative infinity shares the green
+meter floor instead of the well's bottom padding. No fader-law or command-value
+change. Visually inspected live Linux1280×800 and1024×768 captures:
+`fader-infinity-aligned-1280.png`, `fader-infinity-aligned-1024.png` under the live
+UI directory. The before/after crop was shown inline from
+`/tmp/openfader-infinity-alignment.html`. The broader live mixer/link UI gallery
+was shown from `/tmp/openfader-output-link-gallery.html`.
+
+Remaining acceptance and parity work includes external malformed-bulk/recall
+recovery, output-link scene persistence, linked input subgroup assignments and
+output pan, additional native copy-mix/library/processing coverage and physical
+phone/platform verification. Output processing's floating-label selector and
+persistent success row also need the same compact styling policy as the revised
+connection controls. No100%parity or completed integration cell is claimed.
+All native contract/Flutter/engine/provider and audit workers are complete;
+none are still editing or blocked. Coordinator owns final gates and accounting.
+
+Final workspace verification initially exposed the existing relay fixture's empty GET acknowledgements and acknowledgement echo loop. That fixture now answers the verified GET shape from its explicit test state and ignores client acknowledgements. Its existing relay assertions are unchanged, and no test cases or frontend suites were added. The19 existing DL32S library tests pass; the full final workspace run is being consolidated.
+
+Final combined gates passed after the fixture maintenance:592 workspace tests
+passed,0 failed,4 ignored; strict targeted Clippy across core/transport/DL32S/
+engine/serve all targets passed; `flutter analyze --no-pub`, `ui_guard.py check`,
+integration inventory (33models/32features/717cells) and diff checks passed.
+Linux desktop and native host builds passed. Manual live visual review covered
+1280×800 and1024×768 with large targets, and1280×800,1024×768 and short1280×720
+with small targets. Bus-link rows also fit1024×768 with small targets
+(`final-links-small-targets-1024.png`). Both densities preserve the corrected
+meter-floor alignment, visible channel identity and usable fader travel. No900px
+capture or phone acceptance was substituted. The isolated density preference
+was restored to its original value after these checks.
+
+The final1024×768 large-targets Aux editor was inspected and dismissed without
+applying (`final-links-large-targets-1024.png`). The original density preference
+and1280×800 live mixer view were restored. The current source/evidence binding,
+full firmware bytes, binary and verification-log hashes are retained in
+`/tmp/openfader-output-links-implementation-manifest.json`.

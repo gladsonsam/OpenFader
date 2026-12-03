@@ -4,8 +4,21 @@ import 'dart:typed_data';
 import 'core/destination_controls.dart';
 import 'core/fx_presets.dart';
 import 'core/local_library.dart';
+import 'core/output_relationships.dart';
 
 class Cmds {
+  static Map<String, Object> outputRelationship(OutputRelationship row) => {
+    'id': row.id,
+    'label': row.label,
+    'members': row.members,
+    'state': row.state.name,
+    'canonical': row.canonical,
+    'generation': row.generation,
+    'revision': row.revision,
+    if (row.unavailableReason != null)
+      'unavailable_reason': row.unavailableReason!,
+  };
+
   static String fxReset(String requestId, FxPresetTarget target) => jsonEncode({
     'cmd': 'fx_reset',
     'request_id': requestId,
@@ -78,25 +91,61 @@ class Cmds {
   static String hello([bool binaryMeters = true, bool? taps]) => taps == null
       ? '{"cmd":"hello","binary_meters":$binaryMeters}'
       : '{"cmd":"hello","binary_meters":$binaryMeters,"taps":$taps}';
-  static String fader(int ch, double value, [String? key]) =>
-      '{"cmd":"fader","ch":$ch,"value":$value${key == null ? '' : ',"key":${_q(key)}'}}';
-  static String mute(int ch, bool muted, [String? key]) =>
-      '{"cmd":"mute","ch":$ch,"muted":$muted${key == null ? '' : ',"key":${_q(key)}'}}';
+  static String fader(
+    int ch,
+    double value, [
+    String? key,
+    OutputRelationship? relationship,
+  ]) => jsonEncode({
+    'cmd': 'fader',
+    'ch': ch,
+    'value': value,
+    'key': ?key,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
+  static String mute(
+    int ch,
+    bool muted, [
+    String? key,
+    OutputRelationship? relationship,
+  ]) => jsonEncode({
+    'cmd': 'mute',
+    'ch': ch,
+    'muted': muted,
+    'key': ?key,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
   static String mainFader(double value) =>
       '{"cmd":"main_fader","value":$value}';
   static String mainMute(bool muted) => '{"cmd":"main_mute","muted":$muted}';
   static String solo(int ch, bool soloed) =>
       '{"cmd":"solo","ch":$ch,"soloed":$soloed}';
   static String clearSolo() => '{"cmd":"clear_solo"}';
-  static String param(int ch, String field, Object value) =>
-      '{"cmd":"param","ch":$ch,"field":${_q(field)},"value":${jsonEncode(value)}}';
+  static String param(
+    int ch,
+    String field,
+    Object value, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
+    'cmd': 'param',
+    'ch': ch,
+    'field': field,
+    'value': value,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
   static String destinationParam(
     String requestId,
     DestinationControlVm target,
     double value, {
     List<DestinationControlVm>? guard,
+    OutputRelationship? relationship,
   }) => jsonEncode({
     'cmd': 'destination_param',
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
     if (guard != null) 'guard': guard.map((c) => c.descriptor).toList(),
     'request_id': requestId,
     'target': target.target,
@@ -121,9 +170,12 @@ class Cmds {
     int ch,
     String field,
     Object value,
-    Map<String, Object> expect,
-  ) => jsonEncode({
+    Map<String, Object> expect, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
     'cmd': 'param_guarded',
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
     'ch': ch,
     'field': field,
     'value': value,
@@ -190,16 +242,63 @@ class Cmds {
   static String offlinePush(bool confirm) =>
       '{"cmd":"offline_push","confirm":$confirm}';
   static String offlineDiscard() => '{"cmd":"offline_discard"}';
-  static String busFader(int bus, double value) =>
-      '{"cmd":"bus_fader","bus":$bus,"value":$value}';
-  static String busMute(int bus, bool muted) =>
-      '{"cmd":"bus_mute","bus":$bus,"muted":$muted}';
-  static String subgroupFader(int group, double value) =>
-      '{"cmd":"subgroup_fader","group":$group,"value":$value}';
-  static String subgroupMute(int group, bool muted) =>
-      '{"cmd":"subgroup_mute","group":$group,"muted":$muted}';
-  static String subgroupAssign(int ch, int group, bool member) =>
-      '{"cmd":"subgroup_assign","ch":$ch,"group":$group,"member":$member}';
+  static String busFader(
+    int bus,
+    double value, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
+    'cmd': 'bus_fader',
+    'bus': bus,
+    'value': value,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
+  static String busMute(
+    int bus,
+    bool muted, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
+    'cmd': 'bus_mute',
+    'bus': bus,
+    'muted': muted,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
+  static String subgroupFader(
+    int group,
+    double value, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
+    'cmd': 'subgroup_fader',
+    'group': group,
+    'value': value,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
+  static String subgroupMute(
+    int group,
+    bool muted, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
+    'cmd': 'subgroup_mute',
+    'group': group,
+    'muted': muted,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
+  static String subgroupAssign(
+    int ch,
+    int group,
+    bool member, {
+    OutputRelationship? relationship,
+  }) => jsonEncode({
+    'cmd': 'subgroup_assign',
+    'ch': ch,
+    'group': group,
+    'member': member,
+    if (relationship != null)
+      'output_relationship': outputRelationship(relationship),
+  });
   static String muteGroup(int group, bool muted) =>
       '{"cmd":"mute_group","group":$group,"muted":$muted}';
   static String muteGroupAssign(int ch, int group, bool member) =>

@@ -38,7 +38,8 @@ async fn routing_exclusion_blocks_recalls_and_routes_but_not_mix_and_releases_on
             Cmd::Fader {
                 ch: 1,
                 value: 0.5,
-                key: None
+                key: None,
+                output_relationship: None,
             },
             "test",
             &mut out

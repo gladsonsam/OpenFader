@@ -185,13 +185,31 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   double? paramNum(String leaf) {
-    final v = ps.optimisticValue(_maps, _channel, _providerLeaf(engine, leaf));
+    var field = _providerLeaf(engine, leaf);
+    final ch = _canonicalParamChannel(_channel, field);
+    if (ch == null) return null;
+    final context = _paramOutputContext(_channel, field);
+    if (context != null) {
+      final canonical = _canonicalSendField(field, context);
+      if (canonical == null) return null;
+      field = canonical;
+    }
+    final v = ps.optimisticValue(_maps, ch, field);
     return v is num ? v.toDouble() : null;
   }
 
   @override
   bool? paramBool(String leaf) {
-    final v = ps.optimisticValue(_maps, _channel, _providerLeaf(engine, leaf));
+    var field = _providerLeaf(engine, leaf);
+    final ch = _canonicalParamChannel(_channel, field);
+    if (ch == null) return null;
+    final context = _paramOutputContext(_channel, field);
+    if (context != null) {
+      final canonical = _canonicalSendField(field, context);
+      if (canonical == null) return null;
+      field = canonical;
+    }
+    final v = ps.optimisticValue(_maps, ch, field);
     return v is bool ? v : null;
   }
 
@@ -239,10 +257,14 @@ mixin _AppStoreChannel on _AppStoreContext {
       _stripParamApplies(_channel, _providerLeaf(engine, leaf));
 
   @override
-  String? localAccessMessage(String leaf) =>
-      _accessParamAllowed(_channel, _providerLeaf(engine, leaf))
-          ? null
-          : 'Limited on this device';
+  String? localAccessMessage(String leaf) {
+    final field = _providerLeaf(engine, leaf);
+    final target = _paramOutputTarget(_channel, field);
+    if (target != null && _canonicalOutput(target, _paramOutputFamily(field)) == null) {
+      return _outputRelationship(target)?.unavailableReason ?? 'This output control is unavailable.';
+    }
+    return _accessParamAllowed(_channel, field) ? null : 'Limited on this device';
+  }
 
   @override
   bool supports(String leaf) {
@@ -309,7 +331,7 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   void cmdParam(String leaf, Object value) {
-    final desk = _providerLeaf(engine, leaf);
+    var desk = _providerLeaf(engine, leaf);
     if (desk == 'name') return; // Use the captured-target rename contract.
     if (!supports(desk)) return;
     if (value is num && !value.isFinite) return;
@@ -321,20 +343,35 @@ mixin _AppStoreChannel on _AppStoreContext {
     }
     // DSP edits (including delayed ChannelWrites flushes) use the current
     // driver limits. Hydration remains untouched, even outside these limits.
-    final isDspRange = desk == 'hpf_freq' ||
+    final isDspRange =
+        desk == 'hpf_freq' ||
         mixerProviderPolicy(engine.driver).isProviderDspRange(desk) ||
         RegExp(r'^eq[1-8]_(freq|gain|q)$').hasMatch(desk) ||
-        RegExp(r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$')
-            .hasMatch(desk);
+        RegExp(
+          r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$',
+        ).hasMatch(desk);
     final range = isDspRange ? _editableRange(desk) : null;
     if (isDspRange && (range == null || value is! num)) return;
     var coerced = range == null
         ? value
         : (value as num).toDouble().clamp(range.first, range.last);
-    coerced =
-        mixerProviderPolicy(engine.driver).quantizeParameter(desk, coerced);
-    // Capture at enqueue time: navigation must not retarget a queued edit.
-    final ch = _channel;
+    coerced = mixerProviderPolicy(engine.driver)
+        .quantizeParameter(desk, coerced);
+    // Capture family authority before the coalescer can outlive this selection.
+    final context = _paramOutputContext(_channel, desk);
+    final canonicalChannel = _canonicalParamChannel(_channel, desk);
+    if (canonicalChannel == null) return;
+    final ch = canonicalChannel;
+    if (context != null) {
+      final canonicalField = _canonicalSendField(desk, context);
+      if (canonicalField == null) return;
+      desk = canonicalField;
+      if (RegExp(r'^sub[1-9]\d*$').hasMatch(desk)) {
+        final field = 'sub${int.parse(context.target.split('/').last)}';
+        if (!engine.supportedParams.contains(field)) return;
+        desk = field;
+      }
+    }
     _maps.confirmed.putIfAbsent(ch, () => {});
     ps.noteOptimistic(_maps, ch, desk, coerced, _nowMs());
     final epoch = engine.session;
@@ -342,20 +379,32 @@ mixin _AppStoreChannel on _AppStoreContext {
         ? _preampExpect(ch)
         : <String, Object>{};
     _coalescer.offer('param:$ch:$desk', () {
-      if (engine.session != epoch) return;
+      if (engine.session != epoch ||
+          (context != null && !_outputEditCurrent(context))) {
+        return;
+      }
       if (_maps.pending[ps.pendingKey(ch, desk)]?.value != coerced) return;
       if (expected.isNotEmpty &&
           (engine.session != epoch ||
               expected.entries.any(
-                  (e) => ps.optimisticValue(_maps, ch, e.key) != e.value))) {
+                (e) => ps.optimisticValue(_maps, ch, e.key) != e.value,
+              ))) {
         if (_maps.pending[ps.pendingKey(ch, desk)]?.value == coerced) {
           _maps.pending.remove(ps.pendingKey(ch, desk));
         }
         return;
       }
-      _send(expected.isEmpty
-          ? Cmds.param(ch, desk, coerced)
-          : Cmds.paramGuarded(ch, desk, coerced, expected));
+      _send(
+        expected.isEmpty
+            ? Cmds.param(ch, desk, coerced, relationship: context?.relationship)
+            : Cmds.paramGuarded(
+                ch,
+                desk,
+                coerced,
+                expected,
+                relationship: context?.relationship,
+              ),
+      );
     });
     _invalidateDerived(); // optimistic send reads feed sends
     if (_AppStorePoll._sendHotField.hasMatch(desk)) {
@@ -393,8 +442,21 @@ mixin _AppStoreChannel on _AppStoreContext {
         subgroupAssigned(g) == null) {
       return;
     }
-    engine.subgroupAssign['$_channel:$g'] = on;
-    _send(Cmds.subgroupAssign(_channel, g, on));
+    final context = _captureOutputEdit(
+      'subgroup/${(g + 1).toString().padLeft(2, '0')}',
+      'assignment',
+    );
+    if (context == null) return;
+    final canonicalGroup = int.parse(context.target.split('/').last) - 1;
+    engine.subgroupAssign['$_channel:$canonicalGroup'] = on;
+    _send(
+      Cmds.subgroupAssign(
+        _channel,
+        canonicalGroup,
+        on,
+        relationship: context.relationship,
+      ),
+    );
     _invalidateDerived();
     notifyListeners();
   }
@@ -814,11 +876,16 @@ mixin _AppStoreChannel on _AppStoreContext {
     final built = List<ChannelSendVm>.unmodifiable([
       for (final slot in _sendSlots)
         ChannelSendVm(
-          destinationControls: List.unmodifiable(engine.destinationControls
-              .where((control) => control.sendSlot == slot)),
+          destinationControls: List.unmodifiable(
+            engine.destinationControls.where(
+              (control) => control.sendSlot == slot,
+            ),
+          ),
           slot: slot,
           destName: _sendName(slot),
-          level: dbToPos(paramNum('send${slot}_level') ?? -90),
+          level: paramNum('send${slot}_level') == null
+              ? double.nan
+              : dbToPos(paramNum('send${slot}_level')!),
           muted: supports('send${slot}_on')
               ? !(paramBool('send${slot}_on') ?? true)
               : paramBool(_sendMuteLeaf(slot)) ?? false,
@@ -826,11 +893,9 @@ mixin _AppStoreChannel on _AppStoreContext {
           pan: sendPan(slot),
           tap: paramNum('send${slot}_tap')?.toInt(),
           tapOptions: supports('send${slot}_tap')
-              ? (parameterChoices(paramMetadata('send${slot}_tap')).isEmpty
-                  ? const [0, 1, 2, 3, 4, 5]
-                  : parameterChoices(paramMetadata('send${slot}_tap'))
-                      .map((c) => c.value.toInt())
-                      .toList())
+              ? parameterChoices(paramMetadata('send${slot}_tap'))
+                    .map((c) => c.value.toInt())
+                    .toList()
               : const [],
           grpon: paramBool('send${slot}_grpon'),
         ),
@@ -890,10 +955,15 @@ mixin _AppStoreChannel on _AppStoreContext {
           : 0;
 
   @override
-  bool? subgroupAssigned(int g) =>
-      accessTargetAllowed('subgroup/${(g + 1).toString().padLeft(2, '0')}')
-          ? engine.subgroupAssign['$_channel:$g']
-          : null;
+  bool? subgroupAssigned(int g) {
+    final context = _captureOutputEdit(
+      'subgroup/${(g + 1).toString().padLeft(2, '0')}',
+      'assignment',
+    );
+    if (context == null) return null;
+    final canonicalGroup = int.parse(context.target.split('/').last) - 1;
+    return engine.subgroupAssign['$_channel:$canonicalGroup'];
+  }
 
   @override
   String muteGroupLabel(int g) => engine.muteGroupLabel(g);

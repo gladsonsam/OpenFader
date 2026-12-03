@@ -539,6 +539,41 @@ pub trait DynDriver: Send + Sync {
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         Vec::new()
     }
+    /// Explicit output relationships; empty means this provider has not opted in.
+    fn output_relationships(
+        &self,
+    ) -> Vec<openfader_core::output_relationships::OutputRelationship> {
+        Vec::new()
+    }
+
+    /// Link writes require provider-local relationship and session guards.
+    async fn set_output_link_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+        let _ = (target, control, value, expected, snapshot, context);
+        anyhow::bail!("guarded output linking unavailable")
+    }
+
+    /// Faders retain the core protocol scale; mute uses 0/1.
+    /// False means unhandled, permitting the caller's existing legacy path.
+    async fn set_output_master_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<bool> {
+        let _ = (target, control, value, relationship, context);
+        Ok(false)
+    }
+
     async fn set_destination_control_guarded(
         &self,
         target: &str,
@@ -1462,6 +1497,37 @@ macro_rules! impl_dyn_driver {
     async fn input_processor(&self, strip: StripId, processor: &str, write: Option<(&str, ParamValue)>, expected: Option<&serde_json::Value>, check: openfader_core::input_processors::RecallCheck<'_>) -> anyhow::Result<serde_json::Value> {
         MixerDriver::input_processor(self, strip, processor, write, expected, check).await
     }
+        fn output_relationships(
+            &self,
+        ) -> Vec<openfader_core::output_relationships::OutputRelationship> {
+            MixerDriver::output_relationships(self)
+        }
+        async fn set_output_link_guarded(
+            &self,
+            target: &str,
+            control: &str,
+            value: f32,
+            expected: f32,
+            snapshot: &[openfader_core::destinations::DestinationControl],
+            context: &(dyn Fn() -> bool + Send + Sync),
+        ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
+            MixerDriver::set_output_link_guarded(
+                self, target, control, value, expected, snapshot, context,
+            )
+            .await
+        }
+        async fn set_output_master_guarded(
+            &self,
+            target: &str,
+            control: &str,
+            value: f32,
+            relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
+            context: &(dyn Fn() -> bool + Send + Sync),
+        ) -> anyhow::Result<bool> {
+            MixerDriver::set_output_master_guarded(self, target, control, value, relationship, context)
+                .await
+        }
+
         fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
             MixerDriver::destination_controls(self)
         }
@@ -2674,6 +2740,36 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         self.set_output_route_guarded(id, source, expected, context).await
     }
 
+    fn canonical_send_field<'a>(&self, field: &'a str) -> std::borrow::Cow<'a, str> {
+        // Native capability aliases normalize without changing the original
+        // destination; linked right aliases fail closed unless explicitly mapped.
+        if let Some((slot, leaf)) = field.strip_prefix("aux").and_then(|s| s.split_once('_')) {
+            if slot.parse::<u16>().is_ok_and(|n| (1..=8).contains(&n)) && matches!(leaf, "level" | "mute" | "pan" | "tap") {
+                return std::borrow::Cow::Owned(format!("send{slot}_{leaf}"));
+            }
+        }
+        let canonical = self.canonical_output_send_field(field);
+        if canonical == field { std::borrow::Cow::Borrowed(field) }
+        else { std::borrow::Cow::Owned(canonical) }
+    }
+    fn guarded_send_writes(&self) -> bool { true }
+    async fn set_param_guarded_checked(&self, strip: StripId, param: &str,
+        value: ParamValue, expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        if param.starts_with("send") || param.strip_prefix("sub").is_some_and(|n| n.parse::<u16>().is_ok()) {
+            // Native lane resolves and rechecks the actual source members and
+            // stable output authority immediately before socket dispatch.
+            for (id, wanted) in expected {
+                anyhow::ensure!(self.get_param_display(strip, id).await? == *wanted,
+                    "Input source changed; reopen the control");
+            }
+            self.input_set_param_guarded(strip, param, value, check).await
+        } else {
+            check(&[strip])?;
+            self.set_preamp_guarded(strip, param, value, expected).await
+        }
+    }
     fn clear_solo_scope(&self) -> Option<&'static str> { Some("advertised") }
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
         send_destinations::legacy_send_destination(slot, 8, 4)

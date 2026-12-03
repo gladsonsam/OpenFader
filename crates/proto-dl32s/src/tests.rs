@@ -353,6 +353,31 @@ async fn broadcast_push_arrives_as_param_update_loopback() {
                 Ok(m) => m,
                 Err(_) => break,
             };
+            if req.msg_type != MessageType::Request {
+                continue; // Client acknowledgements are not new requests.
+            }
+            // The initialization readback now uses correlated native GETs.
+            // Keep this existing relay fixture's state consistent with its
+            // sentinel pushes; the assertions below still exercise relays.
+            if req.command == Command::ShowStatus && req.body.len() == 8 {
+                let start = u32::from_be_bytes(req.body[..4].try_into().unwrap());
+                let meta = u32::from_be_bytes(req.body[4..].try_into().unwrap());
+                let mut body = req.body.clone();
+                for address in start..start + (meta >> 16) {
+                    let raw = match ((meta >> 8) as u8, address) {
+                        (5, 9 | 4347) => (-15.0f32).to_bits(),
+                        (5, 3295) => (-120.0f32).to_bits(),
+                        _ => 0,
+                    };
+                    body.extend_from_slice(&raw.to_be_bytes());
+                }
+                let response =
+                    Message::new(req.seq, MessageType::Response, req.command, body).unwrap();
+                if stream.write_all(&response.encode()).await.is_err() {
+                    break;
+                }
+                continue;
+            }
             let resp = Message::new(req.seq, MessageType::Response, req.command, vec![]).unwrap();
             if stream.write_all(&resp.encode()).await.is_err() {
                 break;
