@@ -80,6 +80,7 @@ abstract final class AppDesign {
   static const toggleWidth = 60.0;
   static const compactToggleWidth = 50.0;
   static const controlBarMinHeight = touchTarget + 2 * spaceSm;
+  static const toolbarVerticalPadding = spaceSm - spaceXs / 2;
 
   static const toolbarCompactHeight = 56.0;
   static const toolbarHeight = 60.0;

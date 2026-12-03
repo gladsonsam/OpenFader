@@ -151,7 +151,8 @@ class _MixerStripState extends State<MixerStrip> {
         const roomyNameHeight = AppDesign.space2xl + AppDesign.spaceSm;
         const roomyIdentityHeight = AppDesign.touchTarget;
         const largerIdentityHeight = AppDesign.controlHeight + AppDesign.spaceXs;
-        const largerNameHeight = AppDesign.controlHeight;
+        const largerNameReserve = AppDesign.controlHeight;
+        const largerNameHeight = largerNameReserve - AppDesign.spaceXs;
         const extraToggleHeight =
             AppDesign.controlHeight - AppDesign.touchTarget;
         final extraHeight = roomyIdentityHeight - AppDesign.space2xl +
@@ -163,7 +164,7 @@ class _MixerStripState extends State<MixerStrip> {
         final largerIdentity = roomy &&
             !faderNeedsSpace(extraHeight +
                 largerIdentityHeight - roomyIdentityHeight +
-                largerNameHeight - roomyNameHeight);
+                largerNameReserve - roomyNameHeight);
         final (baseIdentityHeight, tapeHeight, nameFontSize) = largerIdentity
             ? (largerIdentityHeight, largerNameHeight, AppDesign.rowLabel)
             : roomy
