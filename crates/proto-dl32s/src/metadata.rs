@@ -967,6 +967,47 @@ impl Dl32sDriver {
     pub(super) fn metadata_param_presentations(
         &self,
     ) -> &'static [openfader_core::params::ParamPresentation] {
-        DL32S_PARAM_PRESENTATIONS
+        use openfader_core::params::{ParamChoice, ParamPresentation};
+        static PRESENTATIONS: std::sync::OnceLock<Vec<ParamPresentation>> =
+            std::sync::OnceLock::new();
+        PRESENTATIONS.get_or_init(|| {
+            let mut rows = DL32S_PARAM_PRESENTATIONS.to_vec();
+            // The same explicit source domain used by input routing. A/B values
+            // are native source identifiers, never channel-index defaults.
+            let mut choices = vec![ParamChoice {
+                value: 0.0,
+                label: "None",
+            }];
+            for (base, label, count) in [
+                (1000, "Mic Pre", crate::addrs::INPUT_COUNT),
+                (
+                    2000,
+                    "USB",
+                    u32::from(crate::output_routing::USB_SEND_COUNT),
+                ),
+            ] {
+                choices.extend((0..count).map(|index| ParamChoice {
+                    value: (base + index) as f32,
+                    label: Box::leak(format!("{label} {}", index + 1).into_boxed_str()),
+                }));
+            }
+            choices.push(ParamChoice {
+                value: 17000.0,
+                label: "Oscillator",
+            });
+            let choices = Box::leak(choices.into_boxed_slice());
+            for id in ["source_a", "source_b"] {
+                rows.push(ParamPresentation {
+                    id,
+                    when: None,
+                    choices,
+                    value_labels: &[],
+                    limiter_value: None,
+                    hidden: false,
+                    curve: None,
+                });
+            }
+            rows
+        })
     }
 }

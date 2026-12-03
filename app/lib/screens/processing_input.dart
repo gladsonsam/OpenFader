@@ -1,16 +1,5 @@
 part of 'channel.dart';
 
-class ProcessingSource {
-  final String id, label, name;
-  final bool selected, enabled;
-  const ProcessingSource(
-      {required this.id,
-      required this.label,
-      required this.name,
-      required this.selected,
-      this.enabled = true});
-}
-
 class _InputTab extends StatelessWidget {
   final ChannelStore store;
   final ValueChanged<ChannelFocus> onFocus;
@@ -133,47 +122,107 @@ class _InputTab extends StatelessWidget {
     }
   }
 
-  Future<void> _editInputSource(BuildContext context) async {
-    final snapshot = store.inputSource;
-    if (snapshot == null || !snapshot.editable) return;
-    final choice = await showConsoleDialog<ChannelInputSourceChoice>(
-        context,
-        builder: (dialogContext) => ListenableBuilder(
-            listenable: store,
-            builder: (context, _) {
-              final current = store.inputSource?.context == snapshot.context &&
-                  store.inputSource?.editable == true;
-              return ConsoleDialog(
-                  title: 'Input patch',
-                  content: SizedBox(
-                      width: 420,
-                      child: Column(mainAxisSize: MainAxisSize.min, children: [
-                        CompactChoicePicker<ChannelInputSourceChoice>(
-                            choices: snapshot.choices,
-                            label: (option) => option.label,
-                            selected: (option) => option.selected,
-                            onSelected: current
-                                ? (option) {
-                                    if (!option.selected) {
-                                      Navigator.pop(dialogContext, option);
+  Future<void> _editSources(BuildContext context) async {
+    final epoch = store.connectionEpoch;
+    final access = store.controlAccessEpoch;
+    final key = store.stripKey;
+    bool current() =>
+        store.connectionEpoch == epoch &&
+        store.controlAccessEpoch == access &&
+        store.stripKey == key;
+    await showConsoleDialog<void>(
+      context,
+      builder: (dialogContext) => ListenableBuilder(
+        listenable: store,
+        builder: (context, _) {
+          final valid = current();
+          final patches = valid
+              ? store.inputSourcePatches
+              : <ChannelInputSourceVm>[];
+          return ConsoleDialog(
+            title: 'Source assignments',
+            content: SizedBox(
+              width:
+                  AppDesign.selectMaxWidth +
+                  AppDesign.touchTarget +
+                  AppDesign.spaceSm,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final patch in patches) ...[
+                    Row(
+                      children: [
+                        if (patch.bankLabel != null) ...[
+                          ConsoleText(
+                            patch.bankLabel!,
+                            role: ConsoleTextRole.controlLabel,
+                          ),
+                          const SizedBox(width: AppDesign.spaceSm),
+                        ],
+                        Expanded(
+                          child: ConsoleSelect<
+                              (ChannelInputSourceVm,
+                                  ChannelInputSourceChoice)?>(
+                            label: patch.bankLabel == null
+                                ? 'Input source'
+                                : 'Patch ${patch.bankLabel}',
+                            value: patch.choices.any((choice) => choice.selected)
+                                ? (patch, patch.choices.firstWhere(
+                                    (choice) => choice.selected))
+                                : null,
+                            displayLabel: patch.label,
+                            options: [
+                              for (final choice in patch.choices)
+                                ((patch, choice), choice.label),
+                            ],
+                            onChanged: patch.editable && valid
+                                ? (selection) {
+                                    // The menu carries its original bank guard,
+                                    // even when peer updates rebuild this row.
+                                    if (current() && selection != null) {
+                                      store.setInputSource(
+                                        selection.$1,
+                                        selection.$2,
+                                      );
                                     }
                                   }
-                                : null),
-                        if (!current)
-                          const Text(
-                              'The source or connection changed. Reopen this control.'),
-                      ])),
-                  actions: [
-                    ConsoleButton(
-                        variant: ConsoleButtonVariant.quiet,
-                        size: ConsoleButtonSize.regular,
-                        onPressed: () => Navigator.pop(dialogContext),
-                        label: 'Cancel'),
-                  ]);
-            }));
-    if (choice != null && context.mounted) {
-      store.setInputSource(snapshot, choice);
-    }
+                                : null,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (patch.unavailableReason != null)
+                      ConsoleText(
+                        patch.unavailableReason!,
+                        role: ConsoleTextRole.body,
+                      ),
+                    const SizedBox(height: AppDesign.spaceSm),
+                  ],
+                  if (!valid)
+                    const ConsoleText(
+                      'The channel or connection changed. Reopen this control.',
+                      role: ConsoleTextRole.body,
+                    ),
+                  if (valid && patches.isEmpty)
+                    ConsoleText(
+                      store.source.srcName,
+                      role: ConsoleTextRole.body,
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              ConsoleButton(
+                label: 'Close',
+                size: ConsoleButtonSize.regular,
+                onPressed: () => Navigator.pop(dialogContext),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _editInsert(BuildContext context) async {
@@ -249,26 +298,33 @@ class _InputTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
     final src = store.source;
-    String sourceName(String leaf, int? value) => value == null
-        ? '-'
-        : parameterValueLabel(store.paramMetadata(leaf), value.toDouble()) ??
-            'Source $value';
-    final sources = <ProcessingSource>[
-      if (store.supports('source_select')) ...[
-        ProcessingSource(
-            id: '0',
-            label: 'A',
-            name: sourceName('source_a', src.sourceA),
-            selected: src.selected == 0,
-            enabled: src.selected != null),
-        ProcessingSource(
-            id: '1',
-            label: 'B',
-            name: sourceName('source_b', src.sourceB),
-            selected: src.selected == 1,
-            enabled: src.selected != null),
-      ],
-    ];
+    final sourceEpoch = store.connectionEpoch;
+    final sourceAccess = store.controlAccessEpoch;
+    final sourceKey = store.stripKey;
+    Widget sourceKeyControl(int index, String label) => SizedBox(
+        width: AppDesign.touchTarget,
+        child: ConsoleKey(
+            label: label,
+            semanticLabel: 'Activate source $label',
+            toggle: true,
+            on: src.selected == index,
+            expand: true,
+            unavailableReason: 'Source selection is unavailable on this device.',
+            onPressed: store.supports('source_select') && src.selected != null
+                ? () {
+                    final current = store.source;
+                    if (store.connectionEpoch == sourceEpoch &&
+                        store.controlAccessEpoch == sourceAccess &&
+                        store.stripKey == sourceKey &&
+                        current.sourceA == src.sourceA &&
+                        current.sourceB == src.sourceB &&
+                        current.selected == src.selected &&
+                        current.selected != index &&
+                        store.supports('source_select')) {
+                      store.setSourceSelected(index);
+                    }
+                  }
+                : null));
     final pre = store.preamp;
     final hasSource = store.inputSource != null ||
         store.paramApplies('source') ||
@@ -298,40 +354,56 @@ class _InputTab extends StatelessWidget {
         store.paramApplies('automix_weight') ||
         store.paramApplies('provider:automix_gain');
 
+    Widget sourceAssignments() => ConsoleKey(
+        label: src.srcName,
+        semanticLabel: 'Source assignments, ${src.srcName}',
+        expand: true,
+        trailing: const Icon(Icons.expand_more,
+            size: AppDesign.sectionTitle),
+        onPressed: store.inputSourcePatches.isNotEmpty
+            ? () => _editSources(context)
+            : null,
+        unavailableReason:
+            'Source assignments are unavailable on this device.');
+
     final sourceControls =
         Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // The active provider source is independent of an editable patch in a
-      // dormant input bank. Never use that patch as the active-source readout.
-      if (store.paramApplies('source') || store.inputSource != null) ...[
-        _InputReadout(label: 'Active source', value: src.srcName),
-        const SizedBox(height: 8),
-      ],
-      if (store.inputSource != null)
+      if (store.paramApplies('source_select'))
+        LayoutBuilder(builder: (context, constraints) {
+          final inline = constraints.maxWidth >=
+              AppDesign.touchTarget * 6;
+          final selector = Row(children: [
+            if (inline)
+              sourceKeyControl(0, 'A')
+            else
+              Expanded(child: sourceKeyControl(0, 'A')),
+            const SizedBox(width: AppDesign.spaceXs),
+            if (inline)
+              sourceKeyControl(1, 'B')
+            else
+              Expanded(child: sourceKeyControl(1, 'B')),
+            if (inline) ...[
+              const SizedBox(width: AppDesign.spaceSm),
+              Expanded(child: sourceAssignments()),
+            ],
+          ]);
+          return inline
+              ? selector
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    selector,
+                    const SizedBox(height: AppDesign.spaceXs),
+                    sourceAssignments(),
+                  ]);
+        })
+      else
         _ProcessingButton(
-            label: 'Input patch',
-            detail: store.inputSource!.editable
-                ? store.inputSource!.label
-                : store.inputSource!.unavailableReason ??
-                    store.inputSource!.label,
-            semanticsLabel: 'Choose input patch',
-            onTap: store.inputSource!.editable
-                ? () => _editInputSource(context)
-                : null)
-      else if (sources.isNotEmpty)
-        Row(children: [
-          for (var i = 0; i < sources.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            Expanded(
-                child: _ProcessingButton(
-                    label: 'Source ${sources[i].label}',
-                    detail: sources[i].name,
-                    active: sources[i].selected,
-                    onTap: sources[i].enabled
-                        ? () =>
-                            store.setSourceSelected(int.parse(sources[i].id))
-                        : null)),
-          ]
-        ]),
+          label: 'Source',
+          detail: src.srcName,
+          semanticsLabel: 'Choose input source',
+          onTap: store.inputSourcePatches.isNotEmpty
+              ? () => _editSources(context) : null),
       if (store.paramApplies('provider:input_mode')) ...[
         const SizedBox(height: 10),
         if (store.sourceMode?.editable == true)
