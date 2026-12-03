@@ -12,6 +12,8 @@ class ConsoleSelect<T> extends StatelessWidget {
   final List<(T, String)> options;
   final ValueChanged<T>? onChanged;
   final double maxWidth;
+  /// Fill the bounded width allocated by a form or row.
+  final bool expand;
   const ConsoleSelect(
       {super.key,
       required this.label,
@@ -19,6 +21,7 @@ class ConsoleSelect<T> extends StatelessWidget {
       required this.value,
       required this.options,
       required this.onChanged,
+      this.expand = false,
       this.maxWidth = AppDesign.selectMaxWidth});
 
   @override
@@ -57,8 +60,9 @@ class ConsoleSelect<T> extends StatelessWidget {
           constraints: BoxConstraints(
               minHeight: AppDesign.touchTarget, maxWidth: maxWidth),
           padding: AppDesign.controlPadding,
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
+          child: Row(mainAxisSize: expand ? MainAxisSize.max : MainAxisSize.min, children: [
             Flexible(
+                fit: expand ? FlexFit.tight : FlexFit.loose,
                 child: Text(selectedLabel,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

@@ -128,7 +128,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   // Start screen is the front door; the shell stays alive underneath so returning keeps state.
 
   late bool _showStart;
-  bool _canReturnFromStart = false;
 
   late final MixerController _mixer;
   late final ShellConnectionStore _conn;
@@ -662,7 +661,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  void _openConnectionsHome({bool canReturn = true}) {
+  void _openConnectionsHome() {
     _settings.cancelTalkback();
     _channelFocus.value = null;
     _fxReadout.value = null;
@@ -670,7 +669,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     setState(() {
       _tab = AppTab.mixer;
       _openLayersOnMixer = false;
-      _canReturnFromStart = canReturn;
       _showStart = true;
     });
   }
@@ -712,9 +710,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           onSettings: () => _openSettings(null),
           onHelp: () => _openSettings(SettingsSection.about),
           onEnterMixer: () => setState(() => _showStart = false),
-          onBackToMixer: _canReturnFromStart
-              ? () => setState(() => _showStart = false)
-              : null,
           onWorkOffline: () {
             _conn.connectSim();
             if (const bool.fromEnvironment('OPENFADER_MARKETING_FIXTURE')) {
@@ -987,7 +982,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           },
           onHome: () {
             _settingsSection = null;
-            _openConnectionsHome(canReturn: !_showStart);
+            _openConnectionsHome();
           },
           onOpenMixer: () {
             _showStart = false;
