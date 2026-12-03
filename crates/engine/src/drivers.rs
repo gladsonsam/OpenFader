@@ -513,6 +513,9 @@ pub trait DynDriver: Send + Sync {
     fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
         None
     }
+    fn factory_processor_presets(&self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
     /// Fail closed unless the provider serializes writes and fresh independent
     /// readback, checking the entire captured block and observed revisions.
     fn input_processor_guard(&self) -> bool {
@@ -1435,6 +1438,7 @@ macro_rules! impl_dyn_driver {
         fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
             MixerDriver::native_snapshots(self)
         }
+    fn factory_processor_presets(&self) -> Vec<serde_json::Value> { MixerDriver::factory_processor_presets(self) }
     fn input_processor_guard(&self) -> bool { MixerDriver::input_processor_guard(self) }
     fn channel_processing_guard(&self) -> bool { MixerDriver::channel_processing_guard(self) }
     async fn input_processor(&self, strip: StripId, processor: &str, write: Option<(&str, ParamValue)>, expected: Option<&serde_json::Value>, check: openfader_core::input_processors::RecallCheck<'_>) -> anyhow::Result<serde_json::Value> {
