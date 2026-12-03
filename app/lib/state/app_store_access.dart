@@ -15,7 +15,10 @@ mixin _AppStoreAccess on _AppStoreContext {
   Set<String> _blockedAccess = const {};
   int _controlAccessEpoch = 0;
   @override
-  int get controlAccessEpoch => _controlAccessEpoch + engine.nativeProofRevision;
+  int get controlAccessEpoch =>
+      _controlAccessEpoch +
+      engine.nativeProofRevision +
+      _outputRelationshipRevision;
 
   // Existing provider input fields. Trim, polarity, balance, width and
   // sidechain sources remain independent processing controls.
@@ -76,21 +79,13 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (_blockedAccess.isEmpty) return true;
     target = _targetKey(target);
     if (_targetBlocked(target)) return false;
-    // Stereo output pairs must not provide a second entrance to a limited mix.
-    final strip =
-        engine.strips.where((s) => _targetKey(s.key) == target).firstOrNull;
-    if (strip != null) {
-      final pair =
-          engine.stereoPairs.where((p) => p.contains(strip.ch)).firstOrNull;
-      if (pair != null &&
-          pair.any((ch) => engine.params[ch]?['link'] == true)) {
-        for (final ch in pair) {
-          final key = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
-          if (key != null && _targetBlocked(_targetKey(key))) {
-            return false;
-          }
-        }
-      }
+    final relationship = _outputRelationship(target);
+    if (relationship != null &&
+        relationship.state != OutputRelationshipState.unlinked &&
+        relationship.members.any(
+          (member) => _targetBlocked(_targetKey(member)),
+        )) {
+      return false;
     }
     return true;
   }
@@ -125,6 +120,24 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   @override
   bool _accessParamAllowed(int ch, String field) {
+    if (field.startsWith('send') && !engine.outputRelationshipsValid) {
+      return false;
+    }
+    final output = _paramOutputTarget(ch, field);
+    if (field.startsWith('send') &&
+        output == null &&
+        engine.outputRelationships.isNotEmpty) {
+      return false;
+    }
+    if (output != null &&
+        field == 'link' &&
+        _outputRelationship(output) != null) {
+      return false;
+    }
+    if (output != null &&
+        _captureOutputEdit(output, _paramOutputFamily(field)) == null) {
+      return false;
+    }
     if (_blockedAccess.isEmpty) return true;
     if ((_inputRoutingFields.contains(field) ||
             mixerProviderPolicy(engine.driver).isInputRoutingField(field)) &&
@@ -238,8 +251,9 @@ mixin _AppStoreAccess on _AppStoreContext {
           AccessFamily.values.every(accessFamilyAllowed) &&
           control.members.every(accessTargetAllowed);
     }
-    if (control.surface == 'bus_link') {
-      return accessFamilyAllowed(AccessFamily.masterDsp) &&
+    if (control.surface == 'bus_link' || control.surface == 'output_link') {
+      return engine.outputRelationshipsValid &&
+          accessFamilyAllowed(AccessFamily.masterDsp) &&
           accessFamilyAllowed(AccessFamily.channelId) &&
           accessFamilyAllowed(AccessFamily.pan) &&
           control.members.length == 2 &&
@@ -607,13 +621,19 @@ mixin _AppStoreAccess on _AppStoreContext {
   Future<void> _command(String clientId, String json) async {
     if (!PrefsService.instance.loaded) {
       throw StateError(
-          'Local access policy is unavailable. Reload preferences first.');
+        'Local access policy is unavailable. Reload preferences first.',
+      );
     }
     if (PrefsService.instance.accessSaving) {
       throw StateError('Access policy is changing. Reopen this control.');
     }
-    if (_blockedAccess.isEmpty) return _api.cmd(clientId, json);
     final command = jsonDecode(json);
+    if (command is Map && !_outputCommandAllowed(command)) {
+      throw StateError(
+        'Output relationship changed or this control is unavailable.',
+      );
+    }
+    if (_blockedAccess.isEmpty) return _api.cmd(clientId, json);
     if (command is Map && !_accessCommandAllowed(command)) {
       throw StateError('Blocked by this device’s local access limits.');
     }

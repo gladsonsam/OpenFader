@@ -209,7 +209,7 @@ impl Dl32sDriver {
             Out::Int(v) => session.write_int(addr, v, VALUE_TYPE_PARAM).await,
             Out::Float(v) => session.write_float(addr, v).await,
         }?;
-        self.schedule_input_refresh(key);
+        self.schedule_input_refresh(strip, key);
         Ok(())
     }
 
@@ -231,6 +231,8 @@ impl Dl32sDriver {
         key: &str,
         verified: bool,
     ) -> anyhow::Result<ParamValue> {
+        let output_key = self.resolve_output_send_key(key)?;
+        let key = output_key.as_str();
         let (table, channel) = crate::strips::resolve(strip)?;
         let field = if matches!(key, "gain" | "phantom") {
             addrs::dl32s_inputs().field(key)?
@@ -243,6 +245,25 @@ impl Dl32sDriver {
         );
         let guard = self.session().await?;
         let session = guard.as_ref().expect("checked above");
+        if let Some((number, leaf @ ("pan" | "mute"))) =
+            key.strip_prefix("aux").and_then(|s| s.split_once('_'))
+        {
+            let target = format!("bus/{:02}", number.parse::<u32>()?);
+            let pair = crate::output_links::pairs()
+                .iter()
+                .find(|p| p.members.contains(&target))
+                .ok_or_else(|| anyhow::anyhow!("Send pan destination unavailable"))?;
+            let member = pair
+                .members
+                .iter()
+                .position(|m| m == &target)
+                .expect("pair member");
+            let offset = if leaf == "pan" { 2 } else { 1 };
+            anyhow::ensure!(
+                session.cached_verified(pair.bases[member] + offset) == Some(0),
+                "Send {leaf} follows the input LR {leaf}; independent {leaf} is unavailable"
+            );
+        }
         let physical = if key == "stereo_link" {
             if !channel.is_multiple_of(2) {
                 channel
@@ -362,6 +383,11 @@ impl Dl32sDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
+        if send_table_key(param).is_some() || param.starts_with("aux") || param.starts_with("sub") {
+            return self
+                .input_set_param_guarded(strip, param, value, &|_| Ok(()))
+                .await;
+        }
         match (param, value) {
             ("link", ParamValue::Bool(linked)) => {
                 self.set_stereo_link(strip, linked).await.map(|_| ())
@@ -515,5 +541,240 @@ impl Dl32sDriver {
                 self.get_field(strip, key).await
             }
         }
+    }
+}
+
+impl Dl32sDriver {
+    /// Engine-owned send admission is repeated with actual source members in
+    /// the socket lane; pair flags are native evidence, never UI assumptions.
+    pub async fn input_set_param_guarded(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        use std::sync::atomic::Ordering;
+        let mapped = send_table_key(param).unwrap_or_else(|| param.to_string());
+        let destination =
+            if let Some((number, _)) = mapped.strip_prefix("aux").and_then(|s| s.split_once('_')) {
+                let n = number.parse::<u32>()?;
+                anyhow::ensure!((1..=8).contains(&n), "Unknown send destination");
+                let role = if mapped.ends_with("_tap") {
+                    "tap"
+                } else {
+                    "send"
+                };
+                Some((format!("bus/{n:02}"), role))
+            } else if mapped.starts_with("fx") && mapped.ends_with("_level") {
+                None
+            } else if let Some(number) = mapped.strip_prefix("sub") {
+                let n = number.parse::<u32>()?;
+                anyhow::ensure!((1..=6).contains(&n), "Unknown assignment destination");
+                Some((format!("subgroup/{n:02}"), "assignment"))
+            } else {
+                anyhow::bail!("Checked parameter is outside the native send/assignment domain");
+            };
+        let generation = self.generation.load(Ordering::Acquire);
+        let _write = self.output_write.lock().await;
+        let guard = self.session().await?;
+        let session = guard.as_ref().expect("checked session");
+        let (table, channel) = crate::strips::resolve(strip)?;
+        let mut addresses = Vec::new();
+        let mut members = vec![strip];
+        if table.field("stereo_link").is_ok() {
+            let left = channel - (channel - 1) % 2;
+            addresses.extend([
+                table.address(left, "stereo_link")?,
+                table.address(left + 1, "stereo_link")?,
+            ]);
+            let flags = session
+                .verified_value_snapshot(&addresses)
+                .ok_or_else(|| anyhow::anyhow!("Source stereo-link state unavailable"))?;
+            anyhow::ensure!(
+                flags.iter().all(|v| v.0 <= 1),
+                "Unknown source stereo-link state"
+            );
+            if flags.iter().any(|v| v.0 == 1) {
+                let first = strip.0 - (channel - 1) as u16;
+                members = vec![
+                    StripId(first + left as u16 - 1),
+                    StripId(first + left as u16),
+                ];
+            }
+        }
+        let (relationship, native_key) = if let Some((target, role)) = &destination {
+            let native = self
+                .native
+                .lock()
+                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
+            anyhow::ensure!(
+                native.generation == generation && native.view.connected,
+                "Send connection changed"
+            );
+            let relationship = native
+                .output_links
+                .for_target(target, generation)
+                .ok_or_else(|| anyhow::anyhow!("Output send relationship unavailable"))?;
+            let canonical = relationship.canonical_target(target, role).ok_or_else(|| {
+                anyhow::anyhow!("Linked send/assignment ownership needs native verification")
+            })?;
+            let number = canonical
+                .rsplit('/')
+                .next()
+                .ok_or_else(|| anyhow::anyhow!("Send destination unavailable"))?
+                .parse::<u32>()?;
+            let native_key = if *role == "assignment" {
+                format!("sub{number}")
+            } else {
+                format!(
+                    "aux{number}_{}",
+                    mapped.split_once('_').expect("native send").1
+                )
+            };
+            let pair = crate::output_links::pairs()
+                .iter()
+                .find(|p| p.members.iter().any(|m| m == target))
+                .ok_or_else(|| anyhow::anyhow!("Send pair unavailable"))?;
+            addresses.extend(pair.relationship_addresses());
+            if *role == "send" && (native_key.ends_with("_pan") || native_key.ends_with("_mute")) {
+                let active = pair
+                    .members
+                    .iter()
+                    .position(|member| member == canonical)
+                    .ok_or_else(|| anyhow::anyhow!("Send authority unavailable"))?;
+                let leaf = if native_key.ends_with("_pan") {
+                    "pan"
+                } else {
+                    "mute"
+                };
+                let use_lr = pair.bases[active] + if leaf == "pan" { 2 } else { 1 };
+                anyhow::ensure!(
+                    session.cached_verified(use_lr) == Some(0),
+                    "Send {leaf} follows the input LR {leaf}; independent {leaf} is unavailable"
+                );
+                addresses.push(use_lr);
+            }
+            (Some(relationship), native_key)
+        } else {
+            (None, mapped.clone())
+        };
+        let field = table.field(&native_key)?;
+        let raw = match (&value, field.encoding) {
+            (ParamValue::Bool(value), addrs::Encoding::Bool) => u32::from(*value),
+            (ParamValue::Float(value), encoding) if encoding.is_float() && value.is_finite() => {
+                let value = if param.starts_with("send") && native_key.ends_with("_pan") {
+                    *value / 100.
+                } else {
+                    *value
+                };
+                if let Some((lo, hi)) = field.limits {
+                    anyhow::ensure!(
+                        (lo..=hi).contains(&value),
+                        "Send value outside native range"
+                    );
+                }
+                value.to_bits()
+            }
+            _ => anyhow::bail!("Invalid native send/assignment value"),
+        };
+        let observed = session
+            .verified_value_snapshot(&addresses)
+            .ok_or_else(|| anyhow::anyhow!("Send link state unavailable"))?;
+        let valid = || {
+            session.is_alive()
+                && self.generation.load(Ordering::Acquire) == generation
+                && check(&members).is_ok()
+                && session.verified_value_snapshot(&addresses).as_ref() == Some(&observed)
+                && self.native.lock().is_ok_and(|n| {
+                    n.generation == generation
+                        && n.view.connected
+                        && destination.as_ref().is_none_or(|(target, _)| {
+                            n.output_links.for_target(target, generation).as_ref()
+                                == relationship.as_ref()
+                        })
+                })
+        };
+        anyhow::ensure!(valid(), "Send scope, relationship or policy changed");
+        session
+            .write_int_guarded(
+                table.address(channel, &native_key)?,
+                raw,
+                VALUE_TYPE_PARAM,
+                &valid,
+            )
+            .await?;
+        anyhow::ensure!(
+            check(&members).is_ok()
+                && session.is_alive()
+                && self.generation.load(Ordering::Acquire) == generation
+                && session
+                    .verified_value_snapshot(&addresses)
+                    .is_some_and(|now| now
+                        .iter()
+                        .zip(&observed)
+                        .all(|(now, old)| now.0 == old.0 && now.1 == old.1))
+                && self.native.lock().is_ok_and(|n| n.generation == generation
+                    && n.view.connected
+                    && destination.as_ref().is_none_or(|(target, _)| n
+                        .output_links
+                        .for_target(target, generation)
+                        .as_ref()
+                        == relationship.as_ref())),
+            "Send accepted; context changed, result uncertain"
+        );
+        Ok(())
+    }
+
+    fn resolve_output_send_key(&self, key: &str) -> anyhow::Result<String> {
+        let Some((number, leaf)) = key.strip_prefix("aux").and_then(|s| s.split_once('_')) else {
+            return Ok(key.into());
+        };
+        let number = number.parse::<u32>()?;
+        let target = format!("bus/{number:02}");
+        let relationship = self
+            .native_output_relationships()
+            .into_iter()
+            .find(|r| r.members.contains(&target))
+            .ok_or_else(|| anyhow::anyhow!("Send relationship unavailable"))?;
+        let canonical = relationship
+            .canonical_target(&target, if leaf == "tap" { "tap" } else { "send" })
+            .ok_or_else(|| anyhow::anyhow!("Send relationship needs native verification"))?;
+        let number = canonical
+            .rsplit('/')
+            .next()
+            .ok_or_else(|| anyhow::anyhow!("Send destination unavailable"))?
+            .parse::<u32>()?;
+        Ok(format!("aux{number}_{leaf}"))
+    }
+
+    /// Provider mapping for scene capture/recall and generic destination scope.
+    /// Missing or unknown authority is rejected by the checked write path.
+    pub fn canonical_output_send_field(&self, field: &str) -> String {
+        let Some((slot, leaf)) = field.strip_prefix("send").and_then(|s| s.split_once('_')) else {
+            return field.into();
+        };
+        let Ok(n) = slot.parse::<u32>() else {
+            return field.into();
+        };
+        if !(1..=8).contains(&n) {
+            return field.into();
+        }
+        let target = format!("bus/{n:02}");
+        self.native_output_relationships()
+            .into_iter()
+            .find(|r| r.members.contains(&target))
+            .and_then(|r| {
+                r.canonical_target(&target, if leaf == "tap" { "tap" } else { "send" })
+                    .map(str::to_string)
+            })
+            .and_then(|target| {
+                target
+                    .rsplit('/')
+                    .next()
+                    .and_then(|v| v.parse::<u32>().ok())
+            })
+            .map(|n| format!("send{n}_{leaf}"))
+            .unwrap_or_else(|| field.into())
     }
 }

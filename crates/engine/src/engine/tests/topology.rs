@@ -122,6 +122,7 @@ async fn cmd_key_authoritative_over_index() {
             ch: 0,
             key: Some("ch/02".to_string()),
             value: 0.5,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -149,6 +150,7 @@ async fn cmd_key_authoritative_over_index() {
             ch: 0,
             muted: true,
             key: Some("grp/01".to_string()),
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -225,6 +227,7 @@ async fn scene_recall_resolves_keys() {
             ch: 0,
             key: None,
             value: 0.1,
+            output_relationship: None,
         })
         .await
         .unwrap();

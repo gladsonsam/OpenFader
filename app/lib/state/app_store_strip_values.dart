@@ -47,11 +47,27 @@ extension _StripValues on _AppStoreContext {
   // Presentation resolves pending edits before confirmed values, even when an
   // older echo has already replaced the engine strip. Keep protocol units here.
   double _stripFaderValue(int ch, double fallback) {
+    final canonical = _canonicalParamChannel(ch, 'fader');
+    if (canonical == null) return double.nan;
+    if (canonical != ch) {
+      fallback =
+          engine.strips.where((s) => s.ch == canonical).firstOrNull?.fader ??
+          double.nan;
+    }
+    ch = canonical;
     final value = ps.optimisticValue(_maps, ch, 'fader');
     return value is num ? value.toDouble().clamp(0.0, 1.0) : fallback;
   }
 
   bool _stripMuteValue(int ch, bool fallback) {
+    final canonical = _canonicalParamChannel(ch, 'mute');
+    if (canonical == null) return false;
+    if (canonical != ch) {
+      fallback =
+          engine.strips.where((s) => s.ch == canonical).firstOrNull?.muted ??
+          false;
+    }
+    ch = canonical;
     final value = ps.optimisticValue(_maps, ch, 'mute');
     return value is bool ? value : fallback;
   }

@@ -281,6 +281,42 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
         self.inner.destination_controls()
     }
 
+    fn output_relationships(&self) -> Vec<crate::output_relationships::OutputRelationship> {
+        self.inner.output_relationships()
+    }
+
+    async fn set_output_link_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[crate::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<crate::destinations::DestinationControl> {
+        self.policy.allow_master()?;
+        self.inner
+            .set_output_link_guarded(target, control, value, expected, snapshot, context)
+            .await
+    }
+
+    async fn set_output_master_guarded(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        relationship: Option<&crate::output_relationships::OutputRelationship>,
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<bool> {
+        self.policy.allow_master()?;
+        if control == "fader" {
+            self.policy.allow_master_fader(value)?;
+        }
+        self.inner
+            .set_output_master_guarded(target, control, value, relationship, context)
+            .await
+    }
+
     async fn set_destination_control_guarded(
         &self,
         target: &str,

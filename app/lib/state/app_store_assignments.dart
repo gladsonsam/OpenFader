@@ -83,6 +83,15 @@ mixin _AppStoreAssignments on _AppStoreContext {
       final values = group[1] == 'subgroup'
           ? engine.subgroupAssign
           : engine.muteGroupAssign;
+      if (group[1] == 'subgroup') {
+        final context = _captureOutputEdit(
+          'subgroup/${(int.parse(group[2]!) + 1).toString().padLeft(2, '0')}',
+          'assignment',
+        );
+        if (context == null) return null;
+        final canonical = int.parse(context.target.split('/').last) - 1;
+        return values['${target.channel}:$canonical'];
+      }
       return values['${target.channel}:${group[2]}'];
     }
     if (!engine.valueKnown(target.channel, id)) return null;
@@ -160,10 +169,24 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final error = assignmentEditError(target, id);
     if (error != null) return Future.value(ChannelAssignmentResult(error));
     if (assignmentForChannel(target, id) != expected || value == expected) {
-      return Future.value(const ChannelAssignmentResult(
-          'Assignment changed. Review and try again.'));
+      return Future.value(
+        const ChannelAssignmentResult(
+          'Assignment changed. Review and try again.',
+        ),
+      );
     }
     final group = _group.firstMatch(id);
+    final relationship = group != null && group[1] == 'subgroup'
+        ? _captureOutputEdit(
+            'subgroup/${(int.parse(group[2]!) + 1).toString().padLeft(2, '0')}',
+            'assignment',
+          )
+        : _paramOutputContext(target.channel, id);
+    if (group != null && group[1] == 'subgroup' && relationship == null) {
+      return Future.value(
+        const ChannelAssignmentResult('This assignment is unavailable.'),
+      );
+    }
     final command = group == null
         ? {
             'cmd': 'param',
@@ -176,9 +199,15 @@ mixin _AppStoreAssignments on _AppStoreContext {
             'cmd': '${group[1]}_assign',
             'ch': target.channel,
             'key': target.key,
-            'group': int.parse(group[2]!),
+            'group': relationship == null
+                ? int.parse(group[2]!)
+                : int.parse(relationship.target.split('/').last) - 1,
             'member': value,
           };
+    final witness = relationship?.relationship;
+    if (witness != null) {
+      command['output_relationship'] = Cmds.outputRelationship(witness);
+    }
     final edit = _ChannelAssignmentEdit(
       target,
       id,
@@ -190,7 +219,11 @@ mixin _AppStoreAssignments on _AppStoreContext {
     // Listeners may navigate, reconnect or change local permissions during
     // notification. Revalidate before dispatch; an interrupted edit stays dead.
     if (!identical(_assignmentEdit, edit)) return edit.done.future;
-    final dispatchError = _assignmentUnavailable(target, id) ??
+    final dispatchError =
+        (relationship != null && !_outputEditCurrent(relationship)
+            ? 'Output relationship changed. Reopen Quick Assign.'
+            : null) ??
+        _assignmentUnavailable(target, id) ??
         (assignmentForChannel(target, id) != expected
             ? 'Assignment changed. Review and try again.'
             : null);
@@ -265,14 +298,27 @@ mixin _AppStoreAssignments on _AppStoreContext {
     final group = _group.firstMatch(edit.id);
     final matches = group == null
         ? event['type'] == 'param' &&
-            event['field'] == edit.id &&
-            (event['by'] == null || event['by'] == _clientId) &&
-            event['value'] == edit.value &&
-            (event['authority'] == 'accepted' ||
-                event['authority'] == 'verified')
+              event['field'] == edit.id &&
+              (event['by'] == null || event['by'] == _clientId) &&
+              event['value'] == edit.value &&
+              (event['authority'] == 'accepted' ||
+                  event['authority'] == 'verified')
         : event['type'] == '${group[1]}_assign' &&
-            event['group'] == int.parse(group[2]!) &&
-            event['member'] == edit.value;
+              event['group'] ==
+                  (_canonicalOutput(
+                            'subgroup/${(int.parse(group[2]!) + 1).toString().padLeft(2, '0')}',
+                            'assignment',
+                          ) is String &&
+                          group[1] == 'subgroup'
+                      ? int.parse(
+                              _canonicalOutput(
+                                'subgroup/${(int.parse(group[2]!) + 1).toString().padLeft(2, '0')}',
+                                'assignment',
+                              )!.split('/').last,
+                            ) -
+                            1
+                      : int.parse(group[2]!)) &&
+              event['member'] == edit.value;
     if (matches) {
       // Events have no request ID: even own-writer verified state can be an
       // earlier ABA edit. Report observation only; let dispatch errors win.

@@ -11,8 +11,8 @@ mod commands;
 mod destination;
 mod diagnostics;
 mod driver;
-mod fx;
 mod factory_processor_presets;
+mod fx;
 mod global_controls;
 mod input;
 mod input_processors;
@@ -20,6 +20,8 @@ mod lifecycle;
 mod metadata;
 mod native;
 mod native_library;
+mod native_refresh;
+mod output_links;
 mod output_meters;
 mod output_processing;
 pub mod output_routing;
@@ -48,7 +50,7 @@ pub struct Dl32sDriver {
     /// readback consumes transport provenance directly while holding it.
     output_write: Arc<Mutex<()>>,
     /// Session-tagged trailing input DSP refresh; never carries protocol writes.
-    input_refresh: std::sync::Mutex<Option<(u64, tokio::sync::watch::Sender<()>)>>,
+    input_refresh: std::sync::Mutex<Option<input_processors::Refresh>>,
     addr: Mutex<Option<String>>,
     update_tx: broadcast::Sender<ParamUpdate>,
     generation: Arc<AtomicU64>,

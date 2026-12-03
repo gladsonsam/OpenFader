@@ -11,9 +11,11 @@ import 'core/provider_diagnostics.dart';
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
 import 'core/destination_controls.dart';
+import 'core/output_relationships.dart';
 import 'core/fx_presets.dart';
 export 'core/local_library.dart';
 export 'core/destination_controls.dart';
+export 'core/output_relationships.dart';
 
 /// Passive native desk reports, separate from OpenFader's local scene library.
 /// `complete` distinguishes a validated stored-show catalogue from partial pushes.
@@ -696,6 +698,8 @@ class EngineState {
   List<FxPreset> factoryFxPresets = const [];
   Set<String> fxResetTargets = const {};
   List<DestinationControlVm> destinationControls = const [];
+  List<OutputRelationship> outputRelationships = const [];
+  bool outputRelationshipsValid = true;
   Set<String> meterTaps = {};
   int meterSeq = 0;
 
@@ -721,6 +725,8 @@ class EngineState {
     parameterMetadata = {};
     factoryProcessorPresets = const [];
     destinationControls = const [];
+    outputRelationships = const [];
+    outputRelationshipsValid = true;
     factoryFxPresets = const [];
     fxResetTargets = const {};
     meterTaps.clear();
@@ -823,6 +829,8 @@ class EngineState {
         params.clear();
         consoleControlNodes.clear();
         destinationControls = const [];
+        outputRelationships = const [];
+        outputRelationshipsValid = true;
         factoryFxPresets = const [];
         fxResetTargets = const {};
         routing = [];
@@ -864,36 +872,64 @@ class EngineState {
       case 'destination_controls':
         final epoch = e['epoch'];
         final rows = e['controls'];
-        if (epoch is! int || epoch != _syncEpoch || rows is! List) return false;
+        if (epoch is! int || epoch != _syncEpoch) return false;
+        final List<OutputRelationship> relationships;
+        try {
+          relationships = OutputRelationship.parseList(
+            epoch,
+            e.containsKey('output_relationships')
+                ? e['output_relationships']
+                : const [],
+          );
+        } on FormatException {
+          final changed =
+              outputRelationshipsValid ||
+              outputRelationships.isNotEmpty ||
+              destinationControls.isNotEmpty;
+          outputRelationships = const [];
+          outputRelationshipsValid = false;
+          destinationControls = const [];
+          return changed;
+        }
+        final relationshipsChanged =
+            !outputRelationshipsValid ||
+            relationships.length != outputRelationships.length ||
+            !Iterable.generate(relationships.length)
+                .every((i) => relationships[i] == outputRelationships[i]);
+        outputRelationships = relationships;
+        outputRelationshipsValid = true;
+        if (rows is! List) return relationshipsChanged;
         final rawResetTargets = e['fx_reset_targets'] ?? const [];
         if (rawResetTargets is! List ||
             rawResetTargets.any((v) => v is! String || v.isEmpty)) {
-          return false;
+          return relationshipsChanged;
         }
         final resetTargets = rawResetTargets.cast<String>().toSet();
-        if (resetTargets.length != rawResetTargets.length) return false;
+        if (resetTargets.length != rawResetTargets.length) {
+          return relationshipsChanged;
+        }
         final factories = <FxPreset>[];
         final rawFactories = e['factory_fx_presets'] ?? const [];
-        if (rawFactories is! List) return false;
+        if (rawFactories is! List) return relationshipsChanged;
         try {
           for (final row in rawFactories) {
-            if (row is! Map<String, dynamic>) return false;
+            if (row is! Map<String, dynamic>) return relationshipsChanged;
             factories.add(
               FxPreset.fromJson(row, factory: true, provider: driver),
             );
           }
         } on FormatException {
-          return false;
+          return relationshipsChanged;
         }
         final controls = <DestinationControlVm>[];
         for (final row in rows) {
-          if (row is! Map) return false;
+          if (row is! Map) return relationshipsChanged;
           final control = DestinationControlVm.fromJson(epoch, row);
           if (control == null ||
               controls.any(
                 (c) => c.target == control.target && c.id == control.id,
               )) {
-            return false;
+            return relationshipsChanged;
           }
           controls.add(control);
         }
@@ -903,14 +939,15 @@ class EngineState {
                 c.target == target && c.surface == 'fx' && c.id == 'algorithm',
           ),
         )) {
-          return false;
+          return relationshipsChanged;
         }
         final resetChanged =
             fxResetTargets.length != resetTargets.length ||
             !fxResetTargets.containsAll(resetTargets);
         fxResetTargets = Set.unmodifiable(resetTargets);
         factoryFxPresets = List.unmodifiable(factories);
-        if (!resetChanged &&
+        if (!relationshipsChanged &&
+            !resetChanged &&
             controls.length == destinationControls.length &&
             Iterable.generate(controls.length)
                 .every((i) => controls[i] == destinationControls[i])) {

@@ -63,7 +63,7 @@ impl Engine {
         let Some((slot, suffix)) = rest.split_once('_') else {
             return Ok(Vec::new());
         };
-        if !matches!(suffix, "level" | "tap" | "pan" | "grpon") {
+        if !matches!(suffix, "level" | "mute" | "tap" | "pan" | "grpon") {
             return Ok(Vec::new());
         }
         let Ok(slot) = slot.parse::<u16>() else {
@@ -87,6 +87,76 @@ impl Engine {
             .ok_or_else(|| anyhow::anyhow!("missing send destination {}", destination.key))?;
         let index = u16::try_from(index)?;
         drv.control_members(StripId(index), "fader").await
+    }
+
+    /// Stable output scope is independent of whether outputs occupy strip slots.
+    pub(in crate::engine) fn send_output_scope(
+        &self,
+        driver: &str,
+        field: &str,
+    ) -> anyhow::Result<
+        Option<(
+            String,
+            Option<openfader_core::output_relationships::OutputRelationship>,
+            String,
+        )>,
+    > {
+        let drv = self.drv(driver);
+        if let Some(group) = field
+            .strip_prefix("sub")
+            .and_then(|s| s.parse::<u16>().ok())
+        {
+            let target = openfader_core::strip_key("subgroup", group);
+            let relationship = self.output_relationship_witness(driver, &target, "assignment")?;
+            return Ok(Some((target, relationship, "assignment".into())));
+        }
+        let canonical = drv.canonical_send_field(field);
+        let field = if field
+            .strip_prefix("send")
+            .and_then(|s| s.split_once('_'))
+            .is_some_and(|(slot, _)| slot.parse::<u16>().is_ok())
+        {
+            field
+        } else {
+            &canonical
+        };
+        let Some((slot, suffix)) = field.strip_prefix("send").and_then(|s| s.split_once('_'))
+        else {
+            return Ok(None);
+        };
+        if !matches!(suffix, "level" | "mute" | "tap" | "pan" | "grpon") {
+            return Ok(None);
+        }
+        let Ok(slot) = slot.parse::<u16>() else {
+            return Ok(None);
+        };
+        let Some(destination) = drv.send_destination(slot) else {
+            return Ok(None);
+        };
+        let family = if suffix == "tap" { "tap" } else { "send" };
+        let relationship = self.output_relationship_witness(driver, &destination.key, family)?;
+        Ok(Some((destination.key, relationship, family.into())))
+    }
+
+    pub(in crate::engine) fn check_send_output_scope(
+        &self,
+        driver: &str,
+        scope: &Option<(
+            String,
+            Option<openfader_core::output_relationships::OutputRelationship>,
+            String,
+        )>,
+        writer: &str,
+    ) -> anyhow::Result<()> {
+        if let Some((target, relationship, family)) = scope {
+            self.check_output_relationship_witness(driver, target, family, relationship)?;
+            if let Some(r) = relationship {
+                // Linked native sends may affect both destinations. Legacy personal
+                // mixes retain their existing strip policy when no relationship exists.
+                self.check_target_control_scope(&r.members, writer)?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) async fn apply_input(
@@ -113,10 +183,27 @@ impl Engine {
                 )
                 .await,
             )),
-            Cmd::Fader { ch, value, key } => {
+            Cmd::Fader {
+                ch,
+                value,
+                key,
+                output_relationship,
+            } => {
                 let driver = self.active_driver();
                 let epoch = self.connection_gen.load(Ordering::Acquire);
                 let ch = self.resolve_strip(ch, key.as_deref())?;
+                let target = openfader_core::strip_key_for_index(
+                    &self.driver_topology(&driver),
+                    usize::from(ch),
+                );
+                let relationship = match target.as_deref() {
+                    Some(target) => self.output_relationship_witness(&driver, target, "master")?,
+                    None => None,
+                };
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 policy.allow_fader(StripId(ch), value)?;
                 if let Some(holder) = self.lock_holder(ch) {
                     if holder != writer {
@@ -136,16 +223,30 @@ impl Engine {
                     }
                 }
                 let from = self.offline_from(StripId(ch), "fader").await;
-                if !self
-                    .checked_bus_strip_write(
-                        &driver,
-                        epoch,
-                        ch,
+                let stable_handled = if relationship.is_some() {
+                    self.dispatch_output_master(
+                        target.as_deref().expect("relationship target"),
                         "fader",
-                        ParamValue::Float(value),
+                        value,
                         writer,
+                        (&driver, epoch),
+                        &relationship,
                     )
                     .await?
+                } else {
+                    false
+                };
+                if !stable_handled
+                    && !self
+                        .checked_bus_strip_write(
+                            &driver,
+                            epoch,
+                            ch,
+                            "fader",
+                            ParamValue::Float(value),
+                            writer,
+                        )
+                        .await?
                 {
                     self.drv_set_fader(StripId(ch), value).await?;
                 }
@@ -181,10 +282,27 @@ impl Engine {
                 self.push_state_with_by(writer, out).await;
                 Ok(None)
             }
-            Cmd::Mute { ch, muted, key } => {
+            Cmd::Mute {
+                ch,
+                muted,
+                key,
+                output_relationship,
+            } => {
                 let driver = self.active_driver();
                 let epoch = self.connection_gen.load(Ordering::Acquire);
                 let ch = self.resolve_strip(ch, key.as_deref())?;
+                let target = openfader_core::strip_key_for_index(
+                    &self.driver_topology(&driver),
+                    usize::from(ch),
+                );
+                let relationship = match target.as_deref() {
+                    Some(target) => self.output_relationship_witness(&driver, target, "master")?,
+                    None => None,
+                };
+                anyhow::ensure!(
+                    relationship == output_relationship,
+                    "Output relationship guard changed or missing"
+                );
                 policy.allow_mute(StripId(ch))?;
                 if let Some(holder) = self.lock_holder(ch) {
                     if holder != writer {
@@ -204,16 +322,30 @@ impl Engine {
                     }
                 }
                 let from = self.offline_from(StripId(ch), "mute").await;
-                if !self
-                    .checked_bus_strip_write(
-                        &driver,
-                        epoch,
-                        ch,
+                let stable_handled = if relationship.is_some() {
+                    self.dispatch_output_master(
+                        target.as_deref().expect("relationship target"),
                         "mute",
-                        ParamValue::Bool(muted),
+                        if muted { 1.0 } else { 0.0 },
                         writer,
+                        (&driver, epoch),
+                        &relationship,
                     )
                     .await?
+                } else {
+                    false
+                };
+                if !stable_handled
+                    && !self
+                        .checked_bus_strip_write(
+                            &driver,
+                            epoch,
+                            ch,
+                            "mute",
+                            ParamValue::Bool(muted),
+                            writer,
+                        )
+                        .await?
                 {
                     self.drv_set_mute(StripId(ch), muted).await?;
                 }
@@ -362,11 +494,37 @@ impl Engine {
                 field,
                 value,
                 key,
+                output_relationship,
             } => {
                 let driver = self.active_driver();
                 let generation = self.connection_gen.load(Ordering::Acquire);
                 let ch = self.resolve_strip(ch, key.as_deref())?;
+                let send_scope = self.send_output_scope(&driver, &field)?;
+                self.check_send_output_scope(&driver, &send_scope, writer)?;
+                if let Some((_, relationship, _)) = &send_scope {
+                    anyhow::ensure!(
+                        relationship == &output_relationship,
+                        "Output relationship guard changed or missing"
+                    );
+                } else {
+                    anyhow::ensure!(
+                        output_relationship.is_none(),
+                        "Unexpected output relationship guard"
+                    );
+                }
                 let field = self.drv(&driver).canonical_send_field(&field).into_owned();
+                if let Some((target, Some(relationship), family)) = &send_scope {
+                    let canonical = relationship
+                        .canonical_target(target, family)
+                        .ok_or_else(|| anyhow::anyhow!("Send authority unavailable"))?;
+                    let resolved = self.send_output_scope(&driver, &field)?;
+                    anyhow::ensure!(
+                        resolved
+                            .as_ref()
+                            .is_some_and(|(key, _, _)| key == canonical),
+                        "Canonical send field unavailable"
+                    );
+                }
                 let pv = match &value {
                     Value::Number(n) => ParamValue::Float(n.as_f64().unwrap_or(0.0) as f32),
                     Value::Bool(b) => ParamValue::Bool(*b),
@@ -402,7 +560,13 @@ impl Engine {
                     ("name", _) => {
                         policy.allow_rename(StripId(ch))?;
                     }
-                    (field, _) if field == "lr_assign" || field.starts_with("dca") => {
+                    (field, _)
+                        if field == "lr_assign"
+                            || field.starts_with("dca")
+                            || field
+                                .strip_prefix("sub")
+                                .is_some_and(|n| n.parse::<u16>().is_ok()) =>
+                    {
                         policy.allow_assign(StripId(ch))?;
                     }
                     _ => {
@@ -528,7 +692,13 @@ impl Engine {
                         ("fader", ParamValue::Float(v)) => policy.allow_fader(member, *v)?,
                         ("mute", _) => policy.allow_mute(member)?,
                         ("name", _) => policy.allow_rename(member)?,
-                        (field, _) if field == "lr_assign" || field.starts_with("dca") => {
+                        (field, _)
+                            if field == "lr_assign"
+                                || field.starts_with("dca")
+                                || field
+                                    .strip_prefix("sub")
+                                    .is_some_and(|n| n.parse::<u16>().is_ok()) =>
+                        {
                             policy.allow_assign(member)?
                         }
                         _ => policy.allow_strip(member)?,
@@ -540,6 +710,8 @@ impl Engine {
                     }
                 }
                 let send_members = self.send_bus_members(&driver, &field).await?;
+                self.check_send_output_scope(&driver, &send_scope, writer)?;
+                let stable_send = send_scope.as_ref().is_some_and(|(_, r, _)| r.is_some());
                 anyhow::ensure!(
                     self.active_driver() == driver
                         && self.connection_gen.load(Ordering::Acquire) == generation
@@ -560,9 +732,14 @@ impl Engine {
                             && usize::from(ch) >= family.first
                             && usize::from(ch) < family.first + family.count
                     });
+                anyhow::ensure!(
+                    !stable_send || self.drv(&driver).guarded_send_writes(),
+                    "Guarded output send dispatch unavailable"
+                );
                 let from = self.offline_from(StripId(ch), &field).await;
                 if expected.is_some()
-                    || (self.drv(&driver).guarded_send_writes() && !send_members.is_empty())
+                    || (self.drv(&driver).guarded_send_writes()
+                        && (!send_members.is_empty() || stable_send))
                     || is_guarded_bus
                 {
                     let empty = BTreeMap::new();
@@ -575,15 +752,24 @@ impl Engine {
                                 && !self.reads_suspended.load(Ordering::Acquire),
                             "mixer session changed"
                         );
+                        self.check_send_output_scope(&driver, &send_scope, writer)?;
                         let current_policy = self.policy_of(writer);
-                        for member in members {
+                        // Always protect the source, including providers whose callback
+                        // reports only additional linked members.
+                        for member in members.iter().chain(std::iter::once(&StripId(ch))) {
                             match (field.as_str(), &pv) {
                                 ("fader", ParamValue::Float(v)) => {
                                     current_policy.allow_fader(*member, *v)?
                                 }
                                 ("mute", _) => current_policy.allow_mute(*member)?,
                                 ("name", _) => current_policy.allow_rename(*member)?,
-                                (field, _) if field == "lr_assign" || field.starts_with("dca") => {
+                                (field, _)
+                                    if field == "lr_assign"
+                                        || field.starts_with("dca")
+                                        || field
+                                            .strip_prefix("sub")
+                                            .is_some_and(|n| n.parse::<u16>().is_ok()) =>
+                                {
                                     current_policy.allow_assign(*member)?
                                 }
                                 _ => current_policy.allow_strip(*member)?,
@@ -601,7 +787,8 @@ impl Engine {
                     };
                     if (self.drv(&driver).guarded_preamp_writes()
                         && matches!(field.as_str(), "gain" | "phantom"))
-                        || (self.drv(&driver).guarded_send_writes() && !send_members.is_empty())
+                        || (self.drv(&driver).guarded_send_writes()
+                            && (!send_members.is_empty() || stable_send))
                         || is_guarded_bus
                     {
                         drv.set_param_guarded_checked(

@@ -554,6 +554,18 @@ impl Engine {
                 }
             }
         }
+        // Bind send authority before any recall mutation; output link state itself
+        // is not persisted by the legacy scene payload.
+        let mut send_witnesses = BTreeMap::new();
+        for (scene_strip, _) in &strips {
+            for id in scene_strip.params.keys() {
+                if scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id)) {
+                    let witness = self.send_output_scope(&driver, id)?;
+                    self.check_send_output_scope(&driver, &witness, writer)?;
+                    send_witnesses.insert(id.clone(), witness);
+                }
+            }
+        }
         // Confirm route endpoint availability before any coupling mutation.
         // Re-read guards at each write because linking or external edits can
         // invalidate the current source context.
@@ -759,6 +771,15 @@ impl Engine {
                     continue;
                 }
                 let value = s.params.get(id).expect("key just listed");
+                let send_witness = send_witnesses.get(id).cloned().flatten();
+                self.check_send_output_scope(&driver, &send_witness, writer)?;
+                if let Some((target, Some(relationship), family)) = &send_witness {
+                    // A dormant peer record is not an alternate value for the
+                    // active canonical send. Recall only the authoritative record.
+                    if relationship.canonical_target(target, family) != Some(target.as_str()) {
+                        continue;
+                    }
+                }
                 let id = drv.canonical_send_field(id).into_owned();
                 let pv = json_to_param_value(value)?;
                 // Best-effort per param on hardware (a desk that went
@@ -778,7 +799,13 @@ impl Engine {
                     .collect();
                 let send_members = self.send_bus_members(&driver, &id).await?;
                 check()?;
-                let bus_send = !send_members.is_empty();
+                self.check_send_output_scope(&driver, &send_witness, writer)?;
+                let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
+                anyhow::ensure!(
+                    !stable_send || drv.guarded_send_writes(),
+                    "Guarded scene send dispatch unavailable"
+                );
+                let bus_send = !send_members.is_empty() || stable_send;
                 let bus_param = topo.iter().any(|family| {
                     family.kind == openfader_core::StripKind::Bus
                         && usize::from(*r) >= family.first
@@ -793,6 +820,21 @@ impl Engine {
                 {
                     drv.set_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
                         check()?;
+                        self.check_send_output_scope(&driver, &send_witness, writer)?;
+                        for member in members.iter().chain(std::iter::once(&StripId(*r))) {
+                            if send_witness
+                                .as_ref()
+                                .is_some_and(|(_, _, family)| family == "assignment")
+                            {
+                                self.policy_of(writer).allow_assign(*member)?;
+                            } else {
+                                self.policy_of(writer).allow_strip(*member)?;
+                            }
+                            anyhow::ensure!(
+                                self.lock_holder(member.0).is_none_or(|h| h == writer),
+                                "Scene send source locked"
+                            );
+                        }
                         late_affected_preamp
                             .lock()
                             .unwrap()

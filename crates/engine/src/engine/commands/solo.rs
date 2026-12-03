@@ -22,7 +22,16 @@ impl Engine {
             .collect()
     }
     pub(super) fn check_solo_scope(&self, targets: &[String], writer: &str) -> anyhow::Result<()> {
-        anyhow::ensure!(!targets.is_empty(), "Solo scope unavailable");
+        self.check_target_control_scope(targets, writer)
+    }
+
+    /// Stable destination scopes share legacy strip locks without inventing aliases.
+    pub(in crate::engine) fn check_target_control_scope(
+        &self,
+        targets: &[String],
+        writer: &str,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!targets.is_empty(), "Target scope unavailable");
         let drv = self.active_drv();
         let topology = drv.topology();
         let policy = self.policy_of(writer);
@@ -65,7 +74,7 @@ impl Engine {
                     policy.allow_strip(StripId(ch))?;
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        "Solo scope locked"
+                        "Target scope locked"
                     );
                 }
             } else {
@@ -75,13 +84,53 @@ impl Engine {
                 for ch in 0..drv.strip_count() as u16 {
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        "Solo shared scope locked"
+                        "Target shared scope locked"
                     );
                 }
             }
         }
         Ok(())
     }
+    pub(in crate::engine) fn output_relationship_witness(
+        &self,
+        driver: &str,
+        target: &str,
+        family: &str,
+    ) -> anyhow::Result<Option<openfader_core::output_relationships::OutputRelationship>> {
+        let relationships = self.drv(driver).output_relationships();
+        let mut matching = relationships
+            .into_iter()
+            .filter(|r| r.members.iter().any(|m| m == target));
+        let relationship = matching.next();
+        anyhow::ensure!(
+            matching.next().is_none(),
+            "Overlapping output relationships unavailable"
+        );
+        if let Some(r) = &relationship {
+            anyhow::ensure!(
+                r.members.len() == 2
+                    && r.members[0] != r.members[1]
+                    && r.canonical_target(target, family).is_some(),
+                "Output relationship authority unavailable"
+            );
+        }
+        Ok(relationship)
+    }
+
+    pub(in crate::engine) fn check_output_relationship_witness(
+        &self,
+        driver: &str,
+        target: &str,
+        family: &str,
+        expected: &Option<openfader_core::output_relationships::OutputRelationship>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            &self.output_relationship_witness(driver, target, family)? == expected,
+            "Output relationship changed; reopen the control"
+        );
+        Ok(())
+    }
+
     pub(super) async fn clear_advertised_solos(
         &self,
         writer: &str,

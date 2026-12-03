@@ -126,7 +126,11 @@ impl crate::Dl32sDriver {
             check()?;
             let deadline = tokio::time::Instant::now() + pass_timeout;
             let barrier = cache.receipt_barrier();
-            let request = tokio::time::timeout_at(deadline, session.request_value_snapshot()).await;
+            let request = tokio::time::timeout_at(
+                deadline,
+                crate::native_refresh::parameters(session, &addresses),
+            )
+            .await;
             match request {
                 Ok(Ok(())) => (),
                 Ok(Err(error)) => {
@@ -408,7 +412,7 @@ impl crate::Dl32sDriver {
         session
             .write_int_guarded(pid, desired as u32, VALUE_TYPE_PARAM, &authorize)
             .await?;
-        session.request_value_snapshot().await?;
+        crate::native_refresh::parameters(session, &[pid]).await?;
         let deadline = tokio::time::Instant::now() + REQUEST_TIMEOUT;
         loop {
             check(&members)?;

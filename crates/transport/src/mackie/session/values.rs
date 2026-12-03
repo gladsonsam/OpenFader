@@ -123,17 +123,53 @@ impl MackieSession {
         Ok(())
     }
 
-    /// Read one global word using the single-parameter GET (0x12).
-    /// It builds [PID, 0x00010000 | target << 8]. Unlike sync-current-state
-    /// (0x06/6), this explicitly selects the global/type-2 bank. Only an
-    /// inbound value payload proves readback; an empty ACK proves nothing.
+    /// Correlated read-only native range GET. Validation and cache/native
+    /// ingestion happen in receive wire order before this future completes.
+    /// Providers own smaller hardware-specific chunk limits.
+    pub async fn request_value_range(
+        &self,
+        start: u32,
+        count: u32,
+        value_type: u8,
+    ) -> anyhow::Result<Vec<u32>> {
+        anyhow::ensure!(
+            (1..=65535).contains(&start)
+                && (1..=65535).contains(&count)
+                && start.checked_add(count - 1).is_some_and(|end| end <= 65535),
+            "Value GET range outside native bounds"
+        );
+        anyhow::ensure!(
+            matches!(value_type, VALUE_TYPE_PARAM | VALUE_TYPE_MUTE_GROUP),
+            "Value GET bank unavailable"
+        );
+        let response = self
+            .send_request(
+                Command::ShowStatus,
+                build_read_request(start, count, value_type),
+                REQUEST_TIMEOUT,
+            )
+            .await?;
+        anyhow::ensure!(
+            super::ValueRead {
+                start,
+                count,
+                value_type
+            }
+            .validate(&response),
+            "Invalid correlated value GET response"
+        );
+        Ok(response.body[8..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|word| u32::from_be_bytes(*word))
+            .collect())
+    }
+
+    /// Read one global word through the same validated range GET lane.
     pub async fn request_global_value(&self, address: u32) -> anyhow::Result<()> {
-        self.send_request(
-            Command::ShowStatus,
-            build_read_request(address, 1, VALUE_TYPE_MUTE_GROUP),
-            REQUEST_TIMEOUT,
-        )
-        .await?;
+        self.request_value_range(address, 1, VALUE_TYPE_MUTE_GROUP)
+            .await?;
         Ok(())
     }
 

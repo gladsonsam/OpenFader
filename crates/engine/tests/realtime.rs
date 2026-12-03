@@ -321,6 +321,7 @@ async fn write_latency_p99_under_saturation() {
             ch: i % 32,
             value: 0.5,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -339,6 +340,7 @@ async fn write_latency_p99_under_saturation() {
                     ch,
                     value: v,
                     key: None,
+                    output_relationship: None,
                 })
                 .await
                 .unwrap(),
@@ -347,6 +349,7 @@ async fn write_latency_p99_under_saturation() {
                     ch,
                     muted: i % 8 < 4,
                     key: None,
+                    output_relationship: None,
                 })
                 .await
                 .unwrap(),
@@ -356,6 +359,7 @@ async fn write_latency_p99_under_saturation() {
                     field: "gain".to_string(),
                     value: serde_json::json!(20.0 + (i % 10) as f64),
                     key: None,
+                    output_relationship: None,
                 })
                 .await
                 .unwrap(),

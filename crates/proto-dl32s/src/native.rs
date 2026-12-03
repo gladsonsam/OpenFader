@@ -27,6 +27,7 @@ pub(super) struct NativeCache {
     pub(super) solos: crate::solo::SoloState,
     pub(super) globals: crate::global_controls::GlobalControls,
     pub(super) output_routes: crate::output_routing::OutputRoutes,
+    pub(super) output_links: crate::output_links::OutputLinks,
     pub(super) output_processing: crate::output_processing::OutputProcessingCache,
 }
 
@@ -82,7 +83,12 @@ impl NativeCache {
         self.fx.seed(session);
         self.globals.seed(session);
         self.solos.seed(session);
+        self.output_links.seed(session);
+        self.destinations
+            .set_relationships(self.output_links.clone());
         self.output_processing.seed(session);
+        self.output_processing
+            .set_relationships(self.output_links.clone());
         self.output_routes.seed(session);
         self.parameter_labels = (58..=75)
             .filter_map(|slot| {

@@ -324,12 +324,14 @@ impl Engine {
         self.reconcile_group_event(&mut event, &fresh);
         match &mut event {
             Event::DestinationControls {
+                output_relationships,
                 epoch,
                 controls,
                 factory_fx_presets,
                 fx_reset_targets,
             } => {
                 if *epoch == self.connection_gen.load(Ordering::Acquire) {
+                    *output_relationships = self.active_drv().output_relationships();
                     *controls = Self::destination_rows(&self.active_drv().destination_controls());
                     *factory_fx_presets = self.active_drv().factory_fx_presets();
                     *fx_reset_targets = self.active_drv().fx_reset_targets();

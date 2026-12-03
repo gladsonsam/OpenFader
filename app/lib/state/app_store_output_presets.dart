@@ -7,6 +7,8 @@ abstract interface class _AppStoreOutputPresetsContract {
 /// Output presets use the existing bounded local codec and storage. Input
 /// parameter-plane recall is deliberately independent of destination DSP.
 mixin _AppStoreOutputPresets on _AppStoreContext {
+  final Expando<_OutputEditContext> _outputRelationships =
+      Expando<_OutputEditContext>();
   final Expando<int> _outputPresetTargets = Expando<int>();
   final Expando<int> _outputDraftContexts = Expando<int>();
   ProcessorPreset? _outputClipboard;
@@ -17,7 +19,9 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
   @override
   bool get hasOutputProcessorClipboard => _outputClipboard != null;
   @override
-  bool _outputPresetBusy(String target) => _outputRecall?.target == target;
+  bool _outputPresetBusy(String target) =>
+      _outputRecall != null &&
+      _outputScopesOverlap(_outputRecall!.target, target);
 
   @override
   OutputPresetTarget? captureOutputPresetTarget(String surface) =>
@@ -40,6 +44,8 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         outputPresetKind(surface) == null) {
       return null;
     }
+    final relationship = _captureOutputEdit(target, 'processing');
+    if (relationship == null) return null;
     final captured = OutputPresetTarget(
       engine.session,
       engine.driver,
@@ -47,6 +53,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       surface,
       controls,
     );
+    _outputRelationships[captured] = relationship;
     _observeOutputProcessingContext();
     _outputDraftContexts[captured] = _outputContextRevision;
     _outputPresetTargets[captured] = _presetGeneration;
@@ -57,6 +64,10 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
   }
 
   String? _outputIdentityError(OutputPresetTarget target) {
+    final relationship = _outputRelationships[target];
+    if (relationship == null || !_outputEditCurrent(relationship)) {
+      return 'Output relationship changed. Reopen output presets.';
+    }
     if (!accessTargetAllowed(target.target) ||
         !accessFamilyAllowed(AccessFamily.masterDsp)) {
       return 'Output processing is limited on this device.';

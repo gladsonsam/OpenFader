@@ -97,6 +97,7 @@ async fn connect_fader_mute_param_roundtrip() {
         ch: 0,
         value: 0.5,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -115,6 +116,7 @@ async fn connect_fader_mute_param_roundtrip() {
         ch: 0,
         muted: true,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -127,6 +129,7 @@ async fn connect_fader_mute_param_roundtrip() {
         ch: 0,
         muted: false,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -141,6 +144,7 @@ async fn connect_fader_mute_param_roundtrip() {
         field: "gain".to_string(),
         value: json!(12.5),
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -221,6 +225,7 @@ async fn caps_and_params_snapshot() {
         field: "gain".to_string(),
         value: json!(12.5),
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -259,6 +264,7 @@ async fn params_diff_broadcast() {
         ch: 5,
         value: 0.6,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -440,17 +446,20 @@ async fn locks_deny_allow_recall_disconnect() {
             ch: 0,
             value: 0.9,
             key: None,
+            output_relationship: None,
         },
         Cmd::Mute {
             ch: 0,
             muted: true,
             key: None,
+            output_relationship: None,
         },
         Cmd::Param {
             ch: 0,
             field: "gain".to_string(),
             value: json!(0.5),
             key: None,
+            output_relationship: None,
         },
         Cmd::Lock { ch: 0, key: None },
         Cmd::Unlock { ch: 0, key: None },
@@ -472,6 +481,7 @@ async fn locks_deny_allow_recall_disconnect() {
         ch: 0,
         value: 0.6,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -499,6 +509,7 @@ async fn locks_deny_allow_recall_disconnect() {
         ch: 0,
         value: 0.1,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -515,6 +526,7 @@ async fn locks_deny_allow_recall_disconnect() {
         ch: 1,
         value: 0.3,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -543,6 +555,7 @@ async fn locks_deny_allow_recall_disconnect() {
         ch: 1,
         value: 0.8,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -586,6 +599,7 @@ async fn locks_deny_allow_recall_disconnect() {
         ch: 1,
         value: 0.5,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -633,6 +647,7 @@ async fn locks_expire() {
         ch: 2,
         value: 0.9,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -651,6 +666,7 @@ async fn locks_expire() {
         ch: 2,
         value: 0.4,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -674,6 +690,7 @@ async fn shows_capture_recall_delete() {
         ch: 0,
         value: 0.5,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -744,6 +761,7 @@ async fn shows_capture_recall_delete() {
         ch: 0,
         value: moved,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -907,6 +925,7 @@ async fn presence_writer_tag_and_unicast() {
         ch: 0,
         value: 0.5,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -925,6 +944,7 @@ async fn presence_writer_tag_and_unicast() {
         field: "fader".to_string(),
         value: json!(0.25),
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -982,6 +1002,7 @@ async fn access_policy_musician_restrictions() {
         ch: 1,
         value: 0.5,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -998,6 +1019,7 @@ async fn access_policy_musician_restrictions() {
             ch: 1,
             value: 0.5,
             key: None,
+            output_relationship: None,
         })
         .await
         .unwrap();
@@ -1014,6 +1036,7 @@ async fn access_policy_musician_restrictions() {
         ch: 0,
         value: 0.9,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();
@@ -1029,6 +1052,7 @@ async fn access_policy_musician_restrictions() {
         ch: 0,
         value: 0.5,
         key: None,
+        output_relationship: None,
     })
     .await
     .unwrap();

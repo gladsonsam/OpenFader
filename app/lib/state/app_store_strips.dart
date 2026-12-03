@@ -28,8 +28,6 @@ mixin _AppStoreStrips on _AppStoreContext {
   String _bank = 'view:all';
   @override
   String _busId = 'main';
-  double _masterFader = 0.75;
-  bool _masterMuted = false;
 
   // --- per-strip control notifiers (stable, updated in place) ---
   // Hot-path writes (fader drags, mute taps, pan drags) update these in
@@ -52,6 +50,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   // Advertised Solo descriptors carry verified readiness independently of the
   // sparse legacy Solo events. Providers without them still require an echo.
   bool canEditControl(int ch, String field) {
+    if (field != 'solo') {
+      final canonical = _canonicalParamChannel(ch, field);
+      if (canonical == null) return false;
+      ch = canonical;
+    }
     if (field == 'fader' && !_hasFaderLaw) return false;
     if (field == 'solo') {
       final input = _inputSoloDescriptor(ch);
@@ -94,7 +97,8 @@ mixin _AppStoreStrips on _AppStoreContext {
   // retains its independent LR fader and explicit per-send controls.
   String? _mixerSendLevel(int ch) {
     if (!_busId.startsWith('bus')) return null;
-    final target = masterProcessingTarget;
+    final selected = _processingTargetForAccessBus(_busId);
+    final target = _canonicalOutput(selected, 'send') ?? selected;
     for (final field in engine.supportedParams) {
       if (!RegExp(r'^send[1-9][0-9]*_level$').hasMatch(field) ||
           !_stripParamApplies(ch, field)) {
@@ -125,8 +129,10 @@ mixin _AppStoreStrips on _AppStoreContext {
   double _mixerFaderValue(int ch) {
     if (!_busId.startsWith('bus')) return faderOf(ch).value;
     final field = _mixerSendLevel(ch);
-    final raw = field == null ? null : ps.optimisticValue(_maps, ch, field);
-    return raw is num ? dbToPos(raw.toDouble()) : 0;
+    final raw = field == null || _paramOutputContext(ch, field) == null
+        ? null
+        : ps.optimisticValue(_maps, ch, field);
+    return raw is num ? dbToPos(raw.toDouble()) : double.nan;
   }
 
   @override
@@ -154,12 +160,22 @@ mixin _AppStoreStrips on _AppStoreContext {
     final db = posToDb(level);
     if (!db.isFinite && floor == null) return;
     final protocolValue = db.isFinite ? db : floor!;
+    final context = _paramOutputContext(ch, field);
+    if (context == null) return;
     ps.noteOptimistic(_maps, ch, field, protocolValue, _nowMs());
     mixerFaderOf(ch).value = level;
-    _coalescer.offer(
-      'param:$ch:$field',
-      () => _send(Cmds.param(ch, field, protocolValue)),
-    );
+    _coalescer.offer('param:$ch:$field', () {
+      if (_outputEditCurrent(context)) {
+        _send(
+          Cmds.param(
+            ch,
+            field,
+            protocolValue,
+            relationship: context.relationship,
+          ),
+        );
+      }
+    });
     _invalidateDerived();
   }
 
@@ -167,37 +183,35 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? int.tryParse(_busId.substring('subgroup'.length))
       : null;
 
+  _OutputEditContext? get _masterContext => _busId.startsWith('solo:')
+      ? null
+      : _captureOutputEdit(_processingTargetForAccessBus(_busId), 'master');
+
+  int? _outputIndex(String target, String family) =>
+      target.startsWith('$family/')
+      ? (int.tryParse(target.substring(family.length + 1)) ?? 0) - 1
+      : null;
+
   bool masterControlKnown(String field) {
     if (field == 'fader' && !_hasFaderLaw) return false;
-    if (_busId.startsWith('solo:') || masterProcessingTarget.isEmpty) {
-      return false;
-    }
-    if (!accessTargetAllowed(masterProcessingTarget)) return false;
-    final group = _selectedSubgroup;
+    final context = _masterContext;
+    if (context == null || !engine.connected || !engine.capsReady) return false;
+    final group = _outputIndex(context.target, 'subgroup');
     if (group != null) {
-      // Capability establishes addressability; each echo hydrates only its
-      // own control, including in sim. Never enable from a fallback value.
-      return engine.connected &&
-          engine.capsReady &&
-          group >= 0 &&
-          group < engine.subgroupCount &&
-          (field == 'fader'
-              ? engine.subgroupFaders.containsKey(group)
-              : engine.subgroupMuted.containsKey(group));
+      return field == 'fader'
+          ? engine.subgroupFaders.containsKey(group)
+          : engine.subgroupMuted.containsKey(group);
     }
-    return engine.driver == 'sim' ||
-        (engine.connected &&
-            (_busId == 'main'
-                ? (field == 'fader'
-                      ? engine.mainFader != null
-                      : engine.mainMuted != null)
-                : (field == 'fader'
-                      ? engine.busFaders.containsKey(
-                          int.tryParse(_busId.replaceFirst('bus', '')),
-                        )
-                      : engine.busMuted.containsKey(
-                          int.tryParse(_busId.replaceFirst('bus', '')),
-                        ))));
+    final bus = _outputIndex(context.target, 'bus');
+    if (bus != null) {
+      return field == 'fader'
+          ? engine.busFaders.containsKey(bus)
+          : engine.busMuted.containsKey(bus);
+    }
+    return _busId == 'main' &&
+        (field == 'fader'
+            ? engine.mainFader != null
+            : engine.mainMuted != null);
   }
 
   final ValueNotifier<double> _masterFaderNote = ValueNotifier(0.75);
@@ -386,7 +400,9 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   double panOf(int ch) {
-    final v = ps.optimisticValue(_maps, ch, 'pan');
+    final canonical = _canonicalParamChannel(ch, 'pan');
+    if (canonical == null) return double.nan;
+    final v = ps.optimisticValue(_maps, canonical, 'pan');
     return v is num ? (v.toDouble() / 100).clamp(-1.0, 1.0) : 0.0;
   }
 
@@ -476,7 +492,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   double? _sendParamValue(int ch, String field) {
-    final value = ps.optimisticValue(_maps, ch, field);
+    final context = _paramOutputContext(ch, field);
+    if (context == null) return null;
+    final canonical = _canonicalSendField(field, context);
+    if (canonical == null) return null;
+    final value = ps.optimisticValue(_maps, ch, canonical);
     return value is num ? value.toDouble() : null;
   }
 
@@ -521,20 +541,32 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
-  double get masterFader => _protocolFaderToUi(
-    _selectedSubgroup != null
-        ? engine.subgroupFaders[_selectedSubgroup] ?? 0
-        : _busId == 'main'
-        ? engine.mainFader ?? _masterFader
-        : engine.busFaders[int.tryParse(_busId.replaceFirst('bus', ''))] ?? 0,
-  );
+  double get masterFader {
+    final context = _masterContext;
+    if (context == null) return double.nan;
+    final group = _outputIndex(context.target, 'subgroup');
+    final bus = _outputIndex(context.target, 'bus');
+    final value = group != null
+        ? engine.subgroupFaders[group]
+        : bus != null
+        ? engine.busFaders[bus]
+        : engine.mainFader;
+    return value == null ? double.nan : _protocolFaderToUi(value);
+  }
 
   @override
-  bool get masterMuted => _selectedSubgroup != null
-      ? engine.subgroupMuted[_selectedSubgroup] ?? false
-      : _busId == 'main'
-      ? engine.mainMuted ?? _masterMuted
-      : engine.busMuted[int.tryParse(_busId.replaceFirst('bus', ''))] ?? false;
+  bool get masterMuted {
+    final context = _masterContext;
+    if (context == null) return false;
+    final group = _outputIndex(context.target, 'subgroup');
+    final bus = _outputIndex(context.target, 'bus');
+    return (group != null
+            ? engine.subgroupMuted[group]
+            : bus != null
+            ? engine.busMuted[bus]
+            : engine.mainMuted) ??
+        false;
+  }
 
   // An advertised control can be temporarily disabled while its readback
   // is outstanding. The layout only omits Solo on Main when it is absent.
@@ -577,7 +609,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
-  String get masterName => _busId.startsWith('solo:')
+  String get masterName =>
+      _outputRelationship(_processingTargetForAccessBus(_busId))?.state ==
+          OutputRelationshipState.linked
+      ? _outputRelationship(_processingTargetForAccessBus(_busId))!.label
+      : _busId.startsWith('solo:')
       ? (_targetSolo(-1)?.targetLabel ?? 'SOLO')
       : _selectedSubgroup != null
       ? 'SUBGROUP ${_selectedSubgroup! + 1}'
@@ -659,6 +695,29 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   String get bank => _bank;
 
+  bool _masterRowVisible(String id) {
+    final target = _processingTargetForAccessBus(id);
+    final canonical = _canonicalOutput(target, 'master');
+    return canonical == null || canonical == target;
+  }
+
+  bool _masterRowActive(String id) {
+    final target = _canonicalOutput(_processingTargetForAccessBus(id), 'master');
+    return target == null ? _busId == id :
+        target == _canonicalOutput(_processingTargetForAccessBus(_busId), 'master');
+  }
+
+  String _masterRowLabel(String id, String fallback) {
+    final target = _processingTargetForAccessBus(id);
+    final relationship = _outputRelationship(target);
+    return relationship != null && relationship.state == OutputRelationshipState.linked &&
+        _canonicalOutput(target, 'master') != null ? relationship.label : fallback;
+  }
+
+  String _masterRowStatus(String id, bool? muted) =>
+      _canonicalOutput(_processingTargetForAccessBus(id), 'master') == null
+          ? 'Unavailable' : muted == null ? 'Awaiting desk values' : muted ? 'muted' : 'open';
+
   @override
   List<MixerBusRow> get busRows {
     final cached = _busRowsCache;
@@ -670,44 +729,33 @@ mixin _AppStoreStrips on _AppStoreContext {
           id: 'main',
           name: _mainMixName(mainTarget),
           sub: 'Master output',
-          muted: engine.mainMuted ?? _masterMuted,
+          muted: engine.mainMuted ?? false,
           active: _busId == 'main',
           meter: _masterMeter,
           role: MixerBusRole.main,
         ),
       for (final b in engine.busFaders.keys.toList()..sort())
-        MixerBusRow(
-          id: 'bus$b',
-          name: _busDisplayName(b),
-          sub: engine.busMuted[b] == true ? 'muted' : 'open',
-          muted: engine.busMuted[b] ?? false,
-          active: _busId == 'bus$b',
-          meter: _busMeters.putIfAbsent(
-            'bus$b',
-            () => ValueNotifier(double.nan),
+        if (_masterRowVisible('bus$b'))
+          MixerBusRow(
+            id: 'bus$b',
+            name: _masterRowLabel('bus$b', _busDisplayName(b)),
+            sub: _masterRowStatus('bus$b', engine.busMuted[b]),
+            muted: engine.busMuted[b] ?? false,
+            active: _masterRowActive('bus$b'),
+            meter: _busMeters.putIfAbsent('bus$b', () => ValueNotifier(double.nan)),
+            role: MixerBusRole.aux,
           ),
-          role: MixerBusRole.aux,
-        ),
       if (engine.capsReady)
         for (var group = 0; group < engine.subgroupCount; group++)
-          MixerBusRow(
-            id: 'subgroup$group',
-            name: 'SUBGROUP ${group + 1}',
-            sub:
-                !engine.subgroupFaders.containsKey(group) ||
-                    !engine.subgroupMuted.containsKey(group)
-                ? 'Awaiting desk values'
-                : engine.subgroupMuted[group] == true
-                ? 'muted'
-                : 'open',
-            muted: engine.subgroupMuted[group] ?? false,
-            active: _busId == 'subgroup$group',
-            // Stable target-keyed meter feed, zero while unavailable.
-            meter: _busMeters.putIfAbsent(
-              'subgroup$group',
-              () => ValueNotifier(double.nan),
+          if (_masterRowVisible('subgroup$group'))
+            MixerBusRow(
+              id: 'subgroup$group',
+              name: _masterRowLabel('subgroup$group', 'SUBGROUP ${group + 1}'),
+              sub: _masterRowStatus('subgroup$group', engine.subgroupMuted[group]),
+              muted: engine.subgroupMuted[group] ?? false,
+              active: _masterRowActive('subgroup$group'),
+              meter: _busMeters.putIfAbsent('subgroup$group', () => ValueNotifier(double.nan)),
             ),
-          ),
       ..._soloBusRows,
     ]);
     final allowed = List<MixerBusRow>.unmodifiable(
@@ -722,6 +770,10 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setFader(int ch, double v) {
     if (!canEditControl(ch, 'fader')) return;
+    final context = _paramOutputContext(ch, 'fader');
+    final canonicalChannel = _canonicalParamChannel(ch, 'fader');
+    if (canonicalChannel == null) return;
+    ch = canonicalChannel;
     final nv = v.clamp(0.0, 1.0);
     final protocolValue = _uiFaderToProtocol(nv);
     for (final s in engine.strips) {
@@ -731,7 +783,11 @@ mixin _AppStoreStrips on _AppStoreContext {
     _ensureStripNotes(ch);
     final n = _faderNotes[ch]!;
     if (n.value != nv) n.value = nv;
-    _coalescer.offer('fader:$ch', () => _send(Cmds.fader(ch, protocolValue)));
+    _coalescer.offer('fader:$ch', () {
+      if (context == null || _outputEditCurrent(context)) {
+        _send(Cmds.fader(ch, protocolValue, null, context?.relationship));
+      }
+    });
     // Hot path: no notifyListeners(). The dragged strip rebuilds from
     // faderOf(ch) alone; shell + siblings stay quiet. Caches invalidated
     // so the next structural rebuild sees fresh values.
@@ -741,6 +797,10 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setMute(int ch, bool muted) {
     if (!canEditControl(ch, 'mute')) return;
+    final context = _paramOutputContext(ch, 'mute');
+    final canonicalChannel = _canonicalParamChannel(ch, 'mute');
+    if (canonicalChannel == null) return;
+    ch = canonicalChannel;
     for (final s in engine.strips) {
       if (s.ch == ch) s.muted = muted;
     }
@@ -748,7 +808,11 @@ mixin _AppStoreStrips on _AppStoreContext {
     _ensureStripNotes(ch);
     final n = _muteNotes[ch]!;
     if (n.value != muted) n.value = muted;
-    _coalescer.offer('mute:$ch', () => _send(Cmds.mute(ch, muted)));
+    _coalescer.offer('mute:$ch', () {
+      if (context == null || _outputEditCurrent(context)) {
+        _send(Cmds.mute(ch, muted, null, context?.relationship));
+      }
+    });
     // Hot path: no notifyListeners(). The tapped strip rebuilds from
     // muteOf(ch) alone. Caches invalidated for the next structural pass.
     _invalidateDerived();
@@ -808,12 +872,22 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setPan(int ch, double v) {
     if (!canEditControl(ch, 'pan')) return;
+    final context = _paramOutputContext(ch, 'pan');
+    final canonicalChannel = _canonicalParamChannel(ch, 'pan');
+    if (canonicalChannel == null) return;
+    ch = canonicalChannel;
     final nv = v.clamp(-1.0, 1.0);
     ps.noteOptimistic(_maps, ch, 'pan', nv * 100, _nowMs());
     _ensureStripNotes(ch);
     final n = _panNotes[ch]!;
     if (n.value != nv) n.value = nv;
-    _coalescer.offer('pan:$ch', () => _send(Cmds.param(ch, 'pan', nv * 100)));
+    _coalescer.offer('pan:$ch', () {
+      if (context == null || _outputEditCurrent(context)) {
+        _send(
+          Cmds.param(ch, 'pan', nv * 100, relationship: context?.relationship),
+        );
+      }
+    });
     // Hot path: no notifyListeners(). The dragged strip rebuilds from
     // panNoteOf(ch) alone. Caches invalidated for the next structural pass.
     _invalidateDerived();
@@ -822,77 +896,64 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setMasterFader(double v) {
     if (!masterControlKnown('fader')) return;
+    final context = _masterContext;
+    if (context == null) return;
     final nv = v.clamp(0.0, 1.0);
-    // Capture the driver's conversion now, before a queued send can run
-    // after a driver/bus change. The UI bottom maps to the driver's floor.
     final protocolValue = _uiFaderToProtocol(nv);
-    final group = _selectedSubgroup;
+    final group = _outputIndex(context.target, 'subgroup');
+    final bus = _outputIndex(context.target, 'bus');
+    final String command;
     if (group != null) {
       engine.subgroupFaders[group] = protocolValue;
-      _masterFaderNote.value = nv;
-      _coalescer.offer(
-        'subgroup_fader:$group',
-        () => _send(Cmds.subgroupFader(group, protocolValue)),
+      command = Cmds.subgroupFader(
+        group,
+        protocolValue,
+        relationship: context.relationship,
       );
-      _invalidateDerived();
-      return;
-    }
-    _masterFader = protocolValue;
-    if (_busId != 'main') {
-      final bus = int.tryParse(_busId.replaceFirst('bus', ''));
-      if (bus == null) return;
-      engine.busFaders[bus] = _masterFader;
-      if (_masterFaderNote.value != nv) {
-        _masterFaderNote.value = nv;
-      }
-      _coalescer.offer(
-        'bus_fader:$bus',
-        () => _send(Cmds.busFader(bus, protocolValue)),
+    } else if (bus != null) {
+      engine.busFaders[bus] = protocolValue;
+      command = Cmds.busFader(
+        bus,
+        protocolValue,
+        relationship: context.relationship,
       );
-      // Hot path: master strip rebuilds from masterFaderNote alone.
-      // No global notify; caches invalidated for the next structural pass.
-      _invalidateDerived();
-      return;
+    } else {
+      engine.mainFader = protocolValue;
+      command = Cmds.mainFader(protocolValue);
     }
-    engine.mainFader = _masterFader;
-    if (_masterFaderNote.value != nv) {
-      _masterFaderNote.value = nv;
-    }
-    _coalescer.offer('main_fader', () => _send(Cmds.mainFader(protocolValue)));
-    // Hot path: master strip rebuilds from masterFaderNote alone.
-    // No global notify; caches invalidated for the next structural pass.
+    _masterFaderNote.value = nv;
+    _coalescer.offer('master_fader:${context.target}', () {
+      if (_outputEditCurrent(context)) _send(command);
+    });
     _invalidateDerived();
   }
 
   @override
   void setMasterMuted(bool muted) {
     if (!masterControlKnown('mute')) return;
-    final group = _selectedSubgroup;
+    final context = _masterContext;
+    if (context == null) return;
+    final group = _outputIndex(context.target, 'subgroup');
+    final bus = _outputIndex(context.target, 'bus');
+    final String command;
     if (group != null) {
       engine.subgroupMuted[group] = muted;
-      _masterMutedNote.value = muted;
-      _coalescer.offer(
-        'subgroup_mute:$group',
-        () => _send(Cmds.subgroupMute(group, muted)),
+      command = Cmds.subgroupMute(
+        group,
+        muted,
+        relationship: context.relationship,
       );
-      _invalidateDerived();
-      return;
-    }
-    _masterMuted = muted;
-    if (_busId != 'main') {
-      final bus = int.tryParse(_busId.replaceFirst('bus', ''));
-      if (bus == null) return;
+    } else if (bus != null) {
       engine.busMuted[bus] = muted;
-      if (_masterMutedNote.value != muted) _masterMutedNote.value = muted;
-      _coalescer.offer('bus_mute:$bus', () => _send(Cmds.busMute(bus, muted)));
-      // Hot path: no global notify; caches invalidated.
-      _invalidateDerived();
-      return;
+      command = Cmds.busMute(bus, muted, relationship: context.relationship);
+    } else {
+      engine.mainMuted = muted;
+      command = Cmds.mainMute(muted);
     }
-    engine.mainMuted = muted;
-    if (_masterMutedNote.value != muted) _masterMutedNote.value = muted;
-    _coalescer.offer('main_mute', () => _send(Cmds.mainMute(muted)));
-    // Hot path: no global notify; caches invalidated for the next pass.
+    _masterMutedNote.value = muted;
+    _coalescer.offer('master_mute:${context.target}', () {
+      if (_outputEditCurrent(context)) _send(command);
+    });
     _invalidateDerived();
   }
 
