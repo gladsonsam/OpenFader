@@ -45,11 +45,11 @@ pub use names::{
 };
 pub use protocol::{
     build_meter_layout, dl32_family_meter_addresses, dl32s_dynamics_meter_addresses,
-    dl32s_meter_addresses, dl32s_output_meter_addresses, mute_group_master_address,
-    mute_group_name_slot, BROADCAST_CONTROL_BODY, DEFAULT_PORT, DIAL_TIMEOUT, GENERAL_INFO_REPLY,
-    HANDSHAKE_REPLY, KEEPALIVE_INTERVAL, MUTE_GROUP_BASE_ADDRESS, MUTE_GROUP_COUNT,
-    MUTE_GROUP_NAME_SLOT_BASE, REQUEST_TIMEOUT, VALUE_TYPE_FILE, VALUE_TYPE_METERS,
-    VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM, VALUE_TYPE_SHOW,
+    dl32s_meter_addresses, dl32s_output_meter_addresses, dl32s_return_comp_meter_addresses,
+    mute_group_master_address, mute_group_name_slot, BROADCAST_CONTROL_BODY, DEFAULT_PORT,
+    DIAL_TIMEOUT, GENERAL_INFO_REPLY, HANDSHAKE_REPLY, KEEPALIVE_INTERVAL, MUTE_GROUP_BASE_ADDRESS,
+    MUTE_GROUP_COUNT, MUTE_GROUP_NAME_SLOT_BASE, REQUEST_TIMEOUT, VALUE_TYPE_FILE,
+    VALUE_TYPE_METERS, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM, VALUE_TYPE_SHOW,
 };
 pub use session::{MackieSession, MackieValueCache, PushEvent, ReceivedState};
 pub use values::{

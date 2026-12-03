@@ -137,13 +137,13 @@ impl Dl32sDriver {
         // connect bumps the generation or the session drops). Mirrors the
         // X-Air session->driver forward path. Type-1 meter blocks ride a
         // separate telemetry branch; `decode_push` never treats them as params.
-        // The per-client 301-entry layout preserves the input/RTA prefix
+        // The per-client 307-entry layout preserves the input/RTA prefix
         // (input0..31, RTA62..92), then appends six dynamics words per
-        // input and 16 output GR words.
+        // input, 16 output GR words and two Return compressor triplets.
         // A refused override leaves extended telemetry unavailable while
         // the default input stream can continue.
         if let Err(e) = session
-            .request_meter_layout(&openfader_transport::mackie::dl32s_output_meter_addresses())
+            .request_meter_layout(&openfader_transport::mackie::dl32s_return_comp_meter_addresses())
             .await
         {
             eprintln!("dl32s: output GR/dynamics/RTA meter layout override failed (input meters continue, extended telemetry unavailable): {e:#}");
@@ -260,6 +260,10 @@ impl Dl32sDriver {
                                 if let Some(frames) = decode_dynamics_meters(&push) {
                                     m.dynamics_at = Some(std::time::Instant::now());
                                     m.dynamics = frames;
+                                } else {
+                                    // A shorter/invalid frame withdraws previous processor data.
+                                    m.dynamics.clear();
+                                    m.dynamics_at = None;
                                 }
                             }
                             // The explicit frame carries RTA after the 62-word strip
@@ -271,6 +275,12 @@ impl Dl32sDriver {
                                         s.bins_db = bins;
                                         s.updated_at = Some(std::time::Instant::now());
                                     }
+                                }
+                            } else if let Ok(mut s) = spectrum.lock() {
+                                if s.generation == generation {
+                                    // Short shapes and transition/invalid bins withdraw RTA.
+                                    s.bins_db.clear();
+                                    s.updated_at = None;
                                 }
                             }
                             continue;
