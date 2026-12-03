@@ -309,3 +309,22 @@ A temporary flutter-attach restart did not provide reliable asset state; its
 captures were excluded. Final UI acceptance used the freshly built Linux bundle.
 Analysis, Linux build, UI guard and inventory checks passed. No frontend or desk
 protocol tests were added.
+
+
+## Slightly shorter mixer chrome
+
+The main toolbar uses six-point vertical padding (four points shorter overall),
+while other control bars retain their existing default. The largest channel-name
+band is four points shorter; existing layout tier thresholds, small-name tiers,
+44-point hit targets and fader law are preserved. Recovered strip space goes to
+fader travel. Fresh Linux captures inspected at desktop 1280×800, tablet 1024×768
+and short laptop 1280×720 include the two-line GTR Acoustic label. Small targets
+were also inspected at desktop/tablet sizes; isolated preferences were restored.
+Evidence: `/tmp/openfader-dl32s-live-ui/chrome-before-*.png`,
+`chrome-after-*.png`, and `chrome-small-targets-*.png`. Analysis, Linux build,
+UI guard and inventory checks passed. No mixer writes or new tests.
+
+Server discovery implementation is delegated to an isolated worktree, using
+GPT-6.1 Sol Medium. Task `node:delegated-task:command%3Amcp%3A9f7ff562-a19e-424b-a0f9-e7e27597d94e%3Adelegate-task%3A865f06ba-2837-4945-9edb-e9604f713e53`.
+The coordinator owns Flutter mapping, integration accounting and final checks.
+All earlier delegates are complete or cancelled; this server delegate is working.

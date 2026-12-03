@@ -65,8 +65,14 @@
         "crates/engine/src/drivers.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
-      ]
+        "app/lib/state/app_store_strips.dart",
+        "app/lib/mixer/components/strip.dart",
+        "app/lib/mixer/components/toolbar.dart",
+        "app/lib/ui/layout/console_control_bar.dart"
+      ],
+      "acceptance": {
+        "compact_chrome_ui": "Inspect the slightly shorter toolbar and channel tape at realistic tablet/desktop widths, short height, both target densities and two-line names; preserve 44-point targets and give recovered height to fader travel. UI acceptance is separate from hardware name read/write acceptance."
+      }
     },
     "levels": {
       "state": "implemented",
@@ -203,7 +209,7 @@
     },
     "meters": {
       "state": "partial",
-      "reason": "Input dynamics telemetry covers CH1\u201332 only; Return and FX-return processor IN/GR/OUT are not integrated. Return level meters use a separate feed. EQ views automatically acquire known input/Return 1–2 analyzer feeds using a client-owned, revision-witnessed lease. Release restores only unchanged owned state; peer and ABA changes relinquish restoration. Enable/source controls stay internal. Telemetry is unavailable while enable is unknown/off and clears on enable/source changes. Exact-model acceptance remains partial. Preview/detail consistency and channel coverage require fresh manual UI and exact-model hardware verification.",
+      "reason": "Input dynamics telemetry covers CH1\u201332 only; Return and FX-return processor IN/GR/OUT are not integrated. Return level meters use a separate feed. EQ views automatically acquire known input/Return 1\u20132 analyzer feeds using a client-owned, revision-witnessed lease. Release restores only unchanged owned state; peer and ABA changes relinquish restoration. Enable/source controls stay internal. Telemetry is unavailable while enable is unknown/off and clears on enable/source changes. Exact-model acceptance remains partial. Preview/detail consistency and channel coverage require fresh manual UI and exact-model hardware verification.",
       "public_note": "Channel levels and input/Return analyzer following are integrated. Return dynamics meters are unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
@@ -225,7 +231,7 @@
         "app/lib/state/app_store_meters.dart"
       ],
       "acceptance": {
-        "shared_rta": "On physical DL32S verify automatic input/Return 1–2 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
+        "shared_rta": "On physical DL32S verify automatic input/Return 1\u20132 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
       }
     },
     "fx": {
