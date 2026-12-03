@@ -93,7 +93,7 @@ desk protocol tests were added or expanded.
 ## Remaining audit findings
 
 - Return/FX-return independent dynamics IN/GR/OUT telemetry is not integrated.
-- RTA follows Master Fader's shared source; automatic acquisition is disabled.
+- RTA now follows known input and Return 1–2 channels automatically. Unknown original analyzer sources, unidentified target families, multi-client conflicts and failure/reconnect acceptance remain separate.
 - FX `mute` is return mute, not evidence of processor bypass. Whole-slot bypass
   has no verified mapping and must not be invented.
 - Input/Return links, groups and native snapshot operations are substantially
@@ -190,3 +190,55 @@ Final compact-control verification:
   or desk protocol cases were added.
 
 Final source checkpoint: `cargo test --workspace --locked` passed 587 tests, zero failures. Log: `/tmp/openfader-dl32s-source-final-cargo.log`. The development mixer tunnel and detached Linux host were stopped before repository checks. `cargo fmt --all -- --check` reports pre-existing formatting differences in `crates/engine/src/engine/commands/destination.rs` and `crates/serve/src/web_host.rs`; those unrelated files were left unchanged. The changed DL32S metadata file passes rustfmt.
+
+## Automatic channel analyzer
+
+The EQ page follows the viewed input or Return 1–2 automatically; there is no
+manual source dropdown. The existing RTA action releases/reacquires the feed.
+The driver keeps a client-owned lease, checks full native enable/source rows and
+revisions, confirms writes independently, and restores the original values only
+while its selected rows remain unchanged. Peer changes, including ABA changes,
+relinquish restoration ownership. A different client cannot replace an active
+lease. Acquires require master authority; releases remain available for cleanup.
+
+Master Fader independently established type-2 PID21 enable and PID22 source:
+activating RTA on Return 1–2 selected 5000 and enabled it; deactivating changed
+PID21 to zero. Input mapping 4000–4031 already had endpoint hardware evidence.
+These internal control rows are not public source-picking UI. Telemetry clears
+on enable/source transitions and returns unavailable while enable is off/unknown.
+Only known, verified original values permit automatic acquisition; an unknown
+original source remains blocked rather than guessed or overwritten.
+
+Independent reads during the final running Linux app checks:
+
+| Operation | Enable PID21 | Source PID22 |
+| --- | --- | --- |
+| Original state before opening EQ | 1 | 4002 (CH3) |
+| Open CH7 EQ | 1 | 4006 (CH7) |
+| Leave CH7 EQ | 1 | 4002 |
+| Reopen CH7; peer selects Return 1–2; leave | 1 | 5000 (preserved) |
+| Reopen CH7; peer selects 5000 then 4006; leave | 1 | 4006 (ABA preserved) |
+| RTA Off on CH7 | 1 | 4002 (original restored) |
+| RTA On on CH7 | 1 | 4006 |
+| Open Return 1 EQ | 1 | 5000; live music spectrum visible |
+| Start with analyzer disabled; open Return EQ | 1 | 5000 |
+| Leave that Return EQ | 0 | 4002 (both original values restored) |
+| Explicit development cleanup | 1 | 4002 |
+
+Automatic Return screenshots (source dropdown absent):
+`/tmp/openfader-dl32s-live-ui/rta-auto-return-tablet.png` (1024×768) and
+`rta-auto-return-desktop.png` (1280×800). `rta-auto-ch7.png` shows a genuinely
+quiet CH7 feed. Manual control development also verified that Off removes bins
+and peaks; those source-picker screenshots describe the earlier investigation,
+not the final UI. No claim of an acoustic transfer-curve measurement is made.
+
+After releasing the automatic lease and cleanup,
+`/tmp/openfader-dl32s-post-auto-rta-20261203/observed.json` matched all original
+5,364 values, 75 names, firmware and info frames. The stored ZIP is byte-identical.
+Multi-client contention, interrupted/uncertain writes, unknown original sources
+and complete reconnect acceptance remain unproved; `meters` stays partial.
+No frontend or protocol test cases were added.
+
+Automatic analyzer checkpoint: full `cargo test --workspace --locked` passed 587 tests, zero failures (`/tmp/openfader-dl32s-auto-rta-cargo.log`). Clean Flutter analysis, Linux build, UI guard and inventory check passed. The mixer development tunnel was stopped for repository checks. Phone visual acceptance remains blocked by the disappeared Device-tool emulator; no phone screenshot pass is claimed.
+
+`cargo clippy --locked -p openfader-proto-dl32s -p openfader-engine --all-targets -- -D warnings` passed (`/tmp/openfader-dl32s-auto-rta-clippy.log`).

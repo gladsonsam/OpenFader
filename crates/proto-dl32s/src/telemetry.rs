@@ -118,6 +118,7 @@ pub(super) fn decode_dynamics_meters(
 /// 5000. Other source families remain unavailable until identified.
 /// The source is passive (selected on the desk; we only follow).
 pub(super) const RTA_SELECTOR_ADDR: u32 = 22;
+pub(super) const RTA_ENABLE_ADDR: u32 = 21;
 /// Confirmed shared source: Return 1–2 (global, `strip: None`).
 const RTA_SOURCE_RETURN_12: u32 = 5000;
 /// Shared input-source bank, attributed to the corresponding input strip.
@@ -176,6 +177,7 @@ pub(super) fn rta_band_edges_hz() -> Vec<f32> {
 #[derive(Debug, Default)]
 pub(super) struct SpectrumState {
     pub(super) generation: u64,
+    pub(super) enabled: Option<bool>,
     pub(super) selector: Option<u32>,
     pub(super) epoch: u64,
     pub(super) switched_at: Option<std::time::Instant>,
@@ -225,6 +227,15 @@ pub(super) fn decode_rta_bins(push: &PushEvent) -> Option<Vec<f32>> {
 /// source changes clear the cache/epoch without a session lock on the poll
 /// path.
 pub(super) fn rta_selector_from_push(push: &PushEvent) -> Option<u32> {
+    rta_word_from_push(push, RTA_SELECTOR_ADDR)
+}
+
+pub(super) fn rta_enable_from_push(push: &PushEvent) -> Option<u32> {
+    // Preserve presence of an unknown word so it invalidates earlier ON state.
+    rta_word_from_push(push, RTA_ENABLE_ADDR)
+}
+
+fn rta_word_from_push(push: &PushEvent, address: u32) -> Option<u32> {
     let (start, raws) = match push {
         PushEvent::Values {
             value_type,
@@ -233,7 +244,7 @@ pub(super) fn rta_selector_from_push(push: &PushEvent) -> Option<u32> {
         } if *value_type == VALUE_TYPE_MUTE_GROUP => (*start, raws),
         _ => return None,
     };
-    let i = RTA_SELECTOR_ADDR.checked_sub(start)? as usize;
+    let i = address.checked_sub(start)? as usize;
     raws.get(i).copied()
 }
 
@@ -298,7 +309,7 @@ impl Dl32sDriver {
         let current = self.generation.load(Ordering::Acquire);
         let (selector, epoch, bins_db) = match self.spectrum.lock() {
             Ok(s) => {
-                if s.generation != current {
+                if s.generation != current || s.enabled != Some(true) {
                     return Vec::new();
                 }
                 match s.selector {

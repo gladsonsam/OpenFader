@@ -133,7 +133,9 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
   const Dl32sProviderPolicy();
   @override
   String get channelSpectrumUnavailableReason =>
-      'RTA follows the source selected in Master Fader.';
+      'RTA is waiting for this channel’s analyzer feed.';
+  @override
+  bool get channelSpectrumTarget => true;
   @override
   int get legacyAuxCount => 8;
   @override

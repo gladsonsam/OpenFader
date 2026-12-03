@@ -188,8 +188,8 @@
     },
     "meters": {
       "state": "partial",
-      "reason": "Input dynamics telemetry covers CH1\u201332 only; Return and FX-return processor IN/GR/OUT are not integrated. Return level meters use a separate feed. RTA passively follows the source selected in Master Fader; automatic channel acquisition is unavailable. Preview/detail consistency and channel coverage require fresh manual UI and exact-model hardware verification.",
-      "public_note": "Channel levels are available. Return dynamics meters and automatic RTA source selection are unavailable.",
+      "reason": "Input dynamics telemetry covers CH1\u201332 only; Return and FX-return processor IN/GR/OUT are not integrated. Return level meters use a separate feed. EQ views automatically acquire known input/Return 1–2 analyzer feeds using a client-owned, revision-witnessed lease. Release restores only unchanged owned state; peer and ABA changes relinquish restoration. Enable/source controls stay internal. Telemetry is unavailable while enable is unknown/off and clears on enable/source changes. Exact-model acceptance remains partial. Preview/detail consistency and channel coverage require fresh manual UI and exact-model hardware verification.",
+      "public_note": "Channel levels and input/Return analyzer following are integrated. Return dynamics meters are unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
@@ -198,11 +198,20 @@
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
         "crates/proto-dl32s/src/telemetry.rs",
+        "crates/proto-dl32s/src/global_controls.rs",
+        "crates/proto-dl32s/src/lifecycle.rs",
+        "crates/proto-dl32s/src/rta.rs",
+        "app/lib/core/mixer_provider_policy.dart",
+        "app/lib/state/app_store_meters.dart",
+        "crates/engine/src/engine/commands/client.rs",
         "crates/transport/src/mackie/dl32s_meters.rs",
         "app/lib/screens/processing_dynamics.dart",
         "app/lib/screens/processing_eq.dart",
         "app/lib/state/app_store_meters.dart"
-      ]
+      ],
+      "acceptance": {
+        "shared_rta": "On physical DL32S verify automatic input/Return 1–2 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."
+      }
     },
     "fx": {
       "state": "partial",

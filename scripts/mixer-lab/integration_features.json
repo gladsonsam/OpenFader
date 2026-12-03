@@ -542,7 +542,9 @@
         "app/lib/screens/channel.dart",
         "app/lib/screens/processing_dynamics.dart",
         "app/lib/screens/processing_eq.dart",
-        "app/lib/state/app_store_meters.dart"
+        "app/lib/state/app_store_meters.dart",
+        "app/lib/core/mixer_provider_policy.dart",
+        "crates/engine/src/engine/commands/client.rs"
       ],
       "engine_contracts": [
         "demo_spectrum",
@@ -565,7 +567,7 @@
       "required_hooks": [],
       "acceptance": {
         "telemetry": "Validate input/output meter targets, units, freshness, dropouts and reconnect; use the shell-owned poll loop only.",
-        "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ."
+        "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ. Analyzer following uses independent readback and client ownership; enable/source changes invalidate spectrum. Acquires respect master access, while releases remain available for cleanup. Restore only unchanged owned state; peer/ABA changes relinquish it."
       },
       "required_evidence": [
         "unit",
