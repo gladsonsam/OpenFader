@@ -12,6 +12,7 @@ import '../desktop/desktop_integration.dart';
 import '../ui/console.dart';
 
 import 'dart:async';
+import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -360,6 +361,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  @override
+  void didChangeViewFocus(ViewFocusEvent event) {
+    if (event.state == ViewFocusState.unfocused) _settings.cancelTalkback();
+  }
+
   // Soft-close resume: iOS suspends the process, killing sockets and desk
   // subscriptions. Returning is an explicit intent to keep mixing, so a
   // previously live hardware session re-establishes itself without asking.
@@ -369,6 +375,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   // under a second, and the traffic check below still guards healthy ones.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) _settings.cancelTalkback();
     if (widget.desktop != null || widget.api is RemoteHost) return;
     if (state == AppLifecycleState.paused) {
       _resumeVerdict?.cancel();
@@ -436,6 +443,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_desktopQuitting) return;
     try {
       await widget.store.pollMeters();
+      _settings.pollTalkback();
       _fx.syncMeters();
       _conn.tickRecovery();
       if (widget.api is HostTransport) _recorder.tick();
@@ -633,6 +641,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _go(AppTab t, {bool openLayers = false}) {
     if (t != _tab) {
+      _settings.cancelTalkback();
       _channelFocus.value = null;
       _fxReadout.value = null;
       _fxReadoutSession = null;
@@ -654,6 +663,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _openConnectionsHome({bool canReturn = true}) {
+    _settings.cancelTalkback();
     _channelFocus.value = null;
     _fxReadout.value = null;
     _fxReadoutSession = null;

@@ -220,7 +220,7 @@
     },
     "console_controls": {
       "state": "partial",
-      "reason": "Provider-owned solo, monitor, oscillator and talkback configuration descriptors are exposed through Mixer setup and the guarded destination editor. Full native-console browser and local momentary/auto talkback gestures are not wired. Exact-model hardware and manual UI verification remain Testing needed.",
+      "reason": "Provider-owned solo, monitor, oscillator and talkback configuration descriptors are exposed through Mixer setup and guarded edits. Provider-opted-in Momentary, Latch and Auto talkback gestures are wired through shell-owned verified receipts and the existing poll loop; full native-console browsing remains unavailable. Exact-model acceptance is tracked separately.",
       "references": [
         "crates/proto-dl32s/src/global_controls.rs",
         "crates/core/src/global_controls.rs",
@@ -228,8 +228,15 @@
         "app/lib/screens/settings/mixer_setup.dart",
         "app/lib/widgets/destination_control_editor.dart",
         "app/lib/state/app_store_destinations.dart",
-        "crates/engine/src/engine/commands/destination.rs"
-      ]
+        "crates/engine/src/engine/commands/destination.rs",
+        "app/lib/core/talkback_gesture.dart",
+        "app/lib/screens/settings/talkback.dart",
+        "app/lib/settings/prefs.dart",
+        "app/lib/shell/app_router.dart"
+      ],
+      "acceptance": {
+        "talkback_gestures": "On the physical DL32S and running app verify Momentary hold/release, quick release before ON confirmation, Latch and Auto tap/hold, pointer/keyboard cancellation, navigation/focus/lifecycle interruption, peer changes and disconnect/reconnect without replay; preserve source, level and destination assignments. Record platform and firmware. Auto uses an explicit local 500 ms threshold."
+      }
     },
     "recorder_names": {
       "state": "partial",
