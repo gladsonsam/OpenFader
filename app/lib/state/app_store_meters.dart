@@ -116,12 +116,12 @@ mixin _AppStoreMeters on _AppStoreContext {
     _dynamicsMeters.value = dynamics == null
         ? null
         : ChannelDynamicsMetersVm(
-            gateIn: dynamics['gate_in']!,
-            gateReduction: dynamics['gate_reduction']!,
-            gateOut: dynamics['gate_out']!,
-            compIn: dynamics['comp_in']!,
-            compReduction: dynamics['comp_reduction']!,
-            compOut: dynamics['comp_out']!,
+            gateIn: dynamics['gate_in'],
+            gateReduction: dynamics['gate_reduction'],
+            gateOut: dynamics['gate_out'],
+            compIn: dynamics['comp_in'],
+            compReduction: dynamics['comp_reduction'],
+            compOut: dynamics['comp_out'],
           );
   }
 
@@ -371,9 +371,14 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   double? grDb(DynKind kind) {
-    final m = kind == DynKind.gate
-        ? engine.grGate[_channel]
-        : engine.grComp[_channel];
+    final measured = _dynamicsMeters.value;
+    final m = hasDynamicsMeters
+        ? (kind == DynKind.gate
+            ? measured?.gateReduction
+            : measured?.compReduction)
+        : (kind == DynKind.gate
+            ? engine.grGate[_channel]
+            : engine.grComp[_channel]);
     return m != null && m.isFinite ? -math.max(0.0, m) : null;
   }
 }

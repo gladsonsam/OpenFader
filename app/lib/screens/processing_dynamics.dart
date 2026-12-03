@@ -182,6 +182,8 @@ class _DynTab extends StatelessWidget {
               builder: (context, _) {
                 final meters = store.dynamicsMeters.value;
                 final gate = kind == DynKind.gate;
+                final measuredReduction =
+                    gate ? meters?.gateReduction : meters?.compReduction;
                 return _DynamicsGraph(
                     dyn: d,
                     measured: store.hasDynamicsMeters,
@@ -190,11 +192,7 @@ class _DynTab extends StatelessWidget {
                         : store.levelDb.value,
                     output: gate ? meters?.gateOut : meters?.compOut,
                     reduction: store.hasDynamicsMeters
-                        ? (meters == null
-                            ? null
-                            : -(gate
-                                ? meters.gateReduction
-                                : meters.compReduction))
+                        ? (measuredReduction == null ? null : -measuredReduction)
                         : store.grDb(kind),
                     compact: compact,
                     enabled: (prop) =>

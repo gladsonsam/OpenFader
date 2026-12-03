@@ -279,15 +279,16 @@ pub struct MeterFrame {
 
 /// Measured processor telemetry, independent of fader/input meter taps.
 /// Reduction is positive dB; input/output are measured dBFS, never inferred.
+/// Each absent reading is unavailable, including processors a strip does not own.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DynamicsMeterFrame {
     pub ch: u16,
-    pub gate_in: f32,
-    pub gate_reduction: f32,
-    pub gate_out: f32,
-    pub comp_in: f32,
-    pub comp_reduction: f32,
-    pub comp_out: f32,
+    pub gate_in: Option<f32>,
+    pub gate_reduction: Option<f32>,
+    pub gate_out: Option<f32>,
+    pub comp_in: Option<f32>,
+    pub comp_reduction: Option<f32>,
+    pub comp_out: Option<f32>,
 }
 
 impl MeterFrame {
@@ -975,7 +976,7 @@ pub trait MixerDriver: Send + Sync {
         None
     }
 
-    /// Exact strips with independent processor IN/GR/OUT telemetry.
+    /// Exact strips with independent IN/GR/OUT telemetry for at least one processor.
     /// None means coverage is undeclared, not that every strip is supported.
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
         None
