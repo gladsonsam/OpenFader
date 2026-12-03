@@ -426,6 +426,7 @@ impl XAirDriver {
                 })?;
                 let value = cell.tap?;
                 Some(DestinationControl {
+                    active_when: None,
                     read_only: false,
                     revision: Some(cell.revision),
                     generation: Some(generation),

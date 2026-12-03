@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use openfader_core::destinations::{
-    DestinationChoice, DestinationControl, DestinationRange, DestinationValue,
+    DestinationChoice, DestinationCondition, DestinationControl, DestinationRange, DestinationValue,
 };
 use openfader_transport::mackie::MackieSession;
 
@@ -113,6 +113,10 @@ impl OutputProcessingCache {
         specs()
             .iter()
             .map(|spec| DestinationControl {
+                active_when: spec.dependency().map(|control| DestinationCondition {
+                    control: control.into(),
+                    values: vec![2.0],
+                }),
                 read_only: false,
                 members: Vec::new(),
                 generation: Some(generation),
@@ -204,6 +208,18 @@ impl Dl32sDriver {
             self.generation.load(Ordering::Acquire) == generation,
             "Output connection changed while waiting to write"
         );
+        // Retain the dependency's exact revision across ACK and independent
+        // readback, including Bell -> Shelf -> Bell peer/ABA transitions.
+        let dependency = spec
+            .dependency()
+            .map(|id| {
+                specs()
+                    .iter()
+                    .find(|row| row.target == target && row.id == id)
+                    .ok_or_else(|| anyhow::anyhow!("Output dependency unavailable"))
+            })
+            .transpose()?;
+        let mut dependency_guard = None;
         let revision = {
             let mut native = self
                 .native
@@ -232,6 +248,24 @@ impl Dl32sDriver {
                 );
             }
             let cache = &mut native.output_processing;
+            if let Some(shape) = dependency {
+                let rows = cache.controls(generation);
+                let row = rows
+                    .iter()
+                    .find(|row| row.id == control && row.target == target)
+                    .ok_or_else(|| anyhow::anyhow!("Output control unavailable"))?;
+                anyhow::ensure!(
+                    row.active_in(&rows) == Some(true)
+                        && shape.bank.verified(session, shape.address) == Some(shape.raw(2.0)),
+                    "Output control is inactive or its native shape changed"
+                );
+                dependency_guard = rows
+                    .into_iter()
+                    .find(|row| row.id == shape.id && row.target == target);
+            }
+            if let Some(snapshot) = snapshot {
+                verify_native_siblings(session, snapshot, None)?;
+            }
             anyhow::ensure!(
                 cache.ready(spec)
                     && spec
@@ -247,12 +281,10 @@ impl Dl32sDriver {
                 entry.current.as_ref().is_some_and(|v| v.value == expected),
                 "Output value changed; reopen the control"
             );
-            if let Some(raw) = spec.bank.verified(session, spec.address) {
-                anyhow::ensure!(
-                    raw == spec.raw(expected),
-                    "Output value changed; reopen the control"
-                );
-            }
+            anyhow::ensure!(
+                spec.bank.verified(session, spec.address) == Some(spec.raw(expected)),
+                "Output value changed or native readback unavailable; reopen the control"
+            );
             entry.current = None;
             entry.revision = entry.revision.wrapping_add(1);
             entry.revision
@@ -272,6 +304,18 @@ impl Dl32sDriver {
                 "Output connection changed while writing; result uncertain"
             );
             let cache = &mut native.output_processing;
+            if let Some(shape) = &dependency_guard {
+                anyhow::ensure!(
+                    cache.controls(generation).contains(shape)
+                        && dependency
+                            .is_some_and(|spec| spec.bank.verified(session, spec.address)
+                                == Some(spec.raw(2.0))),
+                    "Output shape changed while writing; result uncertain"
+                );
+            }
+            if let Some(snapshot) = snapshot {
+                verify_native_siblings(session, snapshot, Some(control))?;
+            }
             anyhow::ensure!(
                 cache.ready(spec),
                 "Output processor changed while writing; result uncertain"
@@ -298,8 +342,20 @@ impl Dl32sDriver {
                 });
             }
             if entry.current.as_ref().is_some_and(|value| value.verified) {
+                // A desk push may beat the ACK, but only one transition from
+                // our invalidated value belongs to this write. Do not adopt a
+                // later revision after a peer/ABA shape or value transition.
+                anyhow::ensure!(
+                    entry.revision == revision.wrapping_add(1)
+                        && entry.current.as_ref().is_some_and(|v| v.value == value),
+                    "Output changed during acceptance; result uncertain"
+                );
                 entry.revision
             } else {
+                anyhow::ensure!(
+                    entry.revision == revision.wrapping_add(1),
+                    "Output changed during acceptance; result uncertain"
+                );
                 entry.revision.wrapping_add(1)
             }
         };
@@ -338,6 +394,12 @@ impl Dl32sDriver {
                     .is_some_and(|v| v.verified && v.value == value)),
             "Output changed again after readback; result uncertain"
         );
+        if let Some(shape) = &dependency_guard {
+            anyhow::ensure!(
+                current.contains(shape),
+                "Output shape changed during readback; result uncertain"
+            );
+        }
         if let Some(snapshot) = snapshot {
             anyhow::ensure!(
                 snapshot
@@ -349,4 +411,33 @@ impl Dl32sDriver {
         }
         Ok(true)
     }
+}
+
+/// Compare every untouched actual word independently of the presentation cache.
+/// Dormant conditional fields remain here: a peer must not change their state
+/// unnoticed merely because the current shape does not use them.
+fn verify_native_siblings(
+    session: &MackieSession,
+    snapshot: &[DestinationControl],
+    written: Option<&str>,
+) -> anyhow::Result<()> {
+    for row in snapshot
+        .iter()
+        .filter(|row| Some(row.id.as_str()) != written)
+    {
+        let spec = specs()
+            .iter()
+            .find(|spec| spec.target == row.target && spec.id == row.id)
+            .ok_or_else(|| anyhow::anyhow!("Unknown output guard field"))?;
+        let current = row
+            .current
+            .as_ref()
+            .filter(|value| value.verified)
+            .ok_or_else(|| anyhow::anyhow!("Output guard value is unverified"))?;
+        anyhow::ensure!(
+            spec.bank.verified(session, spec.address) == Some(spec.raw(current.value)),
+            "Output processor changed independently; recall stopped"
+        );
+    }
+    Ok(())
 }

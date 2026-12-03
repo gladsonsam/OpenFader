@@ -451,6 +451,7 @@ pub fn selector(
     generation: u64,
 ) -> DestinationControl {
     DestinationControl {
+        active_when: None,
         read_only: false,
         target: format!("fx/{slot:02}"), target_label: format!("FX {slot}"),
         target_name: current.and_then(algorithm).map(|a| a.label.to_string()),

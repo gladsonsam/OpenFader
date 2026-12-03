@@ -93,8 +93,11 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
           );
           final surface =
               surfaces.contains(_surface) ? _surface : surfaces.firstOrNull;
-          final processor =
-              selected.where((control) => control.surface == surface).toList();
+          final processor = selected
+              .where((control) =>
+                  control.surface == surface &&
+                  control.activeIn(selected) != false)
+              .toList();
           if (_focusTarget != target ||
               _focusSurface != surface ||
               !processor.any((c) => c.id == _focusId)) {
@@ -128,6 +131,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                 : ConsoleButton(
                                     variant: ConsoleButtonVariant.quiet,
                                     onPressed: !_focusPending &&
+                                            focused.activeIn(selected) == true &&
                                             store.destinationControlIsCurrent(
                                                 focused)
                                         ? () {
@@ -389,7 +393,9 @@ class _ControlTileState extends State<_ControlTile> {
     final control = widget.control;
     final palette = ConsolePalette.of(context);
     final enabled =
-        !_pending && widget.store.destinationControlIsCurrent(control);
+        !_pending &&
+        control.activeIn(widget.store.outputProcessingControls) == true &&
+        widget.store.destinationControlIsCurrent(control);
     final value = _draft ?? control.value;
     final logarithmic = control.unit == 'Hz' && (control.min ?? 0) > 0;
     double position(double v) => logarithmic

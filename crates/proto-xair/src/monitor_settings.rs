@@ -182,6 +182,7 @@ impl XAirDriver {
     fn monitor_controls_from_cache(state: &Cache, generation: u64) -> Vec<DestinationControl> {
         (0..10)
             .map(|i| DestinationControl {
+                active_when: None,
                 read_only: false,
                 revision: Some(state.revision),
                 generation: Some(generation),
