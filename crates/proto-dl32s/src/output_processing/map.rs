@@ -44,6 +44,15 @@ pub(super) struct Spec {
 }
 
 impl Spec {
+    /// Physical Master Fader/readback: shelf shapes retain Q but do not use it.
+    pub(super) fn dependency(&self) -> Option<&'static str> {
+        match self.id.as_str() {
+            "eq1_q" => Some("eq1_type"),
+            "eq4_q" => Some("eq4_type"),
+            _ => None,
+        }
+    }
+
     pub(super) fn allows(&self, value: f32) -> bool {
         value.is_finite()
             && if self.choices.is_empty() {

@@ -140,6 +140,7 @@ impl SoloState {
                     format!("{family}/{right:02}"),
                 ];
                 rows.push(DestinationControl {
+                    active_when: None,
                     read_only: true,
                     revision: Some(addresses.iter().fold(0u64, |revision, address| {
                         revision.wrapping_add(self.link_revisions.get(address).copied().unwrap_or(0))

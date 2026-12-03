@@ -134,6 +134,7 @@ impl XAirDriver {
             .iter()
             .enumerate()
             .map(|(i, row)| DestinationControl {
+                active_when: None,
                 read_only: false,
                 revision: Some(row.revision),
                 generation: Some(generation),
