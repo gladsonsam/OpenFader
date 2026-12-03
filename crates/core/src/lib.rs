@@ -1159,6 +1159,16 @@ pub trait MixerDriver: Send + Sync {
         anyhow::bail!("{}: guarded processor recall not supported", self.name())
     }
 
+    /// Complete provider-owned algorithm parameters; excludes routing and mute.
+    fn factory_fx_presets(&self) -> Vec<fx::FxFactoryPreset> { Vec::new() }
+    async fn apply_fx_preset_guarded(
+        &self, target: &str, values: &fx::FxPresetValues,
+        snapshot: &[destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let _ = (target, values, snapshot, context);
+        anyhow::bail!("FX presets unavailable for this provider")
+    }
     /// FX uses the complete destination guard and repeats authority at dispatch.
     async fn set_fx_control_guarded(
         &self,

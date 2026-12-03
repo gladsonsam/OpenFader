@@ -74,6 +74,17 @@ impl MixerDriver for Dl32sDriver {
         controls
     }
 
+    fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> {
+        crate::fx::factory::presets()
+    }
+    async fn apply_fx_preset_guarded(
+        &self, target: &str, values: &openfader_core::fx::FxPresetValues,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        self.write_fx_preset_guarded(target, values, snapshot, context).await
+    }
+
     async fn set_fx_control_guarded(
         &self,
         target: &str,
