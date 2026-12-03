@@ -222,7 +222,6 @@ class _MixerFaderState extends State<MixerFader> {
                     ConsolePalette.of(context),
                     geometry,
                     ch.number,
-                    widget.showMeter,
                   ),
                 ),
               ),
@@ -408,7 +407,6 @@ class MixerFaderCell extends StatelessWidget {
 }
 
 class _FaderGeometry {
-  static const meterBottom = AppDesign.spaceSm;
   final Size size;
   final bool compact;
   final bool largeTargets;
@@ -453,8 +451,7 @@ class _ScalePainter extends CustomPainter {
   final ConsolePalette palette;
   final _FaderGeometry g;
   final String number;
-  final bool showMeter;
-  const _ScalePainter(this.palette, this.g, this.number, this.showMeter);
+  const _ScalePainter(this.palette, this.g, this.number);
   @override
   void paint(Canvas c, Size s) {
     mixerBox(
@@ -465,9 +462,9 @@ class _ScalePainter extends CustomPainter {
       border: palette.faderSlotBorder,
     );
     for (final mark in MixerFaderScale.marks) {
-      final y = showMeter && !mark.$1.isFinite
-          ? s.height - _FaderGeometry.meterBottom
-          : g.top + (1 - MixerFaderScale.positionForDb(mark.$1)) * g.travel;
+      // Silence shares the meter floor and minimum cap position.
+      final y =
+          g.top + (1 - MixerFaderScale.positionForDb(mark.$1)) * g.travel;
       final x = s.width * (g.compact ? 66 / 96.2 : 127 / 178.2);
       final label = mark.$2;
       const fontSize = AppDesign.minorText;
@@ -509,7 +506,6 @@ class _ScalePainter extends CustomPainter {
       old.g.size != g.size ||
       old.g.compact != g.compact ||
       old.g.largeTargets != g.largeTargets ||
-      old.showMeter != showMeter ||
       old.number != number;
 }
 
