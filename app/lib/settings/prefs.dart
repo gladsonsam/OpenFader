@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/access_policy.dart';
+import '../core/talkback_gesture.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/strip_layout.dart';
 import 'channel_icons.dart';
@@ -137,6 +138,15 @@ class PrefsService extends ChangeNotifier {
       _prefs?.getString('openfader.startupDest') ?? 'connections';
   String get lastMixerAddr =>
       _prefs?.getString('openfader.lastMixerAddr') ?? '';
+
+  /// A local gesture preference, never a native mixer mode write.
+  TalkbackModePreference get talkbackMode =>
+      TalkbackModePreference.values.firstWhere(
+        (mode) => mode.name == _prefs?.getString('openfader.talkbackMode'),
+        orElse: () => TalkbackModePreference.momentary,
+      );
+  Future<void> setTalkbackMode(TalkbackModePreference mode) =>
+      _set('openfader.talkbackMode', mode.name);
 
   // --- appearance -----------------------------------------------------------
   String get appearance =>
@@ -362,6 +372,7 @@ class PrefsService extends ChangeNotifier {
     final p = _prefs ?? await SharedPreferences.getInstance();
     _prefs ??= p;
     for (final key in [
+      'openfader.talkbackMode',
       'openfader.autoFind',
       'openfader.reconnectLast',
       'openfader.reconnectArmed',

@@ -9,8 +9,10 @@ class _MixerSetupDetail extends StatelessWidget {
     if (!store.mixerConnected) {
       return const _Note('Connect to a mixer to view its setup.');
     }
-    final controls = store.mixerSetupControls;
-    if (controls.isEmpty) {
+    final setupControls = store.mixerSetupControls;
+    final gestures = setupControls.where((row) => row.talkbackGesture).toList();
+    final controls = setupControls.where((row) => !row.talkbackGesture).toList();
+    if (setupControls.isEmpty) {
       return const _Note('No setup controls are available for this mixer.');
     }
     // Global controls share a wire surface, but each provider target is a
@@ -19,9 +21,17 @@ class _MixerSetupDetail extends StatelessWidget {
         .map((row) => (row.surface, row.surface == 'global' ? row.target : ''))
         .toSet();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (gestures.isNotEmpty)
+        _Section(first: true, title: 'Talkback', children: [
+          for (final control in gestures)
+            _TalkbackSurface(
+                key: ValueKey((control.target, control.id)),
+                store: store,
+                control: control),
+        ]),
       for (final (surface, target) in groups) ...[
         _Section(
-            first: (surface, target) == groups.first,
+            first: gestures.isEmpty && (surface, target) == groups.first,
             title: switch (surface) {
               'global' => controls
                   .firstWhere((row) => row.surface == surface && row.target == target)

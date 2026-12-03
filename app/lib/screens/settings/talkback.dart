@@ -1,0 +1,218 @@
+part of '../settings.dart';
+
+/// The shell owns the gesture and its pending receipt. Disposing a surface only
+/// cancels the captured press; it never restores an unrelated mixer value.
+class _TalkbackSurface extends StatefulWidget {
+  final SettingsStore store;
+  final DestinationControlVm control;
+  const _TalkbackSurface({
+    super.key,
+    required this.store,
+    required this.control,
+  });
+
+  @override
+  State<_TalkbackSurface> createState() => _TalkbackSurfaceState();
+}
+
+class _TalkbackSurfaceState extends State<_TalkbackSurface> {
+  late final TalkbackGestureController _gesture = widget.store.talkbackGesture(
+    widget.control,
+  );
+  final _focus = FocusNode();
+  final _clock = Stopwatch()..start();
+  int? _pointerStarted;
+  LogicalKeyboardKey? _heldKey;
+  String? _preferenceError;
+  bool _savingMode = false;
+
+  @override
+  void dispose() {
+    _gesture.cancel();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  void _cancel() {
+    _pointerStarted = null;
+    _heldKey = null;
+    _gesture.cancel();
+  }
+
+  KeyEventResult _key(FocusNode node, KeyEvent event) {
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.escape) {
+      _cancel();
+      return KeyEventResult.handled;
+    }
+    if (key != LogicalKeyboardKey.space && key != LogicalKeyboardKey.enter) {
+      return KeyEventResult.ignored;
+    }
+    if (event is KeyDownEvent && _heldKey == null && _gesture.canPress) {
+      _heldKey = key;
+      _gesture.press(widget.store.prefs.talkbackMode);
+    } else if (event is KeyUpEvent && key == _heldKey) {
+      _heldKey = null;
+      _gesture.release();
+    }
+    return KeyEventResult.handled;
+  }
+
+  Future<void> _mode(TalkbackModePreference mode) async {
+    _cancel();
+    setState(() {
+      _savingMode = true;
+      _preferenceError = null;
+    });
+    try {
+      await widget.store.setTalkbackMode(mode);
+    } catch (error) {
+      if (mounted) setState(() => _preferenceError = '$error');
+    } finally {
+      if (mounted) setState(() => _savingMode = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mode = widget.store.prefs.talkbackMode;
+    final control = widget.control;
+    final enabled = !_savingMode && (_gesture.canPress || _gesture.held);
+    final state = _gesture.busy
+        ? 'Sending…'
+        : control.authority == 'verified' && control.value == 1
+        ? 'On'
+        : control.authority == 'verified' && control.value == 0
+        ? 'Off'
+        : 'Unavailable';
+    final hint = switch (mode) {
+      TalkbackModePreference.momentary => 'Hold to talk; release to stop.',
+      TalkbackModePreference.latch => 'Tap to toggle talkback.',
+      TalkbackModePreference.auto =>
+        'Tap to latch; hold for 500 ms or longer for momentary talkback.',
+    };
+    final unavailable = _gesture.busy
+        ? 'Waiting for verified mixer readback.'
+        : _savingMode
+        ? 'Saving the local talkback mode.'
+        : 'Fresh verified mixer readback and control access are required.';
+    return Padding(
+      padding: AppDesign.panelPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ConsoleText(
+            control.destinationName,
+            role: ConsoleTextRole.body,
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          Wrap(
+            spacing: AppDesign.spaceSm,
+            runSpacing: AppDesign.spaceXs,
+            children: [
+              for (final choice in TalkbackModePreference.values)
+                Semantics(
+                  selected: choice == mode,
+                  hint: _savingMode ? unavailable : null,
+                  child: ConsoleButton(
+                    label: switch (choice) {
+                      TalkbackModePreference.momentary => 'Momentary',
+                      TalkbackModePreference.latch => 'Latch',
+                      TalkbackModePreference.auto => 'Auto',
+                    },
+                    selected: choice == mode,
+                    onPressed: _savingMode ? null : () => _mode(choice),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          ConsoleText(
+            'Mode is saved on this device. $hint',
+            role: ConsoleTextRole.body,
+          ),
+          const SizedBox(height: AppDesign.spaceSm),
+          Focus(
+            focusNode: _focus,
+            onKeyEvent: _key,
+            onFocusChange: (focused) {
+              if (!focused) _cancel();
+              if (mounted) setState(() {});
+            },
+            child: Semantics(
+              button: true,
+              enabled: enabled,
+              focusable: true,
+              focused: _focus.hasFocus,
+              label: '${control.label}, ${control.destinationName}',
+              value: state,
+              hint: enabled ? hint : unavailable,
+              onTap: enabled
+                  ? () => _gesture.tap(widget.store.prefs.talkbackMode)
+                  : null,
+              child: Listener(
+                onPointerDown: (_) {
+                  _pointerStarted = _clock.elapsedMilliseconds;
+                },
+                onPointerCancel: (_) => _cancel(),
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: enabled
+                      ? (_) {
+                          _focus.requestFocus();
+                          _gesture.press(
+                            mode,
+                            elapsedMilliseconds:
+                                _clock.elapsedMilliseconds -
+                                (_pointerStarted ?? _clock.elapsedMilliseconds),
+                          );
+                        }
+                      : null,
+                  onTapUp: (_) {
+                    _pointerStarted = null;
+                    _gesture.release();
+                  },
+                  onTapCancel: _cancel,
+                  child: ExcludeFocus(
+                    child: ExcludeSemantics(
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: _focus.hasFocus
+                                ? Border.all(
+                                    color: ConsolePalette.of(context).accent,
+                                  )
+                                : null,
+                          ),
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(
+                              minWidth: AppDesign.touchTarget,
+                              minHeight: AppDesign.touchTarget,
+                            ),
+                            child: ConsoleButton(
+                              label: 'Talkback · $state',
+                              icon: Icons.mic,
+                              selected: state == 'On',
+                              size: ConsoleButtonSize.regular,
+                              onPressed: enabled ? () {} : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (!enabled && !_gesture.busy)
+            ConsoleText(unavailable, role: ConsoleTextRole.body),
+          if (_gesture.error != null)
+            ConsoleText(_gesture.error!, role: ConsoleTextRole.body),
+          if (_preferenceError != null)
+            ConsoleText(_preferenceError!, role: ConsoleTextRole.body),
+        ],
+      ),
+    );
+  }
+}
