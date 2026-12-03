@@ -64,6 +64,7 @@ fn specs() -> &'static [(u32, DestinationControl)] {
             ),
         ] {
             rows.push((address, DestinationControl {
+                read_only: false,
                 members: Vec::new(), revision: Some(0), generation: Some(0), preset: false,
                 target: "rta".into(), target_label: "Shared RTA".into(), target_name: None,
                 send_slot: None, surface: "output_rta".into(), id: id.into(), label: label.into(),

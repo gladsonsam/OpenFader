@@ -91,7 +91,7 @@ impl Engine {
     ) -> Vec<Value> {
         controls.iter().map(|control| {
             let mut row = json!({
-            "revision": control.revision, "generation": control.generation, "preset": control.preset,
+            "revision": control.revision, "generation": control.generation, "preset": control.preset && !control.read_only,
             "members": control.members,
             "target": control.target, "target_label": control.target_label,
             "target_name": control.target_name, "send_slot": control.send_slot,
@@ -102,6 +102,7 @@ impl Engine {
             "value": control.current.as_ref().map(|value| value.value),
             "authority": control.current.as_ref().map(|value| if value.verified { "verified" } else { "accepted" }),
             });
+            if control.read_only { row["read_only"] = json!(true); }
             if let Some(gesture) = control.gesture { row["gesture"] = json!(gesture); }
             if let Some(step) = control.range.as_ref().and_then(|range| range.step) { row["range"]["step"] = json!(step); }
             if control.tap_tempo { row["tap_tempo"] = json!(true); }

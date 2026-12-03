@@ -249,6 +249,7 @@ impl XAirDriver {
                         verified: true,
                     });
                 controls.push(DestinationControl {
+                    read_only: false,
                     revision: Some(cell.map_or(0, |c| c.revision)),
                     generation: Some(generation),
                     preset: false,

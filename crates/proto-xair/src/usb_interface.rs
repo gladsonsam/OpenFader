@@ -109,6 +109,7 @@ impl XAirDriver {
             return vec![];
         };
         vec![DestinationControl {
+            read_only: false,
             revision: Some(c.revision),
             generation: Some(generation),
             preset: false,
