@@ -337,7 +337,11 @@
       "scope": "provider",
       "shared_paths": [
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/routing.dart"
+        "app/lib/screens/routing.dart",
+        "app/lib/core/channel_views.dart",
+        "app/lib/screens/channel.dart",
+        "app/lib/screens/processing_input.dart",
+        "app/lib/state/app_store_input.dart"
       ],
       "engine_contracts": [
         "canonical_routing_target",
@@ -369,7 +373,7 @@
         "patch_target_set"
       ],
       "acceptance": {
-        "route_readback": "Read and write provider-native source choices with expected-state guards, independent readback, reconnect and linked-input handling."
+        "route_readback": "Read and write provider-native source choices with expected-state guards, independent readback, reconnect and linked-input handling. In the input screen expose every advertised patch bank and retain independent active-slot selection. Resolve edits against the captured bank, and never label a dormant patch as the active source. Keep active-slot selection directly accessible; use a compact adjacent edit action for bank source dropdowns. Bank labels and choices must come from provider descriptors. At realistic phone, tablet and desktop viewports, wrap source controls without truncating essential values; wrapped A/B controls share their full row."
       },
       "required_evidence": [
         "unit",
