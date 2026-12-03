@@ -242,3 +242,32 @@ No frontend or protocol test cases were added.
 Automatic analyzer checkpoint: full `cargo test --workspace --locked` passed 587 tests, zero failures (`/tmp/openfader-dl32s-auto-rta-cargo.log`). Clean Flutter analysis, Linux build, UI guard and inventory check passed. The mixer development tunnel was stopped for repository checks. Phone visual acceptance remains blocked by the disappeared Device-tool emulator; no phone screenshot pass is claimed.
 
 `cargo clippy --locked -p openfader-proto-dl32s -p openfader-engine --all-targets -- -D warnings` passed (`/tmp/openfader-dl32s-auto-rta-clippy.log`).
+
+## Anchored mixer choice menus
+
+Bank, layer and mute-group overflow choices use the existing anchored popover
+helper with the actual trigger context. Bank/custom-layer choices select
+directly and use 44-point rows. The final mute-group popup contains only the
+provider's toggle grid: no heading, subtitle, pencil or editing row. Editing
+is available through Tools → Banks & groups → Group members; layer editing
+is available through Tools → Layers. The picker scroll view owns its scrolling.
+
+Live Linux default-density screenshots were inspected at 1280×800 and
+1024×768: `/tmp/openfader-dl32s-live-ui/groups-final-1280.png`,
+`groups-final-1024.png` and `banks-final-1024.png`. Actual DL32S group labels
+and six group controls are preserved. Bank selection, selected checkmark,
+scrolling and Escape dismissal were exercised. The earlier, larger titled
+menus and pencil versions are development captures, not final UI.
+
+Small targets and a temporary long custom-layer name were inspected at both
+sizes, including direct selection and its checkmark. The isolated preferences
+fixture was then removed. A sparse-layer capture showed blank underlying strips
+while a popup was open; the two channels were visible after dismissal/resize.
+That underlay observation is unresolved and is not counted as a full sparse-layer
+visual pass. No group master was toggled and no membership was changed.
+
+The repository menu rule now requires choices beside their trigger, and Linux
+visual-QA defaults use desktop 1280×800 plus tablet 1024×768. Phone acceptance
+remains unverified because the Device-tool emulator disappeared. Analysis, Linux
+build, UI guard and inventory checks passed. No frontend tests were added; the
+Rust workspace remains at the preceding 587-test native checkpoint.

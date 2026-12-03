@@ -171,7 +171,17 @@
     },
     "groups": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "Membership and master controls have existing provider wiring. Shared bank, layer and mute-group overflow controls use anchored pop-ups. Exact-model group acceptance remains unreviewed.",
+      "references": [
+        "crates/proto-dl32s/src/assignments.rs",
+        "app/lib/screens/processing_assignments.dart",
+        "app/lib/mixer/components/banks.dart",
+        "app/lib/mixer/components/rail.dart",
+        "app/lib/ui/overlays/anchored_menu.dart"
+      ],
+      "acceptance": {
+        "quick_menus": "Inspect bank, custom-layer and mute-group pop-ups beside their actual triggers at realistic tablet/desktop sizes, working phone devices and both target densities. Preserve actual provider counts, live group state, paging, long names, keyboard dismissal and direct selection. Native membership/master and reconnect acceptance remains separate."
+      }
     },
     "solo": {
       "state": "partial",
