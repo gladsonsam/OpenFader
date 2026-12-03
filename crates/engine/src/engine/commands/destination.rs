@@ -194,6 +194,68 @@ impl Engine {
         policy: &Policy,
     ) -> anyhow::Result<Option<Event>> {
         match cmd {
+            Cmd::FxPreset {
+                request_id,
+                epoch,
+                target,
+                values,
+                guard,
+            } => {
+                let result: anyhow::Result<()> = async {
+                    anyhow::ensure!(
+                        !request_id.is_empty() && request_id.len() <= 128,
+                        "Invalid FX request ID"
+                    );
+                    let driver_id = self.active_driver();
+                    let driver = self.drv(&driver_id);
+                    let context = || {
+                        self.has_client(writer)
+                            && driver_id == self.active_driver()
+                            && epoch == self.connection_gen.load(Ordering::Acquire)
+                            && !self.reads_suspended.load(Ordering::Acquire)
+                            && self.policy_of(writer).allow_master().is_ok()
+                            && self
+                                .check_solo_scope(std::slice::from_ref(&target), writer)
+                                .is_ok()
+                    };
+                    anyhow::ensure!(context(), "FX access or connection changed");
+                    let block: Vec<_> = driver
+                        .destination_controls()
+                        .into_iter()
+                        .filter(|r| r.target == target && r.surface == "fx")
+                        .collect();
+                    let serialized = Self::destination_rows(&block);
+                    anyhow::ensure!(
+                        !block.is_empty()
+                            && block.iter().any(|r| r.id == "algorithm" && r.preset)
+                            && guard.len() <= 64
+                            && guard.len() == serialized.len()
+                            && guard
+                                .iter()
+                                .zip(&serialized)
+                                .all(|(a, b)| guard_value_matches(a, b)),
+                        "FX preset source changed or unavailable; reopen presets"
+                    );
+                    driver
+                        .apply_fx_preset_guarded(&target, &values, &block, &context)
+                        .await?;
+                    anyhow::ensure!(
+                        context(),
+                        "FX access or connection changed; result uncertain"
+                    );
+                    self.note_write(writer);
+                    self.touch_holder_locks(writer);
+                    Ok(())
+                }
+                .await;
+                out.extend(self.destination_controls_message());
+                Ok(Some(Event::FxPresetResult {
+                    request_id,
+                    epoch,
+                    accepted: result.is_ok(),
+                    message: result.err().map(|e| e.to_string()),
+                }))
+            }
             // R2 mix-bus masters (0-based `bus` over `0..bus_count()`).
             Cmd::DestinationParam {
                 request_id,
@@ -296,7 +358,9 @@ impl Engine {
                                 && !guard.is_empty()
                                 && guard.len() <= 64
                                 && guard.len() == serialized.len()
-                                && guard.iter().zip(&serialized)
+                                && guard
+                                    .iter()
+                                    .zip(&serialized)
                                     .all(|(a, b)| guard_value_matches(a, b)),
                             "Shared control changed; reopen the control."
                         );

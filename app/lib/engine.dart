@@ -11,6 +11,7 @@ import 'core/provider_diagnostics.dart';
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
 import 'core/destination_controls.dart';
+import 'core/fx_presets.dart';
 export 'core/local_library.dart';
 export 'core/destination_controls.dart';
 
@@ -639,6 +640,7 @@ class EngineState {
 
   /// Full advertised catalogue rows; availability is separate from hydration.
   Map<String, Map<String, dynamic>> parameterMetadata = {};
+  List<FxPreset> factoryFxPresets = const [];
   List<DestinationControlVm> destinationControls = const [];
   Set<String> meterTaps = {};
   int meterSeq = 0;
@@ -664,6 +666,7 @@ class EngineState {
     supportedParams.clear();
     parameterMetadata = {};
     destinationControls = const [];
+    factoryFxPresets = const [];
     meterTaps.clear();
     strips = [];
     topology = [];
@@ -764,6 +767,7 @@ class EngineState {
         params.clear();
         consoleControlNodes.clear();
         destinationControls = const [];
+        factoryFxPresets = const [];
         routing = [];
         fx = [];
         mainFader = null;
@@ -804,6 +808,17 @@ class EngineState {
         final epoch = e['epoch'];
         final rows = e['controls'];
         if (epoch is! int || epoch != _syncEpoch || rows is! List) return false;
+        final factories = <FxPreset>[];
+        final rawFactories = e['factory_fx_presets'] ?? const [];
+        if (rawFactories is! List) return false;
+        try {
+          for (final row in rawFactories) {
+            if (row is! Map<String, dynamic>) return false;
+            factories.add(FxPreset.fromJson(row, factory: true, provider: driver));
+          }
+        } on FormatException {
+          return false;
+        }
         final controls = <DestinationControlVm>[];
         for (final row in rows) {
           if (row is! Map) return false;
@@ -816,6 +831,7 @@ class EngineState {
           }
           controls.add(control);
         }
+        factoryFxPresets = List.unmodifiable(factories);
         if (controls.length == destinationControls.length &&
             Iterable.generate(controls.length)
                 .every((i) => controls[i] == destinationControls[i])) {

@@ -12,6 +12,48 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
+        self.write_fx_transaction(target, control, value, expected, snapshot, context, None)
+            .await
+    }
+
+    pub(crate) async fn write_fx_preset_guarded(
+        &self,
+        target: &str,
+        preset: &openfader_core::fx::FxPresetValues,
+        snapshot: &[DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let expected = snapshot
+            .iter()
+            .find(|r| r.id == "algorithm")
+            .and_then(|r| r.current.as_ref())
+            .filter(|v| v.verified)
+            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
+            .value;
+        self.write_fx_transaction(
+            target,
+            "algorithm",
+            preset.algorithm as f32,
+            expected,
+            snapshot,
+            context,
+            Some(preset),
+        )
+        .await?;
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn write_fx_transaction(
+        &self,
+        target: &str,
+        control: &str,
+        value: f32,
+        expected: f32,
+        snapshot: &[DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+        preset: Option<&openfader_core::fx::FxPresetValues>,
+    ) -> anyhow::Result<DestinationControl> {
         let slot = (1..=4)
             .find(|slot| target == format!("fx/{slot:02}"))
             .ok_or_else(|| anyhow::anyhow!("FX target unavailable"))?;
@@ -60,7 +102,36 @@ impl Dl32sDriver {
                 .position(|a| *a == bank[0])
                 .expect("selector")]
             .0;
-            let pairs = if control == "algorithm" {
+            let pairs = if let Some(preset) = preset {
+                let schema = dl32s::algorithm(preset.algorithm)
+                    .ok_or_else(|| anyhow::anyhow!("FX preset algorithm unsupported"))?;
+                anyhow::ensure!(
+                    !schema.fields.is_empty()
+                        && rows.iter().filter(|r| r.preset).count() > 1
+                        && preset.parameters.len() == schema.fields.len(),
+                    "Complete valid FX source and exact target field set required"
+                );
+                let mut pairs = Vec::with_capacity(schema.fields.len() + 1);
+                for field in schema.fields {
+                    let value = *preset
+                        .parameters
+                        .get(field.id)
+                        .ok_or_else(|| anyhow::anyhow!("Missing FX preset field {}", field.id))?;
+                    let raw = field
+                        .encode(value)
+                        .ok_or_else(|| anyhow::anyhow!("Invalid FX preset field {}", field.id))?;
+                    pairs.push((bank[field.word], raw));
+                }
+                // Cross-algorithm selector FIRST avoids clamping target values
+                // against the old algorithm domain. Same-algorithm recalls use
+                // the independently verified selector-LAST sparse shape.
+                if preset.algorithm != algorithm {
+                    pairs.insert(0, (bank[0], preset.algorithm));
+                } else {
+                    pairs.push((bank[0], preset.algorithm));
+                }
+                pairs
+            } else if control == "algorithm" {
                 anyhow::ensure!(
                     value.fract() == 0.0 && dl32s::algorithm(value as u32).is_some(),
                     "FX algorithm unavailable in this slot"
@@ -133,7 +204,14 @@ impl Dl32sDriver {
         };
         session
             .write_multi_guarded(&pairs, VALUE_TYPE_PARAM, &authorize)
-            .await?;
+            .await
+            .map_err(|error| {
+                if preset.is_some() {
+                    anyhow::anyhow!("FX preset dispatch failed: {error}; result uncertain")
+                } else {
+                    error
+                }
+            })?;
         {
             let mut n = self
                 .native
@@ -185,7 +263,8 @@ impl Dl32sDriver {
                                     && new.1 == old.1.wrapping_add(u64::from(old.0 != *raw)),
                                 "FX readback differs or changed again; result uncertain"
                             );
-                        } else if control != "algorithm"
+                        } else if preset.is_some()
+                            || control != "algorithm"
                             || !banks::BANKS[slot as usize - 1][1..].contains(a)
                         {
                             anyhow::ensure!(

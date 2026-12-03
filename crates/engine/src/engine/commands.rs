@@ -360,7 +360,8 @@ impl Engine {
             cmd @ (Cmd::Offline { .. } | Cmd::OfflinePush { .. } | Cmd::OfflineDiscard) => {
                 self.apply_offline(cmd, writer, out, &policy).await
             }
-            cmd @ (Cmd::DestinationParam { .. }
+            cmd @ (Cmd::FxPreset { .. }
+            | Cmd::DestinationParam { .. }
             | Cmd::BusFader { .. }
             | Cmd::BusMute { .. }
             | Cmd::SubgroupFader { .. }

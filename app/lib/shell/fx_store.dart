@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../engine.dart';
 import '../core/fx_position_scale.dart';
+import '../core/fx_presets.dart';
 import '../core/access_limits.dart';
 import '../screens/fx.dart';
 import 'store_adapter.dart';
@@ -49,13 +50,36 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       );
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
-      app.destinationControlIsCurrent(control);
+      !app.fxPresetBusy(control.target) && app.destinationControlIsCurrent(control);
   @override
   Future<String?> setDestinationControl(
     DestinationControlVm control,
     double value,
   ) =>
-      app.setDestinationControl(control, value);
+      destinationControlIsCurrent(control)
+          ? app.setDestinationControl(control, value)
+          : Future.value('FX settings are changing. Reopen this control.');
+
+  @override
+  FxPresetTarget? captureFxPresetTarget(String target) => app.captureFxPresetTarget(target);
+  @override
+  String? fxPresetTargetError(FxPresetTarget target) => app.fxPresetTargetError(target);
+  @override
+  Future<List<FxPreset>> loadFxPresets(FxPresetTarget target) => app.loadFxPresets(target);
+  @override
+  Future<String?> saveFxPreset(FxPresetTarget target, String name) => app.saveFxPreset(target, name);
+  @override
+  Future<String?> renameFxPreset(FxPresetTarget target, String id, String name) => app.renameFxPreset(target, id, name);
+  @override
+  Future<String?> deleteFxPreset(FxPresetTarget target, String id) => app.deleteFxPreset(target, id);
+  @override
+  String? copyFxPreset(FxPresetTarget target) => app.copyFxPreset(target);
+  @override
+  bool canPasteFxPreset(FxPresetTarget target) => app.canPasteFxPreset(target);
+  @override
+  Future<String?> recallFxPreset(FxPresetTarget target, FxPreset preset) => app.recallFxPreset(target, preset);
+  @override
+  Future<String?> pasteFxPreset(FxPresetTarget target) => app.pasteFxPreset(target);
 
   @override
   Future<String?> tapDestinationControl(DestinationControlVm control) async {

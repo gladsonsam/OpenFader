@@ -545,6 +545,11 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (cmd == 'clear_solo') {
       return canClearSolos;
     }
+    if (cmd == 'fx_preset') {
+      return accessFamilyAllowed(AccessFamily.fx) &&
+          command['target'] is String &&
+          accessTargetAllowed(command['target'] as String);
+    }
     if (cmd == 'destination_param') {
       final control = engine.destinationControls
           .where(

@@ -139,6 +139,9 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'input_processor_result') {
           _receiveInputProcessorResult(e);
         }
+        if (e['type'] == 'fx_preset_result') {
+          _receiveFxPresetResult(e);
+        }
         if (e['type'] == 'destination_control_result') {
           _receiveDestinationResult(e);
         }

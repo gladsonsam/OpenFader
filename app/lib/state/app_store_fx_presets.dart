@@ -1,0 +1,244 @@
+part of 'app_store.dart';
+
+abstract interface class _AppStoreFxPresetsContract implements FxPresetStore {
+  void _receiveFxPresetResult(Map<String, dynamic> event);
+  bool fxPresetBusy(String target);
+}
+
+mixin _AppStoreFxPresets on _AppStoreContext {
+  final FxPresetLibrary _fxLibrary = FxPresetLibrary();
+  final Expando<bool> _fxTargets = Expando<bool>();
+  final Map<String, Completer<String?>> _fxRequests = {};
+  final Set<String> _fxBusy = {};
+  FxPreset? _fxClipboard;
+  int _fxSequence = 0;
+
+  @override
+  bool fxPresetBusy(String target) => _fxBusy.contains(target);
+
+  List<DestinationControlVm> _fxRows(String target) => engine
+      .destinationControls
+      .where((r) => r.target == target && r.surface == 'fx')
+      .toList();
+
+  @override
+  FxPresetTarget? captureFxPresetTarget(String target) {
+    final rows = _fxRows(target);
+    if (rows.isEmpty) return null;
+    final captured = FxPresetTarget(
+      engine.driver,
+      engine.session,
+      controlAccessEpoch,
+      rows,
+    );
+    _fxTargets[captured] = true;
+    return fxPresetTargetError(captured) == null ? captured : null;
+  }
+
+  @override
+  String? fxPresetTargetError(FxPresetTarget target) {
+    if (_fxTargets[target] != true ||
+        _presetDisposed ||
+        !_online ||
+        !engine.connected ||
+        locked ||
+        target.driver != engine.driver ||
+        target.session != engine.session ||
+        target.accessEpoch != controlAccessEpoch ||
+        !accessFamilyAllowed(AccessFamily.fx) ||
+        !accessTargetAllowed(target.target)) {
+      return 'FX connection or access changed. Reopen presets.';
+    }
+    if (_fxBusy.contains(target.target)) return 'An FX recall is pending.';
+    final rows = _fxRows(target.target);
+    if (!listEquals(rows, target.controls)) {
+      return 'FX settings changed. Reopen presets.';
+    }
+    final fields = rows.where((r) => r.preset).toList();
+    if (fields.length < 2 ||
+        !fields.any((r) => r.id == 'algorithm') ||
+        fields.any(
+          (r) =>
+              !destinationControlIsCurrent(r) ||
+              r.authority != 'verified' ||
+              r.revision == null ||
+              r.generation == null,
+        )) {
+      return 'Complete verified FX values are unavailable for presets.';
+    }
+    return null;
+  }
+
+  FxPresetValues _fxValues(FxPresetTarget target) => FxPresetValues(
+    target.controls.firstWhere((r) => r.id == 'algorithm').value!.toInt(),
+    {
+      for (final r in target.controls)
+        if (r.preset && r.id != 'algorithm') r.id: r.value!,
+    },
+  );
+
+  void _requireFxTarget(FxPresetTarget target) {
+    final error = fxPresetTargetError(target);
+    if (error != null) throw StateError(error);
+  }
+
+  @override
+  Future<List<FxPreset>> loadFxPresets(FxPresetTarget target) async {
+    _requireFxTarget(target);
+    final rows = await _fxLibrary.load();
+    _requireFxTarget(target);
+    return [
+      ...engine.factoryFxPresets.where((r) => r.driver == target.driver),
+      ...rows.where((r) => r.driver == target.driver),
+    ];
+  }
+
+  @override
+  Future<String?> saveFxPreset(FxPresetTarget target, String name) async {
+    try {
+      _requireFxTarget(target);
+      final error = fxPresetNameError(name);
+      if (error != null) return error;
+      final preset = FxPreset(
+        id: 'fx-${DateTime.now().microsecondsSinceEpoch}-${++_fxSequence}',
+        name: name.trim(),
+        driver: target.driver,
+        values: _fxValues(target),
+      );
+      await _fxLibrary.mutate((rows) {
+        _requireFxTarget(target);
+        rows.add(preset);
+      });
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  @override
+  Future<String?> renameFxPreset(
+    FxPresetTarget target,
+    String id,
+    String name,
+  ) async {
+    try {
+      final error = fxPresetNameError(name);
+      if (error != null) return error;
+      await _fxLibrary.mutate((rows) {
+        _requireFxTarget(target);
+        final index = rows.indexWhere(
+          (r) => r.id == id && r.driver == target.driver,
+        );
+        if (index < 0) throw StateError('User preset no longer exists.');
+        final old = rows[index];
+        rows[index] = FxPreset(
+          id: old.id,
+          name: name.trim(),
+          driver: old.driver,
+          values: old.values,
+        );
+      });
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  @override
+  Future<String?> deleteFxPreset(FxPresetTarget target, String id) async {
+    try {
+      await _fxLibrary.mutate((rows) {
+        _requireFxTarget(target);
+        if (!rows.any((r) => r.id == id && r.driver == target.driver)) {
+          throw StateError('User preset no longer exists.');
+        }
+        rows.removeWhere((r) => r.id == id && r.driver == target.driver);
+      });
+      return null;
+    } catch (e) {
+      return e.toString();
+    }
+  }
+
+  @override
+  String? copyFxPreset(FxPresetTarget target) {
+    final error = fxPresetTargetError(target);
+    if (error != null) return error;
+    _fxClipboard = FxPreset(
+      id: 'clipboard',
+      name: 'Copied FX',
+      driver: target.driver,
+      values: _fxValues(target),
+    );
+    notifyListeners();
+    return null;
+  }
+
+  @override
+  bool canPasteFxPreset(FxPresetTarget target) =>
+      _fxClipboard?.driver == target.driver &&
+      fxPresetTargetError(target) == null;
+
+  @override
+  Future<String?> pasteFxPreset(FxPresetTarget target) async {
+    final preset = _fxClipboard;
+    if (preset == null || preset.driver != target.driver) {
+      return 'Copy FX from this provider first.';
+    }
+    return recallFxPreset(target, preset);
+  }
+
+  @override
+  Future<String?> recallFxPreset(FxPresetTarget target, FxPreset preset) async {
+    final error = fxPresetTargetError(target);
+    if (error != null) return error;
+    if (preset.driver != target.driver) return 'FX preset provider differs.';
+    // Revalidate primitives locally; exact field set/domains are provider-owned.
+    try {
+      FxPresetValues.fromJson(preset.values.toJson());
+    } catch (e) {
+      return e.toString();
+    }
+    final id = 'fx-${engine.session}-${++_fxSequence}';
+    final done = Completer<String?>();
+    _fxRequests[id] = done;
+    _fxBusy.add(target.target);
+    notifyListeners();
+    try {
+      await _command(_clientId, Cmds.fxPreset(id, target, preset.values));
+      final result = await done.future.timeout(
+        const Duration(seconds: 15),
+        onTimeout: () => 'No complete FX readback received; result uncertain.',
+      );
+      if (_presetDisposed ||
+          target.driver != engine.driver ||
+          target.session != engine.session ||
+          target.accessEpoch != controlAccessEpoch ||
+          !engine.connected ||
+          !accessFamilyAllowed(AccessFamily.fx) ||
+          !accessTargetAllowed(target.target)) {
+        return 'FX connection or access changed; result uncertain.';
+      }
+      return result;
+    } catch (e) {
+      return 'FX recall failed: $e; result uncertain.';
+    } finally {
+      _fxRequests.remove(id);
+      _fxBusy.remove(target.target);
+      if (!_presetDisposed) notifyListeners();
+    }
+  }
+
+  @override
+  void _receiveFxPresetResult(Map<String, dynamic> event) {
+    if (event['epoch'] != engine.syncEpoch) return;
+    final done = _fxRequests[event['request_id']];
+    if (done == null || done.isCompleted) return;
+    done.complete(
+      event['accepted'] == true
+          ? null
+          : event['message'] as String? ??
+                'FX readback unavailable; result uncertain.',
+    );
+  }
+}

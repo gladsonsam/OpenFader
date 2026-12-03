@@ -511,3 +511,19 @@ mod tests {
         assert!(fx_type_meta("Reverb").is_none());
     }
 }
+
+/// Portable only within the owning provider's schema. No raw addresses or defaults.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxPresetValues {
+    pub algorithm: u32,
+    pub parameters: std::collections::BTreeMap<String, f32>,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FxFactoryPreset {
+    pub id: String,
+    pub name: String,
+    pub values: FxPresetValues,
+}

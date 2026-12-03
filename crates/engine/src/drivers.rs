@@ -550,6 +550,15 @@ pub trait DynDriver: Send + Sync {
         let _ = (target, control, value, expected, snapshot);
         anyhow::bail!("guarded processor recall not supported")
     }
+    fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> { Vec::new() }
+    async fn apply_fx_preset_guarded(
+        &self, target: &str, values: &openfader_core::fx::FxPresetValues,
+        snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let _ = (target, values, snapshot, context);
+        anyhow::bail!("FX presets unavailable for this provider")
+    }
     async fn set_fx_control_guarded(
         &self,
         target: &str,
@@ -1450,6 +1459,10 @@ macro_rules! impl_dyn_driver {
     async fn set_destination_control_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl]) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
         MixerDriver::set_destination_control_guarded(self, target, control, value, expected, snapshot).await
     }
+        fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> { MixerDriver::factory_fx_presets(self) }
+        async fn apply_fx_preset_guarded(&self, target: &str, values: &openfader_core::fx::FxPresetValues, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
+            MixerDriver::apply_fx_preset_guarded(self, target, values, snapshot, context).await
+        }
         async fn set_fx_control_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
             MixerDriver::set_fx_control_guarded(self, target, control, value, expected, snapshot, context).await
         }

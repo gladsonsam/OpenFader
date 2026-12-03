@@ -1,5 +1,6 @@
 //! Provider FX catalogue and evidence. No optimistic values or algorithm defaults.
 mod banks;
+pub(crate) mod factory;
 mod source;
 mod specs;
 mod writes;
@@ -119,6 +120,9 @@ impl FxState {
             .map(|f| raw(bank[f.word]).and_then(|v| f.decode(v)))
             .collect();
         if let Some(values) = values {
+            // This provider explicitly supports complete known-schema presets.
+            // Common controls added below remain excluded.
+            rows[0].preset = !algorithm.fields.is_empty();
             for (field, value) in algorithm.fields.iter().zip(values) {
                 let mut row = field.control(slot, algorithm, Some(value), revision, generation);
                 // Preserve the original 55 descriptor domains/labels/precision.
@@ -137,11 +141,13 @@ impl FxState {
                         step: None,
                     });
                 }
+                row.preset = true;
                 rows.push(row);
             }
         }
         for spec in banks::common(slot) {
             let mut row = dl32s::selector(slot, current, revision, generation);
+            row.preset = false;
             row.id = spec.id.to_string();
             row.label = spec.label.to_string();
             row.description = if spec.id == "mute" {

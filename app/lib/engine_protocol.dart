@@ -2,9 +2,19 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'core/destination_controls.dart';
+import 'core/fx_presets.dart';
 import 'core/local_library.dart';
 
 class Cmds {
+  static String fxPreset(
+    String requestId, FxPresetTarget target, FxPresetValues values,
+  ) => jsonEncode({
+    'cmd': 'fx_preset', 'request_id': requestId,
+    'epoch': target.controls.first.epoch, 'target': target.target,
+    'values': values.toJson(),
+    'guard': target.controls.map((r) => r.descriptor).toList(),
+  });
+
   static String consoleControls(String requestId, String path) => jsonEncode({
         'cmd': 'console_controls', 'request_id': requestId, 'path': path,
       });

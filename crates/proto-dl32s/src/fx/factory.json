@@ -1,0 +1,1147 @@
+[
+  {
+    "id": "dl32s-factory-fx-124",
+    "name": "Large Room - Bright",
+    "values": {
+      "algorithm": 6,
+      "parameters": {
+        "predelay": 26.695015860860792,
+        "decay": 4.189089695681098,
+        "diffusion": 6.251328868477849,
+        "hf_damping": 6606.610011058751,
+        "lr_rolloff": 17668.35720840294,
+        "lr_bass_boost": -11.679069439126595,
+        "er_level": 0.13347507930430424,
+        "lr_level": 0,
+        "mod_depth": 0.23583057221023176,
+        "er_rolloff": 16583.872189055473,
+        "mod_rate": 2.501594642173419,
+        "lf_damping": 4170.22705078125
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-125",
+    "name": "Large Plate - Med. Bright",
+    "values": {
+      "algorithm": 2,
+      "parameters": {
+        "predelay": 37.539866054335484,
+        "decay": 2.7841660909127857,
+        "diffusion": 0,
+        "hf_damping": 15390.938667773255,
+        "lr_rolloff": 3841.173211722705,
+        "lr_bass_boost": -12.179600986517734,
+        "er_level": 1.0010630947822783,
+        "lr_level": 2.6027640464339274,
+        "mod_depth": 0.12738207027548482,
+        "er_rolloff": 13167.744378110941,
+        "mod_rate": 1.3336876982607597,
+        "lf_damping": 60.936466217041016
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-126",
+    "name": "Large Plate - Dark",
+    "values": {
+      "algorithm": 2,
+      "parameters": {
+        "predelay": 37.539866054335484,
+        "decay": 2.7841660909127857,
+        "diffusion": 6.890896956810972,
+        "hf_damping": 15390.938667773255,
+        "lr_rolloff": 5196.779485907042,
+        "lr_bass_boost": -12.179600986517734,
+        "er_level": 0.06673753965215212,
+        "lr_level": 2.6027640464339274,
+        "mod_depth": 0.12738207027548482,
+        "er_rolloff": 13167.744378110941,
+        "mod_rate": 1.3336876982607597,
+        "lf_damping": 60.936466217041016
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-127",
+    "name": "Tape Echo - Long",
+    "values": {
+      "algorithm": 12,
+      "parameters": {
+        "time": 608.1303221583605,
+        "feedback": 25.283388555795366,
+        "hf_damping": 3461.6034549510896
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-128",
+    "name": "Hall - At the Symphony",
+    "values": {
+      "algorithm": 7,
+      "parameters": {
+        "predelay": 14.974872745766973,
+        "decay": 4.98793907484767,
+        "diffusion": 5.014085173451343,
+        "hf_damping": 17797.840195773493,
+        "lr_rolloff": 14144.54279202772,
+        "lr_bass_boost": 0.047202907118881754,
+        "er_level": 0.01683578228168159,
+        "lr_level": -0.009724830512276128,
+        "mod_depth": 0.4772226060581429,
+        "er_rolloff": 20000,
+        "mod_rate": 1.0326439851867015,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-129",
+    "name": "Sweep Filter Manual - LPF",
+    "values": {
+      "algorithm": 23,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 0,
+        "upper_frequency": 517.5299072265625,
+        "lower_frequency": 20,
+        "upper_q": 8.0084228515625,
+        "lower_q": 8.025516510009766,
+        "upper_gain": -0.015946421734193805,
+        "lower_gain": -0.008504758258235157,
+        "attack": 0,
+        "position": 0.7758238984562666
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-130",
+    "name": "Gated - Bright",
+    "values": {
+      "algorithm": 9,
+      "parameters": {
+        "predelay": 0,
+        "decay": 4,
+        "diffusion": 8.475913523549583,
+        "hf_damping": 10402.307578774895,
+        "lr_rolloff": 20000,
+        "lr_bass_boost": -7.090863588041146,
+        "er_level": -0.8008504758258237,
+        "lr_level": 0.06673753965215212,
+        "mod_depth": 0.21636545647835412,
+        "er_rolloff": 20000,
+        "mod_rate": 1.4449169310143464,
+        "lf_damping": 128.89102172851562,
+        "gate_release": 356.64102690250115
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-131",
+    "name": "Sweep Filter Manual - HPF",
+    "values": {
+      "algorithm": 23,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 1,
+        "upper_frequency": 690.3482055664062,
+        "lower_frequency": 20,
+        "upper_q": 8.0084228515625,
+        "lower_q": 8.025516510009766,
+        "upper_gain": -0.015946421734193805,
+        "lower_gain": -0.008504758258235157,
+        "attack": 0,
+        "position": 0.7758238984562666
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-132",
+    "name": "Sweep Filter Manual - Bandpass",
+    "values": {
+      "algorithm": 23,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 8,
+        "upper_frequency": 2452.747314453125,
+        "lower_frequency": 112.39947509765625,
+        "upper_q": 8.0084228515625,
+        "lower_q": 8.025516510009766,
+        "upper_gain": -0.015946421734193805,
+        "lower_gain": -0.008504758258235157,
+        "attack": 0,
+        "position": 0.7758238984562666
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-133",
+    "name": "Sweep Filter LFO - Slow Rise",
+    "values": {
+      "algorithm": 25,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 0,
+        "upper_frequency": 1517.3936767578125,
+        "lower_frequency": 52.12866973876953,
+        "upper_q": 11.973745346069336,
+        "lower_q": 9.016846656799316,
+        "upper_gain": 13.998936905217722,
+        "lower_gain": 12.00425237912912,
+        "rate": 0.47271782210800417,
+        "waveform": 2,
+        "attack": 0.8720863823333754
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-134",
+    "name": "Sweep Filter LFO - Slow HPF",
+    "values": {
+      "algorithm": 25,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 1,
+        "upper_frequency": 7473.087890625,
+        "lower_frequency": 384.294921875,
+        "upper_q": 11.973745346069336,
+        "lower_q": 6.25836181640625,
+        "upper_gain": 13.998936905217722,
+        "lower_gain": 12.00425237912912,
+        "rate": 0.8612415321336854,
+        "waveform": 2,
+        "attack": 0.7330498413913921
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-135",
+    "name": "Sweep Filter LFO - Fast Upper Mid",
+    "values": {
+      "algorithm": 25,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 2,
+        "upper_frequency": 2700.001708984375,
+        "lower_frequency": 621.1828002929688,
+        "upper_q": 12.965075492858887,
+        "lower_q": 8.973745346069336,
+        "upper_gain": 13.998936905217722,
+        "lower_gain": 12.00425237912912,
+        "rate": 3.9971829059123984,
+        "waveform": 0,
+        "attack": 0.7608571495797888
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-136",
+    "name": "Sweep Filter LFO - Wah",
+    "values": {
+      "algorithm": 25,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 8,
+        "upper_frequency": 4119.95263671875,
+        "lower_frequency": 261.710205078125,
+        "upper_q": 9.861780166625977,
+        "lower_q": 5.827348709106445,
+        "upper_gain": 11.49627916826202,
+        "lower_gain": 8,
+        "rate": 0.6392279835475816,
+        "waveform": 2,
+        "attack": 0.6412857243696831
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-137",
+    "name": "Sweep Filer Auto - Outside",
+    "values": {
+      "algorithm": 24,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 0,
+        "upper_frequency": 9592.8720703125,
+        "lower_frequency": 465.67877197265625,
+        "upper_q": 10.46519947052002,
+        "lower_q": 9.878872871398926,
+        "upper_gain": 7.575448713698094,
+        "lower_gain": 6.915514980652532,
+        "auto_upper_level": -18.10803994840674,
+        "auto_lower_level": -29.099535190148515,
+        "attack": 0.7219269181160335
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-138",
+    "name": "Sweep Filter Auto - Aliens",
+    "values": {
+      "algorithm": 24,
+      "parameters": {
+        "enable": true,
+        "sweep_type": 8,
+        "upper_frequency": 4199.853515625,
+        "lower_frequency": 200,
+        "upper_q": 5.379242420196533,
+        "lower_q": 7.2065911293029785,
+        "upper_gain": 10.912325696305693,
+        "lower_gain": 10.586079661520891,
+        "auto_upper_level": -23.224584655071723,
+        "auto_lower_level": -40,
+        "attack": 1
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-139",
+    "name": "Stereo Chorus - Soft",
+    "values": {
+      "algorithm": 20,
+      "parameters": {
+        "rate": 0.45870614734644743,
+        "depth": 0.6726833838499433,
+        "delay_time": 3.614950064491567,
+        "waveform": 0,
+        "voices": 3,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-140",
+    "name": "Stereo Chorus - Slow",
+    "values": {
+      "algorithm": 20,
+      "parameters": {
+        "rate": 0.32105997183460205,
+        "depth": 0.6726833838499433,
+        "delay_time": 10.010630947822797,
+        "waveform": 2,
+        "voices": 3,
+        "hf_damping": 16963.441945827086
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-141",
+    "name": "Stereo Chorus - Thicken",
+    "values": {
+      "algorithm": 20,
+      "parameters": {
+        "rate": 0.10082609101564946,
+        "depth": 0.3022900387804998,
+        "delay_time": 0,
+        "waveform": 2,
+        "voices": 3,
+        "hf_damping": 3407.379203983716
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-142",
+    "name": "Stereo Chorus - Fast",
+    "values": {
+      "algorithm": 20,
+      "parameters": {
+        "rate": 4.436680619638779,
+        "depth": 0.5,
+        "delay_time": 2.0749171663069537,
+        "waveform": 2,
+        "voices": 3,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-143",
+    "name": "Spring - Small and Bright",
+    "values": {
+      "algorithm": 10,
+      "parameters": {
+        "predelay": 36.705646808683575,
+        "decay": 1.9942550943718955,
+        "diffusion": 5,
+        "hf_damping": 20000,
+        "lr_rolloff": 18102.151216141927,
+        "lr_bass_boost": -6.173222417824057,
+        "er_level": 6.9407041238238065,
+        "lr_level": -4.204464998085575,
+        "mod_depth": 0.1301628010943245,
+        "er_rolloff": 18969.739231619904,
+        "mod_rate": 1.3893023146375532,
+        "lf_damping": 60.936466217041016
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-144",
+    "name": "Spring - Large and Bright",
+    "values": {
+      "algorithm": 10,
+      "parameters": {
+        "predelay": 69.24019738910766,
+        "decay": 2.9853075580571824,
+        "diffusion": 5,
+        "hf_damping": 10998.774339416002,
+        "lr_rolloff": 14089.556644556289,
+        "lr_bass_boost": 0,
+        "er_level": 0,
+        "lr_level": 0,
+        "mod_depth": 0.5,
+        "er_rolloff": 5413.676489776534,
+        "mod_rate": 1,
+        "lf_damping": 162.3038787841797
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-145",
+    "name": "Spring - Large",
+    "values": {
+      "algorithm": 10,
+      "parameters": {
+        "predelay": 69.24019738910766,
+        "decay": 2.9853075580571824,
+        "diffusion": 5,
+        "hf_damping": 10998.774339416002,
+        "lr_rolloff": 8396.010292982075,
+        "lr_bass_boost": 0,
+        "er_level": 0,
+        "lr_level": 0,
+        "mod_depth": 0.5,
+        "er_rolloff": 5413.676489776534,
+        "mod_rate": 1,
+        "lf_damping": 162.3038787841797
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-146",
+    "name": "Rotary - Helicopter",
+    "values": {
+      "algorithm": 18,
+      "parameters": {
+        "mod_depth": 0.6754518152824688,
+        "tremolo_depth": 0.716684372992109,
+        "acceleration": 0.75,
+        "rate_high": 7.002821395391196,
+        "rate_low": 7.0013732523164585,
+        "hf_damping": 16041.629679381736,
+        "speed": 0,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-147",
+    "name": "Rotary - Fast and Wide",
+    "values": {
+      "algorithm": 18,
+      "parameters": {
+        "mod_depth": 0.6921362001955068,
+        "tremolo_depth": 0.49978736912261507,
+        "acceleration": 0.75,
+        "rate_high": 3.479079302287955,
+        "rate_low": 3.505160394315586,
+        "hf_damping": 16041.629679381736,
+        "speed": 1,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-148",
+    "name": "Rotary - Fast and Mono",
+    "values": {
+      "algorithm": 18,
+      "parameters": {
+        "mod_depth": 0.30005315473911404,
+        "tremolo_depth": 0.2995747501661592,
+        "acceleration": 0.25,
+        "rate_high": 5.984239696603541,
+        "rate_low": 6.03785002373354,
+        "hf_damping": 8016.440536210462,
+        "speed": 0,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-149",
+    "name": "Rotary - Depth",
+    "values": {
+      "algorithm": 18,
+      "parameters": {
+        "mod_depth": 0.5642225825288822,
+        "tremolo_depth": 0.2995747501661592,
+        "acceleration": 0.25,
+        "rate_high": 0.9739189079723689,
+        "rate_low": 3.037163397575312,
+        "hf_damping": 2268.6699336688725,
+        "speed": 0,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-150",
+    "name": "Plate - Shortest",
+    "values": {
+      "algorithm": 2,
+      "parameters": {
+        "predelay": 4.171096228259498,
+        "decay": 1,
+        "diffusion": 3.003189284346839,
+        "hf_damping": 15174.041663903761,
+        "lr_rolloff": 10239.634825872776,
+        "lr_bass_boost": 3.552713678800501e-15,
+        "er_level": 0.06673753965215212,
+        "lr_level": 0,
+        "mod_depth": 0.474973422630443,
+        "er_rolloff": 10293.859076840148,
+        "mod_rate": 1,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-151",
+    "name": "Ping Pong - Slap",
+    "values": {
+      "algorithm": 14,
+      "parameters": {
+        "time_l": 95.2523299315726,
+        "time_r": 99.67369193352752,
+        "feedback": 21.668438491303803,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-152",
+    "name": "Ping Pong - Medium",
+    "values": {
+      "algorithm": 14,
+      "parameters": {
+        "time_l": 227.89318999022464,
+        "time_r": 241.1572759960897,
+        "feedback": 21.668438491303803,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-153",
+    "name": "Ping Pong - Long",
+    "values": {
+      "algorithm": 14,
+      "parameters": {
+        "time_l": 608.1303221583605,
+        "time_r": 656.7653041798661,
+        "feedback": 21.668438491303803,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-154",
+    "name": "Phaser - Wobble Mono",
+    "values": {
+      "algorithm": 16,
+      "parameters": {
+        "rate": 4.690975245243972,
+        "depth": 0.4043674586045437,
+        "waveform": 1,
+        "notch_frequency": 2000,
+        "filter_number": 7,
+        "feedback": 0.10010630947822818,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-155",
+    "name": "Phaser - Wobble",
+    "values": {
+      "algorithm": 16,
+      "parameters": {
+        "rate": 5.0517472616963905,
+        "depth": 0.509479083556683,
+        "waveform": 2,
+        "notch_frequency": 1488.549806097501,
+        "filter_number": 10,
+        "feedback": 0.3003189284346841,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-156",
+    "name": "Phaser - Mono Long",
+    "values": {
+      "algorithm": 16,
+      "parameters": {
+        "rate": 0.16744919280211157,
+        "depth": 0.42689137823714496,
+        "waveform": 2,
+        "notch_frequency": 1488.549806097501,
+        "filter_number": 8,
+        "feedback": 0.50053154739114,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-157",
+    "name": "Phaser - Long Stereo",
+    "values": {
+      "algorithm": 16,
+      "parameters": {
+        "rate": 0.11194580565558566,
+        "depth": 1,
+        "waveform": 2,
+        "notch_frequency": 1488.549806097501,
+        "filter_number": 6,
+        "feedback": 0.29475746679700454,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-158",
+    "name": "Flanger - Soft Mono",
+    "values": {
+      "algorithm": 21,
+      "parameters": {
+        "rate": 0.2151754113592725,
+        "depth": 0.3751860445671311,
+        "delay_time": 0,
+        "waveform": 2,
+        "feedback": 0.6955614592534933,
+        "hf_damping": 12842.3988723067,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-159",
+    "name": "Multi - Doubler with Echo",
+    "values": {
+      "algorithm": 15,
+      "parameters": {
+        "time_1": 51.03870991202193,
+        "time_2": 550.6526161329447,
+        "feedback": 20,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-160",
+    "name": "Flanger - Slow Stereo",
+    "values": {
+      "algorithm": 21,
+      "parameters": {
+        "rate": 0.05000000074505806,
+        "depth": 0.8456856991148025,
+        "delay_time": 0,
+        "waveform": 2,
+        "feedback": 0.6955614592534933,
+        "hf_damping": 8450.23454394945,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-161",
+    "name": "Flanger - Fast Stereo",
+    "values": {
+      "algorithm": 21,
+      "parameters": {
+        "rate": 3.7512713311858428,
+        "depth": 0.20000000298023224,
+        "delay_time": 0,
+        "waveform": 0,
+        "feedback": 0.14497675712323965,
+        "hf_damping": 14306.453648425782,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-162",
+    "name": "Flanger - Fast Mono",
+    "values": {
+      "algorithm": 21,
+      "parameters": {
+        "rate": 3.269509716894384,
+        "depth": 0.20000000298023224,
+        "delay_time": 0,
+        "waveform": 0,
+        "feedback": 0.3118206062536195,
+        "hf_damping": 12842.3988723067,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-163",
+    "name": "Doubler - Short",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 33.35326190420166,
+        "feedback": 9.989369052177205,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-164",
+    "name": "Doubler - Medium",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 64.30279591788712,
+        "feedback": 9.989369052177205,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-165",
+    "name": "Club - Warm",
+    "values": {
+      "algorithm": 3,
+      "parameters": {
+        "predelay": 14.181727176082294,
+        "decay": 0.9769607662861488,
+        "diffusion": 3.298438726596406,
+        "hf_damping": 5251.003736874414,
+        "lr_rolloff": 11324.119845220244,
+        "lr_bass_boost": 0,
+        "er_level": 7.795535001914427,
+        "lr_level": 3.804039760172664,
+        "mod_depth": 0.13850499355084347,
+        "er_rolloff": 11974.810856828724,
+        "mod_rate": 1.3336876982607597,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-166",
+    "name": "Vox Tripler - Stereo",
+    "values": {
+      "algorithm": 13,
+      "parameters": {
+        "time_l": 15.667813896381382,
+        "time_r": 33.35326190420166,
+        "feedback": 9.989369052177205,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-167",
+    "name": "Club - Bright",
+    "values": {
+      "algorithm": 3,
+      "parameters": {
+        "predelay": 14.181727176082294,
+        "decay": 0.9769607662861488,
+        "diffusion": 10,
+        "hf_damping": 18915.51498065253,
+        "lr_rolloff": 20000,
+        "lr_bass_boost": 0,
+        "er_level": 12,
+        "lr_level": 3.804039760172664,
+        "mod_depth": 0.13850499355084347,
+        "er_rolloff": 20000,
+        "mod_rate": 1.3336876982607597,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-168",
+    "name": "Cathedral - Huge",
+    "values": {
+      "algorithm": 8,
+      "parameters": {
+        "predelay": 50.05315473911398,
+        "decay": 7,
+        "diffusion": 5,
+        "hf_damping": 11161.447092318123,
+        "lr_rolloff": 10022.73782200328,
+        "lr_bass_boost": 0,
+        "er_level": 0,
+        "lr_level": 0,
+        "mod_depth": 0.5,
+        "er_rolloff": 10402.307578774895,
+        "mod_rate": 1,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-169",
+    "name": "Mono Slap - Short",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 55.460071913977025,
+        "feedback": 7.208638233337538,
+        "hf_damping": 12462.829115535087
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-170",
+    "name": "Mono Slap - Medium",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 99.6736919335277,
+        "feedback": 7.208638233337538,
+        "hf_damping": 12462.829115535087
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-171",
+    "name": "Mono Slap - Long",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 139.46594995112332,
+        "feedback": 7.208638233337538,
+        "hf_damping": 12462.829115535087
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-172",
+    "name": "Mono Echo - Short",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 223.4718279882696,
+        "feedback": 9.989369052177205,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-173",
+    "name": "Mono Echo - Medium",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 400.32630806647234,
+        "feedback": 25.0053154739114,
+        "hf_damping": 3515.8277059184625
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-174",
+    "name": "Mono Echo - Long",
+    "values": {
+      "algorithm": 11,
+      "parameters": {
+        "time": 608.1303221583605,
+        "feedback": 25.0053154739114,
+        "hf_damping": 3515.8277059184625
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-175",
+    "name": "Mono Chorus - Soft",
+    "values": {
+      "algorithm": 19,
+      "parameters": {
+        "rate": 0.5137646175511847,
+        "depth": 0.4043674586045437,
+        "delay_time": 0,
+        "waveform": 0,
+        "voices": 2,
+        "hf_damping": 17722.581459370314
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-176",
+    "name": "Tremolo - Movement",
+    "values": {
+      "algorithm": 17,
+      "parameters": {
+        "rate": 1.1980179804629765,
+        "depth": 0.5223112887552163,
+        "waveform": 2,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-177",
+    "name": "Mono Chorus - Slow",
+    "values": {
+      "algorithm": 19,
+      "parameters": {
+        "rate": 0.48623538244881576,
+        "depth": 0.8097980119913668,
+        "delay_time": 3.8823921985527363,
+        "waveform": 2,
+        "voices": 2,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-178",
+    "name": "Tremolo - Mono Slow",
+    "values": {
+      "algorithm": 17,
+      "parameters": {
+        "rate": 1.6420450776351838,
+        "depth": 0.5223112887552163,
+        "waveform": 0,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-179",
+    "name": "Mono Chorus - Fast",
+    "values": {
+      "algorithm": 19,
+      "parameters": {
+        "rate": 4.615620647804177,
+        "depth": 0.8097980119913668,
+        "delay_time": 2.4920267891329035,
+        "waveform": 2,
+        "voices": 2,
+        "hf_damping": 10076.962072970655
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-180",
+    "name": "Mono Chorus - Deep",
+    "values": {
+      "algorithm": 19,
+      "parameters": {
+        "rate": 0.2522368840786783,
+        "depth": 1,
+        "delay_time": 2.4920267891329035,
+        "waveform": 0,
+        "voices": 2,
+        "hf_damping": 13059.295876176195
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-181",
+    "name": "Tremolo - Fast and Wide",
+    "values": {
+      "algorithm": 17,
+      "parameters": {
+        "rate": 7.053625324421458,
+        "depth": 0.7625664315029634,
+        "waveform": 1,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-182",
+    "name": "Tight Plate - Dark",
+    "values": {
+      "algorithm": 2,
+      "parameters": {
+        "predelay": 0,
+        "decay": 1,
+        "diffusion": 10,
+        "hf_damping": 15174.041663903761,
+        "lr_rolloff": 12896.623123274077,
+        "lr_bass_boost": -11.929335212822163,
+        "er_level": 12,
+        "lr_level": 0.40042523791291273,
+        "mod_depth": 0.474973422630443,
+        "er_rolloff": 20000,
+        "mod_rate": 1,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-183",
+    "name": "Tight Plate - Bright",
+    "values": {
+      "algorithm": 2,
+      "parameters": {
+        "predelay": 0,
+        "decay": 1,
+        "diffusion": 10,
+        "hf_damping": 15174.041663903761,
+        "lr_rolloff": 15933.181177446993,
+        "lr_bass_boost": -11.929335212822163,
+        "er_level": 12,
+        "lr_level": 0.40042523791291273,
+        "mod_depth": 0.474973422630443,
+        "er_rolloff": 20000,
+        "mod_rate": 1,
+        "lf_damping": 20
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-184",
+    "name": "Tape Slap - Short",
+    "values": {
+      "algorithm": 12,
+      "parameters": {
+        "time": 81.98824392570738,
+        "feedback": 6.930565151453573,
+        "hf_damping": 12462.829115535087
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-185",
+    "name": "Tape Slap - Medium",
+    "values": {
+      "algorithm": 12,
+      "parameters": {
+        "time": 99.67369193352765,
+        "feedback": 6.930565151453573,
+        "hf_damping": 12462.829115535087
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-186",
+    "name": "Tape Slap - Long",
+    "values": {
+      "algorithm": 12,
+      "parameters": {
+        "time": 139.46594995112326,
+        "feedback": 6.930565151453573,
+        "hf_damping": 12462.829115535087
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-187",
+    "name": "Tape Echo - Short",
+    "values": {
+      "algorithm": 12,
+      "parameters": {
+        "time": 223.47182798826955,
+        "feedback": 10.267442134061172,
+        "hf_damping": 20000
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-188",
+    "name": "Tape Echo - Medium",
+    "values": {
+      "algorithm": 12,
+      "parameters": {
+        "time": 400.3263080664723,
+        "feedback": 25.283388555795366,
+        "hf_damping": 3461.6034549510896
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-189",
+    "name": "Mod Delay - Slap",
+    "values": {
+      "algorithm": 22,
+      "parameters": {
+        "rate": 0.2797661191810473,
+        "depth": 0.6756112809899267,
+        "delay_time": 106.02605758679641,
+        "waveform": 2,
+        "feedback": 0.7394617818351273,
+        "hf_damping": 7578.80056384665,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-190",
+    "name": "Mod Delay - Medium",
+    "values": {
+      "algorithm": 22,
+      "parameters": {
+        "rate": 0.4587061473464464,
+        "depth": 0.4128322186095784,
+        "delay_time": 294.44837787137214,
+        "waveform": 2,
+        "feedback": 0.5559335477917093,
+        "hf_damping": 7578.80056384665,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-191",
+    "name": "Mod Delay - Long Stereo",
+    "values": {
+      "algorithm": 22,
+      "parameters": {
+        "rate": 0.678940028165399,
+        "depth": 0.4128322186095784,
+        "delay_time": 581.3641837592488,
+        "waveform": 0,
+        "feedback": 0.45582723831348143,
+        "hf_damping": 7199.230807075035,
+        "width": 0.7
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-192",
+    "name": "Mod Delay - Long",
+    "values": {
+      "algorithm": 22,
+      "parameters": {
+        "rate": 0.8028215861260599,
+        "depth": 0.6305634417247242,
+        "delay_time": 615.6227874473534,
+        "waveform": 2,
+        "feedback": 0.4975382005960764,
+        "hf_damping": 7578.80056384665,
+        "width": 0
+      }
+    }
+  },
+  {
+    "id": "dl32s-factory-fx-193",
+    "name": "Medium Room - Intimate",
+    "values": {
+      "algorithm": 5,
+      "parameters": {
+        "predelay": 0,
+        "decay": 1,
+        "diffusion": 10,
+        "hf_damping": 500,
+        "lr_rolloff": 20000,
+        "lr_bass_boost": 0,
+        "er_level": 12,
+        "lr_level": 0.40042523791291273,
+        "mod_depth": 0.5,
+        "er_rolloff": 7907.992034275714,
+        "mod_rate": 1,
+        "lf_damping": 20
+      }
+    }
+  }
+]
