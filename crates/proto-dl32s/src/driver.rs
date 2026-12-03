@@ -34,6 +34,9 @@ impl MixerDriver for Dl32sDriver {
         self.native_param_label_overrides()
     }
 
+    fn factory_processor_presets(&self) -> Vec<serde_json::Value> {
+        crate::factory_processor_presets::catalogue(self)
+    }
     fn input_processor_guard(&self) -> bool {
         true
     }

@@ -4,7 +4,7 @@
 // Presets are per-device, keyed by `driver` + `family` + `kind`, and raw
 // values stay provider-specific so enum encodings never cross drivers.
 // Bypass and on flags are never preset fields; recall leaves bypass states
-// alone. No factory presets are invented: an empty device library is `[]`.
+// alone. Factory entries arrive through the active provider capability catalogue.
 library;
 
 import 'dart:convert';
@@ -92,11 +92,15 @@ class ProcessorPreset {
   /// [processorPresetField] for [kind].
   final Map<String, Object> values;
 
+  /// Provider factory entries are never persisted or mutated as user entries.
+  final bool isFactory;
+
   final DateTime createdAt;
   final DateTime updatedAt;
 
   ProcessorPreset({
     required this.id,
+    this.isFactory = false,
     required this.name,
     required this.driver,
     required this.family,
@@ -114,6 +118,7 @@ class ProcessorPreset {
   }) {
     return ProcessorPreset(
       id: id,
+      isFactory: isFactory,
       name: name ?? this.name,
       driver: driver,
       family: family,
@@ -282,6 +287,13 @@ abstract class ProcessorPresetStore implements Listenable {
 /// Optional input clipboard/captured-channel adapter. Existing preset stores keep
 /// their signatures; unsupported stores simply omit these actions.
 abstract class InputProcessorPresetStore implements ProcessorPresetStore {
+  /// Copy immutable provider settings into a new user entry.
+  Future<String?> copyFactoryProcessorPreset(
+    ProcessorPresetTarget target,
+    String id,
+    String name,
+  );
+
   ProcessorPresetTarget? captureChannelPresetTarget(
     ProcessorPresetKind kind,
     int channel, {

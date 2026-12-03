@@ -45,6 +45,9 @@ class ProcessorPresetLibrary {
   /// the same scope with [StateError].
   Future<void> save(ProcessorPreset preset) {
     return _serialized(() async {
+      if (preset.isFactory || preset.id.startsWith('factory:')) {
+        throw StateError('Factory presets cannot be saved over.');
+      }
       final nameError = validateProcessorPresetName(preset.name);
       if (nameError != null) throw StateError(nameError);
       // Re-validate through the strict codec so hand-built presets can
