@@ -1,11 +1,13 @@
 import 'package:flutter/widgets.dart';
 // Shell adapter: settings responsibility. The shell owns polling.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:share_plus/share_plus.dart';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
+import '../core/talkback_gesture.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -14,7 +16,8 @@ import 'store_adapter.dart';
 
 class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   ShellSettingsStore(super.app) {
-    prefs.addListener(forwardChange);
+    _lastTalkbackMode = prefs.talkbackMode;
+    prefs.addListener(_onSettingsPrefs);
     recents.addListener(forwardChange);
     mixes.addListener(forwardChange);
     recents.load();
@@ -23,10 +26,68 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
 
   @override
   void dispose() {
-    prefs.removeListener(forwardChange);
+    for (final gesture in _talkback.values) {
+      gesture.dispose();
+    }
+    prefs.removeListener(_onSettingsPrefs);
     recents.removeListener(forwardChange);
     mixes.removeListener(forwardChange);
     super.dispose();
+  }
+
+  late TalkbackModePreference _lastTalkbackMode = prefs.talkbackMode;
+
+  void _onSettingsPrefs() {
+    final mode = prefs.talkbackMode;
+    if (mode != _lastTalkbackMode) cancelTalkback();
+    _lastTalkbackMode = mode;
+    forwardChange();
+  }
+
+  final _talkback = <(String, String), TalkbackGestureController>{};
+  final _gestureClock = Stopwatch()..start();
+
+  @override
+  TalkbackGestureController talkbackGesture(DestinationControlVm control) {
+    final key = (control.target, control.id);
+    return _talkback.putIfAbsent(
+      key,
+      () => TalkbackGestureController(
+        session: () => engine.session,
+        sessionActive: () => engine.connected && engine.capsReady,
+        current: () {
+          final rows = engine.destinationControls.where(
+            (row) =>
+                row.target == key.$1 && row.id == key.$2 && row.talkbackGesture,
+          );
+          return rows.length == 1 ? rows.single : null;
+        },
+        isCurrent: app.destinationControlIsCurrent,
+        write: app.setDestinationControlWithReceipt,
+        nowMilliseconds: () => _gestureClock.elapsedMilliseconds,
+        changed: () => scheduleMicrotask(forwardChange),
+      ),
+    );
+  }
+
+  /// Uses the shell's existing ticker; gesture surfaces own no timers.
+  void pollTalkback() {
+    for (final gesture in _talkback.values.toList(growable: false)) {
+      gesture.poll();
+    }
+  }
+
+  @override
+  void cancelTalkback() {
+    for (final gesture in _talkback.values.toList(growable: false)) {
+      gesture.cancel();
+    }
+  }
+
+  @override
+  Future<void> setTalkbackMode(TalkbackModePreference mode) async {
+    cancelTalkback();
+    await prefs.setTalkbackMode(mode);
   }
 
   @override
@@ -37,6 +98,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   List<DestinationControlVm> get mixerSetupControls =>
       List.unmodifiable(engine.destinationControls.where((row) =>
+          row.talkbackGesture ||
           row.surface == 'global' ||
           row.surface == 'automix_settings' ||
           row.surface == 'bus_link_state' ||
