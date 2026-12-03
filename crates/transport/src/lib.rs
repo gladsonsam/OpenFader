@@ -42,3 +42,5 @@ pub use session::{
     DEFAULT_QUERY_TIMEOUT,
 };
 pub use tcp::{encode_frame, split_frames};
+
+pub mod server_discovery;

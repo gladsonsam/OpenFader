@@ -26,8 +26,12 @@
 	<string>$(PRODUCT_COPYRIGHT)</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>OpenFader records audio from your selected interface.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_openfader._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>OpenFader connects to your mixer on the local network.</string>
+	<string>OpenFader connects to mixers and OpenFader servers on the local network.</string>
 	<key>NSMainNibFile</key>
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>

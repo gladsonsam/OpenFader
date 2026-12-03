@@ -96,12 +96,16 @@ impl Engine {
                 // left of it, and a hit there reports the same timeout
                 // with the rows gathered so far.
                 let started = Instant::now();
-                let (mut rows, mut error) = match tokio::time::timeout(
-                    Duration::from_secs(4),
-                    self.scanner.scan(&display, Duration::from_secs(2)),
-                )
-                .await
-                {
+                let (scan_result, servers) = tokio::join!(
+                    tokio::time::timeout(
+                        Duration::from_secs(4),
+                        self.scanner.scan(&display, Duration::from_secs(2)),
+                    ),
+                    self.servers_message(Some(request_id.clone()))
+                );
+                self.unicast(writer, servers.clone());
+                out.push(servers);
+                let (mut rows, mut error) = match scan_result {
                     Ok(scan_rows) => (scan_rows, None),
                     Err(_) => (Vec::new(), Some("Discovery timed out".to_string())),
                 };
@@ -322,7 +326,9 @@ impl Engine {
                     rows
                 };
 
-                let (broadcast_rows, verified_rows) = tokio::join!(scan_fut, verify_fut);
+                let (broadcast_rows, verified_rows, servers) =
+                    tokio::join!(scan_fut, verify_fut, self.servers_message(None));
+                out.push(servers);
                 let mut merged = broadcast_rows;
                 for row in verified_rows {
                     push_row(&mut merged, row);

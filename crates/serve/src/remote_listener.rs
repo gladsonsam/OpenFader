@@ -83,6 +83,20 @@ pub async fn serve<F: Future<Output = ()>>(
             PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(identity.private_key_der)),
         )?;
     let acceptor = TlsAcceptor::from(Arc::new(config));
+    // Only this explicitly enabled, configured native TLS listener is
+    // compatible with native discovery. Never publish the administration
+    // listener or the same-origin browser cookie endpoint. The guard withdraws
+    // the service on disable, failure, cancellation or shutdown.
+    let _advertisement = match openfader_transport::server_discovery::ServerAdvertisement::start(
+        listener.local_addr()?,
+    ) {
+        Ok(advertisement) => advertisement,
+        Err(error) => {
+            eprintln!("openfader-serve: server discovery advertisement unavailable: {error}");
+            None
+        }
+    };
+
     let sockets: Sockets = Arc::default();
     let mut tasks = JoinSet::new();
     let mut next_id = 0u64;
