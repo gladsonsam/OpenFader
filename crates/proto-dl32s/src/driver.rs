@@ -65,6 +65,7 @@ impl MixerDriver for Dl32sDriver {
                         .filter(|row| row.target != "rta"),
                 );
                 controls.extend(native.solos.controls(generation));
+                controls.extend(native.solos.link_controls(generation));
             }
         }
         controls
@@ -104,6 +105,7 @@ impl MixerDriver for Dl32sDriver {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
     ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
+        anyhow::ensure!(control != "stereo_link", "Stereo link state is read-only");
         if let Some(receipt) = self
             .write_global_control(target, control, value, expected, Some(snapshot))
             .await?
@@ -125,6 +127,7 @@ impl MixerDriver for Dl32sDriver {
         value: f32,
         expected: f32,
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(control != "stereo_link", "Stereo link state is read-only");
         if self
             .write_global_control(target, control, value, expected, None)
             .await?

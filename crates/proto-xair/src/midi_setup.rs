@@ -132,6 +132,7 @@ impl XAirDriver {
         IDS.iter()
             .enumerate()
             .map(|(bit, (id, label))| DestinationControl {
+                read_only: false,
                 revision: Some(c.revision),
                 generation: Some(generation),
                 preset: false,

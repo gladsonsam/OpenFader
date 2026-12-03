@@ -100,6 +100,7 @@ impl XAirDriver {
         let labels = ["Preamp", "EQ", "Dynamics", "Fader/Mute"];
         (0..4)
             .map(|i| DestinationControl {
+                read_only: false,
                 revision: Some(cache[i].0),
                 generation: Some(generation),
                 preset: false,

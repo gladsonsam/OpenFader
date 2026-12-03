@@ -144,7 +144,11 @@ impl FxState {
             let mut row = dl32s::selector(slot, current, revision, generation);
             row.id = spec.id.to_string();
             row.label = spec.label.to_string();
-            row.description = format!("Changes {} for FX {slot}. Algorithm, mute, returns and routing remain independent.", spec.label.to_lowercase());
+            row.description = if spec.id == "mute" {
+                format!("Mutes the FX {slot} return strip. Algorithm bypass is unavailable.")
+            } else {
+                format!("Changes {} for FX {slot}. Algorithm, return mute and routing remain independent.", spec.label.to_lowercase())
+            };
             row.choices.clear();
             row.range = None;
             row.current = raw(spec.address).and_then(|v| spec.read_value(v));

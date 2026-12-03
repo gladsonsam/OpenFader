@@ -246,6 +246,7 @@ fn solo_row(
     generation: u64,
 ) -> DestinationControl {
     DestinationControl {
+        read_only: false,
         revision: observed.map(|(_, revision)| revision),
         generation: Some(generation),
         preset: false,

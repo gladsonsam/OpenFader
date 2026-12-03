@@ -104,6 +104,7 @@ impl XAirDriver {
     fn rta_controls_from_cache(state: &Cache, generation: u64) -> Vec<DestinationControl> {
         (0..2)
             .map(|i| DestinationControl {
+                read_only: false,
                 revision: Some(state.revision),
                 generation: Some(generation),
                 preset: false,
