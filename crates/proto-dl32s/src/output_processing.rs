@@ -113,6 +113,7 @@ impl OutputProcessingCache {
         specs()
             .iter()
             .map(|spec| DestinationControl {
+                read_only: false,
                 members: Vec::new(),
                 generation: Some(generation),
                 revision: self.parameters.get(&(spec.bank, spec.address)).map(|entry| entry.revision),

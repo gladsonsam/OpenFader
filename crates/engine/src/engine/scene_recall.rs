@@ -878,6 +878,7 @@ impl Engine {
                         .collect();
                     anyhow::ensure!(
                         block.len() == 4
+                            && block.iter().all(|row| !row.read_only)
                             && block[index].current.as_ref().is_some_and(|v| v.verified),
                         "Automix snapshot readback unavailable"
                     );
@@ -950,6 +951,7 @@ impl Engine {
                         .collect();
                     anyhow::ensure!(
                         descriptors.len() == 1
+                            && !descriptors[0].read_only
                             && descriptors[0]
                                 .current
                                 .as_ref()
@@ -1454,6 +1456,7 @@ fn validate_scene_output_taps(
             .collect();
         anyhow::ensure!(
             tap_controls.len() == 1
+                && !tap_controls[0].read_only
                 && tap_controls[0]
                     .choices
                     .iter()

@@ -654,6 +654,7 @@ impl XAirDriver {
                     return None;
                 }
                 Some(DestinationControl {
+                    read_only: false,
                     revision: Some(cache[pair].0),
                     generation: Some(generation),
                     preset: false,

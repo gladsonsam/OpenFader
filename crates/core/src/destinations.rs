@@ -27,6 +27,8 @@ pub struct DestinationRange {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct DestinationControl {
+    /// Observed state only: choices describe display values, never write permission.
+    pub read_only: bool,
     /// Monotonic observed-state revision, required for guarded processor recall.
     pub revision: Option<u64>,
     /// Provider connection generation; prevents revision reuse after reconnect.
@@ -59,7 +61,8 @@ pub struct DestinationControl {
 
 impl DestinationControl {
     pub fn allows_value(&self, value: f32) -> bool {
-        value.is_finite()
+        !self.read_only
+            && value.is_finite()
             && (self.choices.iter().any(|choice| choice.value == value)
                 || self.range.as_ref().is_some_and(|range| {
                     range.min.is_finite()

@@ -708,6 +708,7 @@ pub fn tap_control_row(
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
     Ok(DestinationControl {
+        read_only: false,
         revision: Some(revision),
         generation: Some(generation),
         preset: false,
@@ -749,6 +750,7 @@ pub fn invert_control_row(
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
     Ok(DestinationControl {
+        read_only: false,
         revision: Some(revision),
         generation: Some(generation),
         preset: false,
@@ -790,6 +792,7 @@ pub fn delay_on_control_row(
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
     Ok(DestinationControl {
+        read_only: false,
         revision: Some(revision),
         generation: Some(generation),
         preset: false,
@@ -832,6 +835,7 @@ pub fn delay_time_control_row(
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
     Ok(DestinationControl {
+        read_only: false,
         revision: Some(revision),
         generation: Some(generation),
         preset: false,
