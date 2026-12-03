@@ -48,8 +48,9 @@ the existing prerequisite. The app also persists recorder data under
 and record newly created files for removal; preserve pre-existing recordings
 and preferences. Exported audio stays at the explicitly selected destination.
 
-A push of a `v` tag matching `VERSION` creates a draft release and builds both platforms. Each build uploads directly to that draft, avoiding the Actions artifact storage quota. Only after both jobs succeed, the publish job checks the tag target, asset commit metadata and checksums before publishing the release. Failed builds leave an unpublished draft for inspection. Do not move release tags. The Windows setup installs per user and is unsigned. Platform-specific SHA256SUMS and build metadata accompany the installer, portable ZIP, universal APK and Android app bundle.
+A push of a `v` tag matching `VERSION` creates a draft release and builds both platforms. Each build uploads directly to that draft, avoiding the Actions artifact storage quota. Only after both jobs succeed, the publish job checks the tag target, asset commit metadata and checksums before publishing the release. Failed builds leave an unpublished draft for inspection. Do not move release tags. The Windows setup installs per user and is unsigned. Platform-specific SHA256SUMS and build metadata accompany the installer, portable ZIP, ARM64-only Android APK.
 
+Android packaging produces only the ARM64 APK (`arm64-v8a`), including the Flutter runtime and Rust engine for that architecture. It preserves the existing `OpenFader-<version>-android.apk` download name and signing verification. No ARM32 APK, x86_64 APK or Android App Bundle is produced. Local emulator builds may still target x86_64 explicitly.
 
 ## Owner-authorized release refresh
 
