@@ -401,116 +401,127 @@ class MixerBanks extends StatelessWidget {
                                       })))),
                       SizedBox(width: 114, child: _pager(context)),
                       if (count > 0)
-                        ConsoleIconButton(
+                        Builder(builder: (anchor) => ConsoleIconButton(
                             label: 'Mute groups',
                             child:
                                 const Icon(Icons.volume_off_outlined, size: 20),
                             onPressed: () =>
-                                showMixerMuteGroups(context, controller)),
+                                showMixerMuteGroups(anchor, controller))),
                     ]))));
   }
 }
 
 Future<void> showMixerMuteGroups(
-        BuildContext context, MixerController controller) =>
-    showModalBottomSheet<void>(
-        sheetAnimationStyle: AnimationStyle.noAnimation,
-        context: context,
-        backgroundColor: ConsolePalette.of(context).background,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-            child: ListenableBuilder(
-                listenable: controller,
-                builder: (context, _) => Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(mainAxisSize: MainAxisSize.min, children: [
-                      Text('Mute groups', style: mixerType(context, 20)),
-                      ConsoleButton(
-                          label: 'Edit group members',
-                          variant: ConsoleButtonVariant.quiet,
-                          onPressed: () =>
-                              showMixerGroupMembership(context, controller)),
-                      const SizedBox(height: 16),
-                      ConsoleActionGroup(children: [
-                        for (var g = 0; g < controller.muteGroupCount; g++)
-                          SizedBox(
-                              width: 140,
-                              child: MixerToggle(
-                                  fontSize: AppDesign.body,
-                                  label: controller.muteGroupLabel(g),
-                                  channelName: 'Mute group ${g + 1}',
-                                  on: controller.store.engine.muteGroups[g] ??
-                                      false,
-                                  activeColor: ConsolePalette.of(context).mute,
-                                  activeForeground:
-                                      ConsolePalette.of(context).onDanger,
-                                  onPressed: () =>
-                                      controller.toggleMuteGroup(g)))
-                      ]),
-                    ])))));
+  BuildContext anchor,
+  MixerController controller,
+) => showAnchoredPopover<void>(
+  anchor,
+  (_) => SingleChildScrollView(
+    primary: false,
+    child: Padding(
+      padding: const EdgeInsets.all(AppDesign.spaceSm),
+      child: ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => LayoutBuilder(
+          builder: (context, box) {
+            final columns =
+                box.maxWidth >= AppDesign.touchTarget * 2 + AppDesign.spaceSm
+                ? 2
+                : 1;
+            final keyWidth =
+                (box.maxWidth - AppDesign.spaceSm * (columns - 1)) / columns;
+            return ConsoleActionGroup(
+              children: [
+                for (var g = 0; g < controller.muteGroupCount; g++)
+                  SizedBox(
+                    width: keyWidth,
+                    child: MixerToggle(
+                      fontSize: AppDesign.body,
+                      label: controller.muteGroupLabel(g),
+                      channelName: 'Mute group ${g + 1}',
+                      on: controller.store.engine.muteGroups[g] ?? false,
+                      activeColor: ConsolePalette.of(context).mute,
+                      activeForeground: ConsolePalette.of(context).onDanger,
+                      onPressed: () => controller.toggleMuteGroup(g),
+                    ),
+                  ),
+              ],
+            );
+          },
+        ),
+      ),
+    ),
+  ),
+  width: AppDesign.touchTarget * 6 + AppDesign.spaceSm * 3,
+);
 
-Future<void> showMixerBanks(BuildContext context, MixerController controller) =>
-    showModalBottomSheet<void>(
-        sheetAnimationStyle: AnimationStyle.noAnimation,
-        context: context,
-        backgroundColor: ConsolePalette.of(context).background,
-        showDragHandle: true,
-        builder: (context) => SafeArea(
-            child: ListenableBuilder(
-                listenable: controller,
-                builder: (context, _) => ListView(shrinkWrap: true, children: [
-                      Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(children: [
-                            Expanded(
-                                child: Text('Channels & banks',
-                                    style: mixerType(context, 20))),
-                            ConsoleIconButton(
-                                label: 'Previous channels',
-                                onPressed: controller.page > 0
-                                    ? () => controller.nextPage(-1)
-                                    : null,
-                                child: const Icon(Icons.chevron_left)),
-                            Text(
-                                '${controller.page + 1}/${controller.pageCount.clamp(1, 999)}',
-                                style: mixerType(context, 13)),
-                            ConsoleIconButton(
-                                label: 'Next channels',
-                                onPressed:
-                                    controller.page + 1 < controller.pageCount
-                                        ? () => controller.nextPage(1)
-                                        : null,
-                                child: const Icon(Icons.chevron_right)),
-                          ])),
-                      for (final bank in controller.store.banks)
-                        ListTile(
-                            title:
-                                Text(bank.label, style: mixerType(context, 17)),
-                            trailing: bank.key == controller.store.bank
-                                ? Icon(Icons.check,
-                                    color: ConsolePalette.of(context).accent)
-                                : null,
-                            onTap: () {
-                              controller.setBank(bank.key);
-                              Navigator.pop(context);
-                            }),
-                      Divider(color: ConsolePalette.of(context).line),
-                      ListTile(
-                          title: Text('Layers', style: mixerType(context, 17)),
-                          subtitle: Text('Custom channel sets',
-                              style: mixerType(context, 13,
-                                  color: ConsolePalette.of(context).mutedText)),
-                          onTap: () => showMixerLayers(context, controller)),
-                    ]))));
+Future<void> showMixerBanks(BuildContext anchor, MixerController controller) =>
+    showAnchoredPopover<void>(
+      anchor,
+      (popupContext) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) {
+          final banks = controller.store.banks;
+          final layers = PrefsService.instance.mixerLayers;
+          Widget choice(String label, bool active, VoidCallback select) =>
+              ListTile(
+                dense: true,
+                minTileHeight: AppDesign.touchTarget,
+                minVerticalPadding: 0,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
+                ),
+                selected: active,
+                title: Tooltip(
+                  message: label,
+                  child: ConsoleText(
+                    label,
+                    role: ConsoleTextRole.controlLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                trailing: active
+                    ? Icon(
+                        Icons.check,
+                        color: ConsolePalette.of(context).accent,
+                        size: AppDesign.sectionTitle,
+                      )
+                    : null,
+                onTap: () {
+                  select();
+                  Navigator.pop(popupContext);
+                },
+              );
+          return ListView(
+            primary: false,
+            shrinkWrap: true,
+            padding: const EdgeInsets.all(AppDesign.spaceXs),
+            children: [
+              for (var i = 0; i < banks.length; i++)
+                choice(
+                  banks[i].label,
+                  !controller.isCustomLayerActive &&
+                      banks[i].key == controller.store.bank,
+                  () => controller.setBank(banks[i].key),
+                ),
+              for (var i = 0; i < layers.length; i++)
+                choice(
+                  layers[i].name,
+                  controller.isCustomLayerActive &&
+                      controller.activeLayer.id == layers[i].id,
+                  () => controller.setActiveLayer(layers[i].id),
+                ),
+            ],
+          );
+        },
+      ),
+    );
 
 Future<void> showCustomMixerViews(
         BuildContext context, MixerController controller) =>
-    showModalBottomSheet<void>(
-        sheetAnimationStyle: AnimationStyle.noAnimation,
-        context: context,
-        backgroundColor: ConsolePalette.of(context).background,
-        showDragHandle: true,
-        builder: (context) => InlineFeedbackScope(
+    showAnchoredPopover<void>(context,
+        (context) => InlineFeedbackScope(
               expand: true,
               builder: (context) => SafeArea(
                   child: ListenableBuilder(

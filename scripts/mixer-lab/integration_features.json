@@ -485,7 +485,7 @@
       "required_hooks": [],
       "acceptance": {
         "assignments": "Distinguish subgroup, mute-group and DCA/VCA domains; verify advertised memberships and group masters.",
-        "compact_rail": "Show advertised mute groups in two columns with red active states. Keep remaining groups reachable through the group menu when the rail has limited height, without scrolling the rail."
+        "compact_rail": "Show advertised mute groups in two columns with red active states. Keep remaining groups reachable through an anchored group pop-up beside its trigger when the rail has limited height, without scrolling the rail. Bank, custom-layer and view overflow choices also open beside their trigger rather than from the bottom; preserve provider counts, live state, paging, narrow-screen fit and direct selection."
       },
       "required_evidence": [
         "unit",

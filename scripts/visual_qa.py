@@ -23,7 +23,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_BUNDLE = ROOT / "app" / "build" / "linux" / "x64" / "debug" / "bundle"
-DEFAULT_SIZES = "1280x800,1024x700,900x640"
+DEFAULT_SIZES = "1280x800,1024x768"
 DEFAULT_OUT = Path("/tmp/openfader-visual-qa")
 
 

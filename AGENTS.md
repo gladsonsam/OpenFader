@@ -75,6 +75,11 @@ copy must be direct and factual; avoid metaphors, jokes and lifestyle slogans.
 
 Read this before changing a screen, panel or mixer strip.
 
+- Fast choice menus open beside the tapped control with `showAnchoredMenu` or
+  `showAnchoredPopover`. Pass the actual trigger context (use `Builder` where
+  needed). Bank, layer, mute-group, source and routing choices must not open as
+  bottom sheets or centered choice lists.
+
 - Reserve mixer height for channel strips and live controls. Keep secondary
   labels, layout management and error details in Tools, Settings or a detail
   surface. Use the existing toolbar for a compact, actionable status indicator.
@@ -134,10 +139,11 @@ FLUTTER=/path/to/flutter python3 scripts/visual_qa.py --build --offline
 ```
 
 It uses the existing local Xvfb, xdotool, scrot and dbus-run-session tools and
-adds no service. Defaults: 1280x800, 1024x700 and 900x640 under
-`/tmp/openfader-visual-qa/`. Add `--sizes 1280x800,700x900` for other sizes, or
-omit `--offline` to capture Connections. The capture is evidence for a person
-to inspect; it is not a screenshot-diff suite. If the window never appears,
+adds no service. Defaults: desktop 1280x800 and tablet 1024x768 under
+`/tmp/openfader-visual-qa/`. Add `--sizes 1440x900,1024x768` for other realistic
+sizes, or omit `--offline` to capture Connections. Phone visual acceptance requires
+a working phone device; a resized Linux window is not a phone-device pass. The
+capture is evidence for a person to inspect; it is not a screenshot-diff suite. If the window never appears,
 check the GL/EGL stack and `app.log` rather than reporting a visual pass.
 
 ## Gates (binding)
