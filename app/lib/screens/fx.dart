@@ -12,6 +12,8 @@ import '../core/destination_controls.dart';
 import '../widgets/number_entry.dart';
 import '../widgets/compact_choice_picker.dart';
 import '../core/control_reset.dart';
+import '../core/fx_presets.dart';
+import '../widgets/fx_presets.dart';
 
 class FxKnobVm {
   final String id;
@@ -64,7 +66,7 @@ class FxSlotVm {
 }
 
 // Implemented by the shell over the engine or a fixture sim.
-abstract class FxStore extends ChangeNotifier {
+abstract class FxStore extends ChangeNotifier implements FxPresetStore {
   int get controlAccessEpoch => 0;
   Object? get controlSession => null;
   bool get stateControlsSupported => false;
@@ -509,6 +511,10 @@ class _NativeFxDetail extends StatelessWidget {
           style: TextStyle(
               fontSize: AppDesign.sectionTitle, fontWeight: FontWeight.w600, color: palette.text)),
       const SizedBox(height: AppDesign.spaceMd),
+      if (selector != null) ...[
+        FxPresetActions(store: store, target: selector.target),
+        const SizedBox(height: AppDesign.spaceMd),
+      ],
       if (selector != null) ...[
         Builder(
           builder: (anchor) => ConsoleButton(

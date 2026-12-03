@@ -26,6 +26,8 @@ import '../core/mixer_provider_policy.dart';
 import '../core/output_processing.dart';
 import '../core/output_meters.dart';
 import '../core/output_presets.dart';
+import '../core/fx_presets.dart';
+import '../settings/fx_presets.dart';
 import '../core/output_geq.dart';
 import '../core/audio_spectrum_peaks.dart';
 import '../core/channel_name.dart';
@@ -65,6 +67,7 @@ part 'app_store_input.dart';
 part 'app_store_destinations.dart';
 part 'app_store_outputs.dart';
 part 'app_store_output_presets.dart';
+part 'app_store_fx_presets.dart';
 
 String _providerLeaf(EngineState engine, String leaf) =>
     mixerProviderPolicy(engine.driver).parameterLeaf(AppStore.deskLeaf(leaf));
@@ -87,6 +90,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         OutputProcessingStore,
         _AppStoreOutputsContract,
         _AppStoreOutputPresetsContract,
+        _AppStoreFxPresetsContract,
         _AppStoreCoreContract,
         _AppStoreLibraryContract,
         _AppStoreNativeLibraryContract,
@@ -146,7 +150,8 @@ class AppStore extends _AppStoreContext
         _AppStoreInput,
         _AppStoreDestinations,
         _AppStoreOutputs,
-        _AppStoreOutputPresets
+        _AppStoreOutputPresets,
+        _AppStoreFxPresets
     implements MixerStore, MetersStore, ChannelStore, OutputProcessingStore {
   AppStore(this._api, this._clientId)
     : _coalescer = WriteCoalescer(TimerCoalescerClock()) {

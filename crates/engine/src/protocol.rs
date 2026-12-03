@@ -348,6 +348,14 @@ pub enum Cmd {
         value: Option<serde_json::Value>,
         guard: Option<serde_json::Value>,
     },
+    /// Complete native algorithm/parameter transaction with current block witness.
+    FxPreset {
+        request_id: String,
+        epoch: u64,
+        target: String,
+        values: openfader_core::fx::FxPresetValues,
+        guard: Vec<serde_json::Value>,
+    },
     /// Captured destination-wide edit; distinct from strip-local send taps.
     DestinationParam {
         /// Complete original processor descriptors for a guarded recall step.
@@ -487,6 +495,7 @@ impl Cmd {
             "offline_discard",
             "bus_fader",
             "destination_param",
+            "fx_preset",
             "bus_mute",
             "subgroup_fader",
             "subgroup_mute",
@@ -984,6 +993,8 @@ pub enum Event {
     },
     /// Provider-described controls shared by all sends to a destination.
     DestinationControls {
+        #[serde(default)]
+        factory_fx_presets: Vec<openfader_core::fx::FxFactoryPreset>,
         epoch: u64,
         controls: Vec<serde_json::Value>,
     },
@@ -993,6 +1004,12 @@ pub enum Event {
         request_id: String,
         epoch: u64,
         snapshot: Option<serde_json::Value>,
+        message: Option<String>,
+    },
+    FxPresetResult {
+        request_id: String,
+        epoch: u64,
+        accepted: bool,
         message: Option<String>,
     },
     DestinationControlResult {
@@ -1404,6 +1421,7 @@ impl Event {
             Event::NativeControlsInvalidated { .. } => "native_controls_invalidated",
             Event::DestinationControls { .. } => "destination_controls",
             Event::InputProcessorResult { .. } => "input_processor_result",
+            Event::FxPresetResult { .. } => "fx_preset_result",
             Event::DestinationControlResult { .. } => "destination_control_result",
             Event::Meters { .. } => "meters",
             Event::Spectrum { .. } => "spectrum",

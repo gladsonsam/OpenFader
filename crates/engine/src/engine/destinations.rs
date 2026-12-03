@@ -117,6 +117,7 @@ impl Engine {
         let epoch = self.connection_gen.load(Ordering::Acquire);
         let controls = self.active_drv().destination_controls();
         (!controls.is_empty()).then(|| Event::DestinationControls {
+            factory_fx_presets: self.active_drv().factory_fx_presets(),
             epoch,
             controls: Self::destination_rows(&controls),
         })
