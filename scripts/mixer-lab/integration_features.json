@@ -10,7 +10,8 @@
         "app/lib/screens/connection.dart",
         "app/lib/screens/start.dart",
         "app/lib/shell/app_router.dart",
-        "app/lib/settings/recents.dart"
+        "app/lib/settings/recents.dart",
+        "app/lib/ui/controls/console_select.dart"
       ],
       "engine_contracts": [
         "claims_device",
@@ -38,7 +39,8 @@
       ],
       "acceptance": {
         "identity": "Identify exact model and firmware; reject incompatible models; reconnect without retaining another desk state.",
-        "saved_connections": "Successful network connections always save the actual address and driver in recent mixers, including installations with the retired rememberRecents preference disabled. Explicit Forget removes entries. Check differing provider identities and the remote-host path; offline simulation must not add a network mixer."
+        "saved_connections": "Successful network connections always save the actual address and driver in recent mixers, including installations with the retired rememberRecents preference disabled. Explicit Forget removes entries. Check differing provider identities and the remote-host path; offline simulation must not add a network mixer.",
+        "manual_connection_ui": "Manual connection fields use visible labels above controls and no redundant Automatic identification helper paragraph. Preserve actual model choices, optional server path, staged selection, validation and connection errors; inspect realistic tablet/desktop sizes and a working phone device. Home has no duplicate back-to-mixer control; Open mixer re-enters an active connection, including when a recent row is absent, and reopening an existing offline session does not reconnect/reset it."
       },
       "required_evidence": [
         "unit",

@@ -261,13 +261,51 @@ menus and pencil versions are development captures, not final UI.
 
 Small targets and a temporary long custom-layer name were inspected at both
 sizes, including direct selection and its checkmark. The isolated preferences
-fixture was then removed. A sparse-layer capture showed blank underlying strips
-while a popup was open; the two channels were visible after dismissal/resize.
-That underlay observation is unresolved and is not counted as a full sparse-layer
-visual pass. No group master was toggled and no membership was changed.
+fixture was then removed. A subsequent read-only review corrected an earlier
+blank-strip observation: both layer members are visible at the left in the supplied
+open-popup and dismissed captures. The unused center area follows the existing
+96-pixel strip cap and sparse membership. No rendering change was justified.
+No group master was toggled and no membership was changed.
 
 The repository menu rule now requires choices beside their trigger, and Linux
 visual-QA defaults use desktop 1280×800 plus tablet 1024×768. Phone acceptance
 remains unverified because the Device-tool emulator disappeared. Analysis, Linux
 build, UI guard and inventory checks passed. No frontend tests were added; the
 Rust workspace remains at the preceding 587-test native checkpoint.
+
+The read-only sparse-layer research delegate completed and reported code/image
+findings to the coordinator. It made no changes, launched no app, ran no tests
+and used no hardware/device tools. Task:
+`node:delegated-task:command%3Amcp%3A9f7ff562-a19e-424b-a0f9-e7e27597d94e%3Adelegate-task%3A345746f0-1283-4689-b3fb-b1444af64d51`.
+Its inspected layer captures predate the final titleless/toggle-only popup, so
+complete final-menu sparse-layer visual acceptance remains separate. All launched
+audits and the talkback delegate are complete; the EQ-model delegate was cancelled.
+
+## Manual connection and home cleanup
+
+The mixer-type label sits above the shared selector; the Automatic explanation
+and model-specific/server helper paragraphs are removed. Address/name labels,
+padding and borders use shared roles. Model choices, optional server path and
+validation remain intact. The shared select can fill a form's bounded width;
+existing callers retain their prior default sizing.
+
+The home back-to-mixer button and its redundant shell callback/state are removed.
+The existing connected card's Open mixer action re-enters the workspace. A direct
+Open mixer action remains available if the active network connection lacks a
+listed row. An existing offline session is reopened without reconnecting/resetting
+the simulator; its action is labelled Open offline mixer.
+
+Fresh Linux-bundle screenshots inspected at 1280×800 and 1024×768:
+`/tmp/openfader-dl32s-live-ui/home-no-back-1280.png`, `add-form-final-1280.png`,
+`add-form-final-1024.png`, `add-model-choices.png`, `add-form-validation.png`,
+`add-dl32s-staged.png`, `add-server-staged.png`, `add-form-retained-values.png`
+and `open-current-mixer-result.png`. Empty-address validation was exercised.
+Switching between model/server/Automatic choices retained staged address/name
+values, and Open mixer returned to the physical mixer. No valid new connection
+was submitted during field staging. Server detection and offline re-entry
+acceptance are tracked separately.
+
+A temporary flutter-attach restart did not provide reliable asset state; its
+captures were excluded. Final UI acceptance used the freshly built Linux bundle.
+Analysis, Linux build, UI guard and inventory checks passed. No frontend or desk
+protocol tests were added.

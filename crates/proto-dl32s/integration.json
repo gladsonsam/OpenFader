@@ -34,8 +34,13 @@
         "crates/engine/src/drivers.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
-      ]
+        "app/lib/state/app_store_strips.dart",
+        "app/lib/screens/connection.dart",
+        "app/lib/ui/controls/console_select.dart"
+      ],
+      "acceptance": {
+        "manual_connection_ui": "Inspect manual connection at realistic device sizes: labels above controls, no redundant Automatic helper, correct model/server choices, unchanged staged values and honest validation. Verify Open mixer returns to the current connection without a duplicate home back button. UI review does not establish automatic model identification on this exact firmware."
+      }
     },
     "catalogue": {
       "state": "implemented",

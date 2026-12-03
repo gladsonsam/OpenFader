@@ -25,49 +25,39 @@ class MixerTypeField extends StatelessWidget {
   final MixerType value;
   final ValueChanged<MixerType>? onChanged;
   final bool includeServer;
-  const MixerTypeField(
-      {super.key,
-      required this.value,
-      this.onChanged,
-      this.includeServer = false});
+  const MixerTypeField({
+    super.key,
+    required this.value,
+    this.onChanged,
+    this.includeServer = false,
+  });
 
   @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return DropdownButtonFormField<MixerType>(
-      initialValue: value,
-      isExpanded: true,
-      dropdownColor: palette.chip,
-      style: TextStyle(fontSize: AppDesign.rowLabel, color: palette.text),
-      decoration: InputDecoration(
-        labelText: 'Mixer type',
-        labelStyle: TextStyle(color: palette.mutedText),
-        filled: true,
-        fillColor: palette.well,
-        enabledBorder: OutlineInputBorder(
-          borderSide: BorderSide(color: palette.lineCtl),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderSide: BorderSide(color: palette.accent),
-          borderRadius: BorderRadius.circular(5),
-        ),
-        contentPadding:
-            const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const ConsoleText(
+        'Mixer type',
+        role: ConsoleTextRole.controlLabel,
+        tone: ConsoleTextTone.muted,
       ),
-      items: [
-        for (final type in MixerType.values
-            .where((type) => includeServer || type != MixerType.server))
-          DropdownMenuItem(
-              value: type,
-              child: Padding(
-                  padding: const EdgeInsets.only(right: 12),
-                  child: Text(type.label,
-                      maxLines: 1, overflow: TextOverflow.ellipsis))),
-      ],
-      onChanged: onChanged == null ? null : (type) => onChanged!(type!),
-    );
-  }
+      const SizedBox(height: AppDesign.spaceXs),
+      ConsoleSelect<MixerType>(
+        label: 'Mixer type',
+        value: value,
+        displayLabel: value.label,
+        expand: true,
+        maxWidth: double.infinity,
+        options: [
+          for (final type in MixerType.values.where(
+            (type) => includeServer || type != MixerType.server,
+          ))
+            (type, type.label),
+        ],
+        onChanged: onChanged,
+      ),
+    ],
+  );
 }
 
 class ConnDevice {
