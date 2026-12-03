@@ -12,6 +12,7 @@ mod destination;
 mod diagnostics;
 mod driver;
 mod fx;
+mod factory_processor_presets;
 mod global_controls;
 mod input;
 mod input_processors;

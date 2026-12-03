@@ -190,6 +190,8 @@ mixin _AppStorePresets on _AppStoreContext {
   @override
   void _observeInputPresetCatalogue() {
     final catalogue = jsonEncode([
+      engine.driver,
+      engine.factoryProcessorPresets,
       engine.topology,
       engine.stereoPairs,
       engine.guardedProcessorTargets?.map((target) => target.toJson()).toList(),
@@ -420,8 +422,36 @@ mixin _AppStorePresets on _AppStoreContext {
     final presets = await _processorPresets.load();
     final changed = presetTargetError(target);
     if (changed != null) throw StateError(changed);
-    return List<ProcessorPreset>.unmodifiable(
-        presets.where((preset) => _presetCompatible(target, preset)));
+    final factory = <ProcessorPreset>[];
+    for (final row in engine.factoryProcessorPresets) {
+      // Use the strict shared codec, then separately mark the immutable origin.
+      final parsed = ProcessorPreset.fromJson({
+        ...row,
+        'createdAt': '1970-01-01T00:00:00.000Z',
+        'updatedAt': '1970-01-01T00:00:00.000Z',
+      });
+      if (!_presetCompatible(target, parsed)) continue;
+      final fields = _presetFields(target);
+      if (fields.any((field) => !parsed.values.containsKey(field)) ||
+          parsed.values.keys.any((field) => !fields.contains(field))) continue;
+      factory.add(
+        ProcessorPreset(
+          id: parsed.id,
+          name: parsed.name,
+          driver: parsed.driver,
+          family: parsed.family,
+          kind: parsed.kind,
+          values: parsed.values,
+          createdAt: parsed.createdAt,
+          updatedAt: parsed.updatedAt,
+          isFactory: true,
+        ),
+      );
+    }
+    return List<ProcessorPreset>.unmodifiable([
+      ...factory,
+      ...presets.where((preset) => _presetCompatible(target, preset)),
+    ]);
   }
 
   @override
@@ -444,6 +474,38 @@ mixin _AppStorePresets on _AppStoreContext {
       return null;
     } catch (error) {
       return 'Could not save preset: $error';
+    }
+  }
+
+  @override
+  Future<String?> copyFactoryProcessorPreset(
+    ProcessorPresetTarget target,
+    String id,
+    String name,
+  ) async {
+    try {
+      final preset = await _findProcessorPreset(target, id);
+      final error =
+          presetTargetError(target) ?? validateProcessorPresetName(name);
+      if (error != null) return error;
+      if (!preset.isFactory) return 'Choose a factory preset to copy.';
+      final now = DateTime.now();
+      await _processorPresets.save(
+        ProcessorPreset(
+          id: 'user:${now.microsecondsSinceEpoch}-${_presetId++}',
+          name: name.trim(),
+          driver: preset.driver,
+          family: preset.family,
+          kind: preset.kind,
+          values: preset.values,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      if (!_presetDisposed) notifyListeners();
+      return null;
+    } catch (error) {
+      return 'Could not copy preset: $error';
     }
   }
 
@@ -497,7 +559,9 @@ mixin _AppStorePresets on _AppStoreContext {
   Future<String?> renameProcessorPreset(
       ProcessorPresetTarget target, String id, String name) async {
     try {
-      await _findProcessorPreset(target, id);
+      final preset = await _findProcessorPreset(target, id);
+      if (preset.isFactory)
+        return 'Factory presets are read-only. Copy this preset first.';
       final error =
           presetTargetError(target) ?? validateProcessorPresetName(name);
       if (error != null) return error;
@@ -513,7 +577,9 @@ mixin _AppStorePresets on _AppStoreContext {
   Future<String?> deleteProcessorPreset(
       ProcessorPresetTarget target, String id) async {
     try {
-      await _findProcessorPreset(target, id);
+      final preset = await _findProcessorPreset(target, id);
+      if (preset.isFactory)
+        return 'Factory presets are read-only. Copy this preset first.';
       final error = presetTargetError(target);
       if (error != null) return error;
       await _processorPresets.delete(id);

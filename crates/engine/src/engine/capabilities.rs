@@ -143,6 +143,7 @@ impl Engine {
             })
             .collect();
         Event::Caps {
+            factory_processor_presets: self.drv(&driver).factory_processor_presets(),
             guarded_processor_targets: self.drv(&driver).guarded_processor_targets(),
             input_processor_guard: self.drv(&driver).input_processor_guard(),
             channel_processing_guard: self.drv(&driver).channel_processing_guard(),

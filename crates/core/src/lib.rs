@@ -1102,6 +1102,10 @@ pub trait MixerDriver: Send + Sync {
         None
     }
 
+    /// Read-only provider-owned processor presets in native parameter units.
+    fn factory_processor_presets(&self) -> Vec<serde_json::Value> {
+        Vec::new()
+    }
     /// Fail closed unless the provider serializes writes and fresh independent
     /// readback, checking the entire captured block and observed revisions.
     fn input_processor_guard(&self) -> bool {

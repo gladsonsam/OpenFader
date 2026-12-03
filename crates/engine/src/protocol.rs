@@ -1041,6 +1041,8 @@ pub enum Event {
         db: Option<f32>,
     },
     Caps {
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        factory_processor_presets: Vec<serde_json::Value>,
         /// Exact provider-supported guarded processor targets; absent for legacy providers.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         guarded_processor_targets:

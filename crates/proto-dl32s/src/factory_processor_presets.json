@@ -1,0 +1,930 @@
+[
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Kick - Medium",
+      "presettype": 1
+    },
+    "record_index": 0,
+    "source": {
+      "metadata_length": 120,
+      "metadata_offset": 6616852,
+      "metadata_sha256": "26a0d29d18cb72d70d9db6a32d6495b080043af49be53bd33e6fb7fa0486377b",
+      "values_length": 264,
+      "values_offset": 6616976,
+      "values_sha256": "8adfef5b379d2f4826d1250aecdccb30556873b07e885fd14d4696515bf8ff39"
+    },
+    "values": {
+      "attack": 5.070000171661377,
+      "gain": 1.9429223537445068,
+      "knee": 1,
+      "model": 0,
+      "ratio": 4.990410804748535,
+      "release": 80.08000183105469,
+      "threshold": -23.103199005126953,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Kick - Limiter",
+      "presettype": 1
+    },
+    "record_index": 1,
+    "source": {
+      "metadata_length": 120,
+      "metadata_offset": 6619819,
+      "metadata_sha256": "78be3490bea58ca42511bd474272ecbd706b45cbfcec90ee3f4fa5a478118b10",
+      "values_length": 256,
+      "values_offset": 6619943,
+      "values_sha256": "c3f86bd3195411943e77edcd0bc845c1a27adf36b865ced2cc1188ce7430aa99"
+    },
+    "values": {
+      "attack": 5.070000171661377,
+      "gain": 1.6232876777648926,
+      "knee": 1,
+      "model": 0,
+      "ratio": 101,
+      "release": 80.08000183105469,
+      "threshold": -14.701370239257812,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Keyboards - Medium",
+      "presettype": 1
+    },
+    "record_index": 2,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6622778,
+      "metadata_sha256": "8775193198358ef86be2c289f5882352aaaa1e5f24369fc0eeb10c2d01396df1",
+      "values_length": 272,
+      "values_offset": 6622906,
+      "values_sha256": "01879d08e0b1aaad9ef73cb9ca4e77608d4df24d4057a0f00dc7ccbf1b9fd863"
+    },
+    "values": {
+      "attack": 9.59315013885498,
+      "gain": 0,
+      "knee": 0,
+      "model": 0,
+      "ratio": 3.95890474319458,
+      "release": 223.28768920898438,
+      "threshold": -23.744293212890625,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Brass - Heavy",
+      "presettype": 1
+    },
+    "record_index": 15,
+    "source": {
+      "metadata_length": 120,
+      "metadata_offset": 6645175,
+      "metadata_sha256": "86e7f568123d6a3c3e5e28514891411a364ab268a0a4d1adf12444f325cddd99",
+      "values_length": 264,
+      "values_offset": 6645299,
+      "values_sha256": "e0ae404184423b0cc0e3caee26f167f20b11ce1ccf367fd1dbaa93d8341cc8f3"
+    },
+    "values": {
+      "attack": 8.101369857788086,
+      "gain": 0,
+      "knee": 1,
+      "model": 0,
+      "ratio": 8.150686264038086,
+      "release": 102.0548095703125,
+      "threshold": -23.744293212890625,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "GTR - Acoustic Soft",
+      "presettype": 1
+    },
+    "record_index": 17,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6648065,
+      "metadata_sha256": "bb5fcd95a42160ead50313451e893b2d27ba811b5164143a95cd2791709ded68",
+      "values_length": 272,
+      "values_offset": 6648197,
+      "values_sha256": "99cb22cf0e8c55edb1a1da28244e6bc736fbf0013dea8890a2478f9894c66fb1"
+    },
+    "values": {
+      "attack": 18.989999771118164,
+      "gain": 1.9712328910827637,
+      "knee": 0,
+      "model": 0,
+      "ratio": 1.590000033378601,
+      "release": 392.5,
+      "threshold": -17.899999618530273,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "GTR - Acoustic Medium",
+      "presettype": 1
+    },
+    "record_index": 21,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6655349,
+      "metadata_sha256": "72755b450a14f1935bf93be51ce5b0b6a90378ad7a4e749a73b6083722ce471e",
+      "values_length": 264,
+      "values_offset": 6655481,
+      "values_sha256": "6e39e31bd402897fcaf32c7417dd4a27545b31f90dfa5afd10eb85950af13ace"
+    },
+    "values": {
+      "attack": 14.315069198608398,
+      "gain": 2.100456714630127,
+      "knee": 0,
+      "model": 0,
+      "ratio": 2.9917805194854736,
+      "release": 200,
+      "threshold": -13.100000381469727,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Snare - Gimme Snap!",
+      "presettype": 1
+    },
+    "record_index": 25,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6661342,
+      "metadata_sha256": "86f437cbbc3e13d170317b24f283d1d69b57b2b975dde4c7baf545b592d35e7e",
+      "values_length": 264,
+      "values_offset": 6661474,
+      "values_sha256": "3d1780d72ba6f89371900bbb79b93c7d3cdad4530351d6d5f7830330aaa9cf90"
+    },
+    "values": {
+      "attack": 9.321918487548828,
+      "gain": 2.146118640899658,
+      "knee": 1,
+      "model": 0,
+      "ratio": 3.3561644554138184,
+      "release": 79.45205688476562,
+      "threshold": -18.447498321533203,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Vox - Hard Limiter",
+      "presettype": 1
+    },
+    "record_index": 32,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6673539,
+      "metadata_sha256": "4a705a1d791a9079314881db84def3ec74677a76f72917f19205df5a6ec6bb98",
+      "values_length": 256,
+      "values_offset": 6673667,
+      "values_sha256": "1df4f8272f4c23f8fe67cbb5842b39e294219036dc35e6190cadfc9fff08712f"
+    },
+    "values": {
+      "attack": 8.372603416442871,
+      "gain": 1.3303654193878174,
+      "knee": 1,
+      "model": 0,
+      "ratio": 101,
+      "release": 267.123291015625,
+      "threshold": -28.98630142211914,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Snare - Aggressive",
+      "presettype": 0
+    },
+    "record_index": 93,
+    "source": {
+      "metadata_length": 132,
+      "metadata_offset": 6752203,
+      "metadata_sha256": "6fecf84c45762565c8a632d34d61386e3f653005e337e81784e240ebf5939b1e",
+      "values_length": 408,
+      "values_offset": 6752339,
+      "values_sha256": "27a194e23af1044bdc23b563d8b756ec0472b131815e68ea486366856679776a"
+    },
+    "values": {
+      "freq1": 162,
+      "freq2": 493,
+      "freq3": 2000,
+      "freq4": 2790,
+      "gain1": 3,
+      "gain2": -3,
+      "gain3": 0,
+      "gain4": 4.099999904632568,
+      "hpfEnable": true,
+      "hpffreq": 72.32192993164062,
+      "model": 0,
+      "q1": 0.7300000190734863,
+      "q2": 1.2599999904632568,
+      "q3": 2,
+      "q4": 2,
+      "type1": 2,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Piano - Mid Cut",
+      "presettype": 0
+    },
+    "record_index": 95,
+    "source": {
+      "metadata_length": 132,
+      "metadata_offset": 6754773,
+      "metadata_sha256": "3eaadedb18d87e882bafe373c17373ace2db0e5d923714368a2a5cc2507d7fb9",
+      "values_length": 416,
+      "values_offset": 6754909,
+      "values_sha256": "b5de71602d939632b89850af8580149533e6c662152b6d120c7fb55531791d78"
+    },
+    "values": {
+      "freq1": 80,
+      "freq2": 850,
+      "freq3": 9200,
+      "freq4": 3330,
+      "gain1": -1.2999999523162842,
+      "gain2": -8,
+      "gain3": 2.5,
+      "gain4": -2.0999999046325684,
+      "hpfEnable": true,
+      "hpffreq": 22.619266510009766,
+      "model": 0,
+      "q1": 1,
+      "q2": 3.700000047683716,
+      "q3": 0.5,
+      "q4": 2,
+      "type1": 2,
+      "type4": 2,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "GTR - Acoustic Low Cut",
+      "presettype": 0
+    },
+    "record_index": 96,
+    "source": {
+      "metadata_length": 136,
+      "metadata_offset": 6756242,
+      "metadata_sha256": "3b2cab9b425d06a31e84d85f5befa8cd23c4e7a70bf57a1f43e0b526ff4325cf",
+      "values_length": 448,
+      "values_offset": 6756382,
+      "values_sha256": "eeb7d3751e2a98d0dcc8abad970e91353b67371a91cc018211edc14b81b602f0"
+    },
+    "values": {
+      "freq1": 249.6453857421875,
+      "freq2": 163.683349609375,
+      "freq3": 898,
+      "freq4": 3198.146240234375,
+      "gain1": -1.1857709884643555,
+      "gain2": -1.6892480850219727,
+      "gain3": 0.20000000298023224,
+      "gain4": 0.3021498918533325,
+      "hpfEnable": true,
+      "hpffreq": 73.82069396972656,
+      "model": 0,
+      "q1": 2,
+      "q2": 5.198412895202637,
+      "q3": 1.1399999856948853,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Loudness",
+      "presettype": 0
+    },
+    "record_index": 97,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6758329,
+      "metadata_sha256": "cc3d5b99e0ad7f82cabbcb401c4d2ef9312555d7ae269c670bc724f135d9f6cd",
+      "values_length": 408,
+      "values_offset": 6758457,
+      "values_sha256": "a1c0fd194a43a07df5500649aa0cd3ae2a2fbea4876be89285ff040f2d454fa9"
+    },
+    "values": {
+      "freq1": 205,
+      "freq2": 250,
+      "freq3": 7620,
+      "freq4": 12000,
+      "gain1": 4.800000190734863,
+      "gain2": 0,
+      "gain3": 4,
+      "gain4": 0,
+      "hpfEnable": true,
+      "hpffreq": 24.89141273498535,
+      "model": 0,
+      "q1": 2,
+      "q2": 2,
+      "q3": 0.5,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Kick - Gentle",
+      "presettype": 0
+    },
+    "record_index": 99,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6761583,
+      "metadata_sha256": "84079115754598cefedcb798b41cf073789f6fd376136bd4d4a7e900f376fb60",
+      "values_length": 448,
+      "values_offset": 6761715,
+      "values_sha256": "bace850e4e891328d5ccb743aa9422bb7fb7587e7cdc3cbfc994bf7bb7f408b2"
+    },
+    "values": {
+      "freq1": 51.5,
+      "freq2": 112.9942855834961,
+      "freq3": 327.2856140136719,
+      "freq4": 2920,
+      "gain1": 2,
+      "gain2": 0,
+      "gain3": -2.33333420753479,
+      "gain4": 2,
+      "hpfEnable": true,
+      "hpffreq": 45.43111038208008,
+      "model": 0,
+      "q1": 0.8500000238418579,
+      "q2": 1.3799999952316284,
+      "q3": 1.2599999904632568,
+      "q4": 1.785634994506836,
+      "type1": 2,
+      "type4": 2,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Hi - Hat",
+      "presettype": 0
+    },
+    "record_index": 104,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6774806,
+      "metadata_sha256": "8e2867af231c60dc0cc9556f6b560a905cdf841b32eb79f2cc4a031de72081b1",
+      "values_length": 424,
+      "values_offset": 6774934,
+      "values_sha256": "cee78bdce28dc137c1923afef9403afd595fc0cf4c68810ad3b45b9c1c78284a"
+    },
+    "values": {
+      "freq1": 155,
+      "freq2": 302.8818054199219,
+      "freq3": 4300,
+      "freq4": 6000,
+      "gain1": 0,
+      "gain2": 0,
+      "gain3": -5.5,
+      "gain4": 1.5,
+      "hpfEnable": true,
+      "hpffreq": 700,
+      "model": 0,
+      "q1": 1,
+      "q2": 2,
+      "q3": 2.700000047683716,
+      "q4": 1.7000000476837158,
+      "type1": 3,
+      "type4": 2,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Drum - OH 1",
+      "presettype": 0
+    },
+    "record_index": 105,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6777269,
+      "metadata_sha256": "771a02a22c8535b388ad920ffa9ac636333fd07aa4f96f5a69f0a4144338520d",
+      "values_length": 432,
+      "values_offset": 6777401,
+      "values_sha256": "36c38ef0f68648a2079d7c1da62ce4523b60267d38e82d95d71dadd23701b841"
+    },
+    "values": {
+      "freq1": 157,
+      "freq2": 398.32330322265625,
+      "freq3": 1092.7847900390625,
+      "freq4": 10290,
+      "gain1": -3.6798410415649414,
+      "gain2": -2.7957026958465576,
+      "gain3": -2.2698943614959717,
+      "gain4": 1.4190483093261719,
+      "hpfEnable": true,
+      "hpffreq": 84.63797760009766,
+      "model": 0,
+      "q1": 2,
+      "q2": 2,
+      "q3": 0.5,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Brass - Mid Scoop",
+      "presettype": 0
+    },
+    "record_index": 108,
+    "source": {
+      "metadata_length": 132,
+      "metadata_offset": 6784045,
+      "metadata_sha256": "bd63ed762a6ad7e8df94eb6dcd18aa9e8205ed901d67fcfb00c153181bfe56c5",
+      "values_length": 408,
+      "values_offset": 6784181,
+      "values_sha256": "aaf2547b8324647f40316dfc7fb20b2fdb72daaf63763a2179cc725bac32e8b1"
+    },
+    "values": {
+      "freq1": 80,
+      "freq2": 600,
+      "freq3": 2091.215576171875,
+      "freq4": 12000,
+      "gain1": 0,
+      "gain2": -4,
+      "gain3": -4.3010759353637695,
+      "gain4": -2.0238094329833984,
+      "hpfEnable": true,
+      "hpffreq": 50.68310546875,
+      "model": 0,
+      "q1": 2,
+      "q2": 1,
+      "q3": 2,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Vox - General",
+      "presettype": 0
+    },
+    "record_index": 109,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6786169,
+      "metadata_sha256": "85268d3de086a2ddfbcf21c42d4ff0a158a4f52c3c49ae4fbb9b874ff05b371b",
+      "values_length": 416,
+      "values_offset": 6786301,
+      "values_sha256": "200035fab1fcd705ab8f1e8758151bdc9a447c547990d5380347fe328cbb0367"
+    },
+    "values": {
+      "freq1": 133,
+      "freq2": 228,
+      "freq3": 2000,
+      "freq4": 12065.1826171875,
+      "gain1": 2.799999952316284,
+      "gain2": -1.100000023841858,
+      "gain3": 0,
+      "gain4": 2.940858840942383,
+      "hpfEnable": true,
+      "hpffreq": 60,
+      "model": 0,
+      "q1": 2,
+      "q2": 0.6000000238418579,
+      "q3": 2,
+      "q4": 2,
+      "type1": 2,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "GTR - Electric Low Cut",
+      "presettype": 0
+    },
+    "record_index": 110,
+    "source": {
+      "metadata_length": 136,
+      "metadata_offset": 6788320,
+      "metadata_sha256": "3b0bee3e5a36fad02c99897234b669070ed0e23d5a4438ae69829ec8fbcb20a1",
+      "values_length": 416,
+      "values_offset": 6788460,
+      "values_sha256": "4a0a5674ce334aae47b50c862b8f62a0f4da10d4dae8cd0e7b7cfb70b8662eb7"
+    },
+    "values": {
+      "freq1": 220,
+      "freq2": 250,
+      "freq3": 2000,
+      "freq4": 12000,
+      "gain1": -2.799999952316284,
+      "gain2": 0,
+      "gain3": 0,
+      "gain4": 0,
+      "hpfEnable": true,
+      "hpffreq": 72.81808471679688,
+      "model": 0,
+      "q1": 0.5,
+      "q2": 2,
+      "q3": 2,
+      "q4": 2,
+      "type1": 2,
+      "type4": 2,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Brass - Bright",
+      "presettype": 0
+    },
+    "record_index": 111,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6790625,
+      "metadata_sha256": "fa34878331ac879ec50ed5ef7159828450b5f99edf0518637603be73a47f425c",
+      "values_length": 400,
+      "values_offset": 6790757,
+      "values_sha256": "46f8d7da0a14793dbedaa41d4d2004fc592a59683a829ee2f0bc9c2aa132270d"
+    },
+    "values": {
+      "freq1": 75,
+      "freq2": 420,
+      "freq3": 2000,
+      "freq4": 1190,
+      "gain1": -2,
+      "gain2": -6.800000190734863,
+      "gain3": 0,
+      "gain4": 4,
+      "hpfEnable": true,
+      "hpffreq": 50.33774948120117,
+      "model": 0,
+      "q1": 2,
+      "q2": 0.5,
+      "q3": 2,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Vox - Bright",
+      "presettype": 0
+    },
+    "record_index": 112,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6792737,
+      "metadata_sha256": "119a52cd6f3828e97c8b14b7aca1d1cf916d4ef9d0e6025e73cada47d2eb1b69",
+      "values_length": 408,
+      "values_offset": 6792869,
+      "values_sha256": "c50fa74edc3cf14ccb3f2ed4296e5dd20ddb972ae7110988b42fe96e5a86eb0e"
+    },
+    "values": {
+      "freq1": 80,
+      "freq2": 329,
+      "freq3": 2000,
+      "freq4": 4920,
+      "gain1": 0,
+      "gain2": -3,
+      "gain3": 0,
+      "gain4": 2.8795692920684814,
+      "hpfEnable": true,
+      "hpffreq": 83.69588470458984,
+      "model": 0,
+      "q1": 2,
+      "q2": 0.8500000238418579,
+      "q3": 2,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetfxtype": -1,
+      "presetname": "Bass - Mid Boost",
+      "presettype": 0
+    },
+    "record_index": 113,
+    "source": {
+      "metadata_length": 156,
+      "metadata_offset": 6794880,
+      "metadata_sha256": "d1329a5624022d0302ae3d75cc28f9437c9c581a6a343e6a12d808b8f9094294",
+      "values_length": 372,
+      "values_offset": 6795040,
+      "values_sha256": "26f44701f4cdeab93cc6d3e6171c787ca12bc67e9a8558cc3937951db3c71501"
+    },
+    "values": {
+      "freq1": 80.59931182861328,
+      "freq2": 151.9333953857422,
+      "freq3": 1361.9124755859375,
+      "freq4": 14000.873046875,
+      "gain1": -2.047947883605957,
+      "gain2": 2.3828887939453125,
+      "gain3": 1.9507083892822266,
+      "gain4": -2.007676124572754,
+      "hpfEnable": false,
+      "hpffreq": 20,
+      "model": 0,
+      "q1": 2,
+      "q2": 1.9908652305603027,
+      "q3": 1.0875418186187744,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Vox - Background",
+      "presettype": 0
+    },
+    "record_index": 115,
+    "source": {
+      "metadata_length": 132,
+      "metadata_offset": 6799287,
+      "metadata_sha256": "e10bdf21e6a5509e3d2800af67b849a1159aa63ca945e8f7c3c8ed43e9a71bc2",
+      "values_length": 432,
+      "values_offset": 6799423,
+      "values_sha256": "92f5b367c1de71a462ce55fc65ec1576685db822a8aa801a53bdcc7934c943b0"
+    },
+    "values": {
+      "freq1": 395.6271057128906,
+      "freq2": 250,
+      "freq3": 8482.9873046875,
+      "freq4": 12000,
+      "gain1": -2.5798416137695312,
+      "gain2": 0,
+      "gain3": 1.3096766471862793,
+      "gain4": 0,
+      "hpfEnable": true,
+      "hpffreq": 70.31012725830078,
+      "model": 0,
+      "q1": 2,
+      "q2": 2,
+      "q3": 0.8500000238418579,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Tom Tom",
+      "presettype": 0
+    },
+    "record_index": 117,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6803862,
+      "metadata_sha256": "f569af109cdeeca221ddf7fa46351d9136ec74d75e4913f1760139f72372c4ba",
+      "values_length": 440,
+      "values_offset": 6803990,
+      "values_sha256": "ed0ff4cc67570c32895d56105a67fb9196314211347c9ad15940474e97114df8"
+    },
+    "values": {
+      "freq1": 97.5,
+      "freq2": 140.22145080566406,
+      "freq3": 2000,
+      "freq4": 4070,
+      "gain1": 5.23438835144043,
+      "gain2": -7.11904764175415,
+      "gain3": 0,
+      "gain4": 1.7380943298339844,
+      "hpfEnable": true,
+      "hpffreq": 61.27124786376953,
+      "model": 0,
+      "q1": 0.6600000262260437,
+      "q2": 1.6686508655548096,
+      "q3": 2,
+      "q4": 2,
+      "type1": 2,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Telephone",
+      "presettype": 0
+    },
+    "record_index": 118,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6804992,
+      "metadata_sha256": "e3081ea0cc4d53c0c09f5777b1dbc3be6e67c93515be22d7f9b700bf6285081e",
+      "values_length": 400,
+      "values_offset": 6805120,
+      "values_sha256": "3f76499b59fae4b27f667155e818086b11c7d46ac24c1f345e794120ded71285"
+    },
+    "values": {
+      "freq1": 117,
+      "freq2": 513,
+      "freq3": 1920,
+      "freq4": 5610,
+      "gain1": -15,
+      "gain2": 3.5999999046325684,
+      "gain3": 4,
+      "gain4": -15,
+      "hpfEnable": true,
+      "hpffreq": 80.1327896118164,
+      "model": 0,
+      "q1": 2,
+      "q2": 0.5,
+      "q3": 0.5,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Synth - Tamer",
+      "presettype": 0
+    },
+    "record_index": 119,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6806043,
+      "metadata_sha256": "7539bb279e7e8d970369ef4b5e4e1babd7031210ec199f05705a3c93cfbfb8b1",
+      "values_length": 424,
+      "values_offset": 6806175,
+      "values_sha256": "842cf745cf2ec43914979dd2a3bab170c3590e3aa004c27519c40c010846131a"
+    },
+    "values": {
+      "freq1": 313.3106689453125,
+      "freq2": 250,
+      "freq3": 898,
+      "freq4": 3330,
+      "gain1": -1.5415019989013672,
+      "gain2": 0,
+      "gain3": 0.20000000298023224,
+      "gain4": -2.0999999046325684,
+      "hpfEnable": true,
+      "hpffreq": 28.931808471679688,
+      "model": 0,
+      "q1": 2,
+      "q2": 2,
+      "q3": 1.1399999856948853,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Snare - Gentle Attack",
+      "presettype": 0
+    },
+    "record_index": 121,
+    "source": {
+      "metadata_length": 136,
+      "metadata_offset": 6808315,
+      "metadata_sha256": "fd8e181ee7f849e52107a454a17b2d9fef80146ee968b2e62d14afac2dc567e5",
+      "values_length": 408,
+      "values_offset": 6808455,
+      "values_sha256": "795bff75ca9e869756254841ab312fbad99df09a1e8c2d92b75bbed3d687feae"
+    },
+    "values": {
+      "freq1": 138,
+      "freq2": 341,
+      "freq3": 3420,
+      "freq4": 12000,
+      "gain1": -1.399999976158142,
+      "gain2": -1.7999999523162842,
+      "gain3": 2.299999952316284,
+      "gain4": 0,
+      "hpfEnable": true,
+      "hpffreq": 82.91960144042969,
+      "model": 0,
+      "q1": 2,
+      "q2": 2,
+      "q3": 2,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Vox - Warmest",
+      "presettype": 0
+    },
+    "record_index": 122,
+    "source": {
+      "metadata_length": 128,
+      "metadata_offset": 6809432,
+      "metadata_sha256": "256f4a16c8d7c3d1a3ed3266f7db3ce243bf54a6b48c787bdca920d9959865c5",
+      "values_length": 416,
+      "values_offset": 6809564,
+      "values_sha256": "2a682b8ca99338f9df76287f30c598cae643cd964ef030ac8f771fb586a8fc69"
+    },
+    "values": {
+      "freq1": 165,
+      "freq2": 250,
+      "freq3": 2000,
+      "freq4": 5940,
+      "gain1": 3.4956512451171875,
+      "gain2": -0.5571422576904297,
+      "gain3": 0,
+      "gain4": 0,
+      "hpfEnable": true,
+      "hpffreq": 44.81879425048828,
+      "model": 0,
+      "q1": 2,
+      "q2": 0.8500000238418579,
+      "q3": 2,
+      "q4": 2,
+      "type1": 3,
+      "type4": 4,
+      "version": 2
+    }
+  },
+  {
+    "metadata": {
+      "presetera": 1,
+      "presetname": "Vox - Warm",
+      "presettype": 0
+    },
+    "record_index": 123,
+    "source": {
+      "metadata_length": 124,
+      "metadata_offset": 6811583,
+      "metadata_sha256": "5c645655cfb5294b5f13d61ed5ff7361674ebba3bfd032b37677591ed943ed51",
+      "values_length": 408,
+      "values_offset": 6811711,
+      "values_sha256": "5d960564f2b7e41ca7c179b5542744ff153a6d400a8fe08a5a780fe01ee6595a"
+    },
+    "values": {
+      "freq1": 203,
+      "freq2": 734,
+      "freq3": 2000,
+      "freq4": 4920,
+      "gain1": 1.600000023841858,
+      "gain2": -1.399999976158142,
+      "gain3": 0,
+      "gain4": 0,
+      "hpfEnable": true,
+      "hpffreq": 67.430419921875,
+      "model": 0,
+      "q1": 1,
+      "q2": 1,
+      "q3": 2,
+      "q4": 2,
+      "type1": 2,
+      "type4": 4,
+      "version": 2
+    }
+  }
+]

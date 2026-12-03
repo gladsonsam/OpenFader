@@ -75,7 +75,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
     if (mounted) setState(() => _presets = presets);
   }
 
-  Future<void> _name({ProcessorPreset? preset}) => _run(() async {
+  Future<void> _name({ProcessorPreset? preset, bool copy = false}) => _run(() async {
         final target = widget.target!;
         final changed = await showConsoleDialog<bool>(
             context,
@@ -84,11 +84,18 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                 store: widget.store,
                 target: target,
                 initialName: preset?.name ?? '',
-                title: preset == null
+                title: copy
+                ? 'Copy preset'
+                : preset == null
                     ? 'Save ${widget.kind.label} preset'
                     : 'Rename preset',
-                action: preset == null ? 'Save' : 'Rename',
-                apply: (name) => preset == null
+                action: copy
+                ? 'Copy'
+                : preset == null ? 'Save' : 'Rename',
+                apply: (name) => copy
+                ? (widget.store as InputProcessorPresetStore)
+                    .copyFactoryProcessorPreset(target, preset!.id, name)
+                : preset == null
                     ? widget.store.saveProcessorPreset(target, name)
                     : widget.store
                         .renameProcessorPreset(target, preset.id, name)));
@@ -231,7 +238,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                       child: ConsoleText(
                                           _busy
                                               ? 'Loading presets…'
-                                              : 'No user presets saved.',
+                                              : 'No presets available.',
                                           tone: ConsoleTextTone.muted))
                                   : ListView.separated(
                                       itemCount: _presets.length,
@@ -249,7 +256,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                                   role: ConsoleTextRole
                                                       .sectionTitle),
                                               ConsoleText(
-                                                  'User preset, ${preset.values.length} settings',
+                                                  '${preset.isFactory ? 'Factory preset' : 'User preset'}, ${preset.values.length} settings',
                                                   role: ConsoleTextRole
                                                       .smallLabel,
                                                   tone: ConsoleTextTone.muted),
@@ -261,13 +268,22 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                                     onPressed: enabled
                                                         ? () => _recall(preset)
                                                         : null),
-                                                ConsoleButton(
+                                                if (preset.isFactory &&
+                                                    widget.store is InputProcessorPresetStore)
+                                                  ConsoleButton(
+                                                      label: 'Copy preset',
+                                                      onPressed: enabled
+                                                          ? () => _name(preset: preset, copy: true)
+                                                          : null),
+                                                if (!preset.isFactory)
+                                                  ConsoleButton(
                                                     label: 'Rename',
                                                     onPressed: enabled
                                                         ? () => _name(
                                                             preset: preset)
                                                         : null),
-                                                ConsoleButton(
+                                                if (!preset.isFactory)
+                                                  ConsoleButton(
                                                     label: 'Delete',
                                                     onPressed: enabled
                                                         ? () => _delete(preset)

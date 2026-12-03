@@ -245,6 +245,9 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
         self.inner.name()
     }
 
+    fn factory_processor_presets(&self) -> Vec<serde_json::Value> {
+        self.inner.factory_processor_presets()
+    }
     fn input_processor_guard(&self) -> bool {
         self.inner.input_processor_guard()
     }
