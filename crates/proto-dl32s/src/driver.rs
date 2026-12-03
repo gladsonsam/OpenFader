@@ -57,7 +57,13 @@ impl MixerDriver for Dl32sDriver {
         if let Ok(native) = self.native.lock() {
             if native.generation == generation && native.view.connected {
                 controls.extend(native.output_processing.controls(generation));
-                controls.extend(native.globals.controls(generation));
+                controls.extend(
+                    native
+                        .globals
+                        .controls(generation)
+                        .into_iter()
+                        .filter(|row| row.target != "rta"),
+                );
                 controls.extend(native.solos.controls(generation));
             }
         }
@@ -670,25 +676,13 @@ impl MixerDriver for Dl32sDriver {
         self.telemetry_poll_spectrum()
     }
 
-    /// Passive shared RTA source: release (`None`) is a no-op Ok — there is
-    /// nothing owned to restore. A named acquire errors explicitly (no
-    /// default success pretence): the source is selected on the desk;
-    /// this stage performs no selector writes. The frontend disables automatic DL32S
-    /// target requests.
-    async fn set_spectrum_target(
-        &self,
-        _owner: &str,
-        strip: Option<StripId>,
-    ) -> anyhow::Result<()> {
-        if strip.is_none() {
-            return Ok(());
-        }
-        anyhow::bail!(
-            "dl32s: RTA source is selected on the desk (shared Return 1–2); automatic acquisition is disabled"
-        )
+    /// Follow the viewed channel with a revision-witnessed shared analyzer lease.
+    async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
+        self.analyzer_target(owner, strip).await
     }
 
     async fn disconnect(&self) -> anyhow::Result<()> {
+        let _ = self.analyzer_target("", None).await;
         self.lifecycle_disconnect().await
     }
     // Buses / main / meter subscribe keep the core defaults (unsupported):

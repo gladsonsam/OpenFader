@@ -25,6 +25,7 @@ pub mod output_routing;
 mod preamp;
 mod push;
 mod push_masters;
+mod rta;
 mod solo;
 pub mod soundcheck;
 pub mod strips;
@@ -52,6 +53,7 @@ pub struct Dl32sDriver {
     generation: Arc<AtomicU64>,
     meters: Arc<std::sync::Mutex<MeterState>>,
     spectrum: Arc<std::sync::Mutex<SpectrumState>>,
+    rta_lease: Mutex<Option<rta::Lease>>,
     /// Read-only native snapshot view (see [`NativeCache`]): seeded from
     /// the session's push-only verified stores on connect (covering pushes
     /// that arrived before this connection's ingest subscription), then
@@ -86,6 +88,7 @@ impl Dl32sDriver {
             generation: Arc::new(AtomicU64::new(0)),
             meters: Arc::new(std::sync::Mutex::new(MeterState::default())),
             spectrum: Arc::new(std::sync::Mutex::new(SpectrumState::default())),
+            rta_lease: Mutex::new(None),
             native: Arc::new(std::sync::Mutex::new(NativeCache::default())),
         }
     }

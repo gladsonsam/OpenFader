@@ -310,6 +310,11 @@ mixin _AppStoreMeters on _AppStoreContext {
     _send(Cmds.spectrumTarget(ch));
   }
 
+  @override
+  bool get canTargetChannelSpectrum =>
+      mixerProviderPolicy(engine.driver).channelSpectrumTarget &&
+      accessFamilyAllowed(AccessFamily.masterDsp) && !locked;
+
   Object? _channelSpectrumOwner;
 
   @override
@@ -321,6 +326,7 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     _channelSpectrumOwner = active ? owner : null;
     if (!mixerProviderPolicy(engine.driver).channelSpectrumTarget) return;
+    if (active && !canTargetChannelSpectrum) return;
     _send(Cmds.spectrumTarget(active ? _channel : null));
   }
 

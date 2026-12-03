@@ -12,7 +12,7 @@ use std::{
 fn specs() -> &'static [(u32, DestinationControl)] {
     static SPECS: OnceLock<Vec<(u32, DestinationControl)>> = OnceLock::new();
     SPECS.get_or_init(|| {
-        openfader_core::global_controls::reference_controls()
+        let mut rows: Vec<_> = openfader_core::global_controls::reference_controls()
             .into_iter()
             .map(|row| {
                 let address = match (row.target.as_str(), row.id.as_str()) {
@@ -42,7 +42,38 @@ fn specs() -> &'static [(u32, DestinationControl)] {
                 };
                 (address, row)
             })
-            .collect()
+            .collect();
+        // Master Fader's RTA button changes type-2 enable 21 and selects
+        // the viewed source at 22. Internal rows supply guarded lease writes;
+        // the public EQ follows its channel instead of exposing a source picker.
+        for (address, id, label, choices) in [
+            (
+                21,
+                "enable",
+                "Analyzer",
+                vec![(0.0, "Off".to_string()), (1.0, "On".to_string())],
+            ),
+            (
+                22,
+                "source",
+                "Source",
+                (0..crate::addrs::INPUT_COUNT)
+                    .map(|index| (4000.0 + index as f32, format!("CH{}", index + 1)))
+                    .chain(std::iter::once((5000.0, "Return 1–2".to_string())))
+                    .collect(),
+            ),
+        ] {
+            rows.push((address, DestinationControl {
+                members: Vec::new(), revision: Some(0), generation: Some(0), preset: false,
+                target: "rta".into(), target_label: "Shared RTA".into(), target_name: None,
+                send_slot: None, surface: "output_rta".into(), id: id.into(), label: label.into(),
+                gesture: None, tap_tempo: false,
+                description: "Shared analyzer. Changes also affect other connected controllers. Unknown source families remain unavailable.".into(),
+                choices: choices.into_iter().map(|(value, label)| openfader_core::destinations::DestinationChoice { value, label }).collect(),
+                range: None, current: None,
+            }));
+        }
+        rows
     })
 }
 fn raw(row: &DestinationControl, value: f32) -> u32 {
