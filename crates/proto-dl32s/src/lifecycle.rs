@@ -4,8 +4,8 @@ use crate::input::decode_push;
 use crate::native::NativeCache;
 use crate::preamp::{affects_preamp_binding, routed_preamp_updates};
 use crate::telemetry::{
-    decode_dynamics_meters, decode_input_meters, decode_rta_bins, rta_selector_from_push,
-    RTA_SELECTOR_ADDR,
+    decode_dynamics_meters, decode_input_meters, decode_rta_bins, rta_enable_from_push,
+    rta_selector_from_push, RTA_ENABLE_ADDR, RTA_SELECTOR_ADDR,
 };
 use crate::{addrs, Dl32sDriver};
 use openfader_transport::mackie::MackieSession;
@@ -183,6 +183,11 @@ impl Dl32sDriver {
         let initial_selector = session.cached_type2(RTA_SELECTOR_ADDR);
         if let Ok(mut s) = self.spectrum.lock() {
             s.generation = generation;
+            s.enabled = match session.cached_type2(RTA_ENABLE_ADDR) {
+                Some(0) => Some(false),
+                Some(1) => Some(true),
+                _ => None,
+            };
             s.selector = initial_selector;
             s.epoch = generation << 32;
             s.switched_at = Some(std::time::Instant::now());
@@ -214,10 +219,24 @@ impl Dl32sDriver {
                         // type-2 push covering addr 22 reselects the source —
                         // clear the cache, bump the epoch, restart the
                         // settle window.
-                        if let Some(sel) = rta_selector_from_push(&push) {
+                        let selector = rta_selector_from_push(&push);
+                        let enabled = rta_enable_from_push(&push).map(|word| match word {
+                            0 => Some(false),
+                            1 => Some(true),
+                            _ => None,
+                        });
+                        if selector.is_some() || enabled.is_some() {
                             if let Ok(mut s) = spectrum.lock() {
-                                if s.generation == generation && s.selector != Some(sel) {
-                                    s.selector = Some(sel);
+                                if s.generation == generation
+                                    && (selector.is_some_and(|sel| s.selector != Some(sel))
+                                        || enabled.is_some_and(|value| s.enabled != value))
+                                {
+                                    if let Some(sel) = selector {
+                                        s.selector = Some(sel);
+                                    }
+                                    if let Some(value) = enabled {
+                                        s.enabled = value;
+                                    }
                                     s.epoch += 1;
                                     s.bins_db.clear();
                                     s.updated_at = None;

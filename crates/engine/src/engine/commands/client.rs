@@ -15,6 +15,7 @@ impl Engine {
                     anyhow::bail!("RTA unavailable while disconnected");
                 }
                 if let Some(ch) = ch {
+                    self.policy_of(writer).allow_master()?;
                     anyhow::ensure!(
                         (ch as usize) < self.active_drv().strip_count(),
                         "RTA strip out of range"

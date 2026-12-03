@@ -16,7 +16,7 @@ class _EqTabState extends State<_EqTab> {
     final session = widget.store.connectionEpoch;
     if (_spectrumSession == session) return;
     _spectrumSession = session;
-    widget.store.setChannelSpectrumActive(true, owner: this);
+    widget.store.setChannelSpectrumActive(_showRta, owner: this);
   }
 
   @override
@@ -432,9 +432,10 @@ class _EqTabState extends State<_EqTab> {
                         tone: ConsoleKeyTone.accent,
                         size: size,
                         unavailableReason: store.spectrumUnavailableReason,
-                        onPressed: !available ? null : () {
+                        onPressed: !available && !store.canTargetChannelSpectrum ? null : () {
                           store.resetAudioSpectrumPeaks();
                           setState(() => _showRta = !_showRta);
+                          store.setChannelSpectrumActive(_showRta, owner: this);
                         }));
               }),
         ]);

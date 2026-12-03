@@ -92,6 +92,7 @@ abstract class ChannelStore extends ChangeNotifier
           AudioSpectrumPeaks.empty());
 
   void resetAudioSpectrumPeaks() {}
+  bool get canTargetChannelSpectrum => false;
   void setChannelSpectrumActive(bool active, {Object? owner}) {}
   String get spectrumUnavailableReason => 'No RTA data for this channel.';
   bool get hasDynamicsMeters => false;
