@@ -1,7 +1,9 @@
 // Shell-owned connection discovery, intent and recovery adapter.
 import 'dart:async';
 import 'dart:io';
+
 import 'package:flutter/foundation.dart';
+
 import '../core/wifi_net.dart';
 import '../connection/recovery.dart';
 import '../settings/prefs.dart';
@@ -25,19 +27,20 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void tickRecovery() => _recovery.tick(
-        enabled: PrefsService.instance.reconnectLast,
-        busy: _probing,
-        connected: engine.connected,
-        state: engine.linkState,
-        driver: engine.driver,
-        host: engine.linkIp,
-      );
+    enabled: PrefsService.instance.reconnectLast,
+    busy: _probing,
+    connected: engine.connected,
+    state: engine.linkState,
+    driver: engine.driver,
+    host: engine.linkIp,
+  );
 
   Future<bool> _recover(RecoveryTarget target) async {
     final run = _connectionRun;
     if (!await WifiNet.prepareConnection(target.host)) {
       throw StateError(
-          'Could not prepare the network route to ${target.host}.');
+        'Could not prepare the network route to ${target.host}.',
+      );
     }
     if (isDisposed ||
         run != _connectionRun ||
@@ -101,9 +104,9 @@ class ShellConnectionStore extends ShellStoreAdapter
           }
         }
       }
-      final found = engine.devices.length;
+      final found = engine.devices.length + engine.servers.length;
       _lastScan =
-          '${complete?['operation']}, $found ${found == 1 ? 'mixer' : 'mixers'}, ${_fmtTime(DateTime.now())}';
+          '${complete?['operation']}, $found ${found == 1 ? 'connection' : 'connections'}, ${_fmtTime(DateTime.now())}';
       WifiNet.scanStop();
       notifyListeners();
     }
@@ -173,6 +176,9 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String? get scanError {
     if (_operationError != null) return _operationError;
+    if (engine.serverDiscoveryError?.isNotEmpty == true) {
+      return engine.serverDiscoveryError;
+    }
     final e = app.visibleError;
     if (e.isEmpty) return null;
     final at = app.visibleErrorAt;
@@ -203,29 +209,38 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   List<ConnDevice> get devices => [
-        for (final d in engine.devices)
-          ConnDevice(
-            id: d.id,
-            name: d.name,
-            mixerType: MixerType.automatic,
-            sub: [d.model, d.ip, d.firmware]
-                .where((s) => s.isNotEmpty)
-                .join(', '),
-            state: d.state == 'connected' && !engine.connected
-                ? 'available'
-                : d.state,
-            connected: engine.connected &&
-                engine.driver != 'sim' &&
-                d.ip == engine.linkIp,
-          ),
-      ];
+    for (final d in engine.devices)
+      ConnDevice(
+        id: d.id,
+        name: d.name,
+        mixerType: MixerType.automatic,
+        sub: [d.model, d.ip, d.firmware].where((s) => s.isNotEmpty).join(', '),
+        state: d.state == 'connected' && !engine.connected
+            ? 'available'
+            : d.state,
+        connected:
+            engine.connected && engine.driver != 'sim' && d.ip == engine.linkIp,
+      ),
+    for (final server in engine.servers)
+      ConnDevice(
+        id: 'server:${server.id}',
+        name: server.name,
+        mixerType: MixerType.server,
+        opensBrowser: server.opensBrowser,
+        sub: 'OpenFader server, ${server.url}',
+        state: 'available',
+      ),
+  ];
 
   @override
   String? get emptyText =>
-      engine.devices.isEmpty ? 'No desks seen yet - Scan first.' : null;
+      devices.isEmpty ? 'No connections found. Tap Discover.' : null;
 
   @override
   String hostOf(String id) {
+    for (final server in engine.servers) {
+      if ('server:${server.id}' == id) return server.url;
+    }
     for (final d in engine.devices) {
       if (d.id == id) return d.ip;
     }
@@ -233,8 +248,14 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   @override
-  String canonicalHost(String host) =>
-      _canonicalHosts[host.trim().toLowerCase()] ?? host.trim().toLowerCase();
+  String canonicalHost(String host) {
+    final normalized = host.trim().toLowerCase();
+    final uri = Uri.tryParse(normalized);
+    if (uri != null && uri.scheme == 'https' && uri.path == '/') {
+      return uri.replace(path: '').toString();
+    }
+    return _canonicalHosts[normalized] ?? normalized;
+  }
 
   @override
   String get connectedHost =>
@@ -250,13 +271,13 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get deskInfo => [
-        engine.model,
-        engine.firmware.isEmpty ? '' : 'FW ${engine.firmware}',
-        engine.sampleRate == 0
-            ? ''
-            : '${engine.sampleRate % 1000 == 0 ? engine.sampleRate ~/ 1000 : (engine.sampleRate / 1000).toStringAsFixed(1)} kHz',
-        '${engine.strips.length} strips'
-      ].where((s) => s.isNotEmpty).join(', ');
+    engine.model,
+    engine.firmware.isEmpty ? '' : 'FW ${engine.firmware}',
+    engine.sampleRate == 0
+        ? ''
+        : '${engine.sampleRate % 1000 == 0 ? engine.sampleRate ~/ 1000 : (engine.sampleRate / 1000).toStringAsFixed(1)} kHz',
+    '${engine.strips.length} strips',
+  ].where((s) => s.isNotEmpty).join(', ');
 
   @override
   int get clientCount => engine.clientCount;
@@ -284,6 +305,10 @@ class ShellConnectionStore extends ShellStoreAdapter
     app.clearErrors();
     final request = 'devices-${DateTime.now().microsecondsSinceEpoch}';
     _deviceRequest = request;
+    if (hosts == null) {
+      engine.serverDiscoveryRequest = request;
+      engine.serverDiscoveryError = null;
+    }
     notifyListeners();
     WifiNet.ensureScanPermissions().then((granted) async {
       if (isDisposed || _deviceRequest != request) return;
@@ -298,8 +323,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       if (!prepared && !isDisposed && _deviceRequest == request) {
         _scanning = false;
         _deviceRequest = null;
-        _operationError =
-            'Could not prepare local network discovery. Check Wi-Fi and try again.';
+        _operationError = 'Could not prepare local network discovery. Check Wi-Fi and try again.';
         notifyListeners();
         return;
       }
@@ -307,9 +331,11 @@ class ShellConnectionStore extends ShellStoreAdapter
         await WifiNet.scanStop();
         return;
       }
-      send(hosts == null
-          ? Cmds.discoverDevices(request)
-          : Cmds.refreshDevices(request, hosts));
+      send(
+        hosts == null
+            ? Cmds.discoverDevices(request)
+            : Cmds.refreshDevices(request, hosts),
+      );
       // Permission dialogs can take arbitrarily long. Start the network
       // budget only after the user grants access and the request is sent.
       _scanTimer?.cancel();
@@ -370,8 +396,10 @@ class ShellConnectionStore extends ShellStoreAdapter
               .timeout(const Duration(seconds: 5));
           if (resolved.isEmpty) throw StateError('No address found');
           final target = resolved
-              .firstWhere((ip) => ip.type == InternetAddressType.IPv4,
-                  orElse: () => resolved.first)
+              .firstWhere(
+                (ip) => ip.type == InternetAddressType.IPv4,
+                orElse: () => resolved.first,
+              )
               .address;
           _canonicalHosts[addr.toLowerCase()] = target;
           addr = target;
@@ -396,9 +424,9 @@ class ShellConnectionStore extends ShellStoreAdapter
             ? 'Connecting to ${_lastMixerType.label} at $_lastProbe…'
             : 'Connecting to mixer at $_lastProbe…';
         notifyListeners();
-        send(direct
-            ? Cmds.connect(_lastMixerType.driver, addr)
-            : Cmds.probe(addr));
+        send(
+          direct ? Cmds.connect(_lastMixerType.driver, addr) : Cmds.probe(addr),
+        );
         // Wait for this handshake to finish before starting another connection.
 
         final deadline = DateTime.now().add(const Duration(seconds: 90));
@@ -411,7 +439,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       if (!cancelled() && !connected() && app.visibleError.isEmpty) {
         _operationError = direct
             ? 'Still waiting for ${_lastMixerType.label} at $_lastProbe after 90 seconds. '
-                'The connection may still complete; Retry starts a new connection.'
+                  'The connection may still complete; Retry starts a new connection.'
             : 'Still waiting for a supported mixer at $_lastProbe after 90 seconds. Retry starts a new connection.';
       }
     } catch (error) {
@@ -436,7 +464,10 @@ class ShellConnectionStore extends ShellStoreAdapter
   // tab already shows the engine error, and persistence must never break
   // the probing state machine.
   Future<void> _persistLastConnection(
-      String addr, String driver, bool Function() cancelled) async {
+    String addr,
+    String driver,
+    bool Function() cancelled,
+  ) async {
     try {
       if (cancelled()) return;
       await RecentMixers.rememberLastConnection(addr, driver);
@@ -462,6 +493,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     final host = hostOf(id);
     if (host.isNotEmpty) {
       final device = devices.firstWhere((d) => d.id == id);
+      if (device.mixerType == MixerType.server) return;
       probe(host, mixerType: device.mixerType);
       return;
     }

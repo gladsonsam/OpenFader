@@ -1,7 +1,10 @@
 // Mixer data/write contract, independent of any screen composition.
 import '../core/channel_name.dart';
+
 import 'dart:ui' show Color;
+
 import 'package:flutter/foundation.dart';
+
 import '../engine.dart';
 
 /// One bank-rail segment (bankDefs in the web layer).
@@ -26,8 +29,11 @@ class CustomMixerView {
   /// not the desk's channel order. Unknown keys are kept so a view survives
   /// a desk reconfiguration; the mixer skips keys it cannot resolve.
   final List<String> stripKeys;
-  const CustomMixerView(
-      {required this.id, required this.name, required this.stripKeys});
+  const CustomMixerView({
+    required this.id,
+    required this.name,
+    required this.stripKeys,
+  });
 }
 
 enum MixerBusRole { main, aux, other }
@@ -88,6 +94,7 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   Future<void> saveCustomMixerViews(List<CustomMixerView> views);
   String get bank;
   String get emptyBankMessage;
+  bool get bankLoading => strips.isEmpty;
   List<MixerBusRow> get busRows;
 
   /// Stable per-strip control notifiers, updated in place on the hot path

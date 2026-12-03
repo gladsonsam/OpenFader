@@ -76,17 +76,17 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   int _controlReady(int ch) => ch < 0
       ? ((masterControlKnown('fader') ? 1 : 0) |
-          (masterControlKnown('mute') ? 2 : 0) |
-          (_targetSoloReady(-1) ? 8 : 0))
+            (masterControlKnown('mute') ? 2 : 0) |
+            (_targetSoloReady(-1) ? 8 : 0))
       : (canEditMixerFader(ch) ? 1 : 0) |
-          (canEditControl(ch, 'mute') ? 2 : 0) |
-          (canEditControl(ch, 'pan') ? 4 : 0) |
-          (canEditControl(ch, 'solo') ? 8 : 0);
+            (canEditControl(ch, 'mute') ? 2 : 0) |
+            (canEditControl(ch, 'pan') ? 4 : 0) |
+            (canEditControl(ch, 'solo') ? 8 : 0);
 
   ValueNotifier<int> controlReadyNote(int ch) => _controlReadyNotes.putIfAbsent(
-        ch,
-        () => ValueNotifier(_controlReady(ch)),
-      );
+    ch,
+    () => ValueNotifier(_controlReady(ch)),
+  );
 
   final Map<int, ValueNotifier<double>> _mixerFaderNotes = {};
 
@@ -100,8 +100,9 @@ mixin _AppStoreStrips on _AppStoreContext {
           !_stripParamApplies(ch, field)) {
         continue;
       }
-      final metadata =
-          parameterPresentation(engine.parameterMetadata[field], (leaf) {
+      final metadata = parameterPresentation(engine.parameterMetadata[field], (
+        leaf,
+      ) {
         final value = ps.optimisticValue(_maps, ch, leaf);
         return value is num ? value.toDouble() : null;
       });
@@ -130,7 +131,9 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   ValueNotifier<double> mixerFaderOf(int ch) => _mixerFaderNotes.putIfAbsent(
-      ch, () => ValueNotifier(_mixerFaderValue(ch)));
+    ch,
+    () => ValueNotifier(_mixerFaderValue(ch)),
+  );
 
   @override
   void setMixerFader(int ch, double value) {
@@ -141,8 +144,9 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (!canEditMixerFader(ch)) return;
     final field = _mixerSendLevel(ch)!;
     final level = value.clamp(0.0, 1.0);
-    final metadata =
-        parameterPresentation(engine.parameterMetadata[field], (leaf) {
+    final metadata = parameterPresentation(engine.parameterMetadata[field], (
+      leaf,
+    ) {
       final value = ps.optimisticValue(_maps, ch, leaf);
       return value is num ? value.toDouble() : null;
     });
@@ -153,7 +157,9 @@ mixin _AppStoreStrips on _AppStoreContext {
     ps.noteOptimistic(_maps, ch, field, protocolValue, _nowMs());
     mixerFaderOf(ch).value = level;
     _coalescer.offer(
-        'param:$ch:$field', () => _send(Cmds.param(ch, field, protocolValue)));
+      'param:$ch:$field',
+      () => _send(Cmds.param(ch, field, protocolValue)),
+    );
     _invalidateDerived();
   }
 
@@ -183,15 +189,15 @@ mixin _AppStoreStrips on _AppStoreContext {
         (engine.connected &&
             (_busId == 'main'
                 ? (field == 'fader'
-                    ? engine.mainFader != null
-                    : engine.mainMuted != null)
+                      ? engine.mainFader != null
+                      : engine.mainMuted != null)
                 : (field == 'fader'
-                    ? engine.busFaders.containsKey(
-                        int.tryParse(_busId.replaceFirst('bus', '')),
-                      )
-                    : engine.busMuted.containsKey(
-                        int.tryParse(_busId.replaceFirst('bus', '')),
-                      ))));
+                      ? engine.busFaders.containsKey(
+                          int.tryParse(_busId.replaceFirst('bus', '')),
+                        )
+                      : engine.busMuted.containsKey(
+                          int.tryParse(_busId.replaceFirst('bus', '')),
+                        ))));
   }
 
   final ValueNotifier<double> _masterFaderNote = ValueNotifier(0.75);
@@ -255,20 +261,24 @@ mixin _AppStoreStrips on _AppStoreContext {
     } else if (_bank == 'view:all') {
       visible = engine.topology.isEmpty
           ? engine.strips
-          : engine.strips.where((strip) => engine.topology.any((family) {
+          : engine.strips.where(
+              (strip) => engine.topology.any((family) {
                 final first = (family['first'] as num).toInt();
                 final count = (family['count'] as num).toInt();
                 return strip.ch >= first &&
                     strip.ch < first + count &&
                     (family['kind'] == 'in' || family['kind'] == 'ret');
-              }));
+              }),
+            );
     } else {
       visible = range == null
           ? engine.strips
           : engine.strips.where((s) => s.ch >= range.$1 && s.ch < range.$2);
     }
     final built = List<Strip>.unmodifiable(
-      visible.where(isMixerStripVisible).map(
+      visible
+          .where(isMixerStripVisible)
+          .map(
             (s) => Strip(
               ch: s.ch,
               key: s.key,
@@ -286,16 +296,17 @@ mixin _AppStoreStrips on _AppStoreContext {
     final pattern = RegExp(r'^view([1-9][0-9]*)_assign$');
     final leaves = engine.supportedParams.where(pattern.hasMatch).toList();
     leaves.sort(
-      (a, b) => int.parse(pattern.firstMatch(a)![1]!)
-          .compareTo(int.parse(pattern.firstMatch(b)![1]!)),
+      (a, b) =>
+          int.parse(pattern.firstMatch(a)![1]!)
+              .compareTo(int.parse(pattern.firstMatch(b)![1]!)),
     );
     return leaves;
   }
 
   String? get _selectedViewLeaf =>
       _bank.startsWith('view:') && _bank != 'view:all'
-          ? _bank.substring(5)
-          : null;
+      ? _bank.substring(5)
+      : null;
 
   String _viewLabel(String leaf) =>
       engine.parameterMetadata[leaf]?['label'] as String? ??
@@ -333,6 +344,13 @@ mixin _AppStoreStrips on _AppStoreContext {
       engine.supportedParams.contains(leaf) &&
       engine.strips.isNotEmpty &&
       _viewCandidates(leaf).every((s) => _viewMember(s.ch, leaf) != null);
+
+  @override
+  bool get bankLoading {
+    final leaf = _selectedViewLeaf;
+    return engine.strips.isEmpty ||
+        (leaf != null && !_viewMembershipReady(leaf));
+  }
 
   @override
   String get emptyBankMessage {
@@ -504,22 +522,19 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   double get masterFader => _protocolFaderToUi(
-        _selectedSubgroup != null
-            ? engine.subgroupFaders[_selectedSubgroup] ?? 0
-            : _busId == 'main'
-                ? engine.mainFader ?? _masterFader
-                : engine.busFaders[
-                        int.tryParse(_busId.replaceFirst('bus', ''))] ??
-                    0,
-      );
+    _selectedSubgroup != null
+        ? engine.subgroupFaders[_selectedSubgroup] ?? 0
+        : _busId == 'main'
+        ? engine.mainFader ?? _masterFader
+        : engine.busFaders[int.tryParse(_busId.replaceFirst('bus', ''))] ?? 0,
+  );
 
   @override
   bool get masterMuted => _selectedSubgroup != null
       ? engine.subgroupMuted[_selectedSubgroup] ?? false
       : _busId == 'main'
-          ? engine.mainMuted ?? _masterMuted
-          : engine.busMuted[int.tryParse(_busId.replaceFirst('bus', ''))] ??
-              false;
+      ? engine.mainMuted ?? _masterMuted
+      : engine.busMuted[int.tryParse(_busId.replaceFirst('bus', ''))] ?? false;
 
   // An advertised control can be temporarily disabled while its readback
   // is outstanding. The layout only omits Solo on Main when it is absent.
@@ -528,8 +543,11 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   String _busDisplayName(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
-    final name =
-        engine.strips.where((s) => s.key == key).firstOrNull?.name.trim();
+    final name = engine.strips
+        .where((s) => s.key == key)
+        .firstOrNull
+        ?.name
+        .trim();
     if (name != null && name.isNotEmpty) return name;
     // Providers without bus strips expose the desk name on destination controls.
     for (final control in engine.destinationControls) {
@@ -550,8 +568,11 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (family?['count'] == 1 && label is String && label.trim().isNotEmpty) {
       return label.trim();
     }
-    final name =
-        engine.strips.where((s) => s.key == target).firstOrNull?.name.trim();
+    final name = engine.strips
+        .where((s) => s.key == target)
+        .firstOrNull
+        ?.name
+        .trim();
     return name != null && name.isNotEmpty ? name : 'Main';
   }
 
@@ -559,11 +580,10 @@ mixin _AppStoreStrips on _AppStoreContext {
   String get masterName => _busId.startsWith('solo:')
       ? (_targetSolo(-1)?.targetLabel ?? 'SOLO')
       : _selectedSubgroup != null
-          ? 'SUBGROUP ${_selectedSubgroup! + 1}'
-          : _busId == 'main'
-              ? _mainMixName(_primaryMainTarget)
-              : _busDisplayName(
-                  int.tryParse(_busId.replaceFirst('bus', '')) ?? 0);
+      ? 'SUBGROUP ${_selectedSubgroup! + 1}'
+      : _busId == 'main'
+      ? _mainMixName(_primaryMainTarget)
+      : _busDisplayName(int.tryParse(_busId.replaceFirst('bus', '')) ?? 0);
 
   @override
   List<MixerBank> get banks {
@@ -578,22 +598,24 @@ mixin _AppStoreStrips on _AppStoreContext {
       ),
       for (final view in customMixerViews)
         MixerBank(
-            key: 'custom:${view.id}',
-            label: view.name,
-            color: const ConsolePalette().accent,
-            text: const ConsolePalette().onAccent),
+          key: 'custom:${view.id}',
+          label: view.name,
+          color: const ConsolePalette().accent,
+          text: const ConsolePalette().onAccent,
+        ),
       for (final entry in _bankRanges.entries)
         MixerBank(
           key: entry.key,
           label: entry.key.startsWith('ch')
               ? 'Ch ${entry.value.$1 + 1}–${entry.value.$2}'
               : engine.topology.firstWhere(
-                  (f) =>
-                      (f['first'] as num).toInt() <= entry.value.$1 &&
-                      (f['first'] as num).toInt() +
-                              (f['count'] as num).toInt() >
-                          entry.value.$1,
-                )['label'] as String,
+                      (f) =>
+                          (f['first'] as num).toInt() <= entry.value.$1 &&
+                          (f['first'] as num).toInt() +
+                                  (f['count'] as num).toInt() >
+                              entry.value.$1,
+                    )['label']
+                    as String,
           color: const ConsolePalette().accent,
           text: const ConsolePalette().onAccent,
         ),
@@ -643,15 +665,16 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (cached != null) return cached;
     final mainTarget = _primaryMainTarget;
     final built = List<MixerBusRow>.unmodifiable([
-      if (mainTarget.isNotEmpty) MixerBusRow(
-        id: 'main',
-        name: _mainMixName(mainTarget),
-        sub: 'Master output',
-        muted: engine.mainMuted ?? _masterMuted,
-        active: _busId == 'main',
-        meter: _masterMeter,
-        role: MixerBusRole.main,
-      ),
+      if (mainTarget.isNotEmpty)
+        MixerBusRow(
+          id: 'main',
+          name: _mainMixName(mainTarget),
+          sub: 'Master output',
+          muted: engine.mainMuted ?? _masterMuted,
+          active: _busId == 'main',
+          meter: _masterMeter,
+          role: MixerBusRole.main,
+        ),
       for (final b in engine.busFaders.keys.toList()..sort())
         MixerBusRow(
           id: 'bus$b',
@@ -659,7 +682,10 @@ mixin _AppStoreStrips on _AppStoreContext {
           sub: engine.busMuted[b] == true ? 'muted' : 'open',
           muted: engine.busMuted[b] ?? false,
           active: _busId == 'bus$b',
-          meter: _busMeters.putIfAbsent('bus$b', () => ValueNotifier(double.nan)),
+          meter: _busMeters.putIfAbsent(
+            'bus$b',
+            () => ValueNotifier(double.nan),
+          ),
           role: MixerBusRole.aux,
         ),
       if (engine.capsReady)
@@ -667,12 +693,13 @@ mixin _AppStoreStrips on _AppStoreContext {
           MixerBusRow(
             id: 'subgroup$group',
             name: 'SUBGROUP ${group + 1}',
-            sub: !engine.subgroupFaders.containsKey(group) ||
+            sub:
+                !engine.subgroupFaders.containsKey(group) ||
                     !engine.subgroupMuted.containsKey(group)
                 ? 'Awaiting desk values'
                 : engine.subgroupMuted[group] == true
-                    ? 'muted'
-                    : 'open',
+                ? 'muted'
+                : 'open',
             muted: engine.subgroupMuted[group] ?? false,
             active: _busId == 'subgroup$group',
             // Stable target-keyed meter feed, zero while unavailable.

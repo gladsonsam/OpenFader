@@ -61,17 +61,20 @@ abstract final class AppDesign {
   static const keyRegularHeight = 40.0;
   static const keyEdgeBand = 3.0;
   static const keyHairline = 1.0;
+
   /// Name column of an inline slider row (send name, then track, then key).
   static const inlineLabelWidth = 96.0;
+
   /// Smallest slider track an inline row may keep before the grid drops a column.
   static const inlineTrackMin = 160.0;
 
   /// Value-range bar at the foot of a value tile.
   static const valueBarHeight = 4.0;
-  static const actionCorners =
-      BorderRadius.all(Radius.circular(actionRadius));
-  static const actionPadding =
-      EdgeInsets.symmetric(horizontal: spaceMd, vertical: spaceXs);
+  static const actionCorners = BorderRadius.all(Radius.circular(actionRadius));
+  static const actionPadding = EdgeInsets.symmetric(
+    horizontal: spaceMd,
+    vertical: spaceXs,
+  );
   static const settingsRowHeight = 68.0;
   static const compactSettingsRowHeight = 64.0;
   static const controlSize = Size(touchTarget, touchTarget);
@@ -80,7 +83,7 @@ abstract final class AppDesign {
   static const toggleWidth = 60.0;
   static const compactToggleWidth = 50.0;
   static const controlBarMinHeight = touchTarget + 2 * spaceSm;
-  static const toolbarVerticalPadding = spaceSm - spaceXs / 2;
+  static const toolbarVerticalPadding = spaceXs;
 
   static const toolbarCompactHeight = 56.0;
   static const toolbarHeight = 60.0;

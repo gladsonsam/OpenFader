@@ -74,6 +74,17 @@ impl MixerDriver for Dl32sDriver {
         controls
     }
 
+    fn fx_reset_targets(&self) -> Vec<String> {
+        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
+        self.native.lock().ok().filter(|n| n.generation == generation && n.view.connected)
+            .map(|n| n.fx.reset_targets()).unwrap_or_default()
+    }
+    async fn reset_fx_guarded(
+        &self, target: &str, snapshot: &[openfader_core::destinations::DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        self.write_fx_reset_guarded(target, snapshot, context).await
+    }
     fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> {
         crate::fx::factory::presets()
     }

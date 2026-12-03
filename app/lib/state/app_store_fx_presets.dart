@@ -49,12 +49,29 @@ mixin _AppStoreFxPresets on _AppStoreContext {
         !accessTargetAllowed(target.target)) {
       return 'FX connection or access changed. Reopen presets.';
     }
-    if (_fxBusy.contains(target.target)) return 'An FX recall is pending.';
+    if (_fxBusy.contains(target.target)) return 'An FX operation is pending.';
     final rows = _fxRows(target.target);
     if (!listEquals(rows, target.controls)) {
       return 'FX settings changed. Reopen presets.';
     }
-    final fields = rows.where((r) => r.preset).toList();
+    final selectors = rows
+        .where((r) => r.id == 'algorithm' && r.preset)
+        .toList();
+    if (selectors.length != 1 ||
+        !destinationControlIsCurrent(selectors.single) ||
+        selectors.single.authority != 'verified' ||
+        selectors.single.revision == null ||
+        selectors.single.generation == null) {
+      return 'Waiting for verified FX algorithm and bank readback.';
+    }
+    return null;
+  }
+
+  @override
+  String? fxPresetCaptureError(FxPresetTarget target) {
+    final error = fxPresetTargetError(target);
+    if (error != null) return error;
+    final fields = target.controls.where((r) => r.preset).toList();
     if (fields.length < 2 ||
         !fields.any((r) => r.id == 'algorithm') ||
         fields.any(
@@ -67,6 +84,23 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       return 'Complete verified FX values are unavailable for presets.';
     }
     return null;
+  }
+
+  @override
+  String? resetFxError(FxPresetTarget target) {
+    final error = fxPresetTargetError(target);
+    if (error != null) return error;
+    if (!engine.fxResetTargets.contains(target.target)) {
+      return 'Verified reset values are unavailable for this FX algorithm.';
+    }
+    return null;
+  }
+
+  @override
+  Future<String?> resetFx(FxPresetTarget target) async {
+    final error = resetFxError(target);
+    if (error != null) return error;
+    return _runFxTransaction(target, (id) => Cmds.fxReset(id, target), 'reset');
   }
 
   FxPresetValues _fxValues(FxPresetTarget target) => FxPresetValues(
@@ -97,6 +131,8 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   Future<String?> saveFxPreset(FxPresetTarget target, String name) async {
     try {
       _requireFxTarget(target);
+      final unavailable = fxPresetCaptureError(target);
+      if (unavailable != null) return unavailable;
       final error = fxPresetNameError(name);
       if (error != null) return error;
       final preset = FxPreset(
@@ -106,7 +142,8 @@ mixin _AppStoreFxPresets on _AppStoreContext {
         values: _fxValues(target),
       );
       await _fxLibrary.mutate((rows) {
-        _requireFxTarget(target);
+        final unavailable = fxPresetCaptureError(target);
+        if (unavailable != null) throw StateError(unavailable);
         rows.add(preset);
       });
       return null;
@@ -162,7 +199,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
 
   @override
   String? copyFxPreset(FxPresetTarget target) {
-    final error = fxPresetTargetError(target);
+    final error = fxPresetCaptureError(target);
     if (error != null) return error;
     _fxClipboard = FxPreset(
       id: 'clipboard',
@@ -199,13 +236,25 @@ mixin _AppStoreFxPresets on _AppStoreContext {
     } catch (e) {
       return e.toString();
     }
+    return _runFxTransaction(
+      target,
+      (id) => Cmds.fxPreset(id, target, preset.values),
+      'recall',
+    );
+  }
+
+  Future<String?> _runFxTransaction(
+    FxPresetTarget target,
+    String Function(String id) command,
+    String action,
+  ) async {
     final id = 'fx-${engine.session}-${++_fxSequence}';
     final done = Completer<String?>();
     _fxRequests[id] = done;
     _fxBusy.add(target.target);
     notifyListeners();
     try {
-      await _command(_clientId, Cmds.fxPreset(id, target, preset.values));
+      await _command(_clientId, command(id));
       final result = await done.future.timeout(
         const Duration(seconds: 15),
         onTimeout: () => 'No complete FX readback received; result uncertain.',
@@ -221,7 +270,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       }
       return result;
     } catch (e) {
-      return 'FX recall failed: $e; result uncertain.';
+      return 'FX $action failed: $e; result uncertain.';
     } finally {
       _fxRequests.remove(id);
       _fxBusy.remove(target.target);

@@ -361,6 +361,7 @@ impl Engine {
                 self.apply_offline(cmd, writer, out, &policy).await
             }
             cmd @ (Cmd::FxPreset { .. }
+            | Cmd::FxReset { .. }
             | Cmd::DestinationParam { .. }
             | Cmd::BusFader { .. }
             | Cmd::BusMute { .. }

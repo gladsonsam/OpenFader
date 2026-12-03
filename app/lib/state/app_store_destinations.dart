@@ -28,6 +28,8 @@ mixin _AppStoreDestinations on _AppStoreContext {
       engine.capsReady &&
       !locked &&
       control.available &&
+      !control.readOnly &&
+      control.activeIn(engine.destinationControls) == true &&
       ((control.surface != 'global' &&
               control.surface != 'fx' &&
               control.surface != 'usb_interface' &&
@@ -48,7 +50,8 @@ mixin _AppStoreDestinations on _AppStoreContext {
   ) {
     if (!destinationControlIsCurrent(control)) {
       return Future.value(
-          'Connection or setting changed. Reopen this control.');
+        'Connection or setting changed. Reopen this control.',
+      );
     }
     // Shared global configuration uses an exact provider block guard too.
     // It is never preset material; the guard prevents peer/ABA changes while
@@ -56,7 +59,8 @@ mixin _AppStoreDestinations on _AppStoreContext {
     return _sendDestinationControl(
       control,
       value,
-      guard: control.surface == 'global' ||
+      guard:
+          control.surface == 'global' ||
               control.surface == 'fx' ||
               control.surface == 'routing' ||
               control.surface == 'input_insert' ||
@@ -72,35 +76,44 @@ mixin _AppStoreDestinations on _AppStoreContext {
               control.targetSolo ||
               control.talkbackGesture
           ? engine.destinationControls
-              .where(
-                (row) =>
-                    row.target == control.target &&
-                    row.surface == control.surface,
-              )
-              .toList(growable: false)
+                .where(
+                  (row) =>
+                      row.target == control.target &&
+                      row.surface == control.surface,
+                )
+                .toList(growable: false)
           : null,
     );
   }
 
   Future<DestinationEditResult> setDestinationControlWithReceipt(
-      DestinationControlVm control, double value) async {
+    DestinationControlVm control,
+    double value,
+  ) async {
     if (!destinationControlIsCurrent(control) || !control.talkbackGesture) {
       return const DestinationEditResult(
-          'Talkback connection or access changed.');
+        'Talkback connection or access changed.',
+      );
     }
     DestinationControlVm? applied;
-    final error = await _sendDestinationControl(control, value,
-        guard: engine.destinationControls
-            .where((row) =>
-                row.target == control.target && row.surface == control.surface)
-            .toList(growable: false),
-        onApplied: (row) => applied = row);
+    final error = await _sendDestinationControl(
+      control,
+      value,
+      guard: engine.destinationControls
+          .where(
+            (row) =>
+                row.target == control.target && row.surface == control.surface,
+          )
+          .toList(growable: false),
+      onApplied: (row) => applied = row,
+    );
     return DestinationEditResult(
-        error ??
-            (applied == null
-                ? 'Talkback write has no independent ownership receipt; result uncertain.'
-                : null),
-        applied);
+      error ??
+          (applied == null
+              ? 'Talkback write has no independent ownership receipt; result uncertain.'
+              : null),
+      applied,
+    );
   }
 
   @override
@@ -114,15 +127,23 @@ mixin _AppStoreDestinations on _AppStoreContext {
     List<DestinationControlVm>? guard,
     void Function(DestinationControlVm)? onApplied,
   }) {
+    if (control.readOnly) {
+      return Future.value('This mixer setting is read only.');
+    }
+    if (control.activeIn(engine.destinationControls) != true) {
+      return Future.value(
+        'This setting is inactive for the current configuration.',
+      );
+    }
     if (!_accessDestinationAllowed(control)) {
       return Future.value('This control is limited on this device.');
     }
     if (guard == null
         ? !destinationControlIsCurrent(control)
         : (!_online ||
-            !engine.connected ||
-            locked ||
-            !engine.destinationControls.contains(control))) {
+              !engine.connected ||
+              locked ||
+              !engine.destinationControls.contains(control))) {
       return Future.value(
         'Connection or setting changed. Reopen this control.',
       );
@@ -195,16 +216,20 @@ mixin _AppStoreDestinations on _AppStoreContext {
       if (edit.onApplied != null &&
           edit.accepted &&
           edit.applied != null &&
-          engine.destinationControls.any((row) =>
-              row.epoch == edit.target.epoch &&
-              row.target == edit.target.target &&
-              row.id == edit.target.id &&
-              row.generation == edit.applied!.generation &&
-              row.authority == 'verified' &&
-              row.revision != null &&
-              row.revision! > edit.applied!.revision!)) {
-        _finishDestinationEdit(entry.key,
-            'Talkback changed after readback; ownership not acquired. Current mixer state preserved.');
+          engine.destinationControls.any(
+            (row) =>
+                row.epoch == edit.target.epoch &&
+                row.target == edit.target.target &&
+                row.id == edit.target.id &&
+                row.generation == edit.applied!.generation &&
+                row.authority == 'verified' &&
+                row.revision != null &&
+                row.revision! > edit.applied!.revision!,
+          )) {
+        _finishDestinationEdit(
+          entry.key,
+          'Talkback changed after readback; ownership not acquired. Current mixer state preserved.',
+        );
         continue;
       }
       if (now < edit.deadline &&
@@ -270,15 +295,19 @@ mixin _AppStoreDestinations on _AppStoreContext {
       message is String
           ? message
           : frame['accepted'] == true
-              ? null
-              : 'The mixer rejected this change.',
+          ? null
+          : 'The mixer rejected this change.',
     );
   }
 }
 
 class _DestinationEdit {
-  _DestinationEdit(this.target, this.deadline,
-      {this.recalledValue, this.onApplied});
+  _DestinationEdit(
+    this.target,
+    this.deadline, {
+    this.recalledValue,
+    this.onApplied,
+  });
   final void Function(DestinationControlVm)? onApplied;
   DestinationControlVm? applied;
   final DestinationControlVm target;

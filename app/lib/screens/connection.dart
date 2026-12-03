@@ -17,8 +17,10 @@ enum MixerType {
   final String label;
   final String driver;
 
-  static MixerType fromDriver(String driver) => values
-      .firstWhere((type) => type.driver == driver, orElse: () => automatic);
+  static MixerType fromDriver(String driver) => values.firstWhere(
+    (type) => type.driver == driver,
+    orElse: () => automatic,
+  );
 }
 
 class MixerTypeField extends StatelessWidget {
@@ -67,6 +69,7 @@ class ConnDevice {
   final String state;
   final bool connected;
   final MixerType mixerType;
+  final bool opensBrowser;
 
   const ConnDevice({
     required this.id,
@@ -75,6 +78,7 @@ class ConnDevice {
     this.state = '',
     this.connected = false,
     this.mixerType = MixerType.automatic,
+    this.opensBrowser = false,
   });
 }
 
@@ -122,8 +126,16 @@ abstract class ConnectionStore extends ChangeNotifier {
 class U4ConnectionPage extends StatefulWidget {
   final ConnectionStore store;
   final VoidCallback? onOpenDebug;
+  final ValueChanged<String>? onConnectServer;
+  final ValueChanged<String>? onOpenBrowser;
 
-  const U4ConnectionPage({super.key, required this.store, this.onOpenDebug});
+  const U4ConnectionPage({
+    super.key,
+    required this.store,
+    this.onOpenDebug,
+    this.onConnectServer,
+    this.onOpenBrowser,
+  });
 
   @override
   State<U4ConnectionPage> createState() => _U4ConnectionPageState();
@@ -156,17 +168,23 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                 children: [
                   _StatusCard(store: store),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text('CONNECT A MIXER',
-                      style: TextStyle(
-                          fontSize: AppDesign.caption,
-                          fontWeight: FontWeight.w700,
-                          color: palette.textSecondary)),
+                  Text(
+                    'CONNECT A MIXER',
+                    style: TextStyle(
+                      fontSize: AppDesign.caption,
+                      fontWeight: FontWeight.w700,
+                      color: palette.textSecondary,
+                    ),
+                  ),
                   const SizedBox(height: AppDesign.spaceXs),
                   Text(
                     store.isOffline
                         ? 'Find a mixer on this network or connect directly by IP.'
                         : 'Find a mixer on this network, or continue without hardware.',
-                    style: TextStyle(fontSize: AppDesign.caption, color: palette.mutedText),
+                    style: TextStyle(
+                      fontSize: AppDesign.caption,
+                      color: palette.mutedText,
+                    ),
                   ),
                   const SizedBox(height: AppDesign.spaceMd),
                   Row(
@@ -202,32 +220,57 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   ),
                   ConsoleFeedback(message: store.scanError),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text('AVAILABLE MIXERS',
-                      style: TextStyle(
-                          fontSize: AppDesign.caption,
-                          fontWeight: FontWeight.w700,
-                          color: ConsolePalette.of(context).textSecondary)),
+                  Text(
+                    'AVAILABLE MIXERS',
+                    style: TextStyle(
+                      fontSize: AppDesign.caption,
+                      fontWeight: FontWeight.w700,
+                      color: ConsolePalette.of(context).textSecondary,
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   if (store.devices.isEmpty)
                     Text(
                       store.emptyText ??
                           'Scan this network to find available mixers.',
                       style: TextStyle(
-                          fontSize: AppDesign.caption,
-                          color: ConsolePalette.of(context).mutedText),
+                        fontSize: AppDesign.caption,
+                        color: ConsolePalette.of(context).mutedText,
+                      ),
                     )
                   else
                     for (final d in store.devices)
                       _DeviceRow(
                         device: d,
-                        onConnect: () => store.connectDevice(d.id),
+                        onConnect: d.opensBrowser
+                            ? widget.onOpenBrowser == null
+                                  ? null
+                                  : () => widget.onOpenBrowser!(
+                                      store.hostOf(d.id),
+                                    )
+                            : d.mixerType == MixerType.server
+                            ? widget.onConnectServer == null
+                                  ? null
+                                  : () => widget.onConnectServer!(
+                                      store.hostOf(d.id),
+                                    )
+                            : () => store.connectDevice(d.id),
+                        unavailableReason:
+                            !d.opensBrowser &&
+                                d.mixerType == MixerType.server &&
+                                widget.onConnectServer == null
+                            ? 'Leave the current server in Settings before connecting to another.'
+                            : null,
                       ),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text('CONNECT MANUALLY',
-                      style: TextStyle(
-                          fontSize: AppDesign.caption,
-                          fontWeight: FontWeight.w700,
-                          color: ConsolePalette.of(context).textSecondary)),
+                  Text(
+                    'CONNECT MANUALLY',
+                    style: TextStyle(
+                      fontSize: AppDesign.caption,
+                      fontWeight: FontWeight.w700,
+                      color: ConsolePalette.of(context).textSecondary,
+                    ),
+                  ),
                   const SizedBox(height: 6),
                   MixerTypeField(
                     value: _mixerType,
@@ -244,29 +287,35 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                           decoration: BoxDecoration(
                             color: ConsolePalette.of(context).well,
                             border: Border.all(
-                                color: ConsolePalette.of(context).railBorder),
+                              color: ConsolePalette.of(context).railBorder,
+                            ),
                             borderRadius: AppDesign.radius,
                           ),
                           child: TextField(
                             controller: _ipCtl,
                             keyboardType: TextInputType.text,
                             style: TextStyle(
-                                fontSize: AppDesign.smallLabel,
-                                color: ConsolePalette.of(context).text),
+                              fontSize: AppDesign.smallLabel,
+                              color: ConsolePalette.of(context).text,
+                            ),
                             decoration: InputDecoration(
                               isDense: true,
                               border: InputBorder.none,
                               enabledBorder: InputBorder.none,
                               disabledBorder: InputBorder.none,
                               focusedBorder: UnderlineInputBorder(
-                                  borderSide: BorderSide(
-                                      color: ConsolePalette.of(context).accent)),
+                                borderSide: BorderSide(
+                                  color: ConsolePalette.of(context).accent,
+                                ),
+                              ),
                               filled: false,
-                              contentPadding:
-                                  EdgeInsets.symmetric(vertical: 12),
+                              contentPadding: EdgeInsets.symmetric(
+                                vertical: 12,
+                              ),
                               hintText: '192.168.1.120',
                               hintStyle: TextStyle(
-                                  color: ConsolePalette.of(context).textSubtle),
+                                color: ConsolePalette.of(context).textSubtle,
+                              ),
                             ),
                             onSubmitted: (v) {
                               final a = v.trim();
@@ -295,10 +344,13 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   if (store.probing)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
-                      child: Text(store.connectionProgress,
-                          style: TextStyle(
-                              fontSize: AppDesign.caption,
-                              color: ConsolePalette.of(context).textSecondary)),
+                      child: Text(
+                        store.connectionProgress,
+                        style: TextStyle(
+                          fontSize: AppDesign.caption,
+                          color: ConsolePalette.of(context).textSecondary,
+                        ),
+                      ),
                     ),
                   const SizedBox(height: AppDesign.spaceLg),
                   ExpansionTile(
@@ -308,7 +360,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     childrenPadding: EdgeInsets.zero,
                     expansionAnimationStyle: AnimationStyle.noAnimation,
                     children: [
-                      _InfoCard(store: store, onOpenDebug: widget.onOpenDebug)
+                      _InfoCard(store: store, onOpenDebug: widget.onOpenDebug),
                     ],
                   ),
                 ],
@@ -320,7 +372,6 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
     );
   }
 }
-
 
 class _StatusCard extends StatelessWidget {
   final ConnectionStore store;
@@ -336,9 +387,10 @@ class _StatusCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: ConsolePalette.of(context).panel,
         border: Border.all(
-            color: store.isConnected
-                ? ConsolePalette.of(context).accent
-                : ConsolePalette.of(context).mute),
+          color: store.isConnected
+              ? ConsolePalette.of(context).accent
+              : ConsolePalette.of(context).mute,
+        ),
         borderRadius: const BorderRadius.all(Radius.circular(10)),
       ),
       child: Row(
@@ -346,29 +398,32 @@ class _StatusCard extends StatelessWidget {
           Container(
             width: 10,
             height: 10,
-            decoration: BoxDecoration(
-              color: dot,
-              shape: BoxShape.circle,
-            ),
+            decoration: BoxDecoration(color: dot, shape: BoxShape.circle),
           ),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(store.title,
-                    style: TextStyle(
-                        fontSize: AppDesign.body,
-                        fontWeight: FontWeight.w700,
-                        color: ConsolePalette.of(context).text)),
                 Text(
-                    store.isOffline
-                        ? 'No hardware mixer connected. Mixer controls remain available.'
-                        : store.sub,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: AppDesign.caption, color: ConsolePalette.of(context).mutedText)),
+                  store.title,
+                  style: TextStyle(
+                    fontSize: AppDesign.body,
+                    fontWeight: FontWeight.w700,
+                    color: ConsolePalette.of(context).text,
+                  ),
+                ),
+                Text(
+                  store.isOffline
+                      ? 'No hardware mixer connected. Mixer controls remain available.'
+                      : store.sub,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: AppDesign.caption,
+                    color: ConsolePalette.of(context).mutedText,
+                  ),
+                ),
               ],
             ),
           ),
@@ -380,9 +435,14 @@ class _StatusCard extends StatelessWidget {
 
 class _DeviceRow extends StatelessWidget {
   final ConnDevice device;
-  final VoidCallback onConnect;
+  final VoidCallback? onConnect;
+  final String? unavailableReason;
 
-  const _DeviceRow({required this.device, required this.onConnect});
+  const _DeviceRow({
+    required this.device,
+    required this.onConnect,
+    this.unavailableReason,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -392,9 +452,10 @@ class _DeviceRow extends StatelessWidget {
       decoration: BoxDecoration(
         color: ConsolePalette.of(context).panel,
         border: Border.all(
-            color: device.connected
-                ? ConsolePalette.of(context).accent
-                : ConsolePalette.of(context).tileBorder),
+          color: device.connected
+              ? ConsolePalette.of(context).accent
+              : ConsolePalette.of(context).tileBorder,
+        ),
         borderRadius: AppDesign.radius,
       ),
       child: Row(
@@ -403,18 +464,25 @@ class _DeviceRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(device.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: AppDesign.body,
-                        fontWeight: FontWeight.w700,
-                        color: ConsolePalette.of(context).text)),
-                Text(device.sub,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: AppDesign.minorText, color: ConsolePalette.of(context).mutedText)),
+                Text(
+                  device.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: AppDesign.body,
+                    fontWeight: FontWeight.w700,
+                    color: ConsolePalette.of(context).text,
+                  ),
+                ),
+                Text(
+                  device.sub,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: AppDesign.minorText,
+                    color: ConsolePalette.of(context).mutedText,
+                  ),
+                ),
               ],
             ),
           ),
@@ -422,8 +490,8 @@ class _DeviceRow extends StatelessWidget {
             device.connected
                 ? 'Connected'
                 : device.state.isEmpty
-                    ? 'Available'
-                    : device.state,
+                ? 'Available'
+                : device.state,
             textAlign: TextAlign.center,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
@@ -437,23 +505,12 @@ class _DeviceRow extends StatelessWidget {
           ),
           const SizedBox(width: AppDesign.spaceSm),
           if (!device.connected)
-            GestureDetector(
-              onTap: onConnect,
-              child: Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                decoration: BoxDecoration(
-                  color: ConsolePalette.of(context).accent,
-                  borderRadius: AppDesign.radius,
-                ),
-                child: Text('Connect',
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontSize: AppDesign.caption,
-                        fontWeight: FontWeight.w700,
-                        color: ConsolePalette.of(context).onAccent)),
+            Tooltip(
+              message: unavailableReason ?? '',
+              child: ConsoleButton(
+                label: device.opensBrowser ? 'Open in browser' : 'Connect',
+                variant: ConsoleButtonVariant.primary,
+                onPressed: onConnect,
               ),
             ),
         ],
@@ -481,26 +538,35 @@ class _InfoCard extends StatelessWidget {
         children: [
           _line(context, 'link', store.linkInfo),
           _line(context, 'desk', store.deskInfo),
-          _line(context, 'clients',
-              '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}'),
+          _line(
+            context,
+            'clients',
+            '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}',
+          ),
           const SizedBox(height: 6),
           GestureDetector(
             onTap: store.requestInfo,
-            child: Text('REFRESH DESK INFO',
-                style: TextStyle(
-                    fontSize: AppDesign.minorText,
-                    fontWeight: FontWeight.w700,
-                    color: ConsolePalette.of(context).accent)),
+            child: Text(
+              'REFRESH DESK INFO',
+              style: TextStyle(
+                fontSize: AppDesign.minorText,
+                fontWeight: FontWeight.w700,
+                color: ConsolePalette.of(context).accent,
+              ),
+            ),
           ),
           if (onOpenDebug != null) ...[
             const SizedBox(height: AppDesign.spaceXs),
             GestureDetector(
               onTap: onOpenDebug,
-              child: Text('OPEN DEBUG LOG',
-                  style: TextStyle(
-                      fontSize: AppDesign.minorText,
-                      fontWeight: FontWeight.w700,
-                      color: ConsolePalette.of(context).accent)),
+              child: Text(
+                'OPEN DEBUG LOG',
+                style: TextStyle(
+                  fontSize: AppDesign.minorText,
+                  fontWeight: FontWeight.w700,
+                  color: ConsolePalette.of(context).accent,
+                ),
+              ),
             ),
           ],
         ],
@@ -516,14 +582,22 @@ class _InfoCard extends StatelessWidget {
         children: [
           SizedBox(
             width: 56,
-            child: Text(k,
-                style: TextStyle(
-                    fontSize: AppDesign.minorText, color: ConsolePalette.of(context).mutedText)),
+            child: Text(
+              k,
+              style: TextStyle(
+                fontSize: AppDesign.minorText,
+                color: ConsolePalette.of(context).mutedText,
+              ),
+            ),
           ),
           Expanded(
-            child: Text(v.isEmpty ? '-' : v,
-                style: TextStyle(
-                    fontSize: AppDesign.minorText, color: ConsolePalette.of(context).textSecondary)),
+            child: Text(
+              v.isEmpty ? '-' : v,
+              style: TextStyle(
+                fontSize: AppDesign.minorText,
+                color: ConsolePalette.of(context).textSecondary,
+              ),
+            ),
           ),
         ],
       ),
@@ -549,14 +623,15 @@ class _Btn extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ConsoleButton(
-        label: label,
-        variant: danger
-            ? (primary
+      label: label,
+      variant: danger
+          ? (primary
                 ? ConsoleButtonVariant.destructive
                 : ConsoleButtonVariant.danger)
-            : (primary
+          : (primary
                 ? ConsoleButtonVariant.primary
                 : ConsoleButtonVariant.secondary),
-        onPressed: enabled ? onTap : null);
+      onPressed: enabled ? onTap : null,
+    );
   }
 }

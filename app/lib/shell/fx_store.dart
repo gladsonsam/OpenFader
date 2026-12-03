@@ -37,8 +37,12 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   int get controlAccessEpoch => app.controlAccessEpoch;
 
   @override
-  Object get controlSession =>
-      (engine.driver, engine.session, engine.connected, engine.nativeProofRevision);
+  Object get controlSession => (
+    engine.driver,
+    engine.session,
+    engine.connected,
+    engine.nativeProofRevision,
+  );
 
   @override
   bool get stateControlsSupported =>
@@ -46,40 +50,58 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
 
   @override
   List<DestinationControlVm> get destinationControls => List.unmodifiable(
-        engine.destinationControls.where((control) => control.surface == 'fx'),
-      );
+    engine.destinationControls.where((control) => control.surface == 'fx'),
+  );
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
-      !app.fxPresetBusy(control.target) && app.destinationControlIsCurrent(control);
+      !app.fxPresetBusy(control.target) &&
+      app.destinationControlIsCurrent(control);
   @override
   Future<String?> setDestinationControl(
     DestinationControlVm control,
     double value,
-  ) =>
-      destinationControlIsCurrent(control)
-          ? app.setDestinationControl(control, value)
-          : Future.value('FX settings are changing. Reopen this control.');
+  ) => destinationControlIsCurrent(control)
+      ? app.setDestinationControl(control, value)
+      : Future.value('FX settings are changing. Reopen this control.');
 
   @override
-  FxPresetTarget? captureFxPresetTarget(String target) => app.captureFxPresetTarget(target);
+  FxPresetTarget? captureFxPresetTarget(String target) =>
+      app.captureFxPresetTarget(target);
   @override
-  String? fxPresetTargetError(FxPresetTarget target) => app.fxPresetTargetError(target);
+  String? fxPresetTargetError(FxPresetTarget target) =>
+      app.fxPresetTargetError(target);
   @override
-  Future<List<FxPreset>> loadFxPresets(FxPresetTarget target) => app.loadFxPresets(target);
+  String? fxPresetCaptureError(FxPresetTarget target) =>
+      app.fxPresetCaptureError(target);
   @override
-  Future<String?> saveFxPreset(FxPresetTarget target, String name) => app.saveFxPreset(target, name);
+  String? resetFxError(FxPresetTarget target) => app.resetFxError(target);
   @override
-  Future<String?> renameFxPreset(FxPresetTarget target, String id, String name) => app.renameFxPreset(target, id, name);
+  Future<String?> resetFx(FxPresetTarget target) => app.resetFx(target);
   @override
-  Future<String?> deleteFxPreset(FxPresetTarget target, String id) => app.deleteFxPreset(target, id);
+  Future<List<FxPreset>> loadFxPresets(FxPresetTarget target) =>
+      app.loadFxPresets(target);
+  @override
+  Future<String?> saveFxPreset(FxPresetTarget target, String name) =>
+      app.saveFxPreset(target, name);
+  @override
+  Future<String?> renameFxPreset(
+    FxPresetTarget target,
+    String id,
+    String name,
+  ) => app.renameFxPreset(target, id, name);
+  @override
+  Future<String?> deleteFxPreset(FxPresetTarget target, String id) =>
+      app.deleteFxPreset(target, id);
   @override
   String? copyFxPreset(FxPresetTarget target) => app.copyFxPreset(target);
   @override
   bool canPasteFxPreset(FxPresetTarget target) => app.canPasteFxPreset(target);
   @override
-  Future<String?> recallFxPreset(FxPresetTarget target, FxPreset preset) => app.recallFxPreset(target, preset);
+  Future<String?> recallFxPreset(FxPresetTarget target, FxPreset preset) =>
+      app.recallFxPreset(target, preset);
   @override
-  Future<String?> pasteFxPreset(FxPresetTarget target) => app.pasteFxPreset(target);
+  Future<String?> pasteFxPreset(FxPresetTarget target) =>
+      app.pasteFxPreset(target);
 
   @override
   Future<String?> tapDestinationControl(DestinationControlVm control) async {
@@ -128,22 +150,24 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   // A provider-native catalogue owns the rack presentation, including sim.
   // Keep legacy numbered/design racks for providers without that contract.
-  List<FxSlotVm> get slots => engine.destinationControls.any(
+  List<FxSlotVm> get slots =>
+      engine.destinationControls.any(
         (control) => control.surface == 'fx' && control.id == 'algorithm',
       )
-          ? const []
-          : [
-              for (final s in _raw)
-                FxSlotVm(
-                  slot: s.slot,
-                  name: 'FX ${s.slot}',
-                  type: _typeMetadata(s.type)?['id'] as String? ??
-                      (s.type.isEmpty ? '-' : s.type),
-                  on: s.on,
-                  bypass: s.bypass,
-                  ret: s.returnLabel,
-                ),
-            ];
+      ? const []
+      : [
+          for (final s in _raw)
+            FxSlotVm(
+              slot: s.slot,
+              name: 'FX ${s.slot}',
+              type:
+                  _typeMetadata(s.type)?['id'] as String? ??
+                  (s.type.isEmpty ? '-' : s.type),
+              on: s.on,
+              bypass: s.bypass,
+              ret: s.returnLabel,
+            ),
+        ];
 
   @override
   int get selected => _sel.clamp(0, _raw.isEmpty ? 0 : _raw.length - 1);
@@ -180,9 +204,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     final choices = metadata?['choices'];
     if (choices is List && choices.isNotEmpty) {
       final index = (normalized * (choices.length - 1)).round().clamp(
-            0,
-            choices.length - 1,
-          );
+        0,
+        choices.length - 1,
+      );
       final choice = choices[index];
       if (choice is Map && choice['label'] is String) {
         return choice['label'] as String;
@@ -227,10 +251,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         if (parameter is Map<String, dynamic> && parameter['id'] is String)
           parameter['id'] as String: parameter,
     };
-    final unknownIds = c.params.keys
-        .where((id) => !definitions.containsKey(id))
-        .toList()
-      ..sort();
+    final unknownIds =
+        c.params.keys.where((id) => !definitions.containsKey(id)).toList()
+          ..sort();
     final ids = [
       for (final id in definitions.keys)
         if (c.params.containsKey(id)) id,
@@ -247,7 +270,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final rawMax = (meta?['max'] as num?)?.toDouble();
       final scale = meta?['scale'];
       final hall = fxPositionScale(engine.driver, meta);
-      final valid = rawMin != null &&
+      final valid =
+          rawMin != null &&
           rawMax != null &&
           rawMin.isFinite &&
           rawMax.isFinite &&
@@ -256,20 +280,20 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final min = choices.isNotEmpty
           ? 0.0
           : valid
-              ? rawMin
-              : 0.0;
+          ? rawMin
+          : 0.0;
       final max = choices.isNotEmpty
           ? (choices.length - 1).toDouble()
           : valid
-              ? rawMax
-              : 100.0;
+          ? rawMax
+          : 100.0;
       final value = hall != null
           ? hall.display(hall.position(normalized))
           : choices.isNotEmpty
-              ? (normalized * max).roundToDouble()
-              : valid && scale == 'log'
-                  ? min * math.pow(max / min, normalized)
-                  : min + (max - min) * normalized;
+          ? (normalized * max).roundToDouble()
+          : valid && scale == 'log'
+          ? min * math.pow(max / min, normalized)
+          : min + (max - min) * normalized;
       return FxKnobVm(
         id: id,
         label: definitions[id]?['label'] as String? ?? id,
@@ -290,10 +314,10 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         normalize: (value) => max == min
             ? 0
             : hall != null
-                ? hall.entry(value)
-                : choices.isEmpty && valid && scale == 'log'
-                    ? math.log(value / min) / math.log(max / min)
-                    : (value - min) / (max - min),
+            ? hall.entry(value)
+            : choices.isEmpty && valid && scale == 'log'
+            ? math.log(value / min) / math.log(max / min)
+            : (value - min) / (max - min),
       );
     }
 
@@ -326,7 +350,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     final n = _meters.putIfAbsent(slot, () => ValueNotifier(double.nan));
     final i = _raw.indexWhere((s) => s.slot == slot);
     if (i >= 0 && engine.connected && engine.meters.isNotEmpty) {
-      n.value = _raw[i].level.isFinite ? _raw[i].level.clamp(0.0, 1.0) : double.nan;
+      n.value = _raw[i].level.isFinite
+          ? _raw[i].level.clamp(0.0, 1.0)
+          : double.nan;
     } else {
       n.value = double.nan;
     }
@@ -354,7 +380,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     for (final e in _meters.entries) {
       final i = _raw.indexWhere((s) => s.slot == e.key);
       if (i >= 0 && engine.connected && engine.meters.isNotEmpty) {
-        e.value.value = _raw[i].level.isFinite ? _raw[i].level.clamp(0.0, 1.0) : double.nan;
+        e.value.value = _raw[i].level.isFinite
+            ? _raw[i].level.clamp(0.0, 1.0)
+            : double.nan;
       } else {
         e.value.value = double.nan;
       }

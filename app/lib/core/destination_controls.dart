@@ -99,11 +99,15 @@ class DestinationControlVm {
         parent.dependencyId != null ||
         parent.readOnly ||
         parent.choices.isEmpty ||
-        values.any((v) => !parent.allowsValue(v.toDouble()))) return null;
+        values.any((v) => !parent.allowsValue(v.toDouble()))) {
+      return null;
+    }
     final current = proposal == null ? parent.value : proposal[parent.id];
     if (current == null ||
         !parent.allowsValue(current) ||
-        (proposal == null && parent.authority != 'verified')) return null;
+        (proposal == null && parent.authority != 'verified')) {
+      return null;
+    }
     return values.contains(current);
   }
 
@@ -212,11 +216,15 @@ class DestinationControlVm {
           condition['control'] is! String ||
           (condition['control'] as String).isEmpty ||
           condition['control'] == id ||
-          condition['values'] is! List) return null;
+          condition['values'] is! List) {
+        return null;
+      }
       final values = condition['values'] as List;
       if (values.isEmpty ||
           values.any((v) => v is! num || !v.isFinite) ||
-          values.toSet().length != values.length) return null;
+          values.toSet().length != values.length) {
+        return null;
+      }
     }
     if (data['scope'] != 'destination' ||
         target is! String ||

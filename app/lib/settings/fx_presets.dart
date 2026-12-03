@@ -14,8 +14,9 @@ class FxPresetLibrary {
     final prefs = await SharedPreferences.getInstance();
     final raw = prefs.getString(_key);
     if (raw == null) return [];
-    if (raw.length > 2000000)
+    if (raw.length > 2000000) {
       throw const FormatException('FX library too large.');
+    }
     final json = jsonDecode(raw);
     if (json is! Map || json['version'] != 1 || json['presets'] is! List) {
       throw const FormatException('Invalid FX preset library.');

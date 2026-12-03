@@ -1,6 +1,7 @@
 //! Provider FX catalogue and evidence. No optimistic values or algorithm defaults.
 mod banks;
 pub(crate) mod factory;
+mod reset;
 mod source;
 mod specs;
 mod writes;
@@ -112,6 +113,10 @@ impl FxState {
         let Some(algorithm) = current.and_then(dl32s::algorithm) else {
             return rows;
         };
+        // A verified known selector admits complete preset recall even from
+        // None or an invalid active parameter domain. Saving/copying still
+        // requires all active fields, which are advertised only below.
+        rows[0].preset = true;
         // A complete raw bank can still contain an unsupported encoding. Keep
         // all algorithm fields hidden until the entire active schema decodes.
         let values: Option<Vec<_>> = algorithm
@@ -122,7 +127,6 @@ impl FxState {
         if let Some(values) = values {
             // This provider explicitly supports complete known-schema presets.
             // Common controls added below remain excluded.
-            rows[0].preset = !algorithm.fields.is_empty();
             for (field, value) in algorithm.fields.iter().zip(values) {
                 let mut row = field.control(slot, algorithm, Some(value), revision, generation);
                 // Preserve the original 55 descriptor domains/labels/precision.
@@ -213,6 +217,13 @@ impl FxState {
             rows.push(row);
         }
         rows
+    }
+    pub(super) fn reset_targets(&self) -> Vec<String> {
+        (1..=4).filter(|slot| {
+            self.ready(*slot) && self.observed(*slot).is_some()
+                && self.slots[*slot as usize - 1].algorithm
+                    .is_some_and(|(algorithm, _)| reset::words(algorithm).is_some())
+        }).map(|slot| format!("fx/{slot:02}")).collect()
     }
     pub(super) fn controls(&self, controls: &mut Vec<DestinationControl>, generation: u64) {
         for slot in 1..=4 {
