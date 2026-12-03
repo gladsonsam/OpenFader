@@ -185,6 +185,7 @@ class MixerToolbar extends StatelessWidget {
                         ])));
         });
     return ConsoleControlBar(
+        verticalPadding: AppDesign.toolbarVerticalPadding,
         minHeight:
             compact ? AppDesign.toolbarCompactHeight : AppDesign.toolbarHeight,
         horizontalPadding: compact ? 6 : 10,
