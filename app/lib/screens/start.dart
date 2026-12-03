@@ -26,9 +26,6 @@ class ConnectionsStartScreen extends StatefulWidget {
   final ValueChanged<String>? onConnectServer;
   final String? serverError;
 
-  /// Returns to the existing workspace when opened from the mixer.
-  final VoidCallback? onBackToMixer;
-
   const ConnectionsStartScreen(
       {super.key,
       required this.store,
@@ -37,8 +34,7 @@ class ConnectionsStartScreen extends StatefulWidget {
       required this.onEnterMixer,
       required this.onWorkOffline,
       this.onConnectServer,
-      this.serverError,
-      this.onBackToMixer});
+      this.serverError});
 
   @override
   State<ConnectionsStartScreen> createState() => _ConnectionsStartState();
@@ -300,24 +296,23 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                               : () => _store.scan(),
                           onAdd: _showManualAdd,
                         ),
+                        if (_store.isConnected && !_store.isOffline &&
+                            !_rows().any((row) => row.connected)) ...[
+                          const SizedBox(height: AppDesign.spaceMd),
+                          ConsoleButton(label: 'Open mixer',
+                              variant: ConsoleButtonVariant.primary,
+                              onPressed: widget.onEnterMixer),
+                        ],
                       ])),
                 ))),
                 SizedBox(
                     height: wide ? 112 : 100,
                     child: Center(
-                        child: _WorkOffline(onTap: widget.onWorkOffline))),
+                        child: _WorkOffline(
+                            active: _store.isOffline,
+                            onTap: _store.isOffline
+                                ? widget.onEnterMixer : widget.onWorkOffline))),
               ]),
-              if (widget.onBackToMixer != null)
-                Positioned(
-                  top: wide ? 32 : 18,
-                  left: wide ? 40 : 18,
-                  child: ConsoleButton(
-                    label: 'Mixer',
-                    icon: Icons.arrow_back,
-                    variant: ConsoleButtonVariant.quiet,
-                    onPressed: widget.onBackToMixer,
-                  ),
-                ),
               Positioned(
                 top: wide ? 32 : 18,
                 right: wide ? 40 : 18,
@@ -628,11 +623,12 @@ class _BoxActions extends StatelessWidget {
 
 class _WorkOffline extends StatelessWidget {
   final VoidCallback onTap;
-  const _WorkOffline({required this.onTap});
+  final bool active;
+  const _WorkOffline({required this.onTap, this.active = false});
 
   @override
   Widget build(BuildContext context) => ConsoleButton(
-        label: 'Work offline',
+        label: active ? 'Open offline mixer' : 'Work offline',
         variant: ConsoleButtonVariant.quiet,
         size: MediaQuery.sizeOf(context).width >
                 AppDesign.settingsSidebarBreakpoint
@@ -836,74 +832,63 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
               includeServer: widget.onConnectServer != null,
               onChanged: (type) => setState(() => _mixerType = type),
             ),
-            const SizedBox(height: 8),
-            Text(
-              _mixerType == MixerType.server
-                  ? 'Controls the mixer and recorder through an OpenFader server. Enter its IP address or hostname. You will be asked for a password if the server requires one.'
-                  : _mixerType == MixerType.dl32s
-                      ? 'Connects directly. Loading mixer state can take up to 90 seconds.'
-                      : 'Automatically identifies supported mixers at this address.',
-              style: AppDesign.type(AppDesign.body,
-                  color: ConsolePalette.of(context).mutedText),
-            ),
-            const SizedBox(height: 14),
-            Text('IP address or hostname',
-                style: AppDesign.type(AppDesign.sectionTitle,
-                    color: ConsolePalette.of(context).mutedText)),
-            const SizedBox(height: 6),
+            const SizedBox(height: AppDesign.spaceMd),
+            const ConsoleText('IP address or hostname',
+                role: ConsoleTextRole.controlLabel,
+                tone: ConsoleTextTone.muted),
+            const SizedBox(height: AppDesign.spaceXs),
             TextField(
               controller: _addr,
               maxLines: 1,
               keyboardType: TextInputType.url,
               autocorrect: false,
-              style: AppDesign.type(AppDesign.sectionTitle, color: ConsolePalette.of(context).text),
+              style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
               decoration: InputDecoration(
+                constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
                 filled: true,
                 fillColor: ConsolePalette.of(context).well,
                 border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(5),
+                    borderRadius: AppDesign.actionCorners,
                     borderSide:
                         BorderSide(color: ConsolePalette.of(context).lineCtl)),
                 enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(5),
+                    borderRadius: AppDesign.actionCorners,
                     borderSide:
                         BorderSide(color: ConsolePalette.of(context).lineCtl)),
                 focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(5),
+                    borderRadius: AppDesign.actionCorners,
                     borderSide:
                         BorderSide(color: ConsolePalette.of(context).accent)),
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                contentPadding: AppDesign.fieldPadding,
               ),
               onSubmitted: (_) => _submit(),
             ),
-            const SizedBox(height: 14),
+            const SizedBox(height: AppDesign.spaceMd),
             if (_mixerType != MixerType.server) ...[
-              Text('Name (optional)',
-                  style: AppDesign.type(AppDesign.sectionTitle,
-                      color: ConsolePalette.of(context).mutedText)),
-              const SizedBox(height: 6),
+              const ConsoleText('Name (optional)',
+                  role: ConsoleTextRole.controlLabel,
+                  tone: ConsoleTextTone.muted),
+              const SizedBox(height: AppDesign.spaceXs),
               TextField(
                 controller: _name,
-                style:
-                    AppDesign.type(AppDesign.sectionTitle, color: ConsolePalette.of(context).text),
+                style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
                 decoration: InputDecoration(
+                  constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
                   filled: true,
                   fillColor: ConsolePalette.of(context).well,
                   border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: AppDesign.actionCorners,
                       borderSide: BorderSide(
                           color: ConsolePalette.of(context).lineCtl)),
                   enabledBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: AppDesign.actionCorners,
                       borderSide: BorderSide(
                           color: ConsolePalette.of(context).lineCtl)),
                   focusedBorder: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(5),
+                      borderRadius: AppDesign.actionCorners,
                       borderSide:
                           BorderSide(color: ConsolePalette.of(context).accent)),
-                  contentPadding:
-                      const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+                  contentPadding: AppDesign.fieldPadding,
                 ),
                 onSubmitted: (_) => _submit(),
               ),
