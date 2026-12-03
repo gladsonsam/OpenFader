@@ -24,8 +24,12 @@
 	<string>????</string>
 	<key>CFBundleVersion</key>
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_openfader._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>OpenFader connects to your mixer on the local network.</string>
+	<string>OpenFader connects to mixers and OpenFader servers on the local network.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

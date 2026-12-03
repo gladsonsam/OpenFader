@@ -3,6 +3,28 @@
 use super::*;
 
 impl Engine {
+    pub(super) async fn servers_message(&self, request_id: Option<String>) -> Event {
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            self.scanner.scan_servers(Duration::from_secs(2)),
+        )
+        .await;
+        let (list, error) = match result {
+            Ok(Ok(list)) => (list, None),
+            Ok(Err(error)) => (
+                Vec::new(),
+                Some(format!("Server discovery unavailable: {error}")),
+            ),
+            Err(_) => (Vec::new(), Some("Server discovery timed out".to_owned())),
+        };
+        Event::Servers {
+            request_id,
+            list,
+            scanned_at: now_unix(),
+            error,
+        }
+    }
+
     /// Current `devices` event (link-aware states: the linked console
     /// reads `connected`, other consoles `available`, I/O `in_use`).
     pub(super) fn devices_message(&self) -> Event {
@@ -203,10 +225,27 @@ impl Engine {
     }
 }
 
-/// R2 LAN discovery behind a trait: production uses [`RealScanner`]
-/// (`crates/transport` mDNS/OSC broadcast discovery); tests inject a fake
-/// so no test ever touches the network.
+/// Bounded server discovery result, independent of mixer descriptors.
+pub type ServerScanFuture<'a> = Pin<
+    Box<
+        dyn Future<
+                Output = anyhow::Result<
+                    Vec<openfader_transport::server_discovery::DiscoveredServer>,
+                >,
+            > + Send
+            + 'a,
+    >,
+>;
+
+/// LAN discovery seam; production preserves registered mixer discovery and
+/// separately browses native and browser hosts. Tests can avoid all network IO.
 pub trait DeviceScanner: Send + Sync {
+    /// Independent server hints. Injected mixer scanners never touch the LAN
+    /// unless they explicitly implement this operation too.
+    fn scan_servers(&self, _timeout: Duration) -> ServerScanFuture<'_> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
     fn scan<'a>(
         &'a self,
         display: &'a (dyn Fn(&str, &str) -> String + Send + Sync),
@@ -221,6 +260,12 @@ pub struct RealScanner {
 }
 
 impl DeviceScanner for RealScanner {
+    fn scan_servers(&self, timeout: Duration) -> ServerScanFuture<'_> {
+        Box::pin(openfader_transport::server_discovery::discover_servers(
+            timeout,
+        ))
+    }
+
     fn scan<'a>(
         &'a self,
         display: &'a (dyn Fn(&str, &str) -> String + Send + Sync),
@@ -277,5 +322,100 @@ pub(super) fn device_row(
 pub(super) fn push_row(out: &mut Vec<DeviceDesc>, row: DeviceDesc) {
     if !out.iter().any(|d| d.ip == row.ip) {
         out.push(row);
+    }
+}
+
+#[cfg(test)]
+mod server_discovery_tests {
+    use super::*;
+    struct ServerScanner {
+        fail: bool,
+    }
+    impl DeviceScanner for ServerScanner {
+        fn scan<'a>(
+            &'a self,
+            _: &'a (dyn Fn(&str, &str) -> String + Send + Sync),
+            _: Duration,
+        ) -> Pin<Box<dyn Future<Output = Vec<DeviceDesc>> + Send + 'a>> {
+            Box::pin(async { Vec::new() })
+        }
+        fn scan_servers(&self, _: Duration) -> ServerScanFuture<'_> {
+            Box::pin(async move {
+                if self.fail {
+                    anyhow::bail!("fixture transport unavailable");
+                }
+                Ok(vec![
+                    openfader_transport::server_discovery::DiscoveredServer {
+                        id: "server-https-192.0.2.4:49201".into(),
+                        name: "Fixture".into(),
+                        kind: "server".into(),
+                        transport: openfader_transport::server_discovery::ServerTransport::Native,
+                        url: "https://192.0.2.4:49201".into(),
+                        ip: "192.0.2.4".into(),
+                        port: 49201,
+                    },
+                ])
+            })
+        }
+    }
+    #[tokio::test]
+    async fn servers_are_correlated_without_a_mixer_or_connection_change() {
+        let engine = Engine::new(EngineConfig {
+            scanner: Some(Arc::new(ServerScanner { fail: false })),
+            ..Default::default()
+        });
+        let mut out = Vec::new();
+        let reply = engine
+            .apply(
+                Cmd::DiscoverDevices {
+                    request_id: "request-7".into(),
+                },
+                "fixture",
+                &mut out,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let event = out
+            .iter()
+            .find(|e| matches!(e, Event::Servers { .. }))
+            .unwrap();
+        let json = serde_json::to_value(event).unwrap();
+        assert_eq!(json["type"], "servers");
+        assert_eq!(json["request_id"], "request-7");
+        assert_eq!(json["list"][0]["url"], "https://192.0.2.4:49201");
+        assert_eq!(json["list"][0]["kind"], "server");
+        assert!(json["error"].is_null());
+        assert!(engine.devices.read().unwrap().is_empty());
+        assert!(
+            matches!(reply, Event::DeviceOperationComplete { results, error: None, .. } if results.is_empty())
+        );
+    }
+    #[tokio::test]
+    async fn server_transport_errors_remain_separate_from_mixer_completion() {
+        let engine = Engine::new(EngineConfig {
+            scanner: Some(Arc::new(ServerScanner { fail: true })),
+            ..Default::default()
+        });
+        let mut out = Vec::new();
+        let reply = engine
+            .apply(
+                Cmd::DiscoverDevices {
+                    request_id: "failed-server-transport".into(),
+                },
+                "fixture",
+                &mut out,
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(out.iter().any(
+            |event| matches!(event, Event::Servers { list, error: Some(error), .. }
+            if list.is_empty() && error.contains("fixture transport unavailable"))
+        ));
+        assert!(matches!(
+            reply,
+            Event::DeviceOperationComplete { error: None, .. }
+        ));
     }
 }
