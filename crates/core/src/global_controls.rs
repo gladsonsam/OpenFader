@@ -17,6 +17,7 @@ pub fn reference_controls() -> Vec<DestinationControl> {
                    choices: Vec<DestinationChoice>,
                    range: Option<DestinationRange>| {
         rows.push(DestinationControl {
+            active_when: None,
             read_only: false,
                 members: Vec::new(),
             revision: Some(0), generation: Some(0), preset: false,

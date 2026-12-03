@@ -102,6 +102,9 @@ impl Engine {
             "value": control.current.as_ref().map(|value| value.value),
             "authority": control.current.as_ref().map(|value| if value.verified { "verified" } else { "accepted" }),
             });
+            if let Some(condition) = &control.active_when {
+                row["active_when"] = json!({"control": condition.control, "values": condition.values});
+            }
             if control.read_only { row["read_only"] = json!(true); }
             if let Some(gesture) = control.gesture { row["gesture"] = json!(gesture); }
             if let Some(step) = control.range.as_ref().and_then(|range| range.step) { row["range"]["step"] = json!(step); }

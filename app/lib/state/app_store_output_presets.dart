@@ -113,7 +113,12 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         fields.any((c) => !processorPresetField(kind, c.id))) {
       return 'This output processor does not advertise a supported preset surface.';
     }
-    if (fields.any((c) => !c.available)) {
+    if (fields.any((c) => c.activeIn(target.controls) == null)) {
+      return 'Output processor dependencies are unavailable or invalid.';
+    }
+    // Include dormant actual values in the witness even though they are not
+    // saved as active parameters in the preset.
+    if (target.controls.any((c) => !c.available || c.authority != 'verified')) {
       return 'Waiting for the mixer to provide all output processor settings.';
     }
     return null;
@@ -159,7 +164,9 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     final error =
         outputPresetTargetError(target) ?? validateProcessorPresetName(name);
     if (error != null) throw StateError(error);
-    final fields = target.controls.where((c) => c.preset).toList();
+    final fields = target.controls
+        .where((c) => c.preset && c.activeIn(target.controls) == true)
+        .toList();
     if (fields.any(
       (c) =>
           c.authority != 'verified' ||
@@ -309,17 +316,51 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
           (preset == null || !_outputCompatible(target, preset))) {
         throw StateError('Copy a compatible output processor first.');
       }
-      final fields = draft == null
+      final advertised = draft == null
           ? target.controls
               .where((c) => c.preset)
               // Older GEQ presets contain only bands. Preserve the current
               // master when recalling them; newly captured presets include it.
-              .where((c) => !(target.surface == 'output_geq' &&
-                  c.id == 'geq_master_gain' &&
-                  !preset!.values.containsKey(c.id)))
+              .where(
+                (c) => !(target.surface == 'output_geq' &&
+                    c.id == 'geq_master_gain' &&
+                    !preset!.values.containsKey(c.id)),
+              )
               .toList()
           : outputGeqBands(target.controls);
-      final values = draft ?? preset!.values;
+      final values = <String, double>{};
+      for (final entry in (draft ?? preset!.values).entries) {
+        final value = entry.value;
+        if (value is! num || !value.isFinite) {
+          throw StateError('The proposal contains a non-numeric output value.');
+        }
+        values[entry.key] = value.toDouble();
+      }
+      final fields = <DestinationControlVm>[];
+      for (final field in advertised) {
+        final active = field.activeIn(target.controls, proposal: values);
+        if (active == null) {
+          throw StateError(
+            'The proposal has an unknown or invalid dependency.',
+          );
+        }
+        if (active) {
+          fields.add(field);
+        } else {
+          // Old presets may store dormant state. Ignore only fields whose
+          // own advertised dependency is explicitly inactive in this proposal.
+          // Their actual values/revisions remain untouched in the block guard.
+          values.remove(field.id);
+        }
+      }
+      final dependencies =
+          advertised.map((c) => c.dependencyId).whereType<String>().toSet();
+      // One-level dependencies are validated by activeIn. Shapes must be
+      // independently confirmed before activating/deactivating their fields.
+      final ordered = [
+        ...fields.where((c) => dependencies.contains(c.id)),
+        ...fields.where((c) => !dependencies.contains(c.id)),
+      ];
       total = fields.length;
       if (values.length != total ||
           fields.any(
@@ -338,7 +379,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       _outputRecall = target;
       acquired = true;
       notifyListeners();
-      for (final field in fields) {
+      for (final field in ordered) {
         if (cancellation != _outputRecallCancellation) {
           throw StateError('Recall cancelled.');
         }
@@ -346,6 +387,9 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         if (stale != null) throw StateError(stale);
         final index = snapshot.indexWhere((c) => c.id == field.id);
         final control = snapshot[index];
+        if (control.activeIn(snapshot) != true) {
+          throw StateError('Output dependency changed; recall stopped.');
+        }
         final value = (values[field.id] as num).toDouble();
         if (control.value != value) {
           sent++;
@@ -367,7 +411,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
           if (result == null ||
               result.value != value ||
               !result.available ||
-              (draft != null && result.authority != 'verified')) {
+              result.authority != 'verified') {
             throw StateError(
               'Command accepted without matching output state; result uncertain.',
             );

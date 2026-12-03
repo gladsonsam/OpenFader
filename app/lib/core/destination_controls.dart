@@ -22,6 +22,7 @@ class DestinationControlVm {
   final int? revision;
   final int? generation;
   final bool preset;
+  final bool readOnly;
   final String _descriptorJson;
   Map<String, dynamic> get descriptor =>
       jsonDecode(_descriptorJson) as Map<String, dynamic>;
@@ -51,6 +52,7 @@ class DestinationControlVm {
       this.revision,
       this.generation,
       this.preset,
+      this.readOnly,
       this._descriptorJson,
       this.target,
       this.targetLabel,
@@ -70,6 +72,40 @@ class DestinationControlVm {
       this.step,
       this.value,
       this.authority);
+
+  String? get dependencyId =>
+      (descriptor['active_when'] as Map?)?['control'] as String?;
+
+  /// Null means an invalid or unknown dependency, never an inactive field.
+  /// Proposals must name the dependency explicitly to discard legacy values.
+  bool? activeIn(
+    Iterable<DestinationControlVm> controls, {
+    Map<String, double>? proposal,
+  }) {
+    final condition = descriptor['active_when'];
+    if (condition == null) return true;
+    final parents = controls
+        .where(
+          (c) =>
+              c.target == target &&
+              c.surface == surface &&
+              c.id == dependencyId,
+        )
+        .toList();
+    if (parents.length != 1) return null;
+    final parent = parents.single;
+    final values = (condition['values'] as List).cast<num>();
+    if (parent.id == id ||
+        parent.dependencyId != null ||
+        parent.readOnly ||
+        parent.choices.isEmpty ||
+        values.any((v) => !parent.allowsValue(v.toDouble()))) return null;
+    final current = proposal == null ? parent.value : proposal[parent.id];
+    if (current == null ||
+        !parent.allowsValue(current) ||
+        (proposal == null && parent.authority != 'verified')) return null;
+    return values.contains(current);
+  }
 
   bool get targetSolo => surface == 'solo';
   List<String> get members => List.unmodifiable(
@@ -105,6 +141,7 @@ class DestinationControlVm {
 
   bool get numeric => min != null && max != null;
   bool get canTapTempo =>
+      !readOnly &&
       tapTempo &&
       numeric &&
       const ['ms', 's', 'bpm'].contains(unit.toLowerCase());
@@ -168,6 +205,19 @@ class DestinationControlVm {
     final label = data['label'];
     final rawChoices = data['choices'];
     final tapTempo = data['tap_tempo'];
+    final condition = data['active_when'];
+    if (condition != null) {
+      if (condition is! Map ||
+          condition.length != 2 ||
+          condition['control'] is! String ||
+          (condition['control'] as String).isEmpty ||
+          condition['control'] == id ||
+          condition['values'] is! List) return null;
+      final values = condition['values'] as List;
+      if (values.isEmpty ||
+          values.any((v) => v is! num || !v.isFinite) ||
+          values.toSet().length != values.length) return null;
+    }
     if (data['scope'] != 'destination' ||
         target is! String ||
         target.isEmpty ||
@@ -178,7 +228,8 @@ class DestinationControlVm {
         label is! String ||
         label.isEmpty ||
         rawChoices is! List ||
-        (tapTempo != null && tapTempo is! bool)) {
+        (tapTempo != null && tapTempo is! bool) ||
+        (data['read_only'] != null && data['read_only'] is! bool)) {
       return null;
     }
     final choices = <DestinationChoiceVm>[];
@@ -241,7 +292,8 @@ class DestinationControlVm {
         epoch,
         data['revision'] is int ? data['revision'] as int : null,
         data['generation'] is int ? data['generation'] as int : null,
-        data['preset'] == true,
+        data['preset'] == true && data['read_only'] != true,
+        data['read_only'] == true,
         jsonEncode(data),
         target,
         targetLabel,
@@ -272,6 +324,9 @@ class DestinationControlVm {
       revision == other.revision &&
       generation == other.generation &&
       preset == other.preset &&
+      readOnly == other.readOnly &&
+      jsonEncode(descriptor['active_when']) ==
+          jsonEncode(other.descriptor['active_when']) &&
       target == other.target &&
       targetLabel == other.targetLabel &&
       targetName == other.targetName &&
@@ -297,7 +352,7 @@ class DestinationControlVm {
       epoch,
       revision,
       generation,
-      preset,
+      Object.hash(preset, readOnly, jsonEncode(descriptor['active_when'])),
       target,
       targetLabel,
       targetName,

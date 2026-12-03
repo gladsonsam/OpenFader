@@ -25,8 +25,18 @@ pub struct DestinationRange {
     pub step: Option<f32>,
 }
 
+/// One non-recursive choice dependency in the same target and surface.
+/// The descriptor remains fixed when the dependency changes: dormant values
+/// and revisions still witness the complete block during guarded writes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DestinationCondition {
+    pub control: String,
+    pub values: Vec<f32>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DestinationControl {
+    pub active_when: Option<DestinationCondition>,
     /// Observed state only: choices describe display values, never write permission.
     pub read_only: bool,
     /// Monotonic observed-state revision, required for guarded processor recall.
@@ -60,6 +70,34 @@ pub struct DestinationControl {
 }
 
 impl DestinationControl {
+    /// Unknown, malformed or recursive dependencies fail closed.
+    pub fn active_in(&self, controls: &[DestinationControl]) -> Option<bool> {
+        let Some(condition) = &self.active_when else {
+            return Some(true);
+        };
+        let mut parents = controls.iter().filter(|row| {
+            row.target == self.target && row.surface == self.surface && row.id == condition.control
+        });
+        let parent = parents.next()?;
+        if parents.next().is_some()
+            || parent.id == self.id
+            || parent.active_when.is_some()
+            || parent.read_only
+            || parent.choices.is_empty()
+            || condition.values.is_empty()
+            || condition.values.iter().enumerate().any(|(i, value)| {
+                !parent.allows_value(*value) || condition.values[..i].contains(value)
+            })
+        {
+            return None;
+        }
+        let current = parent
+            .current
+            .as_ref()
+            .filter(|v| v.verified && parent.allows_value(v.value))?;
+        Some(condition.values.contains(&current.value))
+    }
+
     pub fn allows_value(&self, value: f32) -> bool {
         !self.read_only
             && value.is_finite()

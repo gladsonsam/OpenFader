@@ -225,6 +225,10 @@ impl Engine {
                         .iter()
                         .find(|row| row.target == target && row.id == control)
                         .ok_or_else(|| anyhow::anyhow!("Destination control unavailable."))?;
+                    anyhow::ensure!(
+                        row.active_in(&controls) == Some(true),
+                        "Destination control is inactive or its dependency is unavailable."
+                    );
                     anyhow::ensure!(!row.read_only, "Destination control is read-only.");
                     if !matches!(row.surface.as_str(), "solo" | "input_insert") {
                         policy.allow_master()?;

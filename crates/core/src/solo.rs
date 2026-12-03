@@ -21,6 +21,7 @@ pub fn controls() -> Vec<DestinationControl> {
         for index in 1..=count {
             let target = format!("{family}/{index:02}");
             rows.push(DestinationControl {
+                active_when: None,
                 read_only: false,
                 members: vec![target.clone()], target,
                 target_label: format!("{label} {index}"), target_name: None,
