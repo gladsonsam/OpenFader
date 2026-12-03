@@ -641,14 +641,14 @@ enum DynKind { gate, comp }
 
 /// Independent measured processor input/output and positive reduction dB.
 class ChannelDynamicsMetersVm {
-  final double gateIn, gateReduction, gateOut, compIn, compReduction, compOut;
+  final double? gateIn, gateReduction, gateOut, compIn, compReduction, compOut;
   const ChannelDynamicsMetersVm(
-      {required this.gateIn,
-      required this.gateReduction,
-      required this.gateOut,
-      required this.compIn,
-      required this.compReduction,
-      required this.compOut});
+      {this.gateIn,
+      this.gateReduction,
+      this.gateOut,
+      this.compIn,
+      this.compReduction,
+      this.compOut});
 }
 
 /// Dynamics snapshot for one gate or comp section.

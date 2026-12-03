@@ -113,6 +113,13 @@ pub fn dl32s_output_meter_addresses() -> Vec<i32> {
     addrs
 }
 
+/// DL32S unchanged 301-word prefix plus Return1/2 compressor IN/GR/OUT.
+pub fn dl32s_return_comp_meter_addresses() -> Vec<i32> {
+    let mut addrs = dl32s_output_meter_addresses();
+    addrs.extend_from_slice(&dl32s_meters::RETURN_COMP_ADDRESSES);
+    addrs
+}
+
 /// METER_LAYOUT body: a flag word with byte 3 set, then each address as BE i32.
 pub fn build_meter_layout(addresses: &[i32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + addresses.len() * 4);

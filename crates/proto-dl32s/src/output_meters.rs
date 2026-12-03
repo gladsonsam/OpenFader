@@ -85,17 +85,20 @@ fn compressor_gr(target: &str, raws: &[u32]) -> Option<OutputCompressorGr> {
         }
         (layout::SUBGROUP_GR_OFFSET + n - 1, 1)
     };
-    let reduction_db = (raws.len() == layout::OUTPUT_GR_FRAME_LEN)
-        .then(|| {
-            raws[offset..offset + width]
-                .iter()
-                .map(|raw| {
-                    let db = f32::from_bits(*raw);
-                    (db.is_finite() && db >= 0.0).then_some(db)
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .flatten();
+    let reduction_db = matches!(
+        raws.len(),
+        layout::OUTPUT_GR_FRAME_LEN | layout::RETURN_COMP_FRAME_LEN
+    )
+    .then(|| {
+        raws[offset..offset + width]
+            .iter()
+            .map(|raw| {
+                let db = f32::from_bits(*raw);
+                (db.is_finite() && db >= 0.0).then_some(db)
+            })
+            .collect::<Option<Vec<_>>>()
+    })
+    .flatten();
     Some(OutputCompressorGr {
         reduction_db,
         inferred: target != "bus/01",

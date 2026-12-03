@@ -34,13 +34,25 @@ pub const MAIN_GR_OFFSET: usize = SUBGROUP_GR_OFFSET + SUBGROUP_COUNT;
 pub const OUTPUT_GR_COUNT: usize = AUX_COUNT + SUBGROUP_COUNT + STEREO_WIDTH;
 pub const OUTPUT_GR_FRAME_LEN: usize = OUTPUT_GR_OFFSET + OUTPUT_GR_COUNT;
 pub const OUTPUT_GR_ADDRESSES: [i32; OUTPUT_GR_COUNT] = output_gr_addresses();
+/// Return compressor IN/positive GR/OUT appended after the unchanged output GR prefix.
+/// Native parameter-dependent evidence identifies both Return1/2 triplets;
+/// it does not calibrate their acoustic level or imply FX-return processors.
+pub const RETURN_COMP_OFFSET: usize = OUTPUT_GR_FRAME_LEN;
+pub const RETURN_COMP_WIDTH: usize = 3;
+pub const RETURN_COMP_FRAME_LEN: usize = RETURN_COMP_OFFSET + RETURN_COUNT * RETURN_COMP_WIDTH;
+pub const RETURN_COMP_ADDRESSES: [i32; RETURN_COUNT * RETURN_COMP_WIDTH] =
+    [259, 260, 261, 263, 264, 265];
 pub const LEGACY_FRAME_LEN: usize = 60;
 
 /// Exact shapes produced by our explicit lists; legacy only supports input IN.
 pub fn is_explicit_shape(len: usize) -> bool {
     matches!(
         len,
-        STRIP_COUNT | RTA_FRAME_LEN | DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN
+        STRIP_COUNT
+            | RTA_FRAME_LEN
+            | DYNAMICS_FRAME_LEN
+            | OUTPUT_GR_FRAME_LEN
+            | RETURN_COMP_FRAME_LEN
     )
 }
 

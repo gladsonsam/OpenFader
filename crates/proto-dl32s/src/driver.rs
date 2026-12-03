@@ -673,7 +673,9 @@ impl MixerDriver for Dl32sDriver {
     }
 
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
-        Some((0..openfader_transport::mackie::dl32s_meters::INPUT_COUNT as u16).collect())
+        use openfader_transport::mackie::dl32s_meters::{INPUT_COUNT, RETURN_COUNT};
+        // FX returns own neither gate nor compressor telemetry.
+        Some((0..(INPUT_COUNT + RETURN_COUNT) as u16).collect())
     }
 
     /// Passive shared RTA: the desk's source selected on the desk,

@@ -1,8 +1,8 @@
 //! Push-decoded input/dynamics meters and passive shared-source RTA.
 use crate::{addrs::INPUT_COUNT, Dl32sDriver};
 use layout::{
-    DYNAMICS_FRAME_LEN, DYNAMICS_OFFSET, OUTPUT_GR_FRAME_LEN, RTA_BIN_COUNT, RTA_FRAME_LEN,
-    RTA_OFFSET as RTA_BIN_OFFSET,
+    DYNAMICS_FRAME_LEN, DYNAMICS_OFFSET, OUTPUT_GR_FRAME_LEN, RETURN_COMP_FRAME_LEN, RTA_BIN_COUNT,
+    RTA_FRAME_LEN, RTA_OFFSET as RTA_BIN_OFFSET,
 };
 use openfader_core::{AudioSpectrum, MeterFrame, StripId};
 use openfader_transport::mackie::{
@@ -85,10 +85,13 @@ pub(super) fn decode_dynamics_meters(
     else {
         return None;
     };
-    if !matches!(raws.len(), DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN) {
+    if !matches!(
+        raws.len(),
+        DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN | RETURN_COMP_FRAME_LEN
+    ) {
         return None;
     }
-    let mut frames = Vec::with_capacity(layout::INPUT_COUNT);
+    let mut frames = Vec::with_capacity(layout::INPUT_COUNT + layout::RETURN_COUNT);
     for (ch, row) in raws[DYNAMICS_OFFSET..DYNAMICS_FRAME_LEN]
         .as_chunks::<{ layout::DYNAMICS_WIDTH }>()
         .0
@@ -101,13 +104,35 @@ pub(super) fn decode_dynamics_meters(
         }
         frames.push(openfader_core::DynamicsMeterFrame {
             ch: ch as u16,
-            gate_in: v[0],
-            gate_reduction: v[1].max(0.0),
-            gate_out: v[2],
-            comp_in: v[3],
-            comp_reduction: v[4].max(0.0),
-            comp_out: v[5],
+            gate_in: Some(v[0]),
+            gate_reduction: Some(v[1].max(0.0)),
+            gate_out: Some(v[2]),
+            comp_in: Some(v[3]),
+            comp_reduction: Some(v[4].max(0.0)),
+            comp_out: Some(v[5]),
         });
+    }
+    if raws.len() == RETURN_COMP_FRAME_LEN {
+        for (r, row) in raws[layout::RETURN_COMP_OFFSET..]
+            .as_chunks::<{ layout::RETURN_COMP_WIDTH }>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            let reading = |i: usize| {
+                let db = f32::from_bits(row[i]);
+                (db.is_finite() && (i != 1 || db >= 0.0)).then_some(db)
+            };
+            frames.push(openfader_core::DynamicsMeterFrame {
+                ch: (layout::INPUT_COUNT + r) as u16,
+                gate_in: None,
+                gate_reduction: None,
+                gate_out: None,
+                comp_in: reading(0),
+                comp_reduction: reading(1),
+                comp_out: reading(2),
+            });
+        }
     }
     Some(frames)
 }
@@ -126,7 +151,7 @@ const RTA_SOURCE_INPUT_FIRST: u32 = 4000;
 const RTA_SOURCE_INPUT_LAST: u32 = 4031;
 
 // RTA starts after the exact DL32S strip prefix, never the legacy family
-// list. The 93/285/301-word explicit lists carry these bins.
+// list. The 93/285/301/307-word explicit lists carry these bins.
 
 /// Transition sentinel: the desk parks all RTA bins at −999 dB while the
 /// shared source settles. An all-sentinel frame is dropped; finite quiet
@@ -200,7 +225,7 @@ pub(super) fn decode_rta_bins(push: &PushEvent) -> Option<Vec<f32>> {
     if start != METER_START
         || !matches!(
             raws.len(),
-            RTA_FRAME_LEN | DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN
+            RTA_FRAME_LEN | DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN | RETURN_COMP_FRAME_LEN
         )
     {
         return None;
