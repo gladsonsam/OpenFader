@@ -91,21 +91,6 @@ def android_signer(apk):
     return {'certificate_sha256': fingerprint, 'persistent_ci': bool(expected)}
 
 
-def verify_android_bundle(bundle, fingerprint):
-    report = subprocess.check_output(['jarsigner', '-J-Duser.language=en', '-verify', str(bundle)], text=True)
-    if 'jar verified.' not in report:
-        raise RuntimeError('Android app bundle signature could not be verified.')
-    certificate = subprocess.check_output([
-        'keytool', '-printcert', '-jarfile', str(bundle), '-rfc'], text=True)
-    certificates = re.findall(r'-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----', certificate, re.S)
-    if len(certificates) != 1:
-        raise RuntimeError('Expected exactly one Android app bundle development certificate.')
-    digest = hashlib.sha256(ssl.PEM_cert_to_DER_cert(certificates[0])).hexdigest()
-    if digest != fingerprint:
-        raise RuntimeError('Android app bundle and APK signing certificates differ.')
-    return digest
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('platform', choices=['ios', 'macos', 'linux', 'windows', 'android'])
@@ -221,22 +206,21 @@ def main():
             if not args.release_only:
                 zip_tree(bundle, output('openfader-windows-x64.zip'), prefix='openfader')
     else:
-        # Gradle builds the Rust bridge for every packaged ABI, including local
-        # Flutter builds. One path prevents missing or stale native engines.
-        run(flutter, 'build', 'apk', '--release', *flags)
+        # Publish one phone APK. Gradle uses the same target for Flutter, plugins
+        # and the Rust bridge; local emulator builds retain their own targets.
+        run(flutter, 'build', 'apk', '--release', '--target-platform=android-arm64', *flags)
         apk = APP / 'build/app/outputs/flutter-apk/app-release.apk'
         signing = android_signer(apk)
         with zipfile.ZipFile(apk) as archive:
-            for abi in ('armeabi-v7a', 'arm64-v8a', 'x86_64'):
-                name = f'lib/{abi}/libopenfader_flutter_bridge.so'
+            packaged_abis = {name.split('/')[1] for name in archive.namelist()
+                             if name.startswith('lib/') and name.endswith('.so')}
+            if packaged_abis != {'arm64-v8a'}:
+                raise RuntimeError(f'Expected an ARM64-only APK, found: {sorted(packaged_abis)}')
+            for library in ('libflutter.so', 'libapp.so', 'libopenfader_flutter_bridge.so'):
+                name = f'lib/arm64-v8a/{library}'
                 if name not in archive.namelist() or archive.getinfo(name).file_size == 0:
-                    raise RuntimeError(f'APK missing native bridge: {name}')
+                    raise RuntimeError(f'APK missing native library: {name}')
         shutil.copy2(apk, output(f'OpenFader-{version}-android.apk'))
-        if not args.release_only:
-            run(flutter, 'build', 'appbundle', '--release', *flags)
-            bundle = APP / 'build/app/outputs/bundle/release/app-release.aab'
-            signing['bundle_certificate_sha256'] = verify_android_bundle(bundle, signing['certificate_sha256'])
-            shutil.copy2(bundle, output('openfader-android-dev-signed.aab'))
 
     if (source_commit != subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
             or source_patch != subprocess.check_output(['git', 'diff', '--binary', '--full-index', 'HEAD'], cwd=ROOT)):
@@ -251,6 +235,7 @@ def main():
     }
     if signing is not None:
         metadata['android_signing'] = signing
+        metadata['android_abis'] = ['arm64-v8a']
     if platform == 'windows':
         metadata['build_origin'] = ('github-actions' if os.environ.get('GITHUB_ACTIONS') == 'true'
                                     else 'local-windows-native')
