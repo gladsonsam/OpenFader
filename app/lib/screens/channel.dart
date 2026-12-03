@@ -115,6 +115,8 @@ abstract class ChannelStore extends ChangeNotifier
   void setDelay(ChannelDelayVm snapshot, double value) {}
   ChannelSourceVm get source;
   ChannelInputSourceVm? get inputSource => null;
+  List<ChannelInputSourceVm> get inputSourcePatches =>
+      inputSource == null ? const [] : [inputSource!];
   void setInputSource(
       ChannelInputSourceVm snapshot, ChannelInputSourceChoice choice) {}
   ChannelSourceModeVm? get sourceMode => null;

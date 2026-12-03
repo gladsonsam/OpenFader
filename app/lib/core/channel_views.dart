@@ -842,12 +842,14 @@ class ChannelInputSourceChoice {
 class ChannelInputSourceVm {
   final Object context;
   final String label;
+  final String? bankLabel;
   final List<ChannelInputSourceChoice> choices;
   final bool editable;
   final String? unavailableReason;
   const ChannelInputSourceVm(
       {required this.context,
       required this.label,
+      this.bankLabel,
       required this.choices,
       required this.editable,
       this.unavailableReason});

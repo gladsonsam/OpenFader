@@ -130,13 +130,21 @@
     },
     "input_routing": {
       "state": "implemented",
-      "reason": "Provider-owned input routing is connected to the shared routing screen; native option sets and source guards remain provider-specific.",
+      "reason": "Provider-owned routing exposes a direct A/B toggle and an adjacent edit action for bank source dropdowns. Source names and patch-bank labels come from provider descriptors. Clear/restore and stale-bank guards are retained. Physical linked-input and recovery acceptance remains separate.",
       "public_note": "Input source routing is integrated; available patch points depend on the model.",
       "references": [
         "crates/proto-dl32s/src/lib.rs",
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/routing.dart"
-      ]
+        "app/lib/screens/routing.dart",
+        "app/lib/core/channel_views.dart",
+        "app/lib/screens/channel.dart",
+        "app/lib/screens/processing_input.dart",
+        "app/lib/state/app_store_input.dart",
+        "crates/proto-dl32s/src/metadata.rs"
+      ],
+      "acceptance": {
+        "input_banks": "On the physical DL32S verify separate A/B patch edits, active A/B switching, truthful active-source labels, unchanged dormant bank and preamp/source guards, stale dialog rejection and exact restoration. Also inspect single-bank providers and unavailable choices at default/narrow sizes and both target densities. Verify the compact Source controls at realistic phone, tablet and desktop viewports, including dropdowns, locked/read-only banks and providers without A/B selection. When the source dropdown wraps, A/B must share the full row equally."
+      }
     },
     "output_routing": {
       "state": "implemented",

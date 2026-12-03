@@ -4,7 +4,8 @@ part of 'app_store.dart';
 mixin _AppStoreInput on _AppStoreContext {
   List _routingList(Object? value) => value is List ? value : const [];
 
-  Map? get _inputRouteDestination {
+  List<Map> get _inputRouteDestinations {
+    final destinations = <Map>[];
     for (final plane in _routingList(engine.routingCaps['planes'])) {
       if (plane is! Map) continue;
       for (final destination in _routingList(plane['destinations'])) {
@@ -12,11 +13,11 @@ mixin _AppStoreInput on _AppStoreContext {
             destination['key'] == stripKey &&
             destination['strip'] == _channel &&
             destination['output'] != true) {
-          return destination;
+          destinations.add(destination);
         }
       }
     }
-    return null;
+    return destinations;
   }
 
   Map? _inputRoute(Map destination) {
@@ -36,6 +37,10 @@ mixin _AppStoreInput on _AppStoreContext {
     }
     final group = route['group'] as String;
     final index = route['index'] as int;
+    if (destination['clearable'] == true &&
+        group.isEmpty && index == 0 && route['label'] == '-') {
+      return route;
+    }
     final allowed = _routingList(destination['source_groups'])
         .whereType<Map>()
         .any((descriptor) =>
@@ -62,9 +67,26 @@ mixin _AppStoreInput on _AppStoreContext {
   }
 
   @override
-  ChannelInputSourceVm? get inputSource {
-    final destination = _inputRouteDestination;
-    if (destination == null) return null;
+  ChannelInputSourceVm? get inputSource => inputSourcePatches.firstOrNull;
+
+  @override
+  List<ChannelInputSourceVm> get inputSourcePatches => List.unmodifiable([
+        for (final destination in _inputRouteDestinations)
+          _inputSourcePatch(destination),
+      ]);
+
+  ChannelInputSourceVm _inputSourcePatch(Map destination) {
+    String? bankLabel;
+    if (_inputRouteDestinations.length > 1) {
+      for (final plane in _routingList(engine.routingCaps['planes'])) {
+        if (plane is Map &&
+            _routingList(plane['destinations']).contains(destination) &&
+            plane['label'] is String) {
+          bankLabel = plane['label'] as String;
+          break;
+        }
+      }
+    }
     final route = _inputRoute(destination);
     final groups = [
       for (final group in _routingList(destination['source_groups']))
@@ -79,6 +101,8 @@ mixin _AppStoreInput on _AppStoreContext {
     final routeGroup = route == null
         ? null
         : groups.where((group) => group['key'] == route['group']).firstOrNull;
+    final cleared = route != null &&
+        route['group'] == '' && route['index'] == 0 && route['label'] == '-';
     final pair =
         engine.stereoPairs.where((pair) => pair.contains(_channel)).firstOrNull;
     final members = pair == null ||
@@ -91,7 +115,7 @@ mixin _AppStoreInput on _AppStoreContext {
             ? 'Input routing is not supported by this provider'
             : route == null
                 ? 'Waiting for verified source readback'
-                : routeGroup == null
+                : groups.isEmpty || (routeGroup == null && !cleared)
                     ? 'No source choices are advertised'
                     : !accessFamilyAllowed(AccessFamily.inputRouting) ||
                             members.any((member) {
@@ -117,16 +141,22 @@ mixin _AppStoreInput on _AppStoreContext {
       route?['group'],
       route?['index'],
       route?['label'],
-      route?['guard'],
+      // Equivalent readback frames may allocate a new guard collection.
+      // Compare its value so an unchanged bank remains editable.
+      route?['guard'] == null ? null : jsonEncode(route!['guard']),
     );
     return ChannelInputSourceVm(
         context: context,
-        label: route == null
-            ? source.srcName
-            : routeGroup == null
+        bankLabel: bankLabel,
+        label: cleared
+            ? 'None'
+            : route == null || routeGroup == null
                 ? source.srcName
                 : _inputSourceLabel(routeGroup, route['index'] as int),
         choices: List.unmodifiable([
+          if (destination['clearable'] == true)
+            ChannelInputSourceChoice(
+                group: '', index: 0, label: 'None', selected: cleared),
           for (final group in groups)
             for (var index = 1; index <= (group['count'] as int); index++)
               ChannelInputSourceChoice(
@@ -143,8 +173,11 @@ mixin _AppStoreInput on _AppStoreContext {
   @override
   void setInputSource(
       ChannelInputSourceVm snapshot, ChannelInputSourceChoice choice) {
-    final current = inputSource;
-    final destination = _inputRouteDestination;
+    // Resolve the exact bank captured by this editor, never the first bank.
+    final destination = _inputRouteDestinations
+        .where((row) => _inputSourcePatch(row).context == snapshot.context)
+        .firstOrNull;
+    final current = destination == null ? null : _inputSourcePatch(destination);
     final route = destination == null ? null : _inputRoute(destination);
     if (current == null ||
         !current.editable ||
@@ -164,7 +197,9 @@ mixin _AppStoreInput on _AppStoreContext {
       'destination': destination['id'],
       'expected': route['label'],
       if (route['guard'] != null) 'guard': route['guard'],
-      'source': {'group': choice.group, 'index': choice.index},
+      'source': choice.group.isEmpty && choice.index == 0
+          ? null
+          : {'group': choice.group, 'index': choice.index},
     }));
   }
 
@@ -377,17 +412,35 @@ mixin _AppStoreInput on _AppStoreContext {
   ChannelSourceVm get source {
     final raw = ps.optimisticValue(_maps, _channel, 'source');
     final selected = paramNum('source_select')?.toInt();
+    final reportedIndex = selected == null
+        ? null
+        : mixerProviderPolicy(engine.driver).sourceSelection(selected);
+    final index = reportedIndex == 0 || reportedIndex == 1 ? reportedIndex : null;
+    final activeLeaf = switch (index) {
+      0 => 'source_a',
+      1 => 'source_b',
+      _ => null,
+    };
+    final activeValue = activeLeaf == null ? null : paramNum(activeLeaf);
+    // Name only an observed active slot with an explicitly advertised choice.
+    // A patch in a dormant bank is not evidence of the active source.
+    final activeLabel = activeLeaf == null || activeValue == null
+        ? null
+        : parameterChoices(paramMetadata(activeLeaf))
+            .where((choice) => choice.value == activeValue)
+            .firstOrNull
+            ?.label;
     return ChannelSourceVm(
       // Some providers expose a source field without a descriptive value.
       // Do not infer a physical route from the strip number or seed defaults.
       srcName:
-          raw is String && raw.trim().isNotEmpty ? raw : 'Source unavailable',
+          raw is String && raw.trim().isNotEmpty
+              ? raw
+              : activeLabel ?? 'Source unavailable',
       sourceA: paramNum('source_a')?.toInt(),
       sourceB: paramNum('source_b')?.toInt(),
       // The provider converts its selector into the displayed A/B index.
-      selected: selected == null
-          ? null
-          : mixerProviderPolicy(engine.driver).sourceSelection(selected),
+      selected: index,
       usbReturn: paramNum('usbreturn')?.toInt(),
       levelDb: _levelDb.value,
     );

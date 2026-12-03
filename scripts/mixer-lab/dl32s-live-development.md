@@ -100,9 +100,6 @@ desk protocol tests were added or expanded.
   wired already, but their matrix cells lack end-to-end exact-model acceptance.
 - Output processing needs separate physical acceptance; input evidence does not
   establish Main/Aux/Subgroup behavior.
-- The input screen hides A/B activation behind the input-patch surface and shows
-  an unavailable active-source label for this provider. Fix the descriptor/UI
-  wiring without treating a dormant patch as the active source.
 - USB signal mapping, restoration/recovery and complete soundcheck acceptance
   still require dedicated physical checks.
 
@@ -116,3 +113,80 @@ changes and visual acceptance.
 `flutter analyze --no-pub`, `ui_guard.py check`, inventory checks and the Linux build passed. Small-target simulation was also inspected at 1280×800 and 900×640 (`/tmp/openfader-talkback-sim-small-detail/detail-900.png`); its differing Solo options came from its own descriptors. Rust workspace verification is recorded after completion below.
 
 `cargo test --workspace --locked` passed: 587 tests, zero failures. Log: `/tmp/openfader-dl32s-live-cargo.log`. The local mixer tunnel was stopped for repository checks.
+
+## Input bank checkpoint
+
+The input screen now keeps a compact A/B selector directly accessible beside a
+styled source dropdown. The dropdown opens one assignment dialog for every
+advertised patch bank. The descriptor supplies native source names; the active label
+uses only the observed selected slot and an advertised source choice, never a
+dormant patch. Clearable banks expose None and can be patched again from None.
+Dialogs capture their exact bank/session/guard and retire on peer changes.
+Single-bank consumers retain the existing inputSource contract and presentation.
+
+On muted CH7, independent native captures of PID637/638/639 confirmed:
+
+| Operation | A source | B source | Active selector |
+| --- | --- | --- | --- |
+| Baseline | 1006 (Mic Pre 7) | 2006 (USB 7) | 1 (A) |
+| Select B through OpenFader | 1006 | 2006 | 0 (B) |
+| Restore A; patch B to USB 8 | 1006 | 2007 | 1 |
+| Clear B through OpenFader | 1006 | 0 (None) | 1 |
+| Recover B to USB 7 through OpenFader | 1006 | 2006 | 1 |
+| Peer changes B to USB 6 while old dialog is open | 1006 | 2005 | 1 |
+| Click stale USB 8 choice | 1006 | 2005 (preserved) | 1 |
+| Restore B | 1006 | 2006 | 1 |
+
+The USB-selected active source readout changed to USB 7, and analog gain/48V
+controls became unavailable. After restoring A they recovered. Preamp gain and
+phantom words were unchanged throughout. Final independent capture in
+`/tmp/openfader-dl32s-post-input-20261203/observed.json` matched all 5,364 original
+values and all names; its stored show ZIP was also byte-identical to baseline.
+
+Initial bank-wiring screenshots: `/tmp/openfader-dl32s-live-ui/input-final-1280.png`
+and `input-final-900.png`. The owner requested a simpler presentation; final compact
+control screenshots and repeated checks are recorded below. Single-bank simulation with small targets was inspected at
+1280×800 and 900×640 under `/tmp/openfader-input-sim-small/`. No frontend tests or
+protocol cases were added. The Linux build, analysis, UI guard and inventory
+checks passed; workspace gates are repeated after this native metadata change.
+
+An old isolated Linux host survived a UI restart during development. Its process
+was explicitly verified against the isolated XDG path, stopped, and replaced by
+the current build; production church-PC processes were not stopped. Packaged and
+built host hashes matched before the final source-label checks.
+
+The final source presentation uses a compact A/B selector alongside a styled
+source-name dropdown; there is no separate active-source caption or edit icon.
+The dropdown opens the A/B assignment dialog. Direct B activation independently
+read back native selector 0, with A/B patches and preamp/phantom unchanged;
+restoring A read back selector 1.
+
+Final compact-control verification:
+
+- Captured and inspected the live Linux app at desktop 1280×800 and tablet
+  1024×768: `/tmp/openfader-dl32s-live-ui/source-desktop-final.png` and
+  `source-tablet-final.png`. On the tablet, A/B stretch equally across the full
+  row and the styled source dropdown occupies the next full row. Single-bank
+  simulation with small targets was inspected at these same sizes under
+  `/tmp/openfader-source-tablet-sim/`. Earlier 900-wide captures are historical;
+  the owner explicitly requested realistic phone/tablet/desktop viewports.
+- The source menu carries the original bank snapshot, so a rebuild cannot
+  silently replace its guard. Equivalent readback guard collections are compared
+  by serialized value rather than Dart collection identity.
+- With the final menu, a fresh USB 8 selection read back B=2007 while A=1006,
+  active selector=1, and gain/phantom=0 remained unchanged. A peer changed B to
+  2005 during a subsequently open menu; selecting the old USB 9 item preserved
+  B=2005. B was restored to 2006.
+- `/tmp/openfader-dl32s-post-source-compact-20261203/observed.json` matches every
+  original observed word, all names, raw firmware and info frames. Only capture
+  timestamp and local endpoint differ. The stored ZIP is byte-identical.
+- The current Android x86_64 debug APK built and installed. The Device tool
+  opened Pixel_API35, but app launch returned `adb exited with code 255` and the
+  prescribed snapshot returned `DEVICE_NOT_FOUND` for emulator-5554. Mobile
+  launch and visual acceptance remain unverified; no alternate device-control
+  route was used. The APK build is not a phone visual pass.
+- Analysis, UI guard, inventory consistency and the Linux build passed. Full
+  workspace results are recorded after the final run below. No frontend tests
+  or desk protocol cases were added.
+
+Final source checkpoint: `cargo test --workspace --locked` passed 587 tests, zero failures. Log: `/tmp/openfader-dl32s-source-final-cargo.log`. The development mixer tunnel and detached Linux host were stopped before repository checks. `cargo fmt --all -- --check` reports pre-existing formatting differences in `crates/engine/src/engine/commands/destination.rs` and `crates/serve/src/web_host.rs`; those unrelated files were left unchanged. The changed DL32S metadata file passes rustfmt.
