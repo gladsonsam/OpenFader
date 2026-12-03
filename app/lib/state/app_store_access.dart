@@ -545,7 +545,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (cmd == 'clear_solo') {
       return canClearSolos;
     }
-    if (cmd == 'fx_preset') {
+    if (cmd == 'fx_preset' || cmd == 'fx_reset') {
       return accessFamilyAllowed(AccessFamily.fx) &&
           command['target'] is String &&
           accessTargetAllowed(command['target'] as String);

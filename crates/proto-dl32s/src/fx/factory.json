@@ -101,7 +101,7 @@
     "values": {
       "algorithm": 23,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 0,
         "upper_frequency": 517.5299072265625,
         "lower_frequency": 20,
@@ -142,7 +142,7 @@
     "values": {
       "algorithm": 23,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 1,
         "upper_frequency": 690.3482055664062,
         "lower_frequency": 20,
@@ -161,7 +161,7 @@
     "values": {
       "algorithm": 23,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 8,
         "upper_frequency": 2452.747314453125,
         "lower_frequency": 112.39947509765625,
@@ -180,7 +180,7 @@
     "values": {
       "algorithm": 25,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 0,
         "upper_frequency": 1517.3936767578125,
         "lower_frequency": 52.12866973876953,
@@ -200,7 +200,7 @@
     "values": {
       "algorithm": 25,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 1,
         "upper_frequency": 7473.087890625,
         "lower_frequency": 384.294921875,
@@ -220,7 +220,7 @@
     "values": {
       "algorithm": 25,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 2,
         "upper_frequency": 2700.001708984375,
         "lower_frequency": 621.1828002929688,
@@ -240,7 +240,7 @@
     "values": {
       "algorithm": 25,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 8,
         "upper_frequency": 4119.95263671875,
         "lower_frequency": 261.710205078125,
@@ -260,7 +260,7 @@
     "values": {
       "algorithm": 24,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 0,
         "upper_frequency": 9592.8720703125,
         "lower_frequency": 465.67877197265625,
@@ -280,7 +280,7 @@
     "values": {
       "algorithm": 24,
       "parameters": {
-        "enable": true,
+        "enable": 1,
         "sweep_type": 8,
         "upper_frequency": 4199.853515625,
         "lower_frequency": 200,

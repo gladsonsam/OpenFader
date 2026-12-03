@@ -23,3 +23,5 @@ export 'overlays/anchored_menu.dart';
 export 'overlays/console_dialogs.dart';
 export 'text/console_text.dart';
 export 'overlays/console_feedback.dart';
+
+export 'layout/console_status.dart';

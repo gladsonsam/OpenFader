@@ -5,21 +5,20 @@ import 'output_presets.dart';
 /// band count, labels and domains belong to the provider, not a desk model.
 List<DestinationControlVm> outputGeqBands(
   Iterable<DestinationControlVm> controls,
-) =>
-    List.unmodifiable(
-      controls.where(
-        (c) =>
-            c.surface == 'output_geq' &&
-            RegExp(r'^geq\d+_gain$').hasMatch(c.id),
-      ),
-    );
+) => List.unmodifiable(
+  controls.where(
+    (c) => c.surface == 'output_geq' && RegExp(r'^geq\d+_gain$').hasMatch(c.id),
+  ),
+);
 
 String? outputGeqDraftError(OutputPresetTarget target) {
   final bands = outputGeqBands(target.controls);
   if (target.surface != 'output_geq' ||
       bands.isEmpty ||
       bands.map((c) => c.id).toSet().length != bands.length ||
-      bands.any((c) => !c.preset || !c.numeric || c.unit != 'dB')) {
+      bands.any(
+        (c) => c.readOnly || !c.preset || !c.numeric || c.unit != 'dB',
+      )) {
     return 'This output does not advertise editable Graphic EQ gains.';
   }
   if (bands.any(

@@ -26,3 +26,8 @@ selector-last across algorithms was rejected because the old domain clamped deca
 Every recall still requires complete current bank/revision witnesses and fresh
 independent readback of requested values and all untouched state. Catalogue data
 alone does not certify each preset or algorithm on hardware.
+
+The nine source Boolean values on the named Sweep enable field are canonicalized
+to numeric native enum0/1 before typed f32 catalogue deserialization. No other
+Boolean or unknown field receives this conversion. Invalid embedded catalogue
+data fails closed to an empty list rather than panicking the control session.

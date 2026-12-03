@@ -11,7 +11,9 @@
         "app/lib/screens/start.dart",
         "app/lib/shell/app_router.dart",
         "app/lib/settings/recents.dart",
-        "app/lib/ui/controls/console_select.dart"
+        "app/lib/ui/controls/console_select.dart",
+        "app/lib/engine.dart",
+        "app/lib/shell/connection_store.dart"
       ],
       "engine_contracts": [
         "claims_device",
@@ -40,7 +42,8 @@
       "acceptance": {
         "identity": "Identify exact model and firmware; reject incompatible models; reconnect without retaining another desk state.",
         "saved_connections": "Successful network connections always save the actual address and driver in recent mixers, including installations with the retired rememberRecents preference disabled. Explicit Forget removes entries. Check differing provider identities and the remote-host path; offline simulation must not add a network mixer.",
-        "manual_connection_ui": "Manual connection fields use visible labels above controls and no redundant Automatic identification helper paragraph. Preserve actual model choices, optional server path, staged selection, validation and connection errors; inspect realistic tablet/desktop sizes and a working phone device. Home has no duplicate back-to-mixer control; Open mixer re-enters an active connection, including when a recent row is absent, and reopening an existing offline session does not reconnect/reset it."
+        "manual_connection_ui": "Manual connection fields use visible labels above controls and no redundant Automatic identification helper paragraph. Preserve actual model choices, optional server path, staged selection, validation and connection errors; inspect realistic tablet/desktop sizes and a working phone device. Home has no duplicate back-to-mixer control; Open mixer re-enters an active connection, including when a recent row is absent, and reopening an existing offline session does not reconnect/reset it.",
+        "server_discovery": "Discover includes supported mixers and explicitly enabled OpenFader native/browser listeners on the same LAN, including a host with no mixer. Preserve actual listener ports and transport. Native Connect uses HTTPS certificate trust and pairing; browser hints open in a browser. Do not advertise desktop administration, enable listeners, trust discovery or auto-connect. Verify mixed mixer/server lists, recent deduplication, stale scan rejection, disappearance, custom ports and interface/platform permission limits."
       },
       "required_evidence": [
         "unit",
@@ -56,7 +59,10 @@
       "scope": "provider",
       "shared_paths": [
         "crates/engine/src/drivers.rs",
-        "app/lib/core/mixer_provider_policy.dart"
+        "app/lib/core/mixer_provider_policy.dart",
+        "app/lib/ui/layout/console_status.dart",
+        "app/lib/mixer/page.dart",
+        "app/lib/mixer/store.dart"
       ],
       "engine_contracts": [
         "bus_count",
@@ -104,7 +110,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "capabilities": "Use actual input/output families, counts, parameter ranges and native options; unsupported controls give a reason."
+        "capabilities": "Use actual input/output families, counts, parameter ranges and native options; unsupported controls give a reason.",
+        "waiting_states": "When channel topology is unavailable, show a centered bounded loading panel with progress semantics and no fabricated master controls. Empty layers/views use a styled empty surface and their real edit action. Membership hydration and routing use honest loading state; check realistic default/narrow/short sizes and reduced motion."
       },
       "required_evidence": [
         "unit",
@@ -246,7 +253,8 @@
       "required_hooks": [],
       "acceptance": {
         "processing": "Read/write every advertised input EQ, filter, delay, gate and compressor option with correct units, scopes and guard behaviour; expose missing domains.",
-        "navigation": "Horizontal swipes step through the current provider bank/layer channel order; vertical flicks advance Input/Gate/Comp/EQ, skipping unsupported processors and stopping at boundaries. Fast vertical flicks work inside scrollable pages; slow drags retain scrolling. Blank EQ graph areas permit navigation while node drags and two-finger Q edits retain ownership. Verify short flicks, rapid alternating/repeated swipes, cancellation, reconnect/strip changes, reduced motion and no unintended parameter writes using differing provider descriptors; perform manual pointer checks without frontend suites."
+        "navigation": "Horizontal swipes step through the current provider bank/layer channel order; vertical flicks advance Input/Gate/Comp/EQ, skipping unsupported processors and stopping at boundaries. Fast vertical flicks work inside scrollable pages; slow drags retain scrolling. Blank EQ graph areas permit navigation while node drags and two-finger Q edits retain ownership. Verify short flicks, rapid alternating/repeated swipes, cancellation, reconnect/strip changes, reduced motion and no unintended parameter writes using differing provider descriptors; perform manual pointer checks without frontend suites.",
+        "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate."
       },
       "required_evidence": [
         "unit",
@@ -375,7 +383,8 @@
         "patch_target_set"
       ],
       "acceptance": {
-        "route_readback": "Read and write provider-native source choices with expected-state guards, independent readback, reconnect and linked-input handling. In the input screen expose every advertised patch bank and retain independent active-slot selection. Resolve edits against the captured bank, and never label a dormant patch as the active source. Keep active-slot selection directly accessible; use a compact adjacent edit action for bank source dropdowns. Bank labels and choices must come from provider descriptors. At realistic phone, tablet and desktop viewports, wrap source controls without truncating essential values; wrapped A/B controls share their full row."
+        "route_readback": "Read and write provider-native source choices with expected-state guards, independent readback, reconnect and linked-input handling. In the input screen expose every advertised patch bank and retain independent active-slot selection. Resolve edits against the captured bank, and never label a dormant patch as the active source. Keep active-slot selection directly accessible; use a compact adjacent edit action for bank source dropdowns. Bank labels and choices must come from provider descriptors. At realistic phone, tablet and desktop viewports, wrap source controls without truncating essential values; wrapped A/B controls share their full row.",
+        "anchored_pickers": "Source bank and routing pickers open beside the actual pointer/keyboard trigger, with bounded scrolling, live source labels, full hit targets, unchanged confirmations and stale/access guards. No center-bottom choice sheets. Inspect realistic phone/tablet/desktop and keyboard/edge triggers."
       },
       "required_evidence": [
         "unit",
@@ -569,7 +578,8 @@
       "required_hooks": [],
       "acceptance": {
         "telemetry": "Validate input/output meter targets, units, freshness, dropouts and reconnect; use the shell-owned poll loop only.",
-        "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ. Analyzer following uses independent readback and client ownership; enable/source changes invalidate spectrum. Acquires respect master access, while releases remain available for cleanup. Restore only unchanged owned state; peer/ABA changes relinquish it."
+        "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ. Analyzer following uses independent readback and client ownership; enable/source changes invalidate spectrum. Acquires respect master access, while releases remain available for cleanup. Restore only unchanged owned state; peer/ABA changes relinquish it.",
+        "nullable_dynamics": "Preserve independently optional gate/compressor IN/GR/OUT values. Missing processors or fields remain unavailable; reject negative reductions independently and retain nonempty partial frames. Verify older/shorter frames immediately withdraw unsupported Return dynamics and absent spectrum/output GR, plus reconnect and staleness. Existing input wire values must remain compatible."
       },
       "required_evidence": [
         "unit",
@@ -585,15 +595,23 @@
       "scope": "provider",
       "shared_paths": [
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/fx.dart"
+        "app/lib/screens/fx.dart",
+        "crates/core/src/fx.rs",
+        "app/lib/core/fx_presets.dart",
+        "app/lib/settings/fx_presets.dart",
+        "app/lib/state/app_store_fx_presets.dart",
+        "app/lib/widgets/fx_presets.dart"
       ],
       "engine_contracts": [
+        "apply_fx_preset_guarded",
+        "factory_fx_presets",
         "fx_apply_row",
         "fx_flavor",
         "fx_get_param_by_id",
         "fx_get_type",
         "fx_insert_supported",
         "fx_push",
+        "fx_reset_targets",
         "fx_set_bypass",
         "fx_set_on",
         "fx_set_param",
@@ -612,6 +630,7 @@
         "get_fx_insert",
         "get_fx_param",
         "get_fx_param_with_type",
+        "reset_fx_guarded",
         "set_fx_control_guarded",
         "set_fx_insert",
         "set_fx_param"
@@ -622,7 +641,9 @@
         "fx_set_type"
       ],
       "acceptance": {
-        "fx_domains": "Use actual effect slots, per-slot model catalogues, parameter units/ranges and return/send topology with native readback."
+        "fx_domains": "Use actual effect slots, per-slot model catalogues, parameter units/ranges and return/send topology with native readback.",
+        "presets": "Provider-owned complete FX schemas gate local capture/recall and clipboard. Factory records remain immutable and retain provenance. Verify source/session/access freshness after asynchronous UI and library work, strict persistence/corruption handling, exact field-set/domain rejection, serialized native dispatch ordering, independent complete readback, untouched routing/mute/source/bank fields and observed peer/ABA changes. Recall must recover a known empty or invalid active-field slot; Store/Copy require complete valid active fields.",
+        "reset": "Enable Reset only for explicitly provider-advertised source algorithms with independently verified native reset templates. Confirm before dispatch, preserve unrelated words, reset source bank words before selecting None, verify every changed and unchanged guarded word, and invalidate stale editors. Do not use simulation defaults as production reset data."
       },
       "required_evidence": [
         "unit",
@@ -694,7 +715,9 @@
       "scope": "provider",
       "shared_paths": [
         "crates/core/src/lib.rs",
-        "app/lib/core/processor_presets.dart"
+        "app/lib/core/processor_presets.dart",
+        "crates/proto-dl32s/src/factory_processor_presets.rs",
+        "app/lib/widgets/processor_preset_library.dart"
       ],
       "engine_contracts": [
         "capture_native_processors",
@@ -706,11 +729,13 @@
         "preflight_native_processors",
         "recall_native_processors",
         "revalidate_captured_native_processors",
-        "validate_native_processors"
+        "validate_native_processors",
+        "factory_processor_presets"
       ],
       "required_hooks": [],
       "acceptance": {
-        "preset_domains": "Enumerate actual input/output processor domains and native models; validate before writes and verify readback without cross-model fallback."
+        "preset_domains": "Enumerate actual input/output processor domains and native models; validate before writes and verify readback without cross-model fallback.",
+        "factory_catalogue": "Provider-owned factory presets preserve exact admitted native model, family, field domains and provenance; no missing-model defaults or unsupported legacy conversions. Factory entries remain immutable; same-name user copies remain separate. Verify representative native recall/readback, complete guarded fields, catalogue/session/access invalidation, user storage and both target densities. Factory data does not establish every source-to-wire mapping."
       },
       "required_evidence": [
         "unit",
@@ -998,13 +1023,18 @@
         "app/lib/widgets/inline_feedback.dart",
         "app/lib/ui/overlays/console_feedback.dart",
         "app/lib/boot/desktop_host_native.dart",
-        "app/lib/boot/host_transport.dart"
+        "app/lib/boot/host_transport.dart",
+        "crates/transport/src/server_discovery.rs",
+        "app/lib/engine.dart",
+        "app/lib/screens/start.dart",
+        "app/lib/shell/connection_store.dart"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
         "remote": "Phones/tablets control a reachable recorder host; local-only operations stay explicit and authentication/connection errors remain visible.",
-        "hosting": "Desktop browser hosting uses one start/stop action, restores the saved choice after a host restart, and reports asset, bind and persistence failures without shifting controls. Disabling persists across restart; authentication and revocation still apply."
+        "hosting": "Desktop browser hosting uses one start/stop action, restores the saved choice after a host restart, and reports asset, bind and persistence failures without shifting controls. Disabling persists across restart; authentication and revocation still apply.",
+        "discovery": "Discover includes supported mixers and explicitly enabled OpenFader native/browser listeners on the same LAN, including a host with no mixer. Preserve actual listener ports and transport. Native Connect uses HTTPS certificate trust and pairing; browser hints open in a browser. Do not advertise desktop administration, enable listeners, trust discovery or auto-connect. Verify mixed mixer/server lists, recent deduplication, stale scan rejection, disappearance, custom ports and interface/platform permission limits."
       },
       "required_evidence": [
         "unit",

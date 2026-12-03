@@ -12,7 +12,7 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
-        self.write_fx_transaction(target, control, value, expected, snapshot, context, None)
+        self.write_fx_transaction(target, control, value, expected, snapshot, context, None, false)
             .await
     }
 
@@ -38,8 +38,20 @@ impl Dl32sDriver {
             snapshot,
             context,
             Some(preset),
+            false,
         )
         .await?;
+        Ok(())
+    }
+
+    pub(crate) async fn write_fx_reset_guarded(
+        &self, target: &str, snapshot: &[DestinationControl],
+        context: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let expected = snapshot.iter().find(|r| r.id == "algorithm")
+            .and_then(|r| r.current.as_ref()).filter(|v| v.verified)
+            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?.value;
+        self.write_fx_transaction(target, "algorithm", 0.0, expected, snapshot, context, None, true).await?;
         Ok(())
     }
 
@@ -53,6 +65,7 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
         preset: Option<&openfader_core::fx::FxPresetValues>,
+        reset: bool,
     ) -> anyhow::Result<DestinationControl> {
         let slot = (1..=4)
             .find(|slot| target == format!("fx/{slot:02}"))
@@ -102,14 +115,21 @@ impl Dl32sDriver {
                 .position(|a| *a == bank[0])
                 .expect("selector")]
             .0;
-            let pairs = if let Some(preset) = preset {
+            let pairs = if reset {
+                // Active-domain reset words precede None. Never derive these
+                // from simulation or factory-preset defaults.
+                let words = reset::words(algorithm).ok_or_else(|| anyhow::anyhow!(
+                    "Verified native FX reset unavailable for this source algorithm"))?;
+                let mut pairs: Vec<_> = words.into_iter().map(|(word, raw)| (bank[word], raw)).collect();
+                pairs.push((bank[0], 0));
+                pairs
+            } else if let Some(preset) = preset {
                 let schema = dl32s::algorithm(preset.algorithm)
                     .ok_or_else(|| anyhow::anyhow!("FX preset algorithm unsupported"))?;
                 anyhow::ensure!(
                     !schema.fields.is_empty()
-                        && rows.iter().filter(|r| r.preset).count() > 1
                         && preset.parameters.len() == schema.fields.len(),
-                    "Complete valid FX source and exact target field set required"
+                    "Verified FX source and exact target field set required"
                 );
                 let mut pairs = Vec::with_capacity(schema.fields.len() + 1);
                 for field in schema.fields {
@@ -206,8 +226,8 @@ impl Dl32sDriver {
             .write_multi_guarded(&pairs, VALUE_TYPE_PARAM, &authorize)
             .await
             .map_err(|error| {
-                if preset.is_some() {
-                    anyhow::anyhow!("FX preset dispatch failed: {error}; result uncertain")
+                if preset.is_some() || reset {
+                    anyhow::anyhow!("FX transaction dispatch failed: {error}; result uncertain")
                 } else {
                     error
                 }
@@ -263,7 +283,7 @@ impl Dl32sDriver {
                                     && new.1 == old.1.wrapping_add(u64::from(old.0 != *raw)),
                                 "FX readback differs or changed again; result uncertain"
                             );
-                        } else if preset.is_some()
+                        } else if reset || preset.is_some()
                             || control != "algorithm"
                             || !banks::BANKS[slot as usize - 1][1..].contains(a)
                         {

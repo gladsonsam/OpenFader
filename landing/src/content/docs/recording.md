@@ -77,7 +77,7 @@ On the computer:
 
 On the phone or tablet:
 
-1. On the Connections screen, add a server using the computer's IP address or hostname and port.
+1. On Connections, tap **Discover** and connect to the computer's app server. If it does not appear, add the server using its address and app port.
 2. Enter the server password if asked.
 
 The phone can now record, stop, play and run soundchecks on the computer. To disconnect a client, use **Revoke** in the server settings.

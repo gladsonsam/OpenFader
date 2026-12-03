@@ -32,8 +32,13 @@
       "state": "not_applicable",
       "reason": "Named local simulation fixture; it is not a discoverable hardware mixer.",
       "references": [
-        "crates/sim/src/lib.rs"
-      ]
+        "crates/sim/src/lib.rs",
+        "app/lib/engine.dart",
+        "app/lib/shell/connection_store.dart"
+      ],
+      "acceptance": {
+        "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently."
+      }
     },
     "catalogue": {
       "state": "unreviewed",
@@ -78,7 +83,9 @@
     "sends": {
       "state": "unreviewed",
       "reason": "Shared destination-choice dropdown UI is implemented, but this simulator does not advertise the DL32S auxiliary source descriptors. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
-      "references": ["app/lib/screens/processing_assignments.dart"]
+      "references": [
+        "app/lib/screens/processing_assignments.dart"
+      ]
     },
     "groups": {
       "state": "unreviewed",
@@ -94,7 +101,7 @@
     },
     "fx": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. The new complete-block native FX preset/clipboard and reset hooks are not opted in by this provider; default hooks reject them and no DL32S schemas, factory data or reset templates transfer."
     },
     "local_scenes": {
       "state": "unreviewed",
@@ -106,7 +113,15 @@
     },
     "processor_presets": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "references": [
+        "app/lib/core/processor_presets.dart",
+        "app/lib/state/app_store_presets.dart",
+        "app/lib/widgets/processor_preset_library.dart"
+      ],
+      "acceptance": {
+        "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer’s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
+      }
     },
     "console_controls": {
       "state": "unreviewed",
