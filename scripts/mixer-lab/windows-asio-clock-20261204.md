@@ -31,10 +31,20 @@ instrumentation. These builds were removed after testing.
   The attempted Windows default-device switch had not applied, so this was not
   proof that every DL32S render client was released. Legacy bufferSwitch
   negotiation also failed to fix it: 46,896.26 frames/s over 30.05 seconds.
+- The coordinating investigation subsequently tested an independent PortAudio
+  ASIO host through Python sounddevice (`SD_ENABLE_ASIO=1`), with OpenFader
+  stopped and its local host shut down successfully. At 32 channels, 512-frame
+  buffers and configured 48 kHz, 2744 callbacks delivered 46,814.82 frames/s over
+  a 30-second callback interval, without PortAudio status flags. This reproduces
+  the rate fault outside the shared asio-sys wrapper. Evidence is
+  `portaudio-asio-probe.py`, `portaudio-asio-probe.json` and its output log in the
+  parent Windows diagnostic directory. OpenFader was relaunched afterwards.
 
 These results rule out the repeated-index guard and OpenFader sample processing
-as sufficient explanations for this reproduction. They implicate the lower
-capture/driver path; they do not prove a specific driver or hardware defect.
+as sufficient explanations for this reproduction. The independent PortAudio
+result also rules out a fault confined to the shared asio-sys host wrapper.
+These tests implicate the lower capture/driver path; they do not prove a specific
+driver or hardware defect.
 Increasing the monitor queue or resampler drift allowance would conceal symptoms
 without establishing correct capture delivery.
 
@@ -67,8 +77,9 @@ coordinating investigation.
 3. If timing recovers, verify sustained raw multichannel capture and independent
    cable capture with program audio, including waveform continuity and counter
    deltas. A reset alone is not a durable fix or a hardware acceptance pass.
-4. If timing remains wrong, compare an independent ASIO host and investigate
-   driver/USB clock delivery before changing generic monitor behavior.
+4. If timing remains wrong, investigate driver/USB clock delivery before
+   changing generic monitor behavior. The independent PortAudio comparison
+   already reproduced the rate shortfall.
 
 Follow-up product recommendation: separate endpoint-open status from signal
 health. Use post-priming underrun/drop counter deltas and sustained queue/drift
