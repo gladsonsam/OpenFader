@@ -1,5 +1,6 @@
 //! Durable multichannel take storage and desktop recorder service.
 
+pub mod annotations;
 pub mod capture_mapping;
 pub use capture_mapping::{
     resolve_playback_mapping, save_playback_sources, take_capture_sources, take_playback_sources,
@@ -423,6 +424,9 @@ pub fn recover(dir: impl AsRef<Path>) -> io::Result<TakeManifest> {
     if m.complete {
         return Ok(m);
     }
+    // Write terminal uncertainty before changing any checkpointed audio. A
+    // recovered take is playable/exportable, but cannot certify full coverage.
+    annotations::record_capture_failure(dir,"Interrupted take recovered from durable checkpoint; prior callback/annotation coverage cannot be certified",m.frames)?;
     for s in &m.segments {
         let mut f = OpenOptions::new()
             .read(true)

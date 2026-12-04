@@ -1,0 +1,23 @@
+{
+  "name": "companion-module-openfader-local",
+  "version": "1.0.0",
+  "description": "Control your mixer from any device",
+  "type": "module",
+  "main": "src/main.js",
+  "license": "GPL-3.0-or-later",
+  "scripts": {
+    "test": "node --test",
+    "package": "node package.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@companion-module/base": "2.0.4"
+  },
+  "devDependencies": {
+    "@companion-module/host": "1.2.1",
+    "esbuild": "0.28.1",
+    "tar": "8.0.2"
+  }
+}

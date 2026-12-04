@@ -22,11 +22,13 @@
 //! - Binary meter encoding for opted-in clients
 //!   (`{"cmd":"hello","binary_meters":true}` → [`openfader_engine::Event::to_binary`]).
 
+mod automation;
 pub mod capture_client;
 pub mod coordinator_backend;
 pub mod engine_adapter;
 pub mod playback_client;
 mod recorder;
+pub mod recording_annotations;
 mod session_shutdown;
 pub use recorder::data_dir as recorder_data_dir;
 pub use recorder::soundcheck_backend;
@@ -141,7 +143,9 @@ async fn ws_handler(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     let name = params.get("name").cloned();
-    ws.on_upgrade(move |socket| handle_socket(socket, app.engine, name, app.sim_only, active))
+    ws.max_message_size(160 * 1024 * 1024)
+        .max_frame_size(160 * 1024 * 1024)
+        .on_upgrade(move |socket| handle_socket(socket, app.engine, name, app.sim_only, active))
         .into_response()
 }
 
@@ -706,7 +710,31 @@ async fn recorder_request(
             ),
         );
     }
-    let value = app.recorder.as_ref().unwrap().request(request).await;
+    let is_stop = request["op"] == "command"
+        && matches!(
+            request["command"]["action"].as_str(),
+            Some("stop" | "stop_recording")
+        );
+    let is_start = request["op"] == "command" && request["command"]["action"] == "start_recording";
+    let mut value = app.recorder.as_ref().unwrap().request(request).await;
+    if value["ok"] == true {
+        if let Some(automation) = &app.automation {
+            if is_stop {
+                let flush = automation.flush_annotations().await;
+                if flush["durable"] != true {
+                    value["ok"] = serde_json::json!(false);
+                    value["error"] = serde_json::json!(
+                        "Audio stopped but annotation durability is not confirmed"
+                    );
+                }
+                value["annotations"] = flush;
+            } else if is_start {
+                if let Some(service) = automation.annotation_service() {
+                    value["annotations"] = service.reconcile().await;
+                }
+            }
+        }
+    }
     (StatusCode::OK, Json(value))
 }
 async fn desktop_host(
@@ -752,6 +780,17 @@ async fn desktop_shutdown(
             Json(serde_json::json!({"ok":false,"error":"recorder unavailable"})),
         );
     };
+    if let Some(automation) = &app.automation {
+        let annotations = automation.flush_annotations().await;
+        if annotations["durable"] != true {
+            return (
+                StatusCode::CONFLICT,
+                Json(
+                    serde_json::json!({"ok":false,"error":"Pending annotation durability prevents host shutdown","annotations":annotations}),
+                ),
+            );
+        }
+    }
     let result = recorder.request(serde_json::json!({"op":"shutdown"})).await;
     if result["ok"] == true {
         app.shutdown.notify_one();
@@ -1005,6 +1044,7 @@ struct AppState {
     engine: Arc<openfader_engine::Engine>,
     static_dir: Option<Arc<PathBuf>>,
     recorder: Option<recorder::Recorder>,
+    automation: Option<automation::Automation>,
     recorder_token: Option<Arc<String>>,
     desktop_instance: Option<Arc<String>>,
     shutdown: Arc<tokio::sync::Notify>,
@@ -1507,10 +1547,21 @@ pub async fn run_with_full(
         .ok()
         .map(Arc::new);
     let shutdown = Arc::new(tokio::sync::Notify::new());
+    let automation = recorder_token
+        .as_ref()
+        .map(|_| automation::Automation::start(engine.clone(), recorder.clone(), opts.sim_only));
     #[cfg(windows)]
     let _session_window = recorder
         .as_ref()
-        .map(|recorder| session_shutdown::SessionWindow::start(recorder.clone(), shutdown.clone()))
+        .map(|recorder| {
+            session_shutdown::SessionWindow::start_with_annotations(
+                recorder.clone(),
+                shutdown.clone(),
+                automation
+                    .as_ref()
+                    .and_then(automation::Automation::annotation_service),
+            )
+        })
         .transpose()?;
     let remote = Arc::new(RemoteHost {
         access: {
@@ -1543,6 +1594,16 @@ pub async fn run_with_full(
         )
         .route("/ws", get(ws_handler))
         .route("/healthz", get(health))
+        .route("/api/automation/v1/state", get(automation::state))
+        .route(
+            "/api/automation/v1/snapshot-history",
+            get(automation::snapshot_history),
+        )
+        .route(
+            "/api/automation/v1/command",
+            axum::routing::post(automation::command)
+                .layer(axum::extract::DefaultBodyLimit::max(160 * 1024 * 1024)),
+        )
         .route("/api/recorder/v1/host", get(desktop_host))
         .route(
             "/api/recorder/v1/shutdown",
@@ -1574,6 +1635,7 @@ pub async fn run_with_full(
         static_dir,
         sim_only: opts.sim_only,
         recorder,
+        automation,
         recorder_token,
         desktop_instance,
         shutdown: shutdown.clone(),
@@ -1929,6 +1991,7 @@ mod remote_router_tests {
             static_dir: None,
             sim_only: true,
             recorder: None,
+            automation: None,
             recorder_token: Some(Arc::new(MASTER.into())),
             desktop_instance: None,
             shutdown: Arc::new(Notify::new()),
@@ -2008,6 +2071,7 @@ mod remote_router_tests {
         let app = AppState {
             sim_only: true,
             recorder: Some(recorder::Recorder::start(root.clone(), engine.clone())),
+            automation: None,
             engine,
             static_dir: None,
             recorder_token: Some(Arc::new(MASTER.into())),

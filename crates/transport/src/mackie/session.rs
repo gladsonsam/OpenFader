@@ -73,6 +73,7 @@ impl ValueRead {
 struct PendingRequest {
     tx: oneshot::Sender<PendingResult>,
     value_read: Option<ValueRead>,
+    show_info: bool,
 }
 
 /// Push caches shared between the session struct and its rx task.
@@ -125,6 +126,9 @@ struct Caches {
     /// new `Caches`), so stale desks never survive a session change.
     snapshot_names_pushed: StdMutex<HashMap<u32, String>>,
     current_snapshot_pushed: StdMutex<Option<u32>>,
+    snapshot_history: StdMutex<openfader_core::snapshot_history::SnapshotHistory>,
+    snapshot_history_tx: tokio::sync::watch::Sender<u64>,
+    verified_snapshot_names: StdMutex<openfader_core::snapshot_history::SnapshotNames>,
     /// Own-write provenance: words/slots whose cached entry came from a
     /// local `write_*`/`set_channel_name` instead of a desk push live in the
     /// same [`ValueStore`]/[`NameStore`] lock as the value itself (see the
@@ -164,6 +168,10 @@ pub enum PushEvent {
 impl Caches {
     fn fresh() -> Self {
         let (push_tx, _) = broadcast::channel(256);
+        let history =
+            openfader_core::snapshot_history::SnapshotHistory::new("mackie-native-snapshot", 4096);
+        let names =
+            openfader_core::snapshot_history::SnapshotNames::new(history.cursor().source_id);
         Self {
             value_admission: StdMutex::new(None),
             values: StdMutex::new(ValueStore::default()),
@@ -182,6 +190,9 @@ impl Caches {
             current_snapshot: StdMutex::new(None),
             snapshot_names_pushed: StdMutex::new(HashMap::new()),
             current_snapshot_pushed: StdMutex::new(None),
+            snapshot_history: StdMutex::new(history),
+            verified_snapshot_names: StdMutex::new(names),
+            snapshot_history_tx: tokio::sync::watch::channel(0).0,
             push_tx,
         }
     }
@@ -498,6 +509,7 @@ impl MackieSession {
                         PendingRequest {
                             tx,
                             value_read: ValueRead::request(command, &body),
+                            show_info: command == Command::FileInfo && body == 5u32.to_be_bytes(),
                         },
                     )
                 })

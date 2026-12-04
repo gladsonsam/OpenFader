@@ -184,6 +184,21 @@ fn main() {
                         }
                     }
                 }
+                Some("annotate") if !playback => {
+                    let outcome = serde_json::from_value(request["annotation"].clone())
+                        .map_err(io::Error::other)
+                        .and_then(|a| service.append_recording_annotation(a));
+                    match outcome {
+                        Ok(receipt) => send(with_seq(
+                            json!({"state":"ANNOTATED","generation":generation,"receipt":receipt,"status":service.status()}),
+                            seq,
+                        ))?,
+                        Err(e) => send(with_seq(
+                            json!({"state":"ANNOTATED","generation":generation,"error":e.to_string(),"pending":e.kind()==io::ErrorKind::WouldBlock,"status":service.status()}),
+                            seq,
+                        ))?,
+                    }
+                }
                 Some("play") if playback => {
                     service.play()?;
                     send(with_seq(

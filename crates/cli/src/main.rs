@@ -1,385 +1,387 @@
-//! openfader-cli: headless demo of any `MixerDriver`.
-//!
-//! Uses sim by default; pass `--driver xair|dl32s|wing|x32 --addr <ip>` for hardware.
-//! Channels are 1-based in the CLI (`1..=N`) and map to 0-based `StripId`.
-use openfader_core::{ParamValue, StripId};
-use std::time::Duration;
+//! OpenFader local-host CLI. Direct-driver demo requires explicit --direct.
+mod companion;
+mod direct;
+mod host;
+mod input;
+mod mcp;
+mod operations;
+use host::{Failure, Result};
+use serde_json::{json, Value};
+use std::{path::PathBuf, time::Duration};
+const HELP: &str = "OpenFader — Control your mixer from any device
 
-const HELP: &str = "\
-Usage: openfader-cli [--driver sim|xair|dl32s|wing|x32] [--addr IP] [--preset generic|xr18|dl32s|studio] <command> [args]
+Usage: openfader-cli [options] <command>
+       openfader-cli --mcp [--descriptor PATH] [--timeout-ms MS]
+       openfader-cli --direct [direct-driver options] <command>
+
+The default client attaches to an existing private local host. It never starts
+an engine or selects a mixer. Start OpenFader or openfader-serve --desktop-host.
 
 Commands:
-  list                       list all strips (name, fader, mute)
-  fader <ch> <0-100>         set channel fader (1-based channel number)
-  mute <ch> <on|off>         set channel mute
-  name <ch> <name>           set channel name (sim only)
-  param <ch> <id> [value]    get/set any catalogue param in engineering units
-                             (e.g. `param 2 pan 25`); with no value, reads back
-  meters                     print one fake meter frame
-  discover [--timeout MS]    discover all registered hardware mixers
-                             (or only --driver when specified)
+  status                         all observed engine frames
+  list                           current strip state, including stable keys
+  watch [--meters]               JSON event lines; meters excluded by default
+  command JSON|@FILE|-           any typed GUI engine command (one request)
+  commands                       list typed engine command names
+  companion                      continuous Companion NDJSON bridge (stdin requests)
+  console                        persistent JSON-line command/event session
+  api GET|POST /api/PATH [JSON|@FILE|-]  advanced local GUI HTTP API
+  host status                    host, recorder and access configuration
+  host shutdown                  stop existing host after recorder is idle
+  connect DRIVER [ADDR]          explicitly connect the host to a mixer
+  disconnect                     disconnect the host's mixer
+  snapshot current               current native snapshot catalogue
+  snapshot list                  refresh native snapshot catalogue
+  snapshot history [JSON|@FILE|-] durable observed change history/cursor
+  snapshot recall SLOT           recall native snapshot
+  scene list                     refresh scene catalogue
+  scene recall N [FADE_MS]        recall numbered scene
+  scene recall SHOW NAME [FADE_MS] recall named scene in a show
+  scene save N NAME              save numbered scene
+  scene save SHOW NAME           save named scene in a show
+  mute TARGET on|off             explicit mute; use discovered stable keys
+  mute TARGET toggle on|off      toggle guarded by expected current mute
+  mute-group GROUP on|off        explicit one-based mute group
+  mute-group GROUP toggle on|off toggle guarded by expected current mute
+  fader TARGET VALUE             normalized value 0..1, provider law
+  param TARGET FIELD JSON        set typed provider parameter
+  recorder state|devices|takes   recorder state, interfaces or recordings
+  recorder refresh-devices       rescan host audio interfaces
+  recorder inspect JSON|@FILE|-   inspect {take_id:...} recording integrity
+  recorder waveform JSON|@FILE|-  preview {take_id,start_frame,end_frame,buckets}
+  recorder actions               list recorder actor action names
+  recorder ACTION [JSON|@FILE|-]  any GUI recorder actor command
+  recording start TAKE_ID [NAME] start recording on selected interface
+  recording mark LABEL           add a durable recording marker
+  recording annotations TAKE_ID  list take markers
+  recording active-channels TAKE_ID JSON|@FILE|-  sampled channel analysis
+  recording export-sections TAKE_ID JSON|@FILE|-  export marked sections
+  recording stop                 finalize recording, retain monitoring
+  recording stop-transport       stop recorder transport (record/playback)
 
-Options:
-  --driver <name>   sim (default), xair, dl32s, wing, x32
-  --addr <ip>       mixer address (xair/dl32s/wing/x32 connect; sim ignores)
-  --preset <name>   sim scribbles: generic (default), xr18, dl32s, studio (owner rig)
-  -h, --help        print this help
+Options (before or after command):
+  --json                         compact machine-readable response
+  --descriptor PATH              private local host descriptor override
+  --timeout-ms MS                request timeout (default 10000)
+  --request-id ID                command idempotency key (host lifetime)
+  --mcp                          bounded stdio MCP with typed administrator tools
+  --direct                       explicitly run the legacy direct-driver demo
+  -h, --help                     this help (use --direct --help for demo)
+
+Exit codes: 0 success, 2 usage/rejected, 3 unavailable/network,
+4 uncertain outcome. Writes are never retried automatically. Reuse the same
+request ID and identical arguments with the same host after an uncertain result.
+Completed means engine completion; it does not establish hardware verification.
+JSON input accepts an inline JSON value, @FILE, or - for bounded stdin (160 MiB).
+Use console for locks, focus, subscriptions and gestures needing one client.
+Console emits JSON lines only and sends no implicit hello. Send your own hello
+with binary_meters:false for JSON telemetry; binary events are wrapped as hex.
+Engine commands control shared host state. GUI-only local preferences are not
+exposed by this CLI. Recorder file paths refer to the host computer.
+Direct api POST bypasses the automation idempotency wrapper. Use the endpoint's
+own request_id where supported; do not automatically retry uncertain writes.
 ";
-
-fn parse_ch(s: &str, count: usize) -> anyhow::Result<StripId> {
-    let ch: usize = s
-        .parse()
-        .map_err(|_| anyhow::anyhow!("channel must be a number 1..={count}, got {s:?}"))?;
-    if ch == 0 || ch > count {
-        anyhow::bail!("channel must be 1..={count}, got {ch}");
-    }
-    Ok(StripId((ch - 1) as u16))
+struct Options {
+    json: bool,
+    mcp: bool,
+    meters: bool,
+    descriptor: PathBuf,
+    timeout: Duration,
+    request_id: String,
+    words: Vec<String>,
 }
-
-fn parse_bool_word(raw: &str) -> anyhow::Result<bool> {
-    match raw.to_lowercase().as_str() {
-        "on" | "1" | "true" => Ok(true),
-        "off" | "0" | "false" => Ok(false),
-        _ => anyhow::bail!("boolean needs on|off, got {raw:?}"),
-    }
-}
-
-/// Build a `ParamValue` for `id` from one CLI word, typed by the selected provider's
-/// catalogue (`float`/`enum` → number, `bool` → on/off words, `text` → raw
-/// string). Unknown ids (desk leaves this catalogue does not name yet)
-/// fall back to number → bool-word → string, so the CLI can already drive
-/// them on hardware that answers without a per-id subcommand.
-fn parse_param_value(
-    registry: &openfader_core::params::ParamRegistry,
-    id: &str,
-    raw: &str,
-) -> anyhow::Result<ParamValue> {
-    use openfader_core::params::ParamKind;
-    match registry.find(id).map(|d| d.kind) {
-        Some(ParamKind::Bool) => parse_bool_word(raw).map(ParamValue::Bool),
-        Some(ParamKind::Text) => Ok(ParamValue::Text(raw.to_string())),
-        Some(ParamKind::Float | ParamKind::Enum) => raw
-            .parse::<f32>()
-            .map(ParamValue::Float)
-            .map_err(|_| anyhow::anyhow!("{id} needs a number, got {raw:?}")),
-        None => {
-            if let Ok(v) = raw.parse::<f32>() {
-                return Ok(ParamValue::Float(v));
+fn options(argv: Vec<String>) -> Result<Options> {
+    let mut out = Options {
+        json: false,
+        mcp: false,
+        meters: false,
+        descriptor: PathBuf::new(),
+        timeout: Duration::from_secs(10),
+        request_id: host::request_id()?,
+        words: vec![],
+    };
+    let mut args = argv.into_iter();
+    while let Some(arg) = args.next() {
+        match arg.as_str() {
+            "--json" => out.json = true,
+            "--mcp" => out.mcp = true,
+            "--meters" => out.meters = true,
+            "--descriptor" => {
+                out.descriptor = PathBuf::from(
+                    args.next()
+                        .ok_or_else(|| Failure::usage("--descriptor requires PATH."))?,
+                )
             }
-            if let Ok(b) = parse_bool_word(raw) {
-                return Ok(ParamValue::Bool(b));
-            }
-            Ok(ParamValue::Text(raw.to_string()))
-        }
-    }
-}
-
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-
-    let mut driver = "sim".to_string();
-    let mut driver_explicit = false;
-    let mut addr: Option<String> = None;
-    let mut preset = openfader_sim::SimPreset::Generic;
-    let mut rest: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < argv.len() {
-        match argv[i].as_str() {
-            "--driver" => {
-                driver_explicit = true;
-                i += 1;
-                driver = argv
-                    .get(i)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("--driver needs a value"))?;
-            }
-            v if v.starts_with("--driver=") => {
-                driver_explicit = true;
-                driver = v["--driver=".len()..].to_string();
-            }
-            "--addr" => {
-                i += 1;
-                addr = Some(
-                    argv.get(i)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("--addr needs a value"))?,
-                );
-            }
-            v if v.starts_with("--addr=") => {
-                addr = Some(v["--addr=".len()..].to_string());
-            }
-            "--preset" => {
-                i += 1;
-                let raw = argv
-                    .get(i)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("--preset needs a value"))?;
-                preset = openfader_sim::SimPreset::parse(&raw).ok_or_else(|| {
-                    anyhow::anyhow!("unknown preset {raw:?}; expected generic|xr18|dl32s|studio")
-                })?;
-            }
-            v if v.starts_with("--preset=") => {
-                let raw = &v["--preset=".len()..];
-                preset = openfader_sim::SimPreset::parse(raw).ok_or_else(|| {
-                    anyhow::anyhow!("unknown preset {raw:?}; expected generic|xr18|dl32s|studio")
-                })?;
-            }
-            "-h" | "--help" | "help" => {
-                print!("{HELP}");
-                return Ok(());
-            }
-            other => rest.push(other.to_string()),
-        }
-        i += 1;
-    }
-
-    let registry = openfader_engine::drivers::registered_drivers(Some(preset));
-    if !registry.iter().any(|registered| registered.name == driver) {
-        let names = registry
-            .iter()
-            .map(|registered| registered.name)
-            .collect::<Vec<_>>()
-            .join("|");
-        anyhow::bail!("unknown driver {driver:?}; expected {names}");
-    }
-    if rest.is_empty() {
-        print!("{HELP}");
-        std::process::exit(2);
-    }
-
-    if rest[0] == "discover" {
-        let mut timeout = Duration::from_secs(2);
-        if let Some(pos) = rest.iter().position(|a| a == "--timeout") {
-            let ms: u64 = rest
-                .get(pos + 1)
-                .ok_or_else(|| anyhow::anyhow!("--timeout needs MS"))?
-                .parse()?;
-            timeout = Duration::from_millis(ms);
-        }
-        let mut searches = tokio::task::JoinSet::new();
-        for registered in &registry {
-            let provider = registered.driver.clone();
-            if provider.is_hardware() && (!driver_explicit || registered.name == driver) {
-                searches.spawn(async move {
-                    tokio::time::timeout(timeout, provider.discover(timeout))
-                        .await
-                        .unwrap_or_default()
-                });
-            }
-        }
-        let mut found = Vec::new();
-        while let Some(result) = searches.join_next().await {
-            found.extend(result?);
-        }
-        if found.is_empty() {
-            println!("no mixers found");
-        }
-        for d in &found {
-            println!("{} {} {}", d.addr, d.driver, d.model);
-        }
-        return Ok(());
-    }
-
-    let registered = registry
-        .into_iter()
-        .find(|registered| registered.name == driver)
-        .expect("driver was validated against registry");
-    let target = addr.unwrap_or_else(|| registered.default_addr.to_string());
-    let registry = registered.param_registry();
-    let drv = registered.driver;
-    if let Err(e) = drv.connect(&target).await {
-        // A failed connect is fatal for the CLI; report it and exit.
-        eprintln!("connect {driver} @ {target} failed: {e:#}");
-        std::process::exit(1);
-    }
-    let count = drv.channel_count();
-
-    match rest[0].as_str() {
-        "list" => {
-            // Per-strip queries (fader/on/name reads), never `snapshot()`:
-            // the xair driver has no snapshot impl, and this way `list`
-            // works against live hardware. One row per channel strip.
-            for i in 0..count {
-                let strip = StripId(i as u16);
-                let name = drv.get_name(strip).await?;
-                let fader = drv.get_fader(strip).await?;
-                let mute = drv.get_mute(strip).await?;
-                println!(
-                    "{:>3} {:<8} fader={:.2} {}",
-                    strip.0 + 1,
-                    name,
-                    fader,
-                    if mute { "MUTED" } else { "      " }
-                );
-            }
-        }
-        "fader" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: fader <ch> <0-100>"))?,
-                count,
-            )?;
-            let pct: f32 = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: fader <ch> <0-100>"))?
-                .parse()
-                .map_err(|_| anyhow::anyhow!("level must be 0..=100"))?;
-            if !(0.0..=100.0).contains(&pct) {
-                anyhow::bail!("level must be 0..=100");
-            }
-            drv.set_fader(strip, pct / 100.0).await?;
-            println!("ch{} fader -> {pct:.0}", strip.0 + 1);
-        }
-        "mute" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: mute <ch> <on|off>"))?,
-                count,
-            )?;
-            let state = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: mute <ch> <on|off>"))?;
-            let muted = match state.to_lowercase().as_str() {
-                "on" | "1" | "true" | "mute" => true,
-                "off" | "0" | "false" | "unmute" => false,
-                _ => anyhow::bail!("mute state must be on|off"),
-            };
-            drv.set_mute(strip, muted).await?;
-            println!(
-                "ch{} {}",
-                strip.0 + 1,
-                if muted { "muted" } else { "unmuted" }
-            );
-        }
-        "name" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: name <ch> <name>"))?,
-                count,
-            )?;
-            let name = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: name <ch> <name>"))?;
-            drv.set_name(strip, name).await?;
-            println!("ch{} name -> {name}", strip.0 + 1);
-        }
-        "param" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: param <ch> <id> [value]"))?,
-                count,
-            )?;
-            let id = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: param <ch> <id> [value]"))?;
-            match rest.get(3) {
-                None => match drv.get_param(strip, id).await? {
-                    ParamValue::Float(v) => println!("ch{} {id} = {v}", strip.0 + 1),
-                    ParamValue::Bool(b) => {
-                        println!("ch{} {id} = {}", strip.0 + 1, if b { "on" } else { "off" })
-                    }
-                    ParamValue::Text(s) => println!("ch{} {id} = {s:?}", strip.0 + 1),
-                },
-                Some(raw) => {
-                    let value = parse_param_value(&registry, id, raw)?;
-                    drv.set_param(strip, id, value).await?;
-                    println!("ch{} {id} -> {raw}", strip.0 + 1);
+            "--timeout-ms" => {
+                let ms: u64 = args
+                    .next()
+                    .ok_or_else(|| Failure::usage("--timeout-ms requires MS."))?
+                    .parse()
+                    .map_err(|_| Failure::usage("Invalid timeout."))?;
+                if ms == 0 || ms > 3_600_000 {
+                    return Err(Failure::usage("Timeout must be 1..3600000 ms."));
                 }
+                out.timeout = Duration::from_millis(ms);
             }
-        }
-        "meters" => {
-            let frame = drv.poll_meters();
-            let shown: Vec<String> = frame
-                .levels
-                .iter()
-                .take(8)
-                .map(|l| format!("{l:.2}"))
-                .collect();
-            println!("meters[{}]: {}", frame.levels.len(), shown.join(" "));
-        }
-        other => {
-            eprintln!("unknown command {other:?}\n{HELP}");
-            std::process::exit(2);
+            "--request-id" => {
+                out.request_id = args
+                    .next()
+                    .filter(|v| !v.is_empty() && v.len() <= 80)
+                    .ok_or_else(|| Failure::usage("--request-id requires 1..80 bytes."))?;
+            }
+            _ if arg.starts_with("--") => {
+                return Err(Failure::usage(format!("Unknown option {arg}. Use --help.")))
+            }
+            _ => out.words.push(arg),
         }
     }
-    Ok(())
+    if out.descriptor.as_os_str().is_empty() {
+        out.descriptor = host::default_descriptor()?;
+    }
+    if out.mcp && (!out.words.is_empty() || out.meters || out.json) {
+        return Err(Failure::usage(
+            "--mcp cannot be combined with commands, --meters or --json.",
+        ));
+    }
+    Ok(out)
 }
-
+fn boolean(s: &str) -> Result<bool> {
+    match s {
+        "on" | "true" => Ok(true),
+        "off" | "false" => Ok(false),
+        _ => Err(Failure::usage("Mute state must be on or off.")),
+    }
+}
+fn integer(s: &str) -> Result<u64> {
+    s.parse()
+        .map_err(|_| Failure::usage("Expected a nonnegative integer."))
+}
+fn parse(words: &[String]) -> Result<(String, Value)> {
+    let w: Vec<&str> = words.iter().map(String::as_str).collect();
+    let (name, args) = match w.as_slice() {
+        ["status"] => ("status", json!({})),
+        ["command", raw] => ("engine_command", json!({"command":input::json(raw)?})),
+        ["api", method, path] => ("local_api", json!({"method":method,"path":path})),
+        ["api", method, path, body] => (
+            "local_api",
+            json!({"method":method,"path":path,"body":input::json(body)?}),
+        ),
+        ["host", "status"] => ("host_status", json!({})),
+        ["host", "shutdown"] => ("host_shutdown", json!({})),
+        ["list"] => ("list", json!({})),
+        ["connect", driver] => ("connect", json!({"driver":driver})),
+        ["connect", driver, addr] => ("connect", json!({"driver":driver,"addr":addr})),
+        ["disconnect"] => ("disconnect", json!({})),
+        ["snapshot", "current"] | ["snapshots"] => ("snapshots", json!({})),
+        ["snapshot", "history"] => ("snapshot_history", json!({})),
+        ["snapshot", "history", cursor] => {
+            ("snapshot_history", json!({"cursor":input::json(cursor)?}))
+        }
+        ["snapshot", "list"] => ("snapshot_list", json!({})),
+        ["snapshot", "recall", slot] => ("snapshot_recall", json!({"slot":integer(slot)?})),
+        ["scene", "list"] | ["scenes"] => ("scenes", json!({})),
+        ["scene", "recall", n] => ("scene_recall", json!({"n":integer(n)?})),
+        ["scene", "recall", first, second] => {
+            if let Ok(n) = first.parse::<u64>() {
+                ("scene_recall", json!({"n":n,"fade_ms":integer(second)?}))
+            } else {
+                ("scene_recall", json!({"show":first,"name":second}))
+            }
+        }
+        ["scene", "recall", show, name, fade] => (
+            "scene_recall",
+            json!({"show":show,"name":name,"fade_ms":integer(fade)?}),
+        ),
+        ["scene", "save", first, name] => {
+            if let Ok(n) = first.parse::<u64>() {
+                ("scene_save", json!({"n":n,"name":name}))
+            } else {
+                ("scene_save", json!({"show":first,"name":name}))
+            }
+        }
+        ["mute", target, muted] => ("mute", json!({"target":target,"muted":boolean(muted)?})),
+        ["mute-group", group, muted] => (
+            "mute_group",
+            json!({"group":integer(group)?,"muted":boolean(muted)?}),
+        ),
+        ["fader", target, value] => {
+            let n: f64 = value
+                .parse()
+                .map_err(|_| Failure::usage("Fader must be a number 0..1."))?;
+            if !n.is_finite() {
+                return Err(Failure::usage("Fader must be finite."));
+            }
+            ("fader", json!({"target":target,"value":n}))
+        }
+        ["param", target, field, value] => (
+            "param",
+            json!({"target":target,"field":field,"value":serde_json::from_str::<Value>(value).map_err(|_|Failure::usage("Parameter value must be JSON; quote text as a JSON string."))?}),
+        ),
+        ["recorder", "state"] => ("recorder_state", json!({})),
+        ["recorder", "devices"] => ("recorder_devices", json!({})),
+        ["recorder", "refresh-devices"] => ("recorder_refresh_devices", json!({})),
+        ["recorder", "takes"] => ("recorder_takes", json!({})),
+        ["recorder", "inspect", raw] => ("recorder_inspect", input::json(raw)?),
+        ["recorder", "waveform", raw] => ("recorder_waveform", input::json(raw)?),
+        ["recording", "mark", label] => ("recording_mark", json!({"label":label})),
+        ["recording", "active-channels", take, config] => {
+            let mut args = input::json(config)?;
+            let object = args
+                .as_object_mut()
+                .ok_or_else(|| Failure::usage("Analysis configuration must be an object."))?;
+            if object.contains_key("take_id") {
+                return Err(Failure::usage(
+                    "Supply take_id only as the command argument.",
+                ));
+            }
+            object.insert("take_id".into(), json!(take));
+            ("recording_analyze_channels", args)
+        }
+        ["recording", "annotations", take] => ("recording_annotations", json!({"take_id":take})),
+        ["recording", "export-sections", take, config] => {
+            let mut args = input::json(config)?;
+            let object = args
+                .as_object_mut()
+                .ok_or_else(|| Failure::usage("Export configuration must be an object."))?;
+            if object.contains_key("take_id") {
+                return Err(Failure::usage(
+                    "Supply take_id only as the command argument.",
+                ));
+            }
+            object.insert("take_id".into(), json!(take));
+            ("recording_export_sections", args)
+        }
+        ["mute", target, "toggle", expected] => (
+            "mute_toggle",
+            json!({"target":target,"expected_muted":boolean(expected)?}),
+        ),
+        ["mute-group", group, "toggle", expected] => (
+            "mute_group_toggle",
+            json!({"group":integer(group)?,"expected_muted":boolean(expected)?}),
+        ),
+        ["recording", "start", take] => ("recorder_start", json!({"take_id":take})),
+        ["recording", "start", take, name] => {
+            ("recorder_start", json!({"take_id":take,"name":name}))
+        }
+        ["recording", "stop"] => (
+            "recorder_command",
+            json!({"action":"stop_recording","args":{}}),
+        ),
+        ["recording", "stop-transport"] => ("recorder_command", json!({"action":"stop","args":{}})),
+        ["recorder", action] => ("recorder_command", json!({"action":action,"args":{}})),
+        ["recorder", action, args] => {
+            let args = input::json(args)?;
+            if !args.is_object() {
+                return Err(Failure::usage("Recorder arguments must be an object."));
+            }
+            ("recorder_command", json!({"action":action,"args":args}))
+        }
+        _ => return Err(Failure::usage("Unknown command or arguments. Use --help.")),
+    };
+    operations::validate(name, &args)?;
+    Ok((name.into(), args))
+}
+async fn run(argv: Vec<String>) -> Result<i32> {
+    if argv.first().is_some_and(|s| s == "--direct") {
+        direct::run(argv.into_iter().skip(1).collect())
+            .await
+            .map_err(|e| Failure::usage(format!("Direct-driver demo: {e}")))?;
+        return Ok(0);
+    }
+    if argv == ["help"] || argv.iter().any(|a| matches!(a.as_str(), "--help" | "-h")) {
+        print!("{HELP}");
+        return Ok(0);
+    }
+    let options = options(argv)?;
+    if options.words == ["commands"] {
+        println!(
+            "{}",
+            json!({"commands":openfader_engine::protocol::Cmd::known_tags()})
+        );
+        return Ok(0);
+    }
+    if options.words == ["recorder", "actions"] {
+        println!("{}", json!({"actions":operations::RECORDER_ACTIONS}));
+        return Ok(0);
+    }
+    if options.mcp {
+        mcp::run(&options.descriptor, options.timeout).await?;
+        return Ok(0);
+    }
+    if options.words == ["companion"] {
+        companion::run(&options.descriptor, options.timeout).await?;
+        return Ok(0);
+    }
+    let watching = options.words == ["watch"];
+    let console = options.words == ["console"];
+    if options.meters && !watching {
+        return Err(Failure::usage("--meters applies to watch only."));
+    }
+    // Parse before touching credentials or the network.
+    let command = if watching || console {
+        None
+    } else {
+        Some(parse(&options.words)?)
+    };
+    let host = host::Host::discover(&options.descriptor, options.timeout).await?;
+    if watching {
+        host.watch(options.meters).await?;
+        return Ok(0);
+    }
+    if console {
+        host.console().await?;
+        return Ok(0);
+    }
+    let (name, args) = command.unwrap();
+    let value = operations::execute(&host, &name, args, &options.request_id).await?;
+    if options.json {
+        println!("{value}");
+    } else {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&value).expect("JSON value")
+        );
+    }
+    Ok(if value["status"] == "uncertain" {
+        4
+    } else if value.get("ok").is_some_and(|v| v != true) {
+        2
+    } else {
+        0
+    })
+}
+#[tokio::main]
+async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let machine = args.iter().any(|a| a == "--json") && !args.iter().any(|a| a == "--mcp");
+    let code = match run(args).await {
+        Ok(code) => code,
+        Err(failure) => {
+            if machine {
+                println!(
+                    "{}",
+                    json!({"version":1,"ok":false,"status":match failure.code {4=>"uncertain",3=>"unavailable",_=>"rejected"},"error":failure.message})
+                );
+            } else {
+                eprintln!("{}", failure.message);
+            }
+            failure.code
+        }
+    };
+    std::process::exit(code);
+}
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn parse_param_value(id: &str, raw: &str) -> anyhow::Result<ParamValue> {
-        super::parse_param_value(&openfader_core::params::ParamRegistry::canonical(), id, raw)
+    fn words(s: &[&str]) -> Vec<String> {
+        s.iter().map(|s| s.to_string()).collect()
     }
-
     #[test]
-    fn param_value_typing_follows_catalogue() {
-        assert!(matches!(
-            parse_param_value("pan", "25").unwrap(),
-            ParamValue::Float(_)
-        ));
-        assert!(matches!(
-            parse_param_value("send1_tap", "2").unwrap(),
-            ParamValue::Float(_)
-        ));
-        assert_eq!(
-            parse_param_value("mute", "on").unwrap(),
-            ParamValue::Bool(true)
-        );
-        assert_eq!(
-            parse_param_value("phantom", "off").unwrap(),
-            ParamValue::Bool(false)
-        );
-        assert_eq!(
-            parse_param_value("name", "TEST").unwrap(),
-            ParamValue::Text("TEST".to_string())
-        );
-        // Wrong shapes fail before touching the desk.
-        assert!(parse_param_value("pan", "abc").is_err());
-        assert!(parse_param_value("mute", "maybe").is_err());
-    }
-
-    #[test]
-    fn param_value_unknown_id_falls_back() {
-        // Ids this catalogue does not name (future desk leaves) still
-        // parse: number → bool-word → string, so the CLI can drive them on
-        // hardware that answers without a per-id subcommand.
-        assert!(matches!(
-            parse_param_value("not_a_real_param", "1").unwrap(),
-            ParamValue::Float(_)
-        ));
-        assert_eq!(
-            parse_param_value("not_a_real_param", "on").unwrap(),
-            ParamValue::Bool(true)
-        );
-        assert_eq!(
-            parse_param_value("not_a_real_param", "OffX").unwrap(),
-            ParamValue::Text("OffX".to_string())
-        );
-    }
-
-    #[test]
-    fn param_value_new_xair_ids_follow_catalogue() {
-        // v2b ids (lr_assign, sendN_grpon, automix_weight, fx_insert):
-        // typed by the catalogue, so the generic `param` command drives
-        // them with no per-id CLI work.
-        assert_eq!(
-            parse_param_value("lr_assign", "1").unwrap(),
-            ParamValue::Bool(true)
-        );
-        assert_eq!(
-            parse_param_value("send1_grpon", "off").unwrap(),
-            ParamValue::Bool(false)
-        );
-        assert!(matches!(
-            parse_param_value("automix_weight", "0.5").unwrap(),
-            ParamValue::Float(_)
-        ));
-        assert_eq!(
-            parse_param_value("fx_insert", "on").unwrap(),
-            ParamValue::Bool(true)
-        );
+    fn cli_writes_require_explicit_values() {
+        assert!(parse(&words(&["mute", "ch/01", "toggle"])).is_err());
+        assert!(parse(&words(&["fader", "ch/01", "NaN"])).is_err());
+        assert!(parse(&words(&["connect"])).is_err());
+        assert!(parse(&words(&["param", "rtn/01", "pan", "0.5"])).is_ok());
+        assert!(parse(&words(&["scene", "save", "Show", "Name"])).is_ok());
     }
 }

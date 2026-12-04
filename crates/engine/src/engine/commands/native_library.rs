@@ -10,6 +10,15 @@ pub(crate) struct NativeRequests {
 }
 
 impl Engine {
+    pub(in crate::engine) fn retire_native_requests(&self, writer: &str) {
+        // Client IDs are never reused. Detached clients cannot dispatch again;
+        // retain replay protection for every live client without exhausting a
+        // connection epoch through short-lived local automation clients.
+        let mut requests = self.native_requests.lock().unwrap();
+        requests.seen.retain(|(owner, _)| owner != writer);
+        requests.cancelled.retain(|(owner, _)| owner != writer);
+    }
+
     pub(super) async fn apply_lan(&self, cmd: Cmd, writer: &str) -> Event {
         let (request_id, driver, epoch, write) = match cmd {
             Cmd::LanRead {

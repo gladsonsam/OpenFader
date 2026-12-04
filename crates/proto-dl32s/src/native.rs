@@ -19,6 +19,7 @@ pub(super) struct NativeCache {
     pub(super) library_revision: u64,
     pub(super) library_show_info: Option<Vec<u8>>,
     pub(super) library_index: Option<serde_json::Value>,
+    pub(super) snapshot_ingress: Option<openfader_transport::mackie::MackieValueCache>,
     pub(super) view: openfader_core::NativeSnapshots,
     pub(super) device_information: Vec<(String, String, String)>,
     pub(super) parameter_labels: std::collections::BTreeMap<&'static str, String>,
@@ -59,12 +60,20 @@ impl Dl32sDriver {
             if v.generation != current {
                 return openfader_core::NativeSnapshots::default();
             }
-            v.view.clone()
+            let mut view = v.view.clone();
+            view.current = v.latest_snapshot();
+            view
         })
     }
 }
 
 impl NativeCache {
+    pub(super) fn latest_snapshot(&self) -> Option<u32> {
+        self.snapshot_ingress
+            .as_ref()
+            .map(|ingress| ingress.current_snapshot_pushed())
+            .unwrap_or(self.view.current)
+    }
     pub(super) fn seed(&mut self, generation: u64, session: &MackieSession) {
         if self.generation != generation {
             self.device_information.clear();
@@ -79,6 +88,7 @@ impl NativeCache {
             .collect();
         slots.sort_by_key(|s| s.slot);
         self.generation = generation;
+        self.snapshot_ingress = Some(session.value_cache());
         self.destinations.seed(session);
         self.fx.seed(session);
         self.globals.seed(session);
@@ -163,7 +173,11 @@ pub(super) fn ingest_native(
                 }
                 if v.view.connected {
                     v.library_revision += 1;
-                    v.view.current = Some(*n);
+                    v.view.current = v
+                        .snapshot_ingress
+                        .as_ref()
+                        .map(|ingress| ingress.current_snapshot_pushed())
+                        .unwrap_or(Some(*n));
                     v.view.received = true;
                 }
             }

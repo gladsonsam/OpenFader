@@ -56,6 +56,7 @@ pub(super) struct RecorderSignal {
     pub failed: Arc<AtomicBool>,
     pub reason: Arc<AtomicU32>,
     pub xruns: Arc<AtomicU64>,
+    pub clock: Arc<crate::annotations::SampleClock>,
 }
 
 /// Stream-wide failure signalling (layout change or native device error).
@@ -161,10 +162,13 @@ impl CaptureCallback {
             }
             // Recorder is served first and monitor overflow never affects it.
             if let Some((producer, signal)) = &mut self.recorder {
-                if !signal.failed.load(Ordering::Relaxed) && producer.push(frame).is_err() {
-                    signal.xruns.fetch_add(1, Ordering::Relaxed);
-                    signal.reason.store(2, Ordering::Release);
-                    signal.failed.store(true, Ordering::Release);
+                if !signal.failed.load(Ordering::Relaxed) {
+                    signal.clock.observe_first_frame();
+                    if producer.push(frame).is_err() {
+                        signal.xruns.fetch_add(1, Ordering::Relaxed);
+                        signal.reason.store(2, Ordering::Release);
+                        signal.failed.store(true, Ordering::Release);
+                    }
                 }
             }
             if let Some(tap) = &mut self.monitor {
@@ -406,6 +410,7 @@ mod tests {
 
     fn recorder_signal() -> RecorderSignal {
         RecorderSignal {
+            clock: Arc::new(crate::annotations::SampleClock::default()),
             failed: Arc::new(AtomicBool::new(false)),
             reason: Arc::new(AtomicU32::new(0)),
             xruns: Arc::new(AtomicU64::new(0)),

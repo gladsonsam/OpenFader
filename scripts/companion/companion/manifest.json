@@ -1,0 +1,36 @@
+{
+  "$schema": "../node_modules/@companion-module/base/assets/manifest.schema.json",
+  "type": "connection",
+  "id": "openfader-local",
+  "name": "OpenFader Local",
+  "shortname": "OpenFader",
+  "description": "Control the existing local OpenFader mixer and recorder host",
+  "version": "1.0.0",
+  "license": "GPL-3.0-or-later",
+  "repository": "git+https://github.com/gladsonsam/OpenFader.git",
+  "bugs": "https://github.com/gladsonsam/OpenFader/issues",
+  "maintainers": [
+    {
+      "name": "OpenFader contributors"
+    }
+  ],
+  "runtime": {
+    "type": "node22",
+    "api": "nodejs-ipc",
+    "apiVersion": "0.0.0",
+    "entrypoint": "../src/main.js",
+    "permissions": {
+      "child-process": true
+    }
+  },
+  "legacyIds": [],
+  "manufacturer": "OpenFader",
+  "products": [
+    "Local host"
+  ],
+  "keywords": [
+    "audio",
+    "mixer",
+    "recording"
+  ]
+}

@@ -47,7 +47,7 @@ jobs:
           if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > /tmp/release-draft; then
             test "$(cat /tmp/release-draft)" = true
           else
-            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "OpenFader ${GITHUB_REF_NAME#v}" --notes "The Windows installer is unsigned. The Android APK uses the persistent development signing key and is not signed for Play Store distribution."
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "OpenFader ${GITHUB_REF_NAME#v}" --notes-file "scripts/release-notes/${GITHUB_REF_NAME#v}.md"
           fi
 
   build:
@@ -154,9 +154,58 @@ jobs:
           echo 'Tagged bundles go directly to the release. Manual downloads are available when artifact upload is enabled. Checksums and build metadata are included.' >> "$GITHUB_STEP_SUMMARY"
           echo 'Release downloads: Windows EXE, Android APK, Linux AppImage. Checksums and build metadata support verification.' >> "$GITHUB_STEP_SUMMARY"
 
+  companion:
+    needs: prepare
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22.22.0'
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.100.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build -p openfader-cli --locked
+      - run: npm ci --ignore-scripts
+        working-directory: scripts/companion
+      - run: npm test
+        working-directory: scripts/companion
+        env:
+          OPENFADER_CLI_TEST: ${{ github.workspace }}/target/debug/openfader-cli
+      - run: npm run package
+        working-directory: scripts/companion
+      - name: Checksum and identify module build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+          cp scripts/companion/openfader-local-*.tgz artifacts/
+          (cd artifacts && sha256sum *.tgz > companion-SHA256SUMS)
+          node -e 'const fs=require("node:fs"); const p=require("./scripts/companion/package.json"); fs.writeFileSync("artifacts/companion-build.json",JSON.stringify({commit:process.env.GITHUB_SHA,module_version:p.version},null,2)+"\n")'
+      - name: Upload draft module assets
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
+          gh release upload "$GITHUB_REF_NAME" artifacts/* --clobber
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && inputs.upload-artifacts
+        with:
+          name: openfader-companion-${{ github.sha }}
+          path: artifacts/*
+          if-no-files-found: error
+          retention-days: 3
+
   publish:
     if: github.event_name == 'push'
-    needs: [checks, build]
+    needs: [checks, build, companion]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -177,8 +226,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft)" = true
           gh release download "$GITHUB_REF_NAME" --dir release-assets
-          (cd release-assets && sed 's/\r$//' windows-SHA256SUMS android-SHA256SUMS linux-SHA256SUMS | sha256sum -c -)
-          python3 -c 'import json,os; from pathlib import Path; assert all(json.loads(Path("release-assets", f"{p}-build.json").read_text())["commit"] == os.environ["EXPECTED_SHA"] for p in ("windows", "android", "linux")), "asset commit mismatch"'
+          (cd release-assets && sed 's/\r$//' windows-SHA256SUMS android-SHA256SUMS linux-SHA256SUMS companion-SHA256SUMS | sha256sum -c -)
+          python3 -c 'import json,os; from pathlib import Path; assert all(json.loads(Path("release-assets", f"{p}-build.json").read_text())["commit"] == os.environ["EXPECTED_SHA"] for p in ("windows", "android", "linux", "companion")), "asset commit mismatch"'
+          module_version="$(node -p 'require("./scripts/companion/package.json").version')"
+          test -s "release-assets/openfader-local-${module_version}.tgz"
           version="${GITHUB_REF_NAME#v}"
           test -s "release-assets/OpenFader-${version}-windows-x64-setup.exe"
           test -s "release-assets/OpenFader-${version}-android.apk"

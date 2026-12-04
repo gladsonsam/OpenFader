@@ -123,6 +123,8 @@ pub struct RecorderStatus {
     pub live_peaks: Option<Vec<f32>>,
     pub error: Option<String>,
     pub capture_sample_format: Option<String>,
+    #[serde(default)]
+    pub recording_clock: Option<crate::annotations::RecordingClock>,
 }
 /// A recorder queue prepared against the live session but not yet committed.
 struct PreparedRecorder {
@@ -134,11 +136,13 @@ struct PreparedRecorder {
 }
 /// One take in progress. The input stream belongs to the session, not here.
 struct Recording {
+    clock: Arc<crate::annotations::SampleClock>,
     done: Arc<AtomicBool>,
     failed: Arc<AtomicBool>,
     reason: Arc<AtomicU32>,
     xruns: Arc<AtomicU64>,
     frames: Arc<AtomicU64>,
+    durable_frames: Arc<AtomicU64>,
     peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
     channels: usize,
     sample_format: String,
@@ -151,6 +155,8 @@ struct CaptureWriter {
     worker_failed: Arc<AtomicBool>,
     worker_reason: Arc<AtomicU32>,
     worker_frames: Arc<AtomicU64>,
+    durable_frames: Arc<AtomicU64>,
+    clock: Arc<crate::annotations::SampleClock>,
     worker_peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
     input_signal: Arc<StreamSignal>,
     waveform_dir: PathBuf,
@@ -161,11 +167,13 @@ impl CaptureWriter {
     fn run(self) -> io::Result<TakeManifest> {
         let Self {
             mut writer,
+            clock,
             mut consumer,
             worker_done,
             worker_failed,
             worker_reason,
             worker_frames,
+            durable_frames,
             worker_peaks,
             input_signal,
             waveform_dir,
@@ -177,6 +185,7 @@ impl CaptureWriter {
             .ok();
         let mut batch = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
+        let mut clock_saved = false;
         loop {
             if input_signal.failed.load(Ordering::Acquire) {
                 worker_reason.store(3, Ordering::Release);
@@ -190,6 +199,31 @@ impl CaptureWriter {
             }
             if !batch.is_empty() {
                 let n = (batch.len() / channels) as u64;
+                if !clock_saved {
+                    let snapshot = clock.snapshot(
+                        waveform_dir
+                            .file_name()
+                            .and_then(|s| s.to_str())
+                            .unwrap_or_default()
+                            .to_owned(),
+                        rate,
+                        0,
+                        false,
+                    );
+                    if let Err(e) =
+                        crate::annotations::save_recording_clock(&waveform_dir, &snapshot)
+                    {
+                        worker_reason.store(5, Ordering::Release);
+                        worker_failed.store(true, Ordering::Release);
+                        crate::annotations::record_capture_failure(
+                            &waveform_dir,
+                            &format!("Recording clock persistence failed: {e}"),
+                            worker_frames.load(Ordering::Acquire),
+                        )?;
+                        return Err(e);
+                    }
+                    clock_saved = true;
+                }
                 let mut maxima = [0u32; MAX_CHANNELS];
                 for frame in batch.chunks_exact(channels) {
                     for (max, &sample) in maxima.iter_mut().zip(frame) {
@@ -201,6 +235,11 @@ impl CaptureWriter {
                 }
                 if let Err(e) = writer.append_interleaved(&batch) {
                     worker_failed.store(true, Ordering::Release);
+                    crate::annotations::record_capture_failure(
+                        &waveform_dir,
+                        &format!("Audio writer failed: {e}"),
+                        durable_frames.load(Ordering::Acquire),
+                    )?;
                     return Err(e);
                 }
                 if let Some(peaks) = &mut waveform {
@@ -216,8 +255,14 @@ impl CaptureWriter {
                 if since_checkpoint >= rate as u64 * 5 {
                     if let Err(e) = writer.checkpoint() {
                         worker_failed.store(true, Ordering::Release);
+                        crate::annotations::record_capture_failure(
+                            &waveform_dir,
+                            &format!("Audio checkpoint failed: {e}"),
+                            durable_frames.load(Ordering::Acquire),
+                        )?;
                         return Err(e);
                     }
+                    durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
                     since_checkpoint = 0;
                 }
             } else if worker_done.load(Ordering::Acquire) || worker_failed.load(Ordering::Acquire) {
@@ -227,10 +272,22 @@ impl CaptureWriter {
             }
         }
         if worker_failed.load(Ordering::Acquire) {
+            crate::annotations::record_capture_failure(&waveform_dir,"Capture callback, device or recorder failed; audio continuity beyond saved checkpoint is unknown",durable_frames.load(Ordering::Acquire))?;
             writer.checkpoint()?;
             return Err(error("capture interrupted; recover take"));
         }
         let result = writer.finish();
+        if let Err(e) = &result {
+            worker_failed.store(true, Ordering::Release);
+            crate::annotations::record_capture_failure(
+                &waveform_dir,
+                &format!("Audio finalization failed: {e}"),
+                durable_frames.load(Ordering::Acquire),
+            )?;
+        }
+        if result.is_ok() {
+            durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
+        }
         drop(waveform);
         if result.is_ok() {
             crate::live_waveform::discard(&waveform_dir);
@@ -679,6 +736,7 @@ impl RecorderService {
             match c.reason.load(Ordering::Acquire) {
                 2 => "capture failed: capture queue overflow; recover take".into(),
                 4 => "capture failed: recorder detach unconfirmed; recover take".into(),
+                5 => "capture failed: recording clock could not be saved; recover take".into(),
                 _ => "capture writer failed; recover take".into(),
             }
         });
@@ -715,6 +773,16 @@ impl RecorderService {
                     .collect()
             }),
             capture_sample_format: c.map(|c| c.sample_format.clone()),
+            recording_clock: c.map(|c| {
+                c.clock
+                    .snapshot(
+                        self.take.clone().unwrap_or_default(),
+                        self.rate.unwrap_or(0),
+                        c.frames.load(Ordering::Acquire),
+                        c.failed.load(Ordering::Acquire),
+                    )
+                    .with_committed_frames(c.durable_frames.load(Ordering::Acquire))
+            }),
             error: if self
                 .playback
                 .as_ref()
@@ -1138,6 +1206,8 @@ impl RecorderService {
         let reason = Arc::new(AtomicU32::new(0));
         let xruns = Arc::new(AtomicU64::new(0));
         let frames = Arc::new(AtomicU64::new(0));
+        let durable_frames = Arc::new(AtomicU64::new(0));
+        let worker_durable_frames = durable_frames.clone();
         let peaks = Arc::new(std::array::from_fn(|_| AtomicU32::new(0)));
         let worker_done = done.clone();
         let worker_failed = failed.clone();
@@ -1151,8 +1221,12 @@ impl RecorderService {
             .signal
             .clone();
         let worker_reason = reason.clone();
+        let clock = Arc::new(crate::annotations::SampleClock::default());
+        let worker_clock = clock.clone();
         let worker = thread::spawn(move || {
             CaptureWriter {
+                clock: worker_clock,
+                durable_frames: worker_durable_frames,
                 writer,
                 consumer,
                 worker_done,
@@ -1184,6 +1258,7 @@ impl RecorderService {
         if let Err(e) = session.attach_recorder(
             producer,
             RecorderSignal {
+                clock: clock.clone(),
                 failed: failed.clone(),
                 reason: reason.clone(),
                 xruns: xruns.clone(),
@@ -1200,17 +1275,69 @@ impl RecorderService {
         self.rate = Some(rate);
         self.last_error = None;
         self.capture = Some(Recording {
+            clock,
             done,
             failed,
             reason,
             xruns,
             frames,
+            durable_frames,
             peaks,
             channels,
             sample_format,
             worker,
         });
         Ok(())
+    }
+
+    /// Record a manual or source-observed event for this active take only.
+    /// A future frame returns WouldBlock, allowing ingestion to retain the event
+    /// while the writer catches up. Never clamp to the current written frame.
+    pub fn append_recording_annotation(
+        &self,
+        annotation: crate::annotations::Annotation,
+    ) -> io::Result<crate::annotations::AppendOutcome> {
+        let c = self
+            .capture
+            .as_ref()
+            .ok_or_else(|| error("recording is not active"))?;
+        if self.take.as_deref() != Some(annotation.take_id.as_str()) {
+            return Err(error("annotation take mismatch"));
+        }
+        let dir = self.root.join(&annotation.take_id);
+        // Retries remain valid even if the stream failed after the first append.
+        if let Ok(events) = crate::annotations::read_annotations(&dir) {
+            if let Some(old) = events.iter().find(|e| e.event_id == annotation.event_id) {
+                if old != &annotation {
+                    return Err(error("event_id reused with different annotation"));
+                }
+                return Ok(crate::annotations::AppendOutcome {
+                    annotation,
+                    duplicate: true,
+                    preserved_torn_tail: None,
+                });
+            }
+        }
+        if c.failed.load(Ordering::Acquire)
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.signal.failed.load(Ordering::Acquire))
+        {
+            return Err(error(
+                "capture failed; no new event can be aligned across an audio gap",
+            ));
+        }
+        if annotation.frame >= c.durable_frames.load(Ordering::Acquire) {
+            return Err(io::Error::new(io::ErrorKind::WouldBlock,"annotation frame pending audio writer; retain event and retry after frames advance"));
+        }
+        crate::annotations::append_annotation(
+            &dir,
+            annotation,
+            c.durable_frames.load(Ordering::Acquire),
+            &[],
+            true,
+        )
     }
 
     /// Set provider-native identities for each captured interface channel.
@@ -1265,10 +1392,19 @@ impl RecorderService {
             }
         }
         c.done.store(true, Ordering::Release);
-        let result = c
-            .worker
-            .join()
-            .map_err(|_| error("capture worker panicked"))?;
+        let result = match c.worker.join() {
+            Ok(result) => result,
+            Err(_) => {
+                if let Some(id) = &self.take {
+                    crate::annotations::record_capture_failure(
+                        &self.root.join(id),
+                        "Capture worker panicked; continuity and finalization unconfirmed",
+                        c.durable_frames.load(Ordering::Acquire),
+                    )?;
+                }
+                return Err(error("capture worker panicked"));
+            }
+        };
         self.last_frames = c.frames.load(Ordering::Relaxed);
         self.last_xruns = c.xruns.load(Ordering::Relaxed);
         if let Err(e) = result {
@@ -1824,6 +1960,8 @@ mod tests {
                 native_error: Arc::new(std::sync::Mutex::new(Some("device unplugged".into()))),
             });
             let result = CaptureWriter {
+                clock: Arc::new(crate::annotations::SampleClock::default()),
+                durable_frames: Arc::new(AtomicU64::new(0)),
                 writer,
                 consumer,
                 worker_done: Arc::new(AtomicBool::new(true)),
@@ -1842,6 +1980,19 @@ mod tests {
             let manifest = read_manifest(&dir).unwrap();
             assert!(!manifest.complete);
             assert_eq!(manifest.frames, 2);
+            assert!(crate::annotations::capture_coverage_uncertain(&dir).unwrap());
+            assert!(
+                crate::annotations::read_recording_clock(&dir)
+                    .unwrap()
+                    .failed
+            );
+            assert!(
+                dir.join("annotations-source-gaps.jsonl")
+                    .metadata()
+                    .unwrap()
+                    .len()
+                    > 0
+            );
             let pcm = fs::read(dir.join(&manifest.segments[0].file)).unwrap();
             let expected: Vec<u8> = frame[..channels as usize]
                 .iter()

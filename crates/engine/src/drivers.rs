@@ -491,6 +491,17 @@ pub trait DynDriver: Send + Sync {
     /// [`MixerDriver::native_snapshots`]):
     /// `None` = the driver does not model native slots (honest
     /// `unsupported`, never faked). Sync lock-local read, no I/O.
+    async fn snapshot_history(
+        &self,
+        _cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
+        openfader_core::snapshot_history::SnapshotHistoryBatch::unavailable(
+            "Provider native snapshot history unsupported",
+        )
+    }
+    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
     fn native_library(&self) -> Option<serde_json::Value> {
         None
     }
@@ -585,18 +596,26 @@ pub trait DynDriver: Send + Sync {
         let _ = (target, control, value, expected, snapshot);
         anyhow::bail!("guarded processor recall not supported")
     }
-    fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> { Vec::new() }
+    fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> {
+        Vec::new()
+    }
     /// Targets with a currently witnessed, provider-owned native reset recipe.
-    fn fx_reset_targets(&self) -> Vec<String> { Vec::new() }
+    fn fx_reset_targets(&self) -> Vec<String> {
+        Vec::new()
+    }
     async fn reset_fx_guarded(
-        &self, target: &str, snapshot: &[openfader_core::destinations::DestinationControl],
+        &self,
+        target: &str,
+        snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
         let _ = (target, snapshot, context);
         anyhow::bail!("Verified native FX reset unavailable for this provider")
     }
     async fn apply_fx_preset_guarded(
-        &self, target: &str, values: &openfader_core::fx::FxPresetValues,
+        &self,
+        target: &str,
+        values: &openfader_core::fx::FxPresetValues,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
@@ -1475,6 +1494,8 @@ macro_rules! impl_dyn_driver {
         fn meter_taps(&self) -> &'static [&'static str] {
             MixerDriver::meter_taps(self)
         }
+        async fn snapshot_history(&self, cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>) -> openfader_core::snapshot_history::SnapshotHistoryBatch { MixerDriver::snapshot_history(self, cursor).await }
+        async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> { MixerDriver::subscribe_snapshot_history(self).await }
         fn native_library(&self) -> Option<serde_json::Value> { MixerDriver::native_library(self) }
         fn console_controls_capability(&self) -> openfader_core::console_controls::ConsoleControlsCapability { MixerDriver::console_controls_capability(self) }
         async fn console_controls_node(&self, path: &str) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> { MixerDriver::console_controls_node(self, path).await }

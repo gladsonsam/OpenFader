@@ -1,0 +1,31 @@
+import { randomUUID } from 'node:crypto'
+
+export function isFresh(state, received, now = Date.now()) {
+  return Boolean(state?.host === 'connected' && !state.stale && state.instance_id && now - received < 3500)
+}
+export function request(state, received, operation, args, now = Date.now()) {
+  if (!isFresh(state, received, now)) throw new Error('Host feedback is stale; action was not sent')
+  return { instance_id: state.instance_id, request_id: randomUUID(), operation, args }
+}
+export function macroTargets(config, state, muted) {
+  const list = JSON.parse(config)
+  if (!Array.isArray(list) || !list.length || list.length > 128) throw new Error('Supply an explicit nonempty JSON target array (up to 128)')
+  const keys = new Set()
+  for (const target of list) {
+    if (typeof target !== 'string' || !state.strips?.[target]) throw new Error(`Unavailable target: ${target}`)
+    if (keys.has(target)) throw new Error(`Duplicate target: ${target}`)
+    keys.add(target)
+  }
+  return list.map((target) => ({ target, muted }))
+}
+export function feedback(state, received, kind, options, now = Date.now()) {
+  const fresh = isFresh(state, received, now)
+  if (kind === 'unavailable') return !fresh || !state.mixer_connected
+  if (kind === 'recording') return fresh && state.recorder?.transport === 'recording'
+  if (kind === 'recorder_error') return fresh && Boolean(state.recorder?.error || state.recorder?.disk_space_error || state.recorder?.stop_error)
+  if (!fresh || !state.mixer_connected) return false
+  if (kind === 'muted') return state.strips?.[options.target]?.muted === options.muted
+  if (kind === 'group') return state.mute_groups?.[options.group]?.muted === options.muted
+  if (kind === 'snapshot') return state.snapshots?.epoch === state.epoch && state.snapshots?.supported === true && state.snapshots?.current === options.slot
+  return false
+}

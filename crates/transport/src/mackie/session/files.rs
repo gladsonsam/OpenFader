@@ -27,7 +27,8 @@ impl MackieSession {
             ready.body.len() == 8
                 && ready.body[..4] == 6u32.to_be_bytes()
                 && ready.body[4..] == 1u32.to_be_bytes(),
-            "Mixer show is not ready for archive read"
+            "Mixer show is not ready for archive read (readiness reply: {:02x?})",
+            &ready.body[..ready.body.len().min(32)]
         );
         let result = tokio::time::timeout(
             timeout,

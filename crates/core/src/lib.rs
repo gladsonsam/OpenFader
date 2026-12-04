@@ -28,6 +28,7 @@ pub mod native_processor;
 pub mod presets;
 pub mod rta;
 pub mod show;
+pub mod snapshot_history;
 pub mod sync;
 
 /// 0-based channel/bus strip index, uniform across every driver.
@@ -1074,6 +1075,18 @@ pub trait MixerDriver: Send + Sync {
     /// Explicit native-library inspection/operations. No provider means unsupported.
     /// Action errors must precede mutation dispatch. After any possible
     /// dispatch, return a confirmed/uncertain receipt; never retry internally.
+    /// Read every retained native change after a source-bound cursor.
+    async fn snapshot_history(
+        &self,
+        _cursor: Option<&snapshot_history::SnapshotCursor>,
+    ) -> snapshot_history::SnapshotHistoryBatch {
+        snapshot_history::SnapshotHistoryBatch::unavailable(
+            "Provider native snapshot history unsupported",
+        )
+    }
+    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
     fn native_library(&self) -> Option<serde_json::Value> {
         None
     }
@@ -1195,18 +1208,26 @@ pub trait MixerDriver: Send + Sync {
     }
 
     /// Complete provider-owned algorithm parameters; excludes routing and mute.
-    fn factory_fx_presets(&self) -> Vec<fx::FxFactoryPreset> { Vec::new() }
+    fn factory_fx_presets(&self) -> Vec<fx::FxFactoryPreset> {
+        Vec::new()
+    }
     /// Targets with a currently witnessed, provider-owned native reset recipe.
-    fn fx_reset_targets(&self) -> Vec<String> { Vec::new() }
+    fn fx_reset_targets(&self) -> Vec<String> {
+        Vec::new()
+    }
     async fn reset_fx_guarded(
-        &self, target: &str, snapshot: &[destinations::DestinationControl],
+        &self,
+        target: &str,
+        snapshot: &[destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
         let _ = (target, snapshot, context);
         anyhow::bail!("Verified native FX reset unavailable for this provider")
     }
     async fn apply_fx_preset_guarded(
-        &self, target: &str, values: &fx::FxPresetValues,
+        &self,
+        target: &str,
+        values: &fx::FxPresetValues,
         snapshot: &[destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {

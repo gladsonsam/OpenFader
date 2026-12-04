@@ -80,11 +80,12 @@ begin
   end;
   if ExitCode = 10 then RestartOpenFader := True
   else if ExitCode <> 0 then begin
-    Result := 'OpenFader did not complete its safe shutdown. If prompted, finish or stop the recording and confirm Quit. Older versions require you to choose Quit from the system tray yourself. Once OpenFader has closed, retry Setup.';
+    Result := 'OpenFader did not complete its safe shutdown. If prompted, finish or stop the recording and confirm Quit. Close any OpenFader CLI sessions. Older versions require you to choose Quit from the system tray yourself. Once OpenFader has closed, retry Setup.';
     exit;
   end;
   if not FileIsAvailable(ExpandConstant('{app}\openfader.exe')) or
      not FileIsAvailable(ExpandConstant('{app}\openfader-serve.exe')) or
+     not FileIsAvailable(ExpandConstant('{app}\openfader-cli.exe')) or
      not FileIsAvailable(ExpandConstant('{app}\openfader-capture-helper.exe')) then
     Result := 'OpenFader is still running. Open it from the system tray and choose Quit, then run Setup again. If a recording is active, finish or stop it when prompted.';
 end;

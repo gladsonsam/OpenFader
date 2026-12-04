@@ -383,14 +383,16 @@ impl Engine {
                             if destination_controls_last.as_ref() != Some(&destination_key) {
                                 let emit = !destination_key.1.is_empty()
                                     || !destination_key.2.is_empty()
-                                    || destination_controls_last
-                                        .as_ref()
-                                        .is_some_and(|last| !last.1.is_empty() || !last.2.is_empty());
+                                    || destination_controls_last.as_ref().is_some_and(|last| {
+                                        !last.1.is_empty() || !last.2.is_empty()
+                                    });
                                 if emit {
                                     engine.broadcast(Event::DestinationControls {
                                         output_relationships: destination_key.2.clone(),
                                         fx_reset_targets: engine.active_drv().fx_reset_targets(),
-                                        factory_fx_presets: engine.active_drv().factory_fx_presets(),
+                                        factory_fx_presets: engine
+                                            .active_drv()
+                                            .factory_fx_presets(),
                                         epoch: generation,
                                         controls: Self::destination_rows(&destination_key.1),
                                     });

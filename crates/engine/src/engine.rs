@@ -38,6 +38,7 @@ mod broadcast;
 mod cache;
 mod capabilities;
 mod clients;
+mod conditional_controls;
 mod commands;
 mod destinations;
 mod discovery;
@@ -64,6 +65,7 @@ mod scene_output_eq;
 mod scene_recall;
 pub mod selector_session;
 mod session;
+mod snapshot_history;
 mod state;
 mod tasks;
 mod telemetry;
@@ -347,6 +349,9 @@ pub struct Engine {
     fill_connection_gen: AtomicU64,
     connection_changed: Notify,
     connection_lifecycle: crate::connection_lifecycle::ConnectionLifecycle,
+    /// Commands retain their selected provider across awaits; connection intents
+    /// take the write side before selecting or disconnecting a provider.
+    command_session: tokio::sync::RwLock<()>,
     /// Nonzero while the XR18 startup pass owns the read lane.
     hydrating: AtomicU64,
     reads_suspended: AtomicBool,
@@ -481,6 +486,7 @@ impl Engine {
             fill_connection_gen: AtomicU64::new(1),
             connection_changed: Notify::new(),
             connection_lifecycle: Default::default(),
+            command_session: Default::default(),
             hydrating: AtomicU64::new(0),
             reads_suspended: AtomicBool::new(false),
         });

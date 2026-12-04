@@ -12,7 +12,7 @@ if [[ "$CONFIGURATION" != Debug* ]]; then
 fi
 mac_sdk="$(xcrun --sdk macosx --show-sdk-path)"
 libraries=()
-helpers=()
+targets=()
 for arch in $ARCHS; do
   case "$arch" in
     arm64) target=aarch64-apple-darwin ;;
@@ -21,12 +21,11 @@ for arch in $ARCHS; do
   esac
   env SDKROOT="$mac_sdk" MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked \
     --manifest-path "$repo_root/Cargo.toml" -p openfader-flutter-bridge \
+    -p openfader-audio -p openfader-serve -p openfader-cli --lib \
+    --bin openfader-capture-helper --bin openfader-serve --bin openfader-cli \
     --target "$target" --profile "$cargo_profile"
   libraries+=("$CARGO_TARGET_DIR/$target/$profile/libopenfader_flutter_bridge.dylib")
-  env SDKROOT="$mac_sdk" MACOSX_DEPLOYMENT_TARGET=11.0 cargo build --locked \
-    --manifest-path "$repo_root/Cargo.toml" -p openfader-audio --bin openfader-capture-helper \
-    --target "$target" --profile "$cargo_profile"
-  helpers+=("$CARGO_TARGET_DIR/$target/$profile/openfader-capture-helper")
+  targets+=("$target")
 done
 frameworks="$TARGET_BUILD_DIR/$FRAMEWORKS_FOLDER_PATH"
 mkdir -p "$frameworks"
@@ -36,11 +35,17 @@ xcrun install_name_tool -id '@rpath/libopenfader_flutter_bridge.dylib' "$library
 /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" "$library"
 
 mkdir -p "$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS"
-helper="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/openfader-capture-helper"
-xcrun lipo -create "${helpers[@]}" -output "$helper"
-if [ "$CODE_SIGNING_ALLOWED" = YES ]; then
-  /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --entitlements "$PROJECT_DIR/Runner/Host.entitlements" "$helper"
-fi
+for executable in openfader-capture-helper openfader-serve openfader-cli; do
+  binaries=()
+  for target in "${targets[@]}"; do
+    binaries+=("$CARGO_TARGET_DIR/$target/$profile/$executable")
+  done
+  helper="$TARGET_BUILD_DIR/$CONTENTS_FOLDER_PATH/MacOS/$executable"
+  xcrun lipo -create "${binaries[@]}" -output "$helper"
+  if [ "$CODE_SIGNING_ALLOWED" = YES ]; then
+    /usr/bin/codesign --force --sign "${EXPANDED_CODE_SIGN_IDENTITY:--}" --options runtime --entitlements "$PROJECT_DIR/Runner/Host.entitlements" "$helper"
+  fi
+done
 
 # Build web before invoking the native Flutter build: nesting Flutter here
 # would deadlock on its startup lock. CI prepares this bundle automatically.

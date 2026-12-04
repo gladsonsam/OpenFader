@@ -219,11 +219,16 @@ impl FxState {
         rows
     }
     pub(super) fn reset_targets(&self) -> Vec<String> {
-        (1..=4).filter(|slot| {
-            self.ready(*slot) && self.observed(*slot).is_some()
-                && self.slots[*slot as usize - 1].algorithm
-                    .is_some_and(|(algorithm, _)| reset::words(algorithm).is_some())
-        }).map(|slot| format!("fx/{slot:02}")).collect()
+        (1..=4)
+            .filter(|slot| {
+                self.ready(*slot)
+                    && self.observed(*slot).is_some()
+                    && self.slots[*slot as usize - 1]
+                        .algorithm
+                        .is_some_and(|(algorithm, _)| reset::words(algorithm).is_some())
+            })
+            .map(|slot| format!("fx/{slot:02}"))
+            .collect()
     }
     pub(super) fn controls(&self, controls: &mut Vec<DestinationControl>, generation: u64) {
         for slot in 1..=4 {
