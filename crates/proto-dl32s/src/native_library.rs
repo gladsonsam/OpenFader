@@ -35,7 +35,7 @@ impl Dl32sDriver {
             "stored_index":if connected {cache.library_index.clone()} else {None}, "show_identity":if connected {cache.library_show_info.clone()} else {None},
             "operations":if connected && cache.library_show_info.is_some() {if cache.library_index.is_some() {vec!["inspect","read_show","refresh","export_file","inspect_file","recall","rename","store","replace","delete"]} else {vec!["inspect","read_show","refresh","export_file","inspect_file","recall","rename"]}} else {vec!["inspect","read_show","refresh","export_file","inspect_file"]},
             "slots":slots,
-            "current":if connected {cache.view.current} else {None},
+            "current":if connected {cache.latest_snapshot()} else {None},
             "limitations":"Stored index is complete only after a validated ZIP read. Store captures native current state; readback verifies stored files, not every current edit or safes. Default 0 is protected; delete compacts positions. Firmware restore remains unproved. Export preserves the original stored-show archive; importing inspects a file without writing the mixer. Names use a conservative 63-byte UTF-8 envelope, not an asserted native UI character limit."
         }))
     }
@@ -126,6 +126,7 @@ impl Dl32sDriver {
                     (16..=4096).contains(&before.body.len()) && before.body.len().is_multiple_of(4),
                     "Unsupported native show identity"
                 );
+                let name_witness = session.snapshot_name_witness();
                 let result: anyhow::Result<(Vec<u8>, Value)> = async {
                     let bytes = session
                         .download_show_archive_guarded(Duration::from_secs(5), &authorize)
@@ -175,6 +176,7 @@ impl Dl32sDriver {
                             cache.library_index = Some(index.clone());
                             cache.library_revision += 1;
                         }
+                        publish_history_names(session, name_witness.as_ref(), &index);
                         let inventory = self.library_inventory().unwrap_or(Value::Null);
                         let mut result = receipt("confirmed", "Stored-show archive downloaded and CRC/index checked. Current unsaved edits and exact restoration are NOT certified; this is not a full native backup.", inventory);
                         result["file_index"] = index;
@@ -245,17 +247,27 @@ impl Dl32sDriver {
                 // After dispatch our own relays may advance the revision. The
                 // access/session callback remains binding; readback proves the
                 // requested index transition rather than trusting an ACK.
-                let outcome: anyhow::Result<(Value, Vec<u8>)> = async {
+                let outcome: anyhow::Result<(
+                    Value,
+                    Vec<u8>,
+                    Option<openfader_core::snapshot_history::SnapshotNameWitness>,
+                )> = async {
                     session
                         .mutate_snapshot_guarded(slot, delete, &authorize)
-                        .await?;
+                        .await
+                        .map_err(|error| anyhow::anyhow!("snapshot mutation request: {error}"))?;
                     let read_identity = session
                         .get_show_info_guarded(Duration::from_secs(5), check)
-                        .await?;
+                        .await
+                        .map_err(|error| anyhow::anyhow!("post-mutation show identity: {error}"))?;
+                    let name_witness = session.snapshot_name_witness();
                     let after = crate::native_archive::NativeArchive::parse(
                         session
                             .download_show_archive_guarded(Duration::from_secs(5), check)
-                            .await?,
+                            .await
+                            .map_err(|error| {
+                                anyhow::anyhow!("post-mutation archive read: {error}")
+                            })?,
                     )?;
                     let updated = crate::native_show::inspect(&after)?;
                     verify_transition(&before, &fresh, &after, &updated, slot, delete, append)?;
@@ -266,7 +278,7 @@ impl Dl32sDriver {
                         check() && info.body == read_identity.body,
                         "Native authority/show changed during readback"
                     );
-                    Ok((updated, info.body))
+                    Ok((updated, info.body, name_witness))
                 }
                 .await;
                 // No cached positions survive a failed/compacting mutation.
@@ -275,9 +287,12 @@ impl Dl32sDriver {
                 cache.library_show_info = None;
                 cache.view.slots.clear();
                 cache.view.current = None;
+                cache.view.received = false;
+                cache.view.complete = false;
                 cache.library_revision += 1;
                 match outcome {
-                    Ok((updated, info)) => {
+                    Ok((updated, info, name_witness)) => {
+                        publish_history_names(session, name_witness.as_ref(), &updated);
                         cache.library_index = Some(updated);
                         cache.library_show_info = Some(info);
                         drop(cache);
@@ -400,10 +415,15 @@ impl Dl32sDriver {
                 .await
                 .unwrap_or(false);
                 if let (Some(name), Some(before)) = (name, baseline) {
-                    let verified: anyhow::Result<(Value, Vec<u8>)> = async {
+                    let verified: anyhow::Result<(
+                        Value,
+                        Vec<u8>,
+                        Option<openfader_core::snapshot_history::SnapshotNameWitness>,
+                    )> = async {
                         let read_identity = session
                             .get_show_info_guarded(Duration::from_secs(5), check)
                             .await?;
+                        let name_witness = session.snapshot_name_witness();
                         let after = crate::native_archive::NativeArchive::parse(
                             session
                                 .download_show_archive_guarded(Duration::from_secs(5), check)
@@ -432,11 +452,12 @@ impl Dl32sDriver {
                             check() && identity.body == read_identity.body,
                             "Rename authority/show changed during readback"
                         );
-                        Ok((index, identity.body))
+                        Ok((index, identity.body, name_witness))
                     }
                     .await;
                     match verified {
-                        Ok((index, identity)) => {
+                        Ok((index, identity, name_witness)) => {
+                            publish_history_names(session, name_witness.as_ref(), &index);
                             let mut cache = self.native.lock().unwrap();
                             cache.library_index = Some(index);
                             cache.library_show_info = Some(identity);
@@ -455,6 +476,34 @@ impl Dl32sDriver {
             _ => anyhow::bail!("Native operation not advertised"),
         }
     }
+}
+
+fn publish_history_names(
+    session: &openfader_transport::mackie::MackieSession,
+    witness: Option<&openfader_core::snapshot_history::SnapshotNameWitness>,
+    index: &Value,
+) {
+    let Some(witness) = witness else {
+        return;
+    };
+    let names = verified_history_names(index);
+    // Transport rechecks stream + observed identity + mutation revision atomically.
+    // A failed publication leaves future event names unknown; old events stay immutable.
+    session.publish_verified_snapshot_names(witness, names);
+}
+
+fn verified_history_names(index: &Value) -> std::collections::BTreeMap<u32, String> {
+    index["slots"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            Some((
+                u32::try_from(row["slot"].as_u64()?).ok()?,
+                row["name"].as_str()?.to_owned(),
+            ))
+        })
+        .collect()
 }
 
 fn same_stored_index(a: &Value, b: &Value) -> bool {
@@ -573,6 +622,7 @@ pub(super) fn start_inventory_load(
                 (16..=4096).contains(&before.body.len()) && before.body.len().is_multiple_of(4),
                 "unsupported show identity"
             );
+            let name_witness = session.snapshot_name_witness();
             let bytes = session
                 .download_show_archive_guarded(Duration::from_secs(20), &valid)
                 .await?;
@@ -585,7 +635,7 @@ pub(super) fn start_inventory_load(
             );
             let archive = crate::native_archive::NativeArchive::parse(bytes)?;
             let index = crate::native_show::inspect(&archive)?;
-            Ok::<_, anyhow::Error>((before.body, index))
+            Ok::<_, anyhow::Error>((before.body, index, name_witness))
         })
         .await;
         let mut c = cache.lock().unwrap();
@@ -597,8 +647,16 @@ pub(super) fn start_inventory_load(
             return;
         }
         match result {
-            Ok(Ok((identity, index))) => {
-                publish_catalogue(&mut c, expected_generation, revision, identity, index);
+            Ok(Ok((identity, index, name_witness))) => {
+                if publish_catalogue(
+                    &mut c,
+                    expected_generation,
+                    revision,
+                    identity,
+                    index.clone(),
+                ) {
+                    publish_history_names(&session, name_witness.as_ref(), &index);
+                }
             }
             Ok(Err(e)) => {
                 c.view.error = Some(format!(
@@ -659,6 +717,10 @@ mod catalogue_tests {
         assert!(c.view.slots.is_empty());
         assert!(publish_catalogue(&mut c, 7, 0, vec![1; 16], index.clone()));
         assert_eq!(c.view.slots[1].name, "Vocals 🎤");
+        assert_eq!(
+            verified_history_names(&index),
+            [(1, "Sunday".to_owned()), (2, "Vocals 🎤".to_owned())].into()
+        );
         assert!(c.view.complete && c.view.received);
         assert!(!publish_catalogue(&mut c, 7, 0, vec![], index.clone()));
         c.view.connected = false;

@@ -13,7 +13,15 @@
         "app/lib/settings/recents.dart",
         "app/lib/ui/controls/console_select.dart",
         "app/lib/engine.dart",
-        "app/lib/shell/connection_store.dart"
+        "app/lib/shell/connection_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/commands.rs",
+        "crates/engine/src/engine/broadcast.rs",
+        "crates/engine/src/engine/commands/native_library.rs"
       ],
       "engine_contracts": [
         "claims_device",
@@ -43,7 +51,10 @@
         "identity": "Identify exact model and firmware; reject incompatible models; reconnect without retaining another desk state.",
         "saved_connections": "Successful network connections always save the actual address and driver in recent mixers, including installations with the retired rememberRecents preference disabled. Explicit Forget removes entries. Check differing provider identities and the remote-host path; offline simulation must not add a network mixer.",
         "manual_connection_ui": "Manual connection fields use visible labels above controls and no redundant Automatic identification helper paragraph. Preserve actual model choices, optional server path, staged selection, validation and connection errors; inspect realistic tablet/desktop sizes and a working phone device. Home has no duplicate back-to-mixer control; Open mixer re-enters an active connection, including when a recent row is absent, and reopening an existing offline session does not reconnect/reset it.",
-        "server_discovery": "Discover includes supported mixers and explicitly enabled OpenFader native/browser listeners on the same LAN, including a host with no mixer. Preserve actual listener ports and transport. Native Connect uses HTTPS certificate trust and pairing; browser hints open in a browser. Do not advertise desktop administration, enable listeners, trust discovery or auto-connect. Verify mixed mixer/server lists, recent deduplication, stale scan rejection, disappearance, custom ports and interface/platform permission limits."
+        "server_discovery": "Discover includes supported mixers and explicitly enabled OpenFader native/browser listeners on the same LAN, including a host with no mixer. Preserve actual listener ports and transport. Native Connect uses HTTPS certificate trust and pairing; browser hints open in a browser. Do not advertise desktop administration, enable listeners, trust discovery or auto-connect. Verify mixed mixer/server lists, recent deduplication, stale scan rejection, disappearance, custom ports and interface/platform permission limits.",
+        "local_automation": "CLI/MCP status exposes host readiness separately from mixer link, driver, epoch and authority. Explicit connect requires the registered driver and actual hardware address; disconnect/reconnect and provider replacement must invalidate stale writes and retained-state authority. A running local host without a mixer must not report mixer connectivity. Simulation-only hosts reject hardware connect; --direct is explicitly separate. Exact-model discovery, firmware and device acceptance remain independent.",
+        "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action.",
+        "automation_session": "A local command checks its snapshot epoch after acquiring the engine session boundary; normal writes retain their provider across awaits while GUI/CLI connection intents wait. Latest connection intent and cancellation remain safe. Persistent CLI sessions preserve client-owned locks and subscriptions; one-shot commands detach. Verify concurrent GUI/CLI connect and controls without cross-provider writes."
       },
       "required_evidence": [
         "unit",
@@ -62,7 +73,13 @@
         "app/lib/core/mixer_provider_policy.dart",
         "app/lib/ui/layout/console_status.dart",
         "app/lib/mixer/page.dart",
-        "app/lib/mixer/store.dart"
+        "app/lib/mixer/store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/cli/src/input.rs"
       ],
       "engine_contracts": [
         "bus_count",
@@ -111,7 +128,9 @@
       "required_hooks": [],
       "acceptance": {
         "capabilities": "Use actual input/output families, counts, parameter ranges and native options; unsupported controls give a reason.",
-        "waiting_states": "When channel topology is unavailable, show a centered bounded loading panel with progress semantics and no fabricated master controls. Empty layers/views use a styled empty surface and their real edit action. Membership hydration and routing use honest loading state; check realistic default/narrow/short sizes and reduced motion."
+        "waiting_states": "When channel topology is unavailable, show a centered bounded loading panel with progress semantics and no fabricated master controls. Empty layers/views use a styled empty surface and their real edit action. Membership hydration and routing use honest loading state; check realistic default/narrow/short sizes and reduced motion.",
+        "local_automation": "CLI/MCP list and parameter targets use the current provider strip roster, stable keys, actual counts, ranges, laws and advertised option sets. Reject absent targets, unsupported fields/options and missing capability/authority; do not inherit another mixer layout or ranges. Compare differing provider descriptors, short/large rosters, stale epochs and disconnected retained state. A completed engine receipt is not independent hardware readback.",
+        "full_cli_contract": "CLI command and persistent console accept the typed GUI engine protocol, retaining provider guards and client-lifetime semantics. Recorder actions and restricted local API administration retain their owning contracts. JSON bounds accommodate native archives, caches are bounded without evicting replay protection, and GET sends no absent JSON body. Windows native runtime and target audio-device acceptance remain separate."
       },
       "required_evidence": [
         "unit",
@@ -160,7 +179,16 @@
         "app/lib/mixer/components/toggle.dart",
         "app/lib/mixer/components/toolbar.dart",
         "app/lib/mixer/controller.dart",
-        "app/lib/mixer/geometry.dart"
+        "app/lib/mixer/geometry.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/commands.rs",
+        "crates/engine/src/engine/broadcast.rs",
+        "crates/engine/src/engine/commands/native_library.rs",
+        "crates/engine/src/engine/conditional_controls.rs"
       ],
       "engine_contracts": [
         "get_bus_fader",
@@ -180,7 +208,9 @@
       "acceptance": {
         "controls": "Read/write input, destination and main levels/mutes with independent native readback and provider ranges.",
         "fader_space": "At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout.",
-        "touch": "On both required simulators verify immediate cap-only pointer capture, independent simultaneous input/destination/main fader touches, stable held enlargement/highlight until the owning pointer ends or cancels, preserved horizontal scrolling outside caps, no selection churn during multi-fader moves, and no jump or delayed write on touch-down. Verify narrower strip widths and unchanged provider fader conversions/ranges with differing descriptors; desktop mouse, keyboard semantics and deliberate double-tap unity remain usable."
+        "touch": "On both required simulators verify immediate cap-only pointer capture, independent simultaneous input/destination/main fader touches, stable held enlargement/highlight until the owning pointer ends or cancels, preserved horizontal scrolling outside caps, no selection churn during multi-fader moves, and no jump or delayed write on touch-down. Verify narrower strip widths and unchanged provider fader conversions/ranges with differing descriptors; desktop mouse, keyboard semantics and deliberate double-tap unity remain usable.",
+        "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
       },
       "required_evidence": [
         "unit",
@@ -473,7 +503,13 @@
         "app/lib/screens/channel.dart",
         "app/lib/engine.dart",
         "app/lib/mixer/components/banks.dart",
-        "app/lib/mixer/components/toggle.dart"
+        "app/lib/mixer/components/toggle.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/conditional_controls.rs"
       ],
       "engine_contracts": [
         "get_mute_group",
@@ -504,7 +540,9 @@
       "required_hooks": [],
       "acceptance": {
         "assignments": "Distinguish subgroup, mute-group and DCA/VCA domains; verify advertised memberships and group masters.",
-        "compact_rail": "Show advertised mute groups in two columns with red active states. Keep remaining groups reachable through an anchored group pop-up beside its trigger when the rail has limited height, without scrolling the rail. Bank, custom-layer and view overflow choices also open beside their trigger rather than from the bottom; preserve provider counts, live state, paging, narrow-screen fit and direct selection."
+        "compact_rail": "Show advertised mute groups in two columns with red active states. Keep remaining groups reachable through an anchored group pop-up beside its trigger when the rail has limited height, without scrolling the rail. Bank, custom-layer and view overflow choices also open beside their trigger rather than from the bottom; preserve provider counts, live state, paging, narrow-screen fit and direct selection.",
+        "local_automation": "CLI/MCP mute-group operations use explicit boolean state and one-based caller numbering validated against the provider actual mute-group count before engine conversion. Reject zero, unavailable/out-of-range groups and stale/disconnected writes; do not substitute DCA/VCA/subgroup domains. Replayed request IDs must not repeat dispatch. Validate differing group counts and independent native group state for this exact model.",
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
       },
       "required_evidence": [
         "unit",
@@ -667,7 +705,13 @@
       "scope": "provider",
       "shared_paths": [
         "crates/engine/src/drivers.rs",
-        "app/lib/screens/scenes.dart"
+        "app/lib/screens/scenes.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/commands/library.rs"
       ],
       "engine_contracts": [
         "capture_param_applicable",
@@ -681,7 +725,8 @@
       ],
       "required_hooks": [],
       "acceptance": {
-        "recall": "Capture and restore advertised scope with durable storage, validation, routing guards and partial/uncertain outcomes."
+        "recall": "Capture and restore advertised scope with durable storage, validation, routing guards and partial/uncertain outcomes.",
+        "local_automation": "CLI/MCP numbered and show/name scene requests remain local scenes, distinct from native snapshot slots. Saves require the current library revision and durable committed/rejected receipt; recall preserves provider scope, routing/output relationship guards, bounded fade and partial/uncertain results. Reject ambiguous names/indices and stale-session writes. Disconnected capture must identify retained/unknown provenance rather than fresh hardware state. Identical request IDs must not duplicate capture/save/recall; engine completion never certifies exact-model hardware recall."
       },
       "required_evidence": [
         "unit",
@@ -696,7 +741,17 @@
       "scope": "provider",
       "shared_paths": [
         "crates/core/src/lib.rs",
-        "app/lib/core/native_library_store.dart"
+        "app/lib/core/native_library_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/commands.rs",
+        "crates/engine/src/engine/broadcast.rs",
+        "crates/engine/src/engine/commands/native_library.rs",
+        "crates/core/src/snapshot_history.rs",
+        "crates/engine/src/engine/snapshot_history.rs"
       ],
       "engine_contracts": [
         "download_file",
@@ -704,11 +759,16 @@
         "native_library",
         "native_library_action",
         "native_snapshots",
-        "upload_file"
+        "upload_file",
+        "snapshot_history",
+        "subscribe_snapshot_history"
       ],
       "required_hooks": [],
       "acceptance": {
-        "native_files": "Use provider archive/schema and slot validation; read back recall/write outcomes; preserve files and show unsupported operations."
+        "native_files": "Use provider archive/schema and slot validation; read back recall/write outcomes; preserve files and show unsupported operations.",
+        "local_automation": "CLI/MCP native snapshot listing/recall uses provider inventory, exact driver/epoch and expected inventory witnesses, advertised read/refresh/recall operations and native slot identifiers. Do not guess slots, numbering, counts or sibling defaults. Preserve confirmed/rejected/uncertain native receipts and keep native snapshots distinct from local scenes; no completed wrapper may promote unavailable or unconfirmed native results. Reject stale/disconnected mutation, repeated IDs with changed payload and unsupported providers; verify independent readback for the exact model/firmware.",
+        "automation_lifetime": "Retire request bookkeeping only after a client detaches. Never reuse client IDs or allow detached mutations; repeated one-shot automation must not exhaust the live-session native request budget or replay prior writes.",
+        "snapshot_history": "Capture every observed native current-slot change in ingress order before latest-state caching; initial/reconnect report is a baseline, repeated identical reports are not changes. Preserve provider slot identity and verified names or explicit unknown reason. Replay uses source-bound sequence cursors, bounded retention reports gaps, disconnect/source changes expose lost continuity, unsupported providers remain unavailable. Timestamp first-byte host ingress using a labelled OS clock, never poll time or invented mixer time; verify rapid peer/iPad recalls and reconnect on exact hardware/firmware."
       },
       "required_evidence": [
         "unit",
@@ -861,7 +921,12 @@
         "app/lib/screens/recorder.dart",
         "app/lib/screens/recorder_arrangement.dart",
         "app/lib/shell/recorder_store.dart",
-        "crates/audio/src/take_gain.rs"
+        "crates/audio/src/take_gain.rs",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
@@ -869,7 +934,9 @@
         "capture": "Capture actual OS interface channel counts/rates without a network mixer; verify PCM, bounded storage and device loss. Both Record and Playback use the track-and-waveform arrangement; live capture follows recorded frames and idle lanes use only the selected OS interface layout/rate. Unknown layouts remain unavailable. Verify differing interface/take channel counts and names, no-take startup, live waveforms and narrow windows without page-owned timers.",
         "shutdown": "On a confirmed Windows shutdown or sign-out, finalize active capture through the normal writer path before allowing the recorder host to exit, including with the UI hidden. A canceled shutdown must leave recording running. Verify failure reporting and checkpoint recovery after forced termination; never claim power-loss protection.",
         "provenance": "Save fresh provider-owned physical capture source/tap identities with the take when available; manual or unknown capture remains available without invented provenance.",
-        "audio_gain": "Saved per-take -24 to +36 dB gain affects playback and PCM WAV exports, preserves raw PCM and native-take gain metadata, defaults to unity, clamps both polarities without wrap, and requires stopped transport. Verify quiet speech and clipping on hardware and both simulators."
+        "audio_gain": "Saved per-take -24 to +36 dB gain affects playback and PCM WAV exports, preserves raw PCM and native-take gain metadata, defaults to unity, clamps both polarities without wrap, and requires stopped transport. Verify quiet speech and clipping on hardware and both simulators.",
+        "local_automation": "Authenticated local CLI/MCP recorder state/start/stop uses the existing host coordinator and actual selected OS audio interface counts/rates independently of mixer connectivity. Require explicit take identity, preserve active-transport guards, finalize capture on stop and expose failures/uncertain receipts. Replay identical request IDs without duplicate take creation or transport transitions; timeout/disconnect must not abandon writer finalization. Verify actual PCM and OS/driver behavior on each host platform; generic engine completion is not physical capture evidence.",
+        "cli_ordering": "Admit recorder Start/Stop synchronously in request order, independently of mixer jobs and without awaiting the earlier reply. Stop must reach the actor while Start is pending. Full CLI recorder actions retain recovery, soundcheck, selected-device and capture-finalization checks."
       },
       "required_evidence": [
         "unit",
@@ -1005,12 +1072,18 @@
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
+        "app/lib/shell/recorder_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
-        "recovery": "Recover only durable captured frames, preserve sources, confirm output termination and display unresolved routing recovery."
+        "recovery": "Recover only durable captured frames, preserve sources, confirm output termination and display unresolved routing recovery.",
+        "local_automation": "For local CLI/MCP recording start/stop, distinguish an HTTP timeout, client exit or uncertain receipt from actual recorder termination. Inspect recorder state and reuse the identical request ID on the same host without redispatch; never retry writes with a new ID automatically. After host loss/restart, expose deduplication lifetime and durable take/checkpoint state, preserve sources and verify actual writer finalization/recovery on each OS/audio driver."
       },
       "required_evidence": [
         "unit",
@@ -1035,14 +1108,21 @@
         "crates/transport/src/server_discovery.rs",
         "app/lib/engine.dart",
         "app/lib/screens/start.dart",
-        "app/lib/shell/connection_store.dart"
+        "app/lib/shell/connection_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
         "remote": "Phones/tablets control a reachable recorder host; local-only operations stay explicit and authentication/connection errors remain visible.",
         "hosting": "Desktop browser hosting uses one start/stop action, restores the saved choice after a host restart, and reports asset, bind and persistence failures without shifting controls. Disabling persists across restart; authentication and revocation still apply.",
-        "discovery": "Discover includes supported mixers and explicitly enabled OpenFader native/browser listeners on the same LAN, including a host with no mixer. Preserve actual listener ports and transport. Native Connect uses HTTPS certificate trust and pairing; browser hints open in a browser. Do not advertise desktop administration, enable listeners, trust discovery or auto-connect. Verify mixed mixer/server lists, recent deduplication, stale scan rejection, disappearance, custom ports and interface/platform permission limits."
+        "discovery": "Discover includes supported mixers and explicitly enabled OpenFader native/browser listeners on the same LAN, including a host with no mixer. Preserve actual listener ports and transport. Native Connect uses HTTPS certificate trust and pairing; browser hints open in a browser. Do not advertise desktop administration, enable listeners, trust discovery or auto-connect. Verify mixed mixer/server lists, recent deduplication, stale scan rejection, disappearance, custom ports and interface/platform permission limits.",
+        "local_automation": "Local CLI/MCP is an explicit local-host administration path, separate from paired remote recorder access. Validate protected descriptor/token access, missing/invalid credentials, remote-audience rejection and listener isolation. State and errors remain available without a network mixer; local-only authentication must not grant LAN administration or alter browser/native listener choices. Verify request deduplication, uncertain outcomes and packaging/session-descriptor discovery on each desktop OS.",
+        "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action."
       },
       "required_evidence": [
         "unit",

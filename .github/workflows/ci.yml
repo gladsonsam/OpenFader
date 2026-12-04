@@ -99,7 +99,7 @@ jobs:
         shell: pwsh
         run: |
           $bundle = 'app/build/windows/x64/runner/Release'
-          foreach ($file in @('openfader-serve.exe', 'openfader-capture-helper.exe', 'openfader_flutter_bridge.dll', 'web/flutter_bootstrap.js')) {
+          foreach ($file in @('openfader-serve.exe', 'openfader-cli.exe', 'openfader-capture-helper.exe', 'openfader_flutter_bridge.dll', 'web/flutter_bootstrap.js')) {
             if (-not (Test-Path (Join-Path $bundle $file))) { throw "Missing $file in $bundle" }
           }
       - name: Smoke-check packaged ASIO helper

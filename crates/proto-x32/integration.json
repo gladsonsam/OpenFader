@@ -76,7 +76,7 @@
   "features": {
     "identity": {
       "state": "implemented",
-      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
       "public_note": "Mixer discovery and connection are implemented.",
       "references": [
         "app/lib/screens/start.dart",
@@ -89,24 +89,39 @@
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
         "app/lib/engine.dart",
-        "app/lib/shell/connection_store.dart"
+        "app/lib/shell/connection_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
       ],
       "acceptance": {
-        "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently."
+        "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently.",
+        "local_automation": "CLI/MCP status exposes host readiness separately from mixer link, driver, epoch and authority. Explicit connect requires the registered driver and actual hardware address; disconnect/reconnect and provider replacement must invalidate stale writes and retained-state authority. A running local host without a mixer must not report mixer connectivity. Simulation-only hosts reject hardware connect; --direct is explicitly separate. Exact-model discovery, firmware and device acceptance remain independent.",
+        "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action."
       }
     },
     "catalogue": {
       "state": "implemented",
-      "reason": "The app uses the provider’s channel topology and control ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "The app uses the provider’s channel topology and control ranges.",
+      "reason": "The app uses the provider\u2019s channel topology and control ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
+      "public_note": "The app uses the provider\u2019s channel topology and control ranges.",
       "references": [
         "crates/proto-x32/src/driver.rs",
         "crates/proto-x32/src/lib.rs",
         "crates/engine/src/drivers/x32.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
-      ]
+        "app/lib/state/app_store_strips.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
+      ],
+      "acceptance": {
+        "local_automation": "CLI/MCP list and parameter targets use the current provider strip roster, stable keys, actual counts, ranges, laws and advertised option sets. Reject absent targets, unsupported fields/options and missing capability/authority; do not inherit another mixer layout or ranges. Compare differing provider descriptors, short/large rosters, stale epochs and disconnected retained state. A completed engine receipt is not independent hardware readback."
+      }
     },
     "channel_names": {
       "state": "implemented",
@@ -123,7 +138,7 @@
     },
     "levels": {
       "state": "implemented",
-      "reason": "Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and simulator verification are tracked separately. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers.",
+      "reason": "Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Input, destination and main fader/mute controls are implemented where the provider exposes them. Reviewed software implementation; exact-model hardware and simulator verification are tracked separately. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
       "public_note": "Input, destination and main fader/mute controls are implemented where the provider exposes them.",
       "references": [
         "crates/proto-x32/src/driver.rs",
@@ -133,13 +148,23 @@
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
         "app/lib/mixer/components/fader.dart",
-        "app/lib/mixer/geometry.dart"
-      ]
+        "app/lib/mixer/geometry.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/conditional_controls.rs"
+      ],
+      "acceptance": {
+        "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
+      }
     },
     "fader_law": {
       "state": "implemented",
-      "reason": "The mixer’s registered fader law is used for level readouts. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "The mixer’s registered fader law is used for level readouts.",
+      "reason": "The mixer\u2019s registered fader law is used for level readouts. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "The mixer\u2019s registered fader law is used for level readouts.",
       "references": [
         "crates/proto-x32/src/driver.rs",
         "crates/proto-x32/src/lib.rs",
@@ -203,8 +228,8 @@
     },
     "sends": {
       "state": "implemented",
-      "reason": "Send controls use the mixer’s destination list. Shared destination choices use compact dropdowns with provider-owned values and guarded writes; layout adapts to the send surface width. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Send controls use the mixer’s destination list.",
+      "reason": "Send controls use the mixer\u2019s destination list. Shared destination choices use compact dropdowns with provider-owned values and guarded writes; layout adapts to the send surface width. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "Send controls use the mixer\u2019s destination list.",
       "references": [
         "app/lib/screens/processing_assignments.dart",
         "crates/proto-x32/src/driver.rs",
@@ -217,7 +242,19 @@
     },
     "groups": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
+      "references": [
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/conditional_controls.rs"
+      ],
+      "acceptance": {
+        "local_automation": "CLI/MCP mute-group operations use explicit boolean state and one-based caller numbering validated against the provider actual mute-group count before engine conversion. Reject zero, unavailable/out-of-range groups and stale/disconnected writes; do not substitute DCA/VCA/subgroup domains. Replayed request IDs must not repeat dispatch. Validate differing group counts and independent native group state for this exact model.",
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
+      }
     },
     "solo": {
       "state": "implemented",
@@ -257,11 +294,32 @@
     },
     "local_scenes": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
+      "references": [
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
+      ],
+      "acceptance": {
+        "local_automation": "CLI/MCP numbered and show/name scene requests remain local scenes, distinct from native snapshot slots. Saves require the current library revision and durable committed/rejected receipt; recall preserves provider scope, routing/output relationship guards, bounded fade and partial/uncertain results. Reject ambiguous names/indices and stale-session writes. Disconnected capture must identify retained/unknown provenance rather than fresh hardware state. Identical request IDs must not duplicate capture/save/recall; engine completion never certifies exact-model hardware recall."
+      }
     },
     "native_library": {
       "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Native snapshot change history is unavailable: this provider does not implement the optional history/subscribe hooks.",
+      "references": [
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
+      ],
+      "acceptance": {
+        "local_automation": "CLI/MCP native snapshot listing/recall uses provider inventory, exact driver/epoch and expected inventory witnesses, advertised read/refresh/recall operations and native slot identifiers. Do not guess slots, numbering, counts or sibling defaults. Preserve confirmed/rejected/uncertain native receipts and keep native snapshots distinct from local scenes; no completed wrapper may promote unavailable or unconfirmed native results. Reject stale/disconnected mutation, repeated IDs with changed payload and unsupported providers; verify independent readback for the exact model/firmware.",
+        "snapshot_history": "Verify provider-owned source identity, baseline/dedup, ingress timing, ordering, retention gaps and peer recalls on the exact model; missing hooks remain unavailable without inheriting sibling support."
+      }
     },
     "processor_presets": {
       "state": "unreviewed",
@@ -272,7 +330,7 @@
         "app/lib/widgets/processor_preset_library.dart"
       ],
       "acceptance": {
-        "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer’s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
+        "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer\u2019s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
       }
     },
     "console_controls": {
@@ -299,8 +357,8 @@
     },
     "pan_balance": {
       "state": "implemented",
-      "reason": "Pan and balance controls use the provider’s supported strips and ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
-      "public_note": "Pan and balance controls use the provider’s supported strips and ranges.",
+      "reason": "Pan and balance controls use the provider\u2019s supported strips and ranges. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "public_note": "Pan and balance controls use the provider\u2019s supported strips and ranges.",
       "references": [
         "crates/proto-x32/src/driver.rs",
         "crates/proto-x32/src/lib.rs",

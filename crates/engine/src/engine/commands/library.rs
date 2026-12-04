@@ -59,6 +59,7 @@ impl Engine {
                 let show = clean_name(&show, "show")?;
                 let name = clean_name(&name, "name")?;
                 let fade_ms = fade_ms.unwrap_or(DEFAULT_FADE_MS);
+                anyhow::ensure!(fade_ms <= 60_000, "Scene fade must not exceed 60000 ms");
                 let _lib_guard = self.lib_lock.lock().await;
                 let scene = {
                     let shows = self.shows.read().unwrap();
@@ -136,6 +137,7 @@ impl Engine {
                 policy.allow_recall()?;
                 let n = validate_scene_n(n)?;
                 let fade_ms = fade_ms.unwrap_or(DEFAULT_FADE_MS);
+                anyhow::ensure!(fade_ms <= 60_000, "Scene fade must not exceed 60000 ms");
                 // r58 P2(1): the numbered recall holds the existing async
                 // `lib_lock` from the slot clone through the current-marker
                 // publication, so a racing Clear/Delete/Reset (which commit

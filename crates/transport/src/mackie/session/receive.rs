@@ -15,12 +15,17 @@ pub(super) async fn rx_loop(
 ) {
     let mut buf = Vec::with_capacity(65536);
     let mut tmp = [0u8; 4096];
+    // Retain read boundaries so fragmented frames retain the first byte ingress time.
+    let mut ingress =
+        std::collections::VecDeque::<(usize, openfader_core::snapshot_history::ObservedAt)>::new();
     loop {
         loop {
             match decode_one(&buf) {
                 Ok(Some((msg, used))) => {
+                    let observed_at = ingress.front().expect("frame ingress missing").1.clone();
+                    consume_ingress(&mut ingress, used);
                     buf.drain(..used);
-                    dispatch(msg, &write, &pending, &caches).await;
+                    dispatch(msg, &write, &pending, &caches, observed_at).await;
                 }
                 Ok(None) => break, // truncated: read more
                 Err(_) => {
@@ -28,12 +33,17 @@ pub(super) async fn rx_loop(
                         break;
                     }
                     buf.drain(..1); // garbage: resync one byte at a time
+                    consume_ingress(&mut ingress, 1);
                 }
             }
         }
         match read.read(&mut tmp).await {
             Ok(0) => break, // peer closed
-            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Ok(n) => {
+                let observed_at = openfader_core::snapshot_history::ObservedAt::now();
+                ingress.push_back((n, observed_at));
+                buf.extend_from_slice(&tmp[..n]);
+            }
             Err(_) => break,
         }
     }
@@ -43,6 +53,21 @@ pub(super) async fn rx_loop(
         .unwrap_or_default();
     for tx in senders {
         let _ = tx.send(Err(RequestFailed("connection lost".into())));
+    }
+}
+
+fn consume_ingress(
+    ingress: &mut std::collections::VecDeque<(usize, openfader_core::snapshot_history::ObservedAt)>,
+    mut used: usize,
+) {
+    while used > 0 {
+        let front = ingress.front_mut().expect("ingress byte accounting");
+        if front.0 > used {
+            front.0 -= used;
+            break;
+        }
+        used -= front.0;
+        ingress.pop_front();
     }
 }
 
@@ -159,7 +184,38 @@ async fn dispatch(
     write: &Arc<Mutex<OwnedWriteHalf>>,
     pending: &Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: &Caches,
+    observed_at: openfader_core::snapshot_history::ObservedAt,
 ) {
+    // Only FileInfo subtype 5 requested on this socket witnesses current show
+    // identity. FileInfo replies for ordinary file handles are not show IDs.
+    let show_info = msg.msg_type == MessageType::Response
+        && msg.command == Command::FileInfo
+        && pending
+            .lock()
+            .ok()
+            .is_some_and(|p| p.get(&msg.seq).is_some_and(|r| r.show_info));
+    if show_info {
+        let mut names = caches
+            .verified_snapshot_names
+            .lock()
+            .expect("snapshot names poisoned");
+        if (16..=4096).contains(&msg.body.len()) && msg.body.len().is_multiple_of(4) {
+            if names.observe_identity(msg.body.clone()) {
+                caches
+                    .snapshot_names_pushed
+                    .lock()
+                    .expect("snapshot names poisoned")
+                    .clear();
+            }
+        } else {
+            names.invalidate();
+            caches
+                .snapshot_names_pushed
+                .lock()
+                .expect("snapshot names poisoned")
+                .clear();
+        }
+    }
     // Only a correlated range GET can promote a ShowStatus response into
     // native values. Validate before ingestion, still in receive wire order.
     let value_read = (msg.msg_type == MessageType::Response)
@@ -221,7 +277,27 @@ async fn dispatch(
         if msg.command == Command::ShowSnapshot
             && matches!(msg.msg_type, MessageType::Request | MessageType::Broadcast)
         {
-            ingest_snapshot(caches, &msg.body);
+            // Store/delete/show-management relays invalidate positional name
+            // witnesses at ingress, before a delayed provider cache can react.
+            if msg
+                .body
+                .get(..4)
+                .is_some_and(|op| !matches!(u32::from_be_bytes(op.try_into().unwrap()), 1 | 6 | 10))
+            {
+                caches
+                    .verified_snapshot_names
+                    .lock()
+                    .expect("snapshot names poisoned")
+                    .invalidate();
+                if msg.body.get(..4) != Some(5u32.to_be_bytes().as_slice()) {
+                    caches
+                        .snapshot_names_pushed
+                        .lock()
+                        .expect("snapshot names poisoned")
+                        .clear();
+                }
+            }
+            ingest_snapshot(caches, &msg.body, observed_at);
         }
     }
     match msg.msg_type {
@@ -257,9 +333,40 @@ async fn dispatch(
     }
 }
 
-fn ingest_snapshot(caches: &Caches, body: &[u8]) {
+fn ingest_snapshot(
+    caches: &Caches,
+    body: &[u8],
+    observed_at: openfader_core::snapshot_history::ObservedAt,
+) {
     match parse_snapshot_push(body) {
         Some(SnapshotEvent::Recall(slot)) => {
+            // Capture in receive order before latest-state cache collapse or lossy broadcast.
+            // Recall wire payload carries op + slot, no mixer event timestamp.
+            let pushed_name = {
+                caches
+                    .snapshot_names_pushed
+                    .lock()
+                    .expect("snapshot names poisoned")
+                    .get(&slot)
+                    .cloned()
+            };
+            let name = pushed_name.or_else(|| {
+                caches
+                    .verified_snapshot_names
+                    .lock()
+                    .expect("snapshot names poisoned")
+                    .name(slot)
+            });
+            let mut history = caches
+                .snapshot_history
+                .lock()
+                .expect("snapshot history poisoned");
+            if history.observe(slot, name, observed_at) {
+                caches
+                    .snapshot_history_tx
+                    .send_replace(history.cursor().sequence);
+            }
+            drop(history);
             *caches
                 .current_snapshot
                 .lock()

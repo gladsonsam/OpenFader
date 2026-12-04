@@ -1,0 +1,54 @@
+{
+  "status": "Testing needed",
+  "note": "Optional operator configuration only. Verify the physical mixer, firmware, inventory, group membership and real input/return keys before creating buttons. This is not a support claim or an automatic import.",
+  "native_snapshots": [
+    1,
+    2,
+    3
+  ],
+  "mute_groups": [
+    {
+      "group": 1,
+      "label": "All Vocals"
+    },
+    {
+      "group": 2,
+      "label": "FX"
+    },
+    {
+      "group": 3,
+      "label": "Instruments"
+    }
+  ],
+  "microphone_macro": {
+    "unmute": [
+      "ch/01",
+      "ch/02",
+      "ch/03",
+      "ch/04",
+      "ch/05",
+      "ch/06"
+    ],
+    "mute": [
+      "ch/01",
+      "ch/02",
+      "ch/04",
+      "ch/05",
+      "ch/06"
+    ],
+    "note": "Intentionally asymmetric: the mute action leaves channel 3 unchanged. Verify actual stable keys first."
+  },
+  "returns": [],
+  "capacity_roots": [
+    "C:\\",
+    "D:\\"
+  ],
+  "recording_export": {
+    "mix_channels": [
+      30,
+      31
+    ],
+    "active_threshold_dbfs": -75,
+    "note": "Copied from current capture.mainPair [31,32] configuration with explicit one-to-zero index conversion. Verify physical USB routing before use; no inferred mixer mapping."
+  }
+}

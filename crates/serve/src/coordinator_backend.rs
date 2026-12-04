@@ -139,6 +139,7 @@ pub struct CoordinatorBackend {
     cancellation: Mutex<CancellationSlot>,
     probe_key: Option<(u64, String, u16, u16, u32)>,
     probe: Option<tokio::task::JoinHandle<Result<SoundcheckProfile, String>>>,
+    probe_retry_at: Instant,
     mapping_profile: Option<SoundcheckProfile>,
     profile_result: Option<Result<(), String>>,
 }
@@ -173,6 +174,7 @@ impl CoordinatorBackend {
             cancellation: Mutex::new(CancellationSlot::default()),
             probe_key: None,
             probe: None,
+            probe_retry_at: Instant::now(),
             profile_result: None,
             mapping_profile: None,
         }
@@ -803,6 +805,7 @@ impl SoundcheckBackend for CoordinatorBackend {
         }
         self.probe_key = None;
         self.profile_result = None;
+        self.probe_retry_at = Instant::now();
         self.config.helper = helper;
         self.config.device = device;
     }
@@ -903,6 +906,7 @@ impl SoundcheckBackend for CoordinatorBackend {
                     self.probe_key = key.clone();
                     self.profile_result = None;
                     self.mapping_profile = None;
+                    self.probe_retry_at = Instant::now();
                 }
                 if self.probe.as_ref().is_some_and(|p| p.is_finished()) {
                     if let Some(probe) = self.probe.take() {
@@ -917,11 +921,19 @@ impl SoundcheckBackend for CoordinatorBackend {
                             Err(error) => {
                                 self.mapping_profile = None;
                                 self.profile_result = Some(Err(error));
+                                self.probe_retry_at = Instant::now() + Duration::from_secs(2);
                             }
                         }
                     }
                 }
-                if self.probe.is_none() && self.profile_result.is_none() {
+                // Connection readiness can change after the epoch/device key
+                // was sampled. Retry failed read-only probes without requiring
+                // the user to stop monitoring or reselect the interface.
+                if self.probe.is_none()
+                    && (self.profile_result.is_none()
+                        || (matches!(self.profile_result, Some(Err(_)))
+                            && Instant::now() >= self.probe_retry_at))
+                {
                     if let Some(device) = self.config.device.clone() {
                         let engine = self.engine.clone();
                         self.probe = Some(tokio::spawn(async move {

@@ -102,6 +102,41 @@ impl Engine {
     /// [`handle_json`](Engine::handle_json): run [`apply`](Engine::apply),
     /// unicast the direct reply (or error), then broadcast.
     pub(super) async fn apply_cmd(&self, writer: &str, cmd: Cmd) {
+        self.apply_cmd_in_session(writer, cmd, None).await;
+    }
+
+    /// Local automation entry. Check the snapshot epoch after acquiring the
+    /// command/session boundary, so a queued request cannot target a new desk.
+    pub async fn handle_json_in_session(&self, writer: &str, text: &str, epoch: u64) {
+        match crate::protocol::parse_cmd(text) {
+            Ok(cmd) => self.apply_cmd_in_session(writer, cmd, Some(epoch)).await,
+            Err(message) => self.unicast(
+                writer,
+                Event::Error {
+                    message,
+                    locked_by: None,
+                    ch: None,
+                },
+            ),
+        }
+    }
+
+    fn check_command_epoch(&self, writer: &str, epoch: Option<u64>) -> bool {
+        if epoch.is_some_and(|epoch| epoch != self.connection_gen.load(Ordering::Acquire)) {
+            self.unicast(
+                writer,
+                Event::Error {
+                    message: "Mixer session changed before command dispatch".into(),
+                    locked_by: None,
+                    ch: None,
+                },
+            );
+            return false;
+        }
+        true
+    }
+
+    async fn apply_cmd_in_session(&self, writer: &str, cmd: Cmd, epoch: Option<u64>) {
         if !self.has_client(writer) {
             return;
         }
@@ -115,9 +150,14 @@ impl Engine {
         );
         if connecting {
             let suspension = AtomicU8::new(0);
-            self.connection_lifecycle
+            let completed = self
+                .connection_lifecycle
                 .run(
                     async {
+                        let _session = self.command_session.write().await;
+                        if !self.check_command_epoch(writer, epoch) {
+                            return;
+                        }
                         // Capture only after acquiring the intent lane: a queued
                         // selection must not inherit the older attempt's suspension.
                         suspension.store(
@@ -141,7 +181,20 @@ impl Engine {
                     },
                 )
                 .await;
+            if completed.is_none() {
+                self.unicast(writer, Event::Error { message: "Connection command superseded by a newer intent; inspect current connection".into(), locked_by: None, ch: None });
+            }
         } else {
+            // Cancellation must be able to retire native work even while a
+            // connection intent is waiting for that work's read guard.
+            let _session = if matches!(cmd, Cmd::NativeLibraryCancel { .. }) {
+                None
+            } else {
+                Some(self.command_session.read().await)
+            };
+            if !self.check_command_epoch(writer, epoch) {
+                return;
+            }
             self.dispatch_cmd(writer, cmd, false).await;
         }
     }

@@ -11,6 +11,9 @@ serde = { version = "1", features = ["derive"] }
 realfft = { version = "3", optional = true }
 tokio = { version = "1", features = ["sync", "rt", "time", "macros"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 openfader-sim = { path = "../sim" }
 

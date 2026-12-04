@@ -127,7 +127,69 @@ fn available_storage_bytes(_: &std::path::Path) -> std::io::Result<u64> {
 pub struct Recorder {
     tx: tokio::sync::mpsc::UnboundedSender<(Value, oneshot::Sender<Value>)>,
 }
+
+fn take_storage_bytes(root: &Path, id: &str) -> std::io::Result<u64> {
+    let mut components = Path::new(id).components();
+    if !matches!(components.next(), Some(std::path::Component::Normal(_)))
+        || components.next().is_some()
+    {
+        return Err(std::io::Error::other("Invalid take identity"));
+    }
+    let entry = std::fs::symlink_metadata(root.join(id))?;
+    #[cfg(windows)]
+    let linked = {
+        use std::os::windows::fs::MetadataExt;
+        entry.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let linked = entry.file_type().is_symlink();
+    if linked {
+        return Err(std::io::Error::other("Take storage must not be linked"));
+    }
+    let base = root.canonicalize()?;
+    let take = root.join(id).canonicalize()?;
+    if take == base || !take.starts_with(&base) {
+        return Err(std::io::Error::other("Take is outside recorder storage"));
+    }
+    let mut pending = vec![take];
+    let (mut size, mut entries) = (0u64, 0usize);
+    while let Some(path) = pending.pop() {
+        entries += 1;
+        if entries > 100_000 {
+            return Err(std::io::Error::other("Take metadata scan limit reached"));
+        }
+        let meta = std::fs::symlink_metadata(&path)?;
+        #[cfg(windows)]
+        let linked = {
+            use std::os::windows::fs::MetadataExt;
+            meta.file_attributes() & 0x400 != 0
+        };
+        #[cfg(not(windows))]
+        let linked = meta.file_type().is_symlink();
+        if linked {
+            return Err(std::io::Error::other(
+                "Take metadata contains a linked path",
+            ));
+        }
+        if meta.is_dir() {
+            for entry in std::fs::read_dir(path)? {
+                pending.push(entry?.path());
+            }
+        } else if meta.is_file() {
+            size = size
+                .checked_add(meta.len())
+                .ok_or_else(|| std::io::Error::other("Take size overflow"))?;
+        }
+    }
+    Ok(size)
+}
 impl Recorder {
+    #[cfg(test)]
+    pub(crate) fn with_test_mailbox(
+        tx: tokio::sync::mpsc::UnboundedSender<(Value, oneshot::Sender<Value>)>,
+    ) -> Self {
+        Self { tx }
+    }
     pub fn start(root: PathBuf, engine: std::sync::Arc<openfader_engine::Engine>) -> Self {
         let config = crate::coordinator_backend::BackendConfig::new(
             root.join("routing-journal.json"),
@@ -154,12 +216,16 @@ impl Recorder {
         Self { tx }
     }
     pub async fn request(&self, value: Value) -> Value {
-        let (tx, rx) = oneshot::channel();
-        if self.tx.send((value, tx)).is_err() {
-            return json!({"error":"recorder worker unavailable"});
-        }
-        rx.await
+        self.enqueue(value)
+            .await
             .unwrap_or_else(|_| json!({"error":"recorder worker unavailable"}))
+    }
+    /// Admit requests synchronously in caller order; waiting for an earlier
+    /// reply must not prevent a later Stop from reaching the worker.
+    pub(crate) fn enqueue(&self, value: Value) -> oneshot::Receiver<Value> {
+        let (tx, rx) = oneshot::channel();
+        let _ = self.tx.send((value, tx));
+        rx
     }
 }
 // A playback handoff owns only a confirmed monitor-only capture helper.
@@ -508,11 +574,15 @@ async fn worker_with_config(
     > = None;
     let mut descriptor_generation = engine.as_ref().map(|e| e.connection_generation());
     let mut descriptor_dirty = true;
+    let mut descriptor_retry_at = Instant::now();
     let mut active_capture_names: Vec<String> = Vec::new();
     let mut soundcheck_mapping = Value::Null;
     let mut disk_checked = Instant::now() - Duration::from_secs(3);
     let mut disk_free_bytes = None;
     let mut disk_space_error = None;
+    let mut measured_take: Option<String> = None;
+    let mut measured_bytes: Option<u64> = None;
+    let mut measured_error: Option<String> = None;
     let mut generation = 0u64;
     type Pending = (
         String,
@@ -821,8 +891,57 @@ async fn worker_with_config(
                     disk_space_error = Some(e.to_string());
                 }
             }
+            measured_take = capture_status
+                .as_ref()
+                .and_then(|s| s["selected_take_id"].as_str())
+                .map(str::to_owned)
+                .or_else(|| {
+                    service
+                        .as_ref()
+                        .ok()
+                        .and_then(|s| s.status().selected_take_id)
+                });
+            match measured_take
+                .as_deref()
+                .map(|id| take_storage_bytes(&root, id))
+            {
+                Some(Ok(bytes)) => {
+                    measured_bytes = Some(bytes);
+                    measured_error = None;
+                }
+                Some(Err(error)) => {
+                    measured_bytes = None;
+                    measured_error = Some(error.to_string());
+                }
+                None => {
+                    measured_bytes = None;
+                    measured_error = None;
+                }
+            }
         }
         let current_generation = engine.as_ref().map(|e| e.connection_generation());
+        // A monitor-only helper owns the audio stream without owning a take.
+        // Provider metadata reads may continue in that confirmed state; keep
+        // recording, uncertain IPC and routing transitions out of this lane.
+        let descriptor_read_safe = pending.is_none()
+            && monitor_pending.is_none()
+            && backend_task.is_none()
+            && service
+                .as_ref()
+                .is_ok_and(|service| service.status().transport == "stopped")
+            && (client.is_none()
+                || (control_error.is_none()
+                    && capture_status
+                        .as_ref()
+                        .is_some_and(|status| status["transport"] == "stopped")
+                    && monitor_status
+                        .as_ref()
+                        .is_some_and(|status| status["active"] == true)))
+            && cached_backend
+                .as_ref()
+                .is_none_or(|(state, _)| state.input_mode == "live")
+            && !root.join("routing-journal.json").exists()
+            && !root.join("manual-routing-pending").exists();
         if descriptor_generation != current_generation {
             if let Some(job) = descriptor_job.take() {
                 job.abort();
@@ -831,8 +950,9 @@ async fn worker_with_config(
             descriptor_reason = Some("Checking the connected provider's capture mapping".into());
             descriptor_generation = current_generation;
             descriptor_dirty = true;
+            descriptor_retry_at = Instant::now();
         }
-        if descriptor_job.as_ref().is_some_and(|job| job.is_finished()) {
+        if descriptor_read_safe && descriptor_job.as_ref().is_some_and(|job| job.is_finished()) {
             match descriptor_job.take().unwrap().await {
                 Ok(Ok(Some(descriptor))) => {
                     recorder_descriptor = Some(descriptor);
@@ -844,6 +964,13 @@ async fn worker_with_config(
                 }
                 other => {
                     recorder_descriptor = None;
+                    // The epoch advances before a connection is ready. A lookup
+                    // during that handshake can fail while the same epoch later
+                    // becomes usable, so do not cache a failed lookup forever.
+                    // Retry on subsequent worker requests, bounded to avoid
+                    // repeatedly querying an unavailable provider.
+                    descriptor_dirty = true;
+                    descriptor_retry_at = Instant::now() + Duration::from_secs(2);
                     descriptor_reason = Some(format!(
                         "Capture mapping unavailable: {}",
                         match other {
@@ -876,12 +1003,8 @@ async fn worker_with_config(
         }
         if descriptor_job.is_none()
             && descriptor_dirty
-            && client.is_none()
-            && pending.is_none()
-            && backend_task.is_none()
-            && cached_backend
-                .as_ref()
-                .is_none_or(|(state, _)| state.input_mode == "live")
+            && Instant::now() >= descriptor_retry_at
+            && descriptor_read_safe
         {
             if let Some(engine) = engine.clone() {
                 descriptor_dirty = false;
@@ -1287,6 +1410,9 @@ async fn worker_with_config(
                             o.insert("monitor_pending".into(), json!(monitor_pending.is_some()));
                             o.insert("monitor_config_error".into(), json!(monitor_config_error));
                             o.insert("disk_free_bytes".into(), json!(disk_free_bytes));
+                            o.insert("take_storage_id".into(), json!(measured_take));
+                            o.insert("take_storage_bytes".into(), json!(measured_bytes));
+                            o.insert("take_storage_error".into(), json!(measured_error));
                             o.insert("transfer_directory".into(), json!(root.join("transfers")));
                             o.insert("disk_space_error".into(), json!(disk_space_error));
                             o.insert(

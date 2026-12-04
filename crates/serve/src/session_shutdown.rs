@@ -2,8 +2,16 @@
 //! Flutter window is hidden or disconnected. Ordinary Quit keeps its existing
 //! refusal to terminate an active take.
 
-#[cfg(any(windows, test))]
+#[cfg(test)]
 pub(crate) async fn finalize(recorder: &crate::recorder::Recorder) -> Result<(), String> {
+    finalize_with_annotations(recorder, None).await
+}
+
+#[cfg(any(windows, test))]
+async fn finalize_with_annotations(
+    recorder: &crate::recorder::Recorder,
+    annotations: Option<&crate::recording_annotations::AnnotationService>,
+) -> Result<(), String> {
     let response = recorder
         .request(serde_json::json!({
             "op": "command", "command": {
@@ -17,6 +25,14 @@ pub(crate) async fn finalize(recorder: &crate::recorder::Recorder) -> Result<(),
             .as_str()
             .unwrap_or("could not finalize recording")
             .into());
+    }
+    if let Some(service) = annotations {
+        let result = service.flush_all().await;
+        if result["durable"] != true {
+            return Err(
+                "Audio finalized but pending annotation durability prevents shutdown".into(),
+            );
+        }
     }
     let response = recorder.request(serde_json::json!({"op":"shutdown"})).await;
     if response["ok"] != true {
@@ -50,18 +66,28 @@ mod windows {
         runtime: tokio::runtime::Handle,
         recorder: crate::recorder::Recorder,
         shutdown: Arc<tokio::sync::Notify>,
+        annotations: Option<crate::recording_annotations::AnnotationService>,
     }
 
     pub(crate) struct SessionWindow(usize);
     impl SessionWindow {
+        #[cfg(test)]
         pub(crate) fn start(
             recorder: crate::recorder::Recorder,
             shutdown: Arc<tokio::sync::Notify>,
+        ) -> io::Result<Self> {
+            Self::start_with_annotations(recorder, shutdown, None)
+        }
+        pub(crate) fn start_with_annotations(
+            recorder: crate::recorder::Recorder,
+            shutdown: Arc<tokio::sync::Notify>,
+            annotations: Option<crate::recording_annotations::AnnotationService>,
         ) -> io::Result<Self> {
             let context = Context {
                 runtime: tokio::runtime::Handle::current(),
                 recorder,
                 shutdown,
+                annotations,
             };
             let (ready, receive) = std::sync::mpsc::sync_channel(1);
             std::thread::Builder::new()
@@ -181,7 +207,10 @@ mod windows {
                     let result = context.runtime.block_on(async {
                         tokio::time::timeout(
                             std::time::Duration::from_secs(20),
-                            super::finalize(&context.recorder),
+                            super::finalize_with_annotations(
+                                &context.recorder,
+                                context.annotations.as_ref(),
+                            ),
                         )
                         .await
                     });
