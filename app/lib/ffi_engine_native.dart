@@ -19,6 +19,7 @@ class FfiEngine implements EngineApi {
 
   String? _clientId;
   Future<String>? _bootInFlight;
+  bool _initialSnapshotPending = false;
 
   /// Last FFI init failure, so the caller can report why sim fallback won.
   static Object? lastError;
@@ -96,23 +97,44 @@ class FfiEngine implements EngineApi {
     // its singleton. Never convert a storage/load failure into a fake engine.
     final id = await frb.boot(dataDir: directory.path);
     _clientId = id;
+    _initialSnapshotPending = true;
     return id;
   }
 
   @override
-  Future<void> cmd(String clientId, String json) =>
-      frb.cmd(clientId: clientId, json: json);
+  Future<void> cmd(String clientId, String json) {
+    // A command may change the session captured by the boot snapshot.
+    _initialSnapshotPending = false;
+    return frb.cmd(clientId: clientId, json: json);
+  }
 
   @override
-  Future<List<String>> poll(String clientId, int cap) =>
-      frb.poll(clientId: clientId, cap: cap);
+  Future<List<String>> poll(String clientId, int cap) {
+    // Once a caller drains the boot mailbox, a later attach needs a fresh
+    // snapshot rather than relying on that already-consumed prefix.
+    _initialSnapshotPending = false;
+    return frb.poll(clientId: clientId, cap: cap);
+  }
 
   /// Binary meter fan-out over FRB. Throws on a stale native library
   /// missing the symbol, so the caller falls back to JSON meters.
   @override
-  Future<Uint8List> pollBinary(String clientId, int cap) =>
-      frb.pollBinary(clientId: clientId, cap: cap);
+  Future<Uint8List> pollBinary(String clientId, int cap) {
+    _initialSnapshotPending = false;
+    return frb.pollBinary(clientId: clientId, cap: cap);
+  }
 
   @override
-  Future<void> resync(String clientId) => frb.resync(clientId: clientId);
+  Future<void> resync(String clientId) async {
+    if (_initialSnapshotPending && clientId == _clientId) {
+      // Native boot already queued an atomic attach snapshot. Complete its
+      // slim catalogue just as socket transports do, without queuing a
+      // second state/FX/routing/master/parameter snapshot before first paint.
+      // Consume this shortcut before awaiting so retries use a full refresh.
+      _initialSnapshotPending = false;
+      await frb.cmd(clientId: clientId, json: Cmds.hello(false));
+      return;
+    }
+    await frb.resync(clientId: clientId);
+  }
 }

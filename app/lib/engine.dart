@@ -539,6 +539,30 @@ class EngineState {
   List<String> outputMeterTargets = const [];
   final _outputTelemetry = OutputMeterTelemetry();
 
+  /// Scalar strip levels for one shell poll, in the current topology order.
+  /// Resolve membership once and use the known flat-meter indices rather than
+  /// scanning the topology and allocating a mono OutputMeterVm for every strip.
+  List<double> stripMeterPeaks() {
+    final targets = outputMeterTargets.toSet();
+    final now = connected && targets.isNotEmpty ? DateTime.now() : null;
+    final peaks = List<double>.filled(strips.length, double.nan);
+    for (var i = 0; i < strips.length; i++) {
+      if (now != null && targets.contains(strips[i].key)) {
+        final sample = _outputTelemetry.samples[strips[i].key];
+        if (sample != null && sample.isFreshAt(now) && sample.meter.available) {
+          peaks[i] = sample.meter.peak;
+          continue;
+        }
+      }
+      // Preserve the strip display's existing flat fallback, including when
+      // target telemetry is stale or unavailable. Missing levels stay NaN.
+      if (i < meters.length && meters[i].isFinite) {
+        peaks[i] = meters[i].clamp(0.0, 1.0);
+      }
+    }
+    return peaks;
+  }
+
   OutputMeterVm outputMeter(String target) {
     if (!connected) return const OutputMeterVm();
     if (outputMeterTargets.contains(target)) {

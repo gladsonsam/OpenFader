@@ -14,6 +14,8 @@
         "app/lib/ui/controls/console_select.dart",
         "app/lib/engine.dart",
         "app/lib/shell/connection_store.dart",
+        "app/lib/ffi_engine_native.dart",
+        "crates/flutter_bridge/src/api.rs",
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
@@ -48,6 +50,7 @@
         "discover"
       ],
       "acceptance": {
+        "embedded_startup": "Embedded boot consumes its queued attach snapshot and completes the full provider catalogue with hello instead of duplicating the snapshot. A drained boot mailbox, failed initial sync or later resume must retain full resync. Verify snapshot and catalogue delivery without changing provider topology, ranges, identity, hardware acceptance or connection generation semantics.",
         "identity": "Identify exact model and firmware; reject incompatible models; reconnect without retaining another desk state.",
         "saved_connections": "Successful network connections always save the actual address and driver in recent mixers, including installations with the retired rememberRecents preference disabled. Explicit Forget removes entries. Check differing provider identities and the remote-host path; offline simulation must not add a network mixer.",
         "manual_connection_ui": "Manual connection fields use visible labels above controls and no redundant Automatic identification helper paragraph. Preserve actual model choices, optional server path, staged selection, validation and connection errors; inspect realistic tablet/desktop sizes and a working phone device. Home has no duplicate back-to-mixer control; Open mixer re-enters an active connection, including when a recent row is absent, and reopening an existing offline session does not reconnect/reset it.",
@@ -210,7 +213,8 @@
         "fader_space": "At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout.",
         "touch": "On both required simulators verify immediate cap-only pointer capture, independent simultaneous input/destination/main fader touches, stable held enlargement/highlight until the owning pointer ends or cancels, preserved horizontal scrolling outside caps, no selection churn during multi-fader moves, and no jump or delayed write on touch-down. Verify narrower strip widths and unchanged provider fader conversions/ranges with differing descriptors; desktop mouse, keyboard semantics and deliberate double-tap unity remain usable.",
         "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
-        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
+        "rendering": "During continuous fader drags, retain the static rail and tick-label painting while the cap and live meter update independently. Verify theme, density and window-size changes still repaint the scale, and horizontal swipes outside caps retain lazy strip rendering. Alternating moves from two held caps must not reselect channels or rebuild the mixer globally; accessibility level adjustments still select explicitly. Compare drag/scroll frame timings on the target Android tablet; Linux visual checks do not establish Android performance or exact-model hardware acceptance."
       },
       "required_evidence": [
         "unit",
@@ -599,6 +603,8 @@
         "app/lib/screens/channel.dart",
         "app/lib/screens/processing_dynamics.dart",
         "app/lib/screens/processing_eq.dart",
+        "app/lib/core/output_meters.dart",
+        "app/lib/engine.dart",
         "app/lib/state/app_store_meters.dart",
         "app/lib/core/mixer_provider_policy.dart",
         "crates/engine/src/engine/commands/client.rs"
@@ -625,7 +631,8 @@
       "acceptance": {
         "telemetry": "Validate input/output meter targets, units, freshness, dropouts and reconnect; use the shell-owned poll loop only.",
         "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ. Analyzer following uses independent readback and client ownership; enable/source changes invalidate spectrum. Acquires respect master access, while releases remain available for cleanup. Restore only unchanged owned state; peer/ABA changes relinquish it.",
-        "nullable_dynamics": "Preserve independently optional gate/compressor IN/GR/OUT values. Missing processors or fields remain unavailable; reject negative reductions independently and retain nonempty partial frames. Verify older/shorter frames immediately withdraw unsupported Return dynamics and absent spectrum/output GR, plus reconnect and staleness. Existing input wire values must remain compatible."
+        "nullable_dynamics": "Preserve independently optional gate/compressor IN/GR/OUT values. Missing processors or fields remain unavailable; reject negative reductions independently and retain nonempty partial frames. Verify older/shorter frames immediately withdraw unsupported Return dynamics and absent spectrum/output GR, plus reconnect and staleness. Existing input wire values must remain compatible.",
+        "strip_poll_cost": "Resolve strip levels in one topology pass per shell poll without per-strip topology scans or mono view-model allocations. Preserve advertised fresh output targets, stereo peaks and flat-meter fallback, including missing/non-finite levels, stale or absent output frames, disconnect and descriptor replacement. Compare differing provider strip/target counts; retain exact-model hardware and manual UI gates."
       },
       "required_evidence": [
         "unit",

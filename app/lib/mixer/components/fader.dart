@@ -217,11 +217,15 @@ class _MixerFaderState extends State<MixerFader> {
             clipBehavior: Clip.none,
             children: [
               Positioned.fill(
-                child: CustomPaint(
-                  painter: _ScalePainter(
-                    ConsolePalette.of(context),
-                    geometry,
-                    ch.number,
+                // Cap movement repaints the Stack. Retain the static scale so
+                // each drag frame does not lay out all of its tick labels.
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: _ScalePainter(
+                      ConsolePalette.of(context),
+                      geometry,
+                      ch.number,
+                    ),
                   ),
                 ),
               ),
@@ -348,7 +352,10 @@ class MixerFaderCell extends StatelessWidget {
                             onControlFocus?.call(MixerReadoutControl.volume),
                         onPosition: (v) {
                           onControlFocus?.call(MixerReadoutControl.volume);
-                          controller.setPosition(ch, v);
+                          // Pointer-down and accessibility actions select
+                          // explicitly. Moving two held caps must not alternate
+                          // global selection and rebuild the entire mixer.
+                          controller.setPosition(ch, v, selectChannel: false);
                         },
                         onSelect: () {
                           onControlFocus?.call(MixerReadoutControl.volume);
