@@ -20,6 +20,7 @@ class MixerFader extends StatefulWidget {
   final bool compact;
   final bool showMeter;
   final ValueChanged<double> onPosition;
+  final ValueChanged<double> Function() beginPositionEdit;
   final VoidCallback onSelect;
   final VoidCallback? onUnity;
   final VoidCallback? onTouch;
@@ -30,6 +31,7 @@ class MixerFader extends StatefulWidget {
     this.compact = false,
     this.showMeter = true,
     required this.onPosition,
+    required this.beginPositionEdit,
     required this.onSelect,
     this.onTouch,
     this.onHeldChanged,
@@ -42,6 +44,10 @@ class MixerFader extends StatefulWidget {
 class _MixerFaderState extends State<MixerFader> {
   int? _pointer;
   double? _drag;
+  double? _pendingPosition;
+  ValueChanged<double>? _positionWriter;
+  bool _positionScheduled = false;
+  int _positionGeneration = 0;
   Offset? _origin;
   Duration? _downAt;
   Offset? _lastPosition;
@@ -52,11 +58,35 @@ class _MixerFaderState extends State<MixerFader> {
   Offset? _lastTapPosition;
   bool get _held => _pointer != null;
 
+  // Keep provider validation and command submission out of pointer movement.
+  // The local cap paints first; the store receives the latest sample per frame.
+  void _queuePosition(double position) {
+    _pendingPosition = position;
+    if (_positionScheduled) return;
+    _positionScheduled = true;
+    final generation = _positionGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || generation != _positionGeneration) return;
+      _positionScheduled = false;
+      _flushPosition();
+    });
+  }
+
+  void _flushPosition() {
+    final position = _pendingPosition;
+    _pendingPosition = null;
+    if (position != null) _positionWriter?.call(position);
+  }
+
   void _endHold({bool deferNotification = false}) {
     final pointer = _pointer;
     final notify = widget.onHeldChanged;
     _pointer = null;
     _drag = null;
+    _pendingPosition = null;
+    _positionWriter = null;
+    _positionGeneration++;
+    _positionScheduled = false;
     _origin = null;
     _lastPosition = null;
     _downAt = null;
@@ -73,6 +103,7 @@ class _MixerFaderState extends State<MixerFader> {
 
   void _down(PointerDownEvent event, double position, double travel) {
     if (_held || event.buttons != kPrimaryButton) return;
+    _positionWriter = widget.beginPositionEdit();
     final sinceTap = _lastTapUp == null ? null : event.timeStamp - _lastTapUp!;
     _secondTap =
         sinceTap != null &&
@@ -110,7 +141,7 @@ class _MixerFaderState extends State<MixerFader> {
             .clamp(0.0, 1.0);
     if (next == _drag) return;
     setState(() => _drag = next);
-    widget.onPosition(next);
+    _queuePosition(next);
   }
 
   void _up(PointerUpEvent event) {
@@ -124,6 +155,9 @@ class _MixerFaderState extends State<MixerFader> {
       _lastTapUp = event.timeStamp;
       _lastTapPosition = event.position;
     }
+    // Release can precede the frame callback: send the final sample before
+    // dropping the local cap or applying a deliberate double-tap unity reset.
+    _flushPosition();
     setState(_endHold);
     unity?.call();
   }
@@ -132,6 +166,7 @@ class _MixerFaderState extends State<MixerFader> {
     if (event.pointer != _pointer) return;
     _lastTapUp = null;
     _lastTapPosition = null;
+    _flushPosition();
     setState(_endHold);
   }
 
@@ -145,6 +180,10 @@ class _MixerFaderState extends State<MixerFader> {
       final pointer = _pointer;
       _pointer = null;
       _drag = null;
+      _pendingPosition = null;
+      _positionWriter = null;
+      _positionGeneration++;
+      _positionScheduled = false;
       _origin = null;
       _lastTapUp = null;
       _lastTapPosition = null;
@@ -241,46 +280,53 @@ class _MixerFaderState extends State<MixerFader> {
               if (ch.fader.isFinite)
                 Positioned(
                   left: geometry.x - geometry.capWidth / 2 - geometry.touchPad,
-                  top: y - geometry.capHeight / 2 - geometry.touchPad,
+                  top:
+                      geometry.top - geometry.capHeight / 2 - geometry.touchPad,
                   width: geometry.capWidth + geometry.touchPad * 2,
                   height: geometry.capHeight + geometry.touchPad * 2,
-                  child: Tooltip(
-                    message: widget.onUnity == null
-                        ? '${ch.levelLabel}, unity reset requires an unmuted level within 12 dB of 0'
-                        : '${ch.levelLabel}, double-tap for unity',
-                    triggerMode: TooltipTriggerMode.manual,
-                    child: RawGestureDetector(
-                      gestures: {
-                        EagerGestureRecognizer:
-                            GestureRecognizerFactoryWithHandlers<
-                              EagerGestureRecognizer
-                            >(
-                              () => EagerGestureRecognizer(
-                                allowedButtonsFilter: (buttons) =>
-                                    buttons == kPrimaryButton,
+                  // Keep Stack parent data fixed while dragging. Translation
+                  // moves both the painted cap and its padded hit target without
+                  // requesting layout of the fader well on every pointer move.
+                  child: Transform.translate(
+                    offset: Offset(0, y - geometry.top),
+                    child: Tooltip(
+                      message: widget.onUnity == null
+                          ? '${ch.levelLabel}, unity reset requires an unmuted level within 12 dB of 0'
+                          : '${ch.levelLabel}, double-tap for unity',
+                      triggerMode: TooltipTriggerMode.manual,
+                      child: RawGestureDetector(
+                        gestures: {
+                          EagerGestureRecognizer:
+                              GestureRecognizerFactoryWithHandlers<
+                                EagerGestureRecognizer
+                              >(
+                                () => EagerGestureRecognizer(
+                                  allowedButtonsFilter: (buttons) =>
+                                      buttons == kPrimaryButton,
+                                ),
+                                (_) {},
                               ),
-                              (_) {},
-                            ),
-                      },
-                      child: Listener(
-                        behavior: HitTestBehavior.opaque,
-                        onPointerDown: (event) =>
-                            _down(event, position, geometry.travel),
-                        onPointerMove: _move,
-                        onPointerUp: _up,
-                        onPointerCancel: _cancel,
-                        child: Padding(
-                          padding: EdgeInsets.all(geometry.touchPad),
-                          child: AnimatedScale(
-                            scale: scale,
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : const Duration(milliseconds: 40),
-                            curve: Curves.easeOutCubic,
-                            child: CustomPaint(
-                              painter: _CapPainter(
-                                palette: ConsolePalette.of(context),
-                                pale: ch.master,
+                        },
+                        child: Listener(
+                          behavior: HitTestBehavior.opaque,
+                          onPointerDown: (event) =>
+                              _down(event, position, geometry.travel),
+                          onPointerMove: _move,
+                          onPointerUp: _up,
+                          onPointerCancel: _cancel,
+                          child: Padding(
+                            padding: EdgeInsets.all(geometry.touchPad),
+                            child: AnimatedScale(
+                              scale: scale,
+                              duration: MediaQuery.disableAnimationsOf(context)
+                                  ? Duration.zero
+                                  : const Duration(milliseconds: 40),
+                              curve: Curves.easeOutCubic,
+                              child: CustomPaint(
+                                painter: _CapPainter(
+                                  palette: ConsolePalette.of(context),
+                                  pale: ch.master,
+                                ),
                               ),
                             ),
                           ),
@@ -347,6 +393,13 @@ class MixerFaderCell extends StatelessWidget {
                         channel: _withFader(ch, fader),
                         compact: compact,
                         showMeter: showMeter,
+                        beginPositionEdit: () {
+                          final write = controller.beginPositionEdit(ch);
+                          return (value) {
+                            onControlFocus?.call(MixerReadoutControl.volume);
+                            write(value);
+                          };
+                        },
                         onHeldChanged: controller.setFaderHeld,
                         onTouch: () =>
                             onControlFocus?.call(MixerReadoutControl.volume),

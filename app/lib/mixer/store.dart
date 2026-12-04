@@ -72,6 +72,8 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   /// scoped to this key so two mixers, a remote host and the offline sim never
   /// inherit each other's layer or view.
   String get mixerScope;
+  /// Selected level destination, including distinct linked output members.
+  String get mixerFaderDestination;
 
   /// Descriptor-based membership of the current mixer surface. Independent
   /// of hydration, permissions, locks and whether a fader is currently ready.

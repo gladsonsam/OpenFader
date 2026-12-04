@@ -197,6 +197,46 @@ impl Engine {
         true
     }
 
+    /// Drain ready initial-read deltas under the same barrier as attach and
+    /// invalidation. Read current verified cache values here: a newer push or
+    /// write eviction must win over a value read earlier in the ready batch.
+    fn publish_initial_params(
+        &self,
+        generation: u64,
+        pending: &BTreeMap<u16, HashSet<&str>>,
+    ) -> bool {
+        let _sync = self.sync_state.lock().unwrap();
+        if self.connection_gen.load(Ordering::Acquire) != generation
+            || self.reads_suspended.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        let cache = self.param_cache.read().unwrap();
+        for (&ch, fields) in pending {
+            let Some(row) = cache.get(&ch) else { continue };
+            let values: BTreeMap<String, Value> = fields
+                .iter()
+                .filter_map(|id| row.get(*id).map(|value| ((*id).to_string(), value.clone())))
+                .collect();
+            if values.is_empty() {
+                continue;
+            }
+            let authority = Some(
+                values
+                    .keys()
+                    .map(|id| (id.clone(), "verified".to_string()))
+                    .collect(),
+            );
+            self.broadcast(Event::Params {
+                ch,
+                values,
+                key: self.active_strip_key(ch),
+                authority,
+            });
+        }
+        true
+    }
+
     /// Bus/subgroup/main display pairs arrive before channel labels or DSP.
     /// Publish each master immediately rather than waiting for assignments,
     /// solo banks, FX, or the rest of the master's snapshot to finish.
@@ -415,39 +455,60 @@ impl Engine {
                 });
             }
             let reads_stream = futures::stream::iter(pending).buffer_unordered(inflight);
-            tokio::pin!(reads_stream);
-            while let Some(read) = reads_stream.next().await {
-                if self.connection_gen.load(Ordering::Acquire) != generation {
+            // Gather only immediately ready completions. Slow/network-backed
+            // reads still stream as soon as available; push-cache reads share
+            // per-strip parameter frames without waiting for another query.
+            let ready = reads_stream.ready_chunks(64);
+            tokio::pin!(ready);
+            while let Some(batch) = ready.next().await {
+                let mut pending = BTreeMap::<u16, HashSet<&str>>::new();
+                let mut stop = false;
+                for read in batch {
+                    if self.connection_gen.load(Ordering::Acquire) != generation {
+                        return;
+                    }
+                    let (ch, id, started, result) = match read {
+                        FillRead::Done(item) => item,
+                        FillRead::Skipped => {
+                            skipped += 1;
+                            continue;
+                        }
+                        FillRead::Stop => {
+                            stop = true;
+                            break;
+                        }
+                    };
+                    if started.elapsed() >= Duration::from_millis(300) {
+                        eprintln!(
+                            "engine: {driver} slow initial read {ch}/{id}: {:?}",
+                            started.elapsed()
+                        );
+                    }
+                    match result {
+                        Ok(Ok(value)) => {
+                            self.note_read_ok(&driver, ch, id);
+                            self.apply_initial_received(ch, id, &value, Instant::now(), started);
+                            if !id.starts_with('_') {
+                                pending.entry(ch).or_default().insert(id);
+                            }
+                        }
+                        Ok(Err(e)) => {
+                            self.note_read_error(&driver, ch, id, &e);
+                        }
+                        // Per-read timeout: skip it and keep filling; the
+                        // background poller retries under its own budget.
+                        Err(_) => {}
+                    }
+                    reads += 1;
+                    if Instant::now() >= deadline {
+                        stop = true;
+                        break;
+                    }
+                }
+                if !self.publish_initial_params(generation, &pending) {
                     return;
                 }
-                let (ch, id, started, result) = match read {
-                    FillRead::Done(item) => item,
-                    FillRead::Skipped => {
-                        skipped += 1;
-                        continue;
-                    }
-                    FillRead::Stop => break 'fill,
-                };
-                if started.elapsed() >= Duration::from_millis(300) {
-                    eprintln!(
-                        "engine: {driver} slow initial read {ch}/{id}: {:?}",
-                        started.elapsed()
-                    );
-                }
-                match result {
-                    Ok(Ok(value)) => {
-                        self.note_read_ok(&driver, ch, id);
-                        self.apply_received(ch, id, &value, Instant::now(), Some(started));
-                    }
-                    Ok(Err(e)) => {
-                        self.note_read_error(&driver, ch, id, &e);
-                    }
-                    // Per-read timeout: skip it and keep filling; the
-                    // background poller retries under its own budget.
-                    Err(_) => {}
-                }
-                reads += 1;
-                if Instant::now() >= deadline {
+                if stop {
                     break 'fill;
                 }
             }

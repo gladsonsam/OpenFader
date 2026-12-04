@@ -30,6 +30,9 @@ abstract interface class _AppStoreOutputRelationshipsContract {
 }
 
 mixin _AppStoreOutputRelationships on _AppStoreContext {
+  static final _subAssignmentField = RegExp(r'^sub([1-9]\d*)$');
+  static final _sendField = RegExp(r'^send([1-9]\d*)_');
+
   @override
   OutputRelationship? _outputRelationship(String target) => engine
       .outputRelationships
@@ -96,11 +99,11 @@ mixin _AppStoreOutputRelationships on _AppStoreContext {
 
   @override
   String? _paramOutputTarget(int ch, String field) {
-    final assignment = RegExp(r'^sub([1-9]\d*)$').firstMatch(field);
+    final assignment = _subAssignmentField.firstMatch(field);
     if (assignment != null) {
       return 'subgroup/${int.parse(assignment[1]!).toString().padLeft(2, '0')}';
     }
-    final send = RegExp(r'^send([1-9]\d*)_').firstMatch(field);
+    final send = _sendField.firstMatch(field);
     if (send != null) {
       final slot = int.parse(send[1]!);
       final presentation = parameterPresentation(
@@ -116,7 +119,6 @@ mixin _AppStoreOutputRelationships on _AppStoreContext {
           .firstOrNull
           ?.target;
     }
-    final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
     final kind = engine.topology
         .where(
           (f) =>
@@ -126,16 +128,20 @@ mixin _AppStoreOutputRelationships on _AppStoreContext {
               ch < (f['first'] as num) + (f['count'] as num),
         )
         .firstOrNull?['kind'];
-    return const [
-          'bus',
-          'subgroup',
-          'main',
-          'mtx',
-          'fxsnd',
-          'dca',
-        ].contains(kind)
-        ? strip?.key
-        : null;
+    // Inputs/returns have no output relationship. Resolve the family first so
+    // each input fader sample avoids a redundant full strip lookup (this
+    // helper is also called by canonicalization and command validation).
+    if (!const [
+      'bus',
+      'subgroup',
+      'main',
+      'mtx',
+      'fxsnd',
+      'dca',
+    ].contains(kind)) {
+      return null;
+    }
+    return engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
   }
 
   @override
