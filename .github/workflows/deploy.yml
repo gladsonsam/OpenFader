@@ -46,6 +46,7 @@ jobs:
           test "$GITHUB_REF_NAME" = "v$(tr -d '\r\n' < VERSION)"
           if gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft > /tmp/release-draft; then
             test "$(cat /tmp/release-draft)" = true
+            gh release edit "$GITHUB_REF_NAME" --title "OpenFader ${GITHUB_REF_NAME#v}" --notes-file "scripts/release-notes/${GITHUB_REF_NAME#v}.md"
           else
             gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "OpenFader ${GITHUB_REF_NAME#v}" --notes-file "scripts/release-notes/${GITHUB_REF_NAME#v}.md"
           fi
@@ -129,7 +130,17 @@ jobs:
         env:
           OPENFADER_BUILD_NUMBER: ${{ github.run_number }}
           OPENFADER_PLATFORM: ${{ matrix.platform }}
-        run: python scripts/ci-build-app.py "$OPENFADER_PLATFORM" --release-only
+        run: |
+          set -euo pipefail
+          if [ "$OPENFADER_PLATFORM" = android ]; then
+            python scripts/ci-build-app.py "$OPENFADER_PLATFORM" --release-only 2>&1 | tee "$RUNNER_TEMP/android-build.log"
+            if grep -Fq "Warning: Flutter support for your project's" "$RUNNER_TEMP/android-build.log"; then
+              echo '::error::Update the Android build toolchain before publishing; Flutter reported a support warning.'
+              exit 1
+            fi
+          else
+            python scripts/ci-build-app.py "$OPENFADER_PLATFORM" --release-only
+          fi
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && inputs.upload-artifacts
         with:
