@@ -16,6 +16,14 @@ abstract interface class _AppStoreMetersContract {
   ValueNotifier<double> get levelDb;
 }
 
+// NaN is the unavailable sentinel, but ValueNotifier's equality check treats
+// NaN as changed on every poll. Keep the first transition to unavailable while
+// avoiding repeat strip builds and meter repaints until a measurement returns.
+void _setMeterLevel(ValueNotifier<double> notifier, double value) {
+  if (value.isNaN && notifier.value.isNaN) return;
+  notifier.value = value;
+}
+
 mixin _AppStoreMeters on _AppStoreContext {
   // --- meter notifiers (stable, updated in place) ---
   final List<ValueNotifier<double>> _meters = [];
@@ -57,18 +65,18 @@ mixin _AppStoreMeters on _AppStoreContext {
     final peaks = engine.stripMeterPeaks();
     for (var i = 0; i < engine.strips.length; i++) {
       final lv = peaks[i];
-      _meters[i].value = lv;
+      _setMeterLevel(_meters[i], lv);
       final ch = engine.strips[i].ch;
       final tap = _taps.putIfAbsent(ch, () => BridgeTap());
       final db = _linToDb(lv);
       if (lv.isNaN) {
-        tap.db.value = double.nan;
-        tap.peakDb.value = double.nan;
+        _setMeterLevel(tap.db, double.nan);
+        _setMeterLevel(tap.peakDb, double.nan);
         tap.clip.value = false;
         _peakAtMs.remove(ch);
         continue;
       }
-      tap.db.value = db;
+      _setMeterLevel(tap.db, db);
       final prevPeak = tap.peakDb.value;
       if (!prevPeak.isFinite || db > prevPeak) {
         tap.peakDb.value = db;
@@ -81,7 +89,7 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     final masterKey = masterProcessingTarget;
     final master = engine.outputMeter(masterKey);
-    _masterMeter.value = master.available ? master.peak : double.nan;
+    _setMeterLevel(_masterMeter, master.available ? master.peak : double.nan);
     for (final entry in _busMeters.entries) {
       final id = entry.key;
       final target = id.startsWith('solo:')
@@ -90,7 +98,10 @@ mixin _AppStoreMeters on _AppStoreContext {
           ? 'subgroup/${((int.tryParse(id.substring(8)) ?? 0) + 1).toString().padLeft(2, '0')}'
           : 'bus/${((int.tryParse(id.replaceFirst('bus', '')) ?? 0) + 1).toString().padLeft(2, '0')}';
       final measured = engine.outputMeter(target);
-      entry.value.value = measured.available ? measured.peak : double.nan;
+      _setMeterLevel(
+        entry.value,
+        measured.available ? measured.peak : double.nan,
+      );
     }
     for (final entry in _outputMeters.entries) {
       entry.value.value = engine.outputMeter(entry.key);
@@ -103,7 +114,7 @@ mixin _AppStoreMeters on _AppStoreContext {
   void _syncSelectedChannelMeters() {
     final ci = engine.strips.indexWhere((s) => s.ch == _channel);
     final lv = ci >= 0 && ci < _meters.length ? _meters[ci].value : double.nan;
-    _levelDb.value = _linToDb(lv);
+    _setMeterLevel(_levelDb, _linToDb(lv));
     _automixGain.value = engine.freshAutomixGain(_channel);
     final channels = engine.dynamicsMeterChannels;
     final dynamics = channels == null || channels.contains(_channel)

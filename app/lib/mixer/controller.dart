@@ -716,6 +716,26 @@ class MixerController extends ChangeNotifier {
     }
   }
 
+  /// Capture gesture authority before a pointer sample waits for paint. A
+  /// reconnect, destination switch or relationship/link change ends this edit;
+  /// store writes still validate current capabilities and device access.
+  ValueChanged<double> beginPositionEdit(MixerChannel ch) {
+    final engine = store.engine;
+    final session = engine.session;
+    final destination = store.mixerFaderDestination;
+    final relationships = engine.outputRelationships;
+    final pair = ch.channel == null ? null : _linkedPair(ch.channel!);
+    return (position) {
+      if (store.engine.session != session ||
+          store.mixerFaderDestination != destination ||
+          !listEquals(store.engine.outputRelationships, relationships) ||
+          (ch.channel != null && !listEquals(_linkedPair(ch.channel!), pair))) {
+        return;
+      }
+      setPosition(ch, position, selectChannel: false);
+    };
+  }
+
   bool canUnity(MixerChannel ch) {
     final law = store.engine.driver == 'sim'
         ? designLaw
