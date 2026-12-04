@@ -54,13 +54,9 @@ mixin _AppStoreMeters on _AppStoreContext {
     while (_meters.length > engine.strips.length) {
       _meters.removeLast().dispose();
     }
+    final peaks = engine.stripMeterPeaks();
     for (var i = 0; i < engine.strips.length; i++) {
-      final measured = engine.outputMeter(engine.strips[i].key);
-      final lv = measured.available
-          ? measured.peak
-          : i < engine.meters.length && engine.meters[i].isFinite
-          ? engine.meters[i].clamp(0.0, 1.0)
-          : double.nan;
+      final lv = peaks[i];
       _meters[i].value = lv;
       final ch = engine.strips[i].ch;
       final tap = _taps.putIfAbsent(ch, () => BridgeTap());
