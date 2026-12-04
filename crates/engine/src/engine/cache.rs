@@ -108,6 +108,31 @@ impl Engine {
         received: Instant,
         query_started: Option<Instant>,
     ) {
+        self.apply_received_inner(ch, param, pv, received, query_started, true);
+    }
+
+    /// Initial-fill batches defer only generic parameter delivery. Cache
+    /// authority, invalidations and typed/group events retain the normal path.
+    pub(super) fn apply_initial_received(
+        &self,
+        ch: u16,
+        param: &str,
+        pv: &ParamValue,
+        received: Instant,
+        query_started: Instant,
+    ) {
+        self.apply_received_inner(ch, param, pv, received, Some(query_started), false);
+    }
+
+    fn apply_received_inner(
+        &self,
+        ch: u16,
+        param: &str,
+        pv: &ParamValue,
+        received: Instant,
+        query_started: Option<Instant>,
+        publish_params: bool,
+    ) {
         if param.starts_with("_node/") {
             return;
         }
@@ -251,7 +276,7 @@ impl Engine {
             }
             return;
         }
-        if changed {
+        if changed && publish_params {
             // Desk-evidenced by construction (poll read or desk push
             // `apply_received` is never called with a write fallback): every
             // emitted key is explicitly marked `verified` (see `authority`).

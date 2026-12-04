@@ -676,6 +676,9 @@ mixin _AppStoreStrips on _AppStoreContext {
   String get mixerScope => _mixerViewScope;
 
   @override
+  String get mixerFaderDestination => _busId;
+
+  @override
   List<CustomMixerView> get customMixerViews =>
       PrefsService.instance.mixerViews(_mixerViewScope);
 

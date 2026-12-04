@@ -50,7 +50,7 @@
   "features": {
     "identity": {
       "state": "implemented",
-      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
+      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance.",
       "public_note": "Mixer discovery and connection are implemented.",
       "references": [
         "app/lib/screens/start.dart",
@@ -68,7 +68,9 @@
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
-        "crates/cli/src/operations.rs"
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/engine/hydration.rs",
+        "crates/engine/src/engine/cache.rs"
       ],
       "acceptance": {
         "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently.",
@@ -128,11 +130,13 @@
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
         "crates/cli/src/operations.rs",
-        "crates/engine/src/engine/conditional_controls.rs"
+        "crates/engine/src/engine/conditional_controls.rs",
+        "app/lib/state/app_store_output_relationships.dart"
       ],
       "acceptance": {
         "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
-        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
+        "local_motion": "Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput."
       }
     },
     "fader_law": {
@@ -244,7 +248,7 @@
     },
     "meters": {
       "state": "implemented",
-      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged.",
       "public_note": "Live channel meters are implemented.",
       "references": [
         "crates/proto-wing/src/driver.rs",
@@ -252,7 +256,8 @@
         "crates/engine/src/drivers/wing.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "app/lib/state/app_store_meters.dart"
       ]
     },
     "fx": {
