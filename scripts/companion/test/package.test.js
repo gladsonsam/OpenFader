@@ -11,8 +11,10 @@ import { InstanceBase } from '@companion-module/base'
 import { validateManifest } from '@companion-module/base/manifest'
 
 test('installable archive has official layout and bundled module loads without node_modules',async () => {
+  const pkg=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'))
+  const archive=fileURLToPath(new URL(`../openfader-local-${pkg.version}.tgz`,import.meta.url))
+  await rm(archive,{force:true})
   execFileSync(process.execPath,['package.mjs'],{cwd:new URL('..',import.meta.url)})
-  const archive=fileURLToPath(new URL('../openfader-local-0.1.2.tgz',import.meta.url))
   const entries=[]
   await list({file:archive,onReadEntry:entry => entries.push(entry.path)})
   assert(entries.includes('openfader-local/main.js'))
@@ -25,6 +27,7 @@ test('installable archive has official layout and bundled module loads without n
     await extract({file:archive,cwd:temp})
     const manifest=JSON.parse(await readFile(join(temp,'openfader-local/companion/manifest.json'),'utf8'))
     validateManifest(manifest,false)
+    assert.equal(manifest.version,pkg.version)
     assert.equal(manifest.runtime.apiVersion,'2.0.4')
     assert.equal(manifest.license,'GPL-3.0-or-later')
     assert.deepEqual(manifest.runtime.permissions,{'child-process':true})
