@@ -56,7 +56,7 @@ def linux_appimage(bundle, destination):
         raise RuntimeError('linuxdeploy is required to package the Linux AppImage.')
     command = [tool, '--appdir', str(appdir), '--desktop-file', str(desktop),
                '--icon-file', str(icon), '--custom-apprun', str(launcher)]
-    for name in ('openfader', 'openfader-serve', 'openfader-capture-helper'):
+    for name in ('openfader', 'openfader-serve', 'openfader-cli', 'openfader-capture-helper'):
         executable = binaries / name
         if not executable.is_file():
             raise RuntimeError(f'Missing Linux bundle component: {name}')
@@ -152,6 +152,9 @@ def main():
         app = APP / 'build/macos/Build/Products/Release/OpenFader.app'
         if not (app / 'Contents/Resources/web/flutter_bootstrap.js').is_file():
             raise RuntimeError('Mac bundle is missing the browser app.')
+        for name in ('openfader-serve', 'openfader-cli', 'openfader-capture-helper'):
+            if not (app / 'Contents/MacOS' / name).is_file():
+                raise RuntimeError(f'Missing Mac bundle component: {name}')
         # Ad-hoc sealing only. No distribution certificate or notarization.
         run('codesign', '--force', '--sign', '-', '--preserve-metadata=identifier,entitlements,flags,runtime', app)
         run('codesign', '--verify', '--deep', '--strict', app)
@@ -162,7 +165,7 @@ def main():
     elif platform in ('linux', 'windows'):
         if platform == 'linux':
             run('cargo', 'build', '--locked', '--release', '--target-dir', ROOT / 'target', '-p', 'openfader-flutter-bridge',
-                '-p', 'openfader-serve', '-p', 'openfader-audio', cwd=ROOT)
+                '-p', 'openfader-serve', '-p', 'openfader-cli', '-p', 'openfader-audio', cwd=ROOT)
         # Windows CMake builds the host, helper and bridge as part of this
         # invocation. A separate Cargo invocation churns the shared cache.
         run(flutter, 'build', platform, '--release', *flags)
@@ -171,6 +174,9 @@ def main():
             if not (bundle / 'web/flutter_bootstrap.js').is_file():
                 raise RuntimeError('Linux bundle is missing the browser app.')
             shutil.copy2(ROOT / 'target/release/libopenfader_flutter_bridge.so', bundle / 'lib')
+            for name in ('openfader-serve', 'openfader-cli', 'openfader-capture-helper'):
+                if not (bundle / name).is_file():
+                    raise RuntimeError(f'Missing Linux bundle component: {name}')
             if args.release_only:
                 linux_appimage(bundle, output(f'OpenFader-{version}-linux-x64.AppImage'))
             else:
@@ -193,7 +199,7 @@ def main():
                 raise RuntimeError('Visual C++ redistributable DLLs not found')
             for library in redist[-1].glob('*.dll'):
                 shutil.copy2(library, bundle)
-            for name in ('openfader.exe', 'openfader-serve.exe', 'openfader-capture-helper.exe',
+            for name in ('openfader.exe', 'openfader-serve.exe', 'openfader-cli.exe', 'openfader-capture-helper.exe',
                          'openfader_flutter_bridge.dll', 'flutter_windows.dll', 'msvcp140.dll', 'vcruntime140.dll'):
                 if not (bundle / name).is_file():
                     raise RuntimeError(f'Missing Windows bundle component: {name}')

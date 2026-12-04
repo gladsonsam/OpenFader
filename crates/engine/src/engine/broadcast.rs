@@ -108,6 +108,7 @@ impl Engine {
         if !existed {
             return;
         }
+        self.retire_native_requests(id);
         // Drop can run after the runtime is gone; asynchronous cleanup is best effort.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let drv = self.active_drv();

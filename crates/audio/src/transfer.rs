@@ -7,6 +7,22 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
 };
 
+// Keep the original error kind while exposing the operation and exact path.
+// An OS error alone cannot distinguish encoder I/O from publication failures.
+trait ExportIo<T> {
+    fn export_at(self, operation: &str, path: &Path) -> io::Result<T>;
+}
+impl<T> ExportIo<T> for io::Result<T> {
+    fn export_at(self, operation: &str, path: &Path) -> io::Result<T> {
+        self.map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("{operation} '{}': {error}", path.display()),
+            )
+        })
+    }
+}
+
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Stage(PathBuf);
 impl Drop for Stage {
@@ -28,7 +44,7 @@ fn stage(parent: &Path) -> io::Result<Stage> {
         match fs::create_dir(&path) {
             Ok(()) => return Ok(Stage(path)),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(e),
+            Err(e) => return Err(e).export_at("create export staging directory", &path),
         }
     }
 }
@@ -49,13 +65,14 @@ pub fn reject_link(path: &Path) -> io::Result<()> {
     }
 }
 fn no_target(path: &Path) -> io::Result<()> {
-    if path.symlink_metadata().is_ok() {
-        Err(io::Error::new(
+    match path.symlink_metadata() {
+        Ok(_) => Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "destination exists",
         ))
-    } else {
-        Ok(())
+        .export_at("refuse overwrite of export destination", path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e).export_at("inspect export destination", path),
     }
 }
 fn parent(path: &Path) -> io::Result<&Path> {
@@ -86,17 +103,29 @@ fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
     if result == 0 {
         Ok(())
     } else {
-        Err(io::Error::last_os_error())
+        Err(io::Error::last_os_error()).export_at(
+            &format!("publish export directory from '{}'", stage.display()),
+            dest,
+        )
     }
 }
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
     no_target(dest)?;
-    fs::rename(stage, dest)
+    fs::rename(stage, dest).export_at(
+        &format!("publish export directory from '{}'", stage.display()),
+        dest,
+    )
 }
 fn commit_file(stage: &Path, dest: &Path) -> io::Result<()> {
-    fs::hard_link(stage, dest)?;
-    fs::remove_file(stage)
+    fs::hard_link(stage, dest).export_at(
+        &format!(
+            "publish export file without overwrite from '{}'",
+            stage.display()
+        ),
+        dest,
+    )?;
+    fs::remove_file(stage).export_at("remove published export staging link", stage)
 }
 
 struct Wav {
@@ -344,6 +373,7 @@ pub fn copy_take(source: &Path, destination: &Path) -> io::Result<TakeManifest> 
     for s in &m.segments {
         fs::copy(source.join(&s.file), staged.join(&s.file))?;
     }
+    crate::annotations::copy_sidecars(source, &staged)?;
     publish(&staged, &m)?;
     validate_take(&staged)?;
     commit_dir(&staged, destination)?;
@@ -1017,5 +1047,756 @@ mod tests {
             .to_string_lossy()
             .starts_with(".openfader-transfer-")));
         fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Export exactly [start_frame, end_frame) and explicitly selected zero-based
+/// channels as interleaved lossless PCM24 WAV. Selection order is preserved.
+/// No inferred active channels, destination overwrite or source modification.
+pub fn export_range_wav(
+    source: &Path,
+    destination: &Path,
+    start_frame: u64,
+    end_frame: u64,
+    channels: &[usize],
+) -> io::Result<TakeManifest> {
+    no_target(destination)?;
+    let m = validate_take(source).export_at("validate export source take", source)?;
+    validate_range(&m, start_frame, end_frame, channels)?;
+    let gain = crate::take_gain::linear(&m)?;
+    let tmp = stage(parent(destination)?)?;
+    let staged = tmp.0.join("content");
+    let mut out = BufWriter::new(
+        OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+            .export_at("create staged WAV", &staged)?,
+    );
+    export_header(
+        &mut out,
+        m.sample_rate,
+        end_frame - start_frame,
+        ChannelLayout::new(channels.len() as u16)?,
+        0,
+    )?;
+    visit_range(source, &m, start_frame, end_frame, |frame| {
+        for &channel in channels {
+            let at = channel * 3;
+            let sample = i32::from_le_bytes([
+                frame[at],
+                frame[at + 1],
+                frame[at + 2],
+                if frame[at + 2] & 0x80 != 0 { 255 } else { 0 },
+            ]);
+            out.write_all(&crate::take_gain::pcm24(sample, gain).to_le_bytes()[..3])?;
+        }
+        Ok(())
+    })?;
+    if !((end_frame - start_frame) * channels.len() as u64 * 3).is_multiple_of(2) {
+        out.write_all(&[0])?;
+    }
+    out.flush().export_at("flush staged WAV", &staged)?;
+    out.get_ref()
+        .sync_all()
+        .export_at("sync staged WAV", &staged)?;
+    drop(out);
+    commit_file(&staged, destination)?;
+    Ok(m)
+}
+fn validate_range(m: &TakeManifest, start: u64, end: u64, channels: &[usize]) -> io::Result<()> {
+    if start >= end
+        || end > m.frames
+        || channels.is_empty()
+        || channels.len() > usize::from(m.channels)
+        || channels.iter().any(|c| *c >= usize::from(m.channels))
+    {
+        return Err(invalid("invalid frame range or explicit channel selection"));
+    }
+    let mut sorted = channels.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    if sorted.len() != channels.len() {
+        return Err(invalid("duplicate channel selection"));
+    }
+    Ok(())
+}
+fn visit_range(
+    source: &Path,
+    m: &TakeManifest,
+    start: u64,
+    end: u64,
+    mut visit: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()> {
+    let frame_bytes = usize::from(m.channels) * 3;
+    let mut block = vec![0u8; frame_bytes * 8192];
+    for segment in &m.segments {
+        let lo = start.max(segment.start_frame);
+        let hi = end.min(segment.start_frame + segment.frames);
+        if lo >= hi {
+            continue;
+        }
+        let segment_path = source.join(&segment.file);
+        let mut input =
+            File::open(&segment_path).export_at("open recorded audio segment", &segment_path)?;
+        input
+            .seek(SeekFrom::Start(
+                44 + (lo - segment.start_frame) * frame_bytes as u64,
+            ))
+            .export_at("seek recorded audio segment", &segment_path)?;
+        let mut left = hi - lo;
+        while left > 0 {
+            let frames = left.min(8192) as usize;
+            input
+                .read_exact(&mut block[..frames * frame_bytes])
+                .export_at("read recorded audio segment", &segment_path)?;
+            for frame in block[..frames * frame_bytes].chunks_exact(frame_bytes) {
+                visit(frame)?;
+            }
+            left -= frames as u64;
+        }
+    }
+    Ok(())
+}
+/// Export mono WAV files for only the explicitly selected active channels.
+pub fn export_range_tracks(
+    source: &Path,
+    destination: &Path,
+    start: u64,
+    end: u64,
+    active_channels: &[usize],
+) -> io::Result<TakeManifest> {
+    no_target(destination)?;
+    let m = validate_take(source).export_at("validate export source take", source)?;
+    validate_range(&m, start, end, active_channels)?;
+    let tmp = stage(parent(destination)?)?;
+    let mut tracks = Vec::new();
+    for &channel in active_channels {
+        let name = format!("track-{:03}.wav", channel + 1);
+        export_range_wav(source, &tmp.0.join(&name), start, end, &[channel])
+            .export_at("export selected mono WAV track", &tmp.0.join(&name))?;
+        tracks.push(serde_json::json!({"file":name,"source_channel":channel,"name":m.channel_names.get(channel)}));
+    }
+    let manifest_path = tmp.0.join("tracks.json");
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&manifest_path)
+        .export_at("create track manifest", &manifest_path)?;
+    serde_json::to_writer_pretty(
+        &mut f,
+        &serde_json::json!({"version":1,"sample_rate":m.sample_rate,"start_frame":start,"frames":end-start,"tracks":tracks}),
+    ).map_err(io::Error::from).export_at("write track manifest",&manifest_path)?;
+    f.sync_all()
+        .export_at("sync track manifest", &manifest_path)?;
+    drop(f);
+    commit_dir(&tmp.0, destination)
+        .export_at("publish selected WAV track directory", destination)?;
+    Ok(m)
+}
+/// MP3 is an explicit external dependency. Arguments go directly to ffmpeg,
+/// never through a shell. The selected channels are summed to mono with fixed
+/// 1/N gain (no peak normalization); take gain is applied before summing.
+pub fn export_range_mp3(
+    source: &Path,
+    destination: &Path,
+    start: u64,
+    end: u64,
+    channels: &[usize],
+) -> io::Result<TakeManifest> {
+    export_range_mp3_with_encoder(
+        source,
+        destination,
+        start,
+        end,
+        channels,
+        Path::new("ffmpeg"),
+    )
+}
+/// Same export with an explicitly selected ffmpeg executable (for packaged hosts).
+pub fn export_range_mp3_with_encoder(
+    source: &Path,
+    destination: &Path,
+    start: u64,
+    end: u64,
+    channels: &[usize],
+    encoder: &Path,
+) -> io::Result<TakeManifest> {
+    use std::process::{Command, Stdio};
+    no_target(destination)?;
+    let m = validate_take(source).export_at("validate export source take", source)?;
+    validate_range(&m, start, end, channels)?;
+    let probe = Command::new(encoder)
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| {
+            io::Error::new(e.kind(), format!("MP3 export requires ffmpeg on PATH: {e}"))
+        })?;
+    if !probe.success() {
+        return Err(invalid(
+            "ffmpeg availability check failed; MP3 export unavailable",
+        ));
+    }
+    let gain = crate::take_gain::linear(&m)?;
+    let tmp = stage(parent(destination)?)?;
+    let staged = tmp.0.join("content.mp3");
+    let mut child = Command::new(encoder)
+        .args([
+            "-nostdin",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-n",
+            "-f",
+            "s24le",
+            "-ar",
+        ])
+        .arg(m.sample_rate.to_string())
+        .args([
+            "-ac",
+            "1",
+            "-i",
+            "pipe:0",
+            "-codec:a",
+            "libmp3lame",
+            "-q:a",
+            "2",
+            "-f",
+            "mp3",
+        ])
+        .arg(&staged)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .export_at("launch ffmpeg MP3 encoder", encoder)?;
+    let mut input = child
+        .stdin
+        .take()
+        .ok_or_else(|| invalid("ffmpeg stdin unavailable"))?;
+    let streamed = (|| {
+        let mut buffer = BufWriter::new(&mut input);
+        visit_range(source, &m, start, end, |frame| {
+            let mut sum = 0i64;
+            for &c in channels {
+                let at = c * 3;
+                let sample = i32::from_le_bytes([
+                    frame[at],
+                    frame[at + 1],
+                    frame[at + 2],
+                    if frame[at + 2] & 0x80 != 0 { 255 } else { 0 },
+                ]);
+                sum += i64::from(crate::take_gain::pcm24(sample, gain));
+            }
+            buffer.write_all(&((sum / channels.len() as i64) as i32).to_le_bytes()[..3])
+        })?;
+        buffer.flush()
+    })();
+    drop(input);
+    let result = child
+        .wait_with_output()
+        .export_at("wait for ffmpeg MP3 encoding", &staged)?;
+    if !result.status.success() {
+        return Err(io::Error::other(format!(
+            "ffmpeg MP3 encoding failed: {}",
+            String::from_utf8_lossy(&result.stderr)
+        )));
+    }
+    streamed.export_at("stream selected audio into ffmpeg", &staged)?;
+    // Windows FlushFileBuffers requires write access. Reopen only the completed
+    // staging file, without create/truncate, and drop the handle before publish.
+    let completed = OpenOptions::new()
+        .write(true)
+        .open(&staged)
+        .export_at("reopen encoded MP3 with write access", &staged)?;
+    completed
+        .sync_all()
+        .export_at("sync encoded MP3", &staged)?;
+    drop(completed);
+    commit_file(&staged, destination)?;
+    Ok(m)
+}
+/// Sampling options are explicit: callers may choose sample_rate frames for a
+/// one-second window and sample_rate * 20 for a twenty-second stride. This is
+/// sampled peak detection, not a guarantee that unsampled audio is silent.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ActiveChannelAnalysisOptions {
+    pub threshold_dbfs: f64,
+    pub window_frames: u64,
+    pub stride_frames: u64,
+    pub always_include: Vec<usize>,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct AnalysisWindow {
+    pub start_frame: u64,
+    pub end_frame: u64,
+}
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct ActiveChannelAnalysis {
+    pub channels: Vec<usize>,
+    /// One entry per actual source channel, zero-based; None means sampled silence.
+    pub peaks_dbfs: Vec<Option<f64>>,
+    pub peak_absolute_pcm24: Vec<u32>,
+    pub sampled_frames: u64,
+    pub windows: Vec<AnalysisWindow>,
+    pub total_frames: u64,
+    pub sample_rate: u32,
+    pub channel_count: u16,
+    pub window_frames: u64,
+    pub stride_frames: u64,
+    pub threshold_dbfs: f64,
+    pub always_include: Vec<usize>,
+    pub signal_basis: String,
+}
+/// Read a complete take in bounded blocks, sampling the requested windows. No
+/// files are created, changed or deleted. Peaks use raw PCM24 before take gain;
+/// quiet/unsampled activity can be excluded and the complete schedule is returned.
+pub fn analyze_active_channels(
+    source: &Path,
+    options: &ActiveChannelAnalysisOptions,
+) -> io::Result<ActiveChannelAnalysis> {
+    let m = validate_take(source).export_at("validate export source take", source)?;
+    if !options.threshold_dbfs.is_finite()
+        || options.threshold_dbfs > 0.0
+        || options.window_frames == 0
+        || options.stride_frames < options.window_frames
+    {
+        return Err(invalid("analysis requires finite threshold_dbfs <= 0, positive window_frames and stride_frames >= window_frames"));
+    }
+    let mut included = options.always_include.clone();
+    included.sort_unstable();
+    included.dedup();
+    if included.len() != options.always_include.len()
+        || included.iter().any(|c| *c >= usize::from(m.channels))
+    {
+        return Err(invalid(
+            "always_include requires distinct actual zero-based channel indices",
+        ));
+    }
+    let mut peaks = vec![0u32; usize::from(m.channels)];
+    let mut windows = Vec::new();
+    let mut sampled_frames = 0u64;
+    let mut start = 0u64;
+    while start < m.frames {
+        let end = start.saturating_add(options.window_frames).min(m.frames);
+        visit_range(source, &m, start, end, |frame| {
+            for (channel, sample) in frame.as_chunks::<3>().0.iter().enumerate() {
+                let value = i32::from_le_bytes([
+                    sample[0],
+                    sample[1],
+                    sample[2],
+                    if sample[2] & 0x80 != 0 { 255 } else { 0 },
+                ]);
+                peaks[channel] = peaks[channel].max(value.unsigned_abs());
+            }
+            Ok(())
+        })?;
+        sampled_frames += end - start;
+        windows.push(AnalysisWindow {
+            start_frame: start,
+            end_frame: end,
+        });
+        let Some(next) = start.checked_add(options.stride_frames) else {
+            break;
+        };
+        start = next;
+    }
+    let peaks_dbfs: Vec<Option<f64>> = peaks
+        .iter()
+        .map(|p| (*p != 0).then(|| 20.0 * (f64::from(*p) / 8_388_608.0).log10()))
+        .collect();
+    let channels = peaks_dbfs
+        .iter()
+        .enumerate()
+        .filter_map(|(channel, peak)| {
+            (included.binary_search(&channel).is_ok()
+                || peak.is_some_and(|p| p >= options.threshold_dbfs))
+            .then_some(channel)
+        })
+        .collect();
+    Ok(ActiveChannelAnalysis {channels,peaks_dbfs,peak_absolute_pcm24:peaks,sampled_frames,windows,total_frames:m.frames,sample_rate:m.sample_rate,channel_count:m.channels,window_frames:options.window_frames,stride_frames:options.stride_frames,threshold_dbfs:options.threshold_dbfs,always_include:options.always_include.clone(),signal_basis:"sampled raw recorded PCM24 peaks before saved take gain; 0 dBFS = absolute 8388608; unsampled activity is unknown; channel indices are zero-based".into()})
+}
+
+/// Export a full-service MP3, snapshot-derived section MP3s, and explicit active
+/// channel WAV tracks for every section in one new directory. Numeric filenames
+/// avoid interpreting snapshot labels as paths; sections.json retains verbatim labels.
+/// Compatibility: MP3 averages these same selected channels. Use
+/// export_sections_with_options to choose an independent explicit main mix pair.
+pub fn export_sections(
+    source: &Path,
+    destination: &Path,
+    active_channels: &[usize],
+) -> io::Result<Vec<crate::annotations::Section>> {
+    export_sections_with_options(source, destination, active_channels, active_channels)
+}
+/// Export MP3 using only the explicitly selected mix channels (for example an
+/// explicitly mapped main LR pair), independently of selected active raw tracks.
+/// No main-bus mapping is inferred. MP3 is mono average of mix_channels; section
+/// WAV and multitracks use track_channels. The compatibility wrapper above uses
+/// its selected channels for both purposes.
+pub fn export_sections_with_options(
+    source: &Path,
+    destination: &Path,
+    track_channels: &[usize],
+    mix_channels: &[usize],
+) -> io::Result<Vec<crate::annotations::Section>> {
+    no_target(destination)?;
+    let m = validate_take(source).export_at("validate export source take", source)?;
+    validate_range(&m, 0, m.frames, track_channels)?;
+    validate_range(&m, 0, m.frames, mix_channels)?;
+    let sections = crate::annotations::sections(source)
+        .export_at("derive snapshot section boundaries", source)?;
+    let tmp = stage(parent(destination)?)?;
+    export_range_mp3(
+        source,
+        &tmp.0.join("full-service.mp3"),
+        0,
+        m.frames,
+        mix_channels,
+    )
+    .export_at(
+        "encode and publish full-service MP3",
+        &tmp.0.join("full-service.mp3"),
+    )?;
+    export_range_tracks(
+        source,
+        &tmp.0.join("full-service-tracks"),
+        0,
+        m.frames,
+        track_channels,
+    )
+    .export_at(
+        "export full-service selected WAV tracks",
+        &tmp.0.join("full-service-tracks"),
+    )?;
+    for s in &sections {
+        let prefix = format!("section-{:03}", s.index + 1);
+        export_range_mp3(
+            source,
+            &tmp.0.join(format!("{prefix}.mp3")),
+            s.start_frame,
+            s.end_frame,
+            mix_channels,
+        )
+        .export_at(
+            "encode and publish section MP3",
+            &tmp.0.join(format!("{prefix}.mp3")),
+        )?;
+        export_range_wav(
+            source,
+            &tmp.0.join(format!("{prefix}.wav")),
+            s.start_frame,
+            s.end_frame,
+            track_channels,
+        )
+        .export_at(
+            "export section interleaved WAV",
+            &tmp.0.join(format!("{prefix}.wav")),
+        )?;
+        export_range_tracks(
+            source,
+            &tmp.0.join(format!("{prefix}-tracks")),
+            s.start_frame,
+            s.end_frame,
+            track_channels,
+        )
+        .export_at(
+            "export section selected WAV tracks",
+            &tmp.0.join(format!("{prefix}-tracks")),
+        )?;
+    }
+    let manifest_path = tmp.0.join("sections.json");
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&manifest_path)
+        .export_at("create section manifest", &manifest_path)?;
+    serde_json::to_writer_pretty(
+        &mut f,
+        &serde_json::json!({"version":1,"source_take":source.file_name().and_then(|s|s.to_str()),"active_channels":track_channels,"track_channels":track_channels,"mix_channels":mix_channels,"channel_index_base":0,"mp3_mix":"mono sum of explicit mix_channels at fixed 1/N gain; saved take gain applied before sum; independent of selected raw tracks","sections":sections}),
+    ).map_err(io::Error::from).export_at("write section manifest",&manifest_path)?;
+    f.sync_all()
+        .export_at("sync section manifest", &manifest_path)?;
+    drop(f);
+    commit_dir(&tmp.0, destination).export_at("publish complete section bundle", destination)?;
+    Ok(sections)
+}
+
+#[cfg(test)]
+mod range_export_tests {
+    use super::*;
+    #[test]
+    fn sections_stream_exact_selected_pcm_across_segments_without_overwrite() {
+        for channels in [2, 5] {
+            let root = std::env::temp_dir().join(format!(
+                "range-export-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let source = root.join("take");
+            let mut w = TakeWriter::create_with_layout(
+                &source,
+                48000,
+                3,
+                ChannelLayout::new(channels).unwrap(),
+            )
+            .unwrap();
+            let samples: Vec<i32> = (0..7)
+                .flat_map(|frame| (0..channels).map(move |ch| frame * 100 + i32::from(ch)))
+                .collect();
+            w.append_interleaved(&samples).unwrap();
+            w.finish().unwrap();
+            let dest = root.join("section.wav");
+            export_range_wav(&source, &dest, 2, 6, &[usize::from(channels) - 1, 0]).unwrap();
+            let mut f = File::open(&dest).unwrap();
+            let wav = parse(&mut f).unwrap();
+            assert_eq!((wav.frames, wav.channels), (4, 2));
+            f.seek(SeekFrom::Start(wav.offset)).unwrap();
+            let mut data = vec![0; 24];
+            f.read_exact(&mut data).unwrap();
+            let expected: Vec<u8> = (2..6)
+                .flat_map(|frame| [frame * 100 + i32::from(channels) - 1, frame * 100])
+                .flat_map(|s| s.to_le_bytes()[..3].to_vec())
+                .collect();
+            assert_eq!(data, expected);
+            assert!(export_range_wav(&source, &dest, 0, 1, &[0]).is_err());
+            assert!(export_range_wav(&source, &root.join("bad.wav"), 0, 8, &[0]).is_err());
+            assert!(export_range_wav(&source, &root.join("bad.wav"), 0, 1, &[0, 0]).is_err());
+            export_range_tracks(&source, &root.join("tracks"), 1, 4, &[1]).unwrap();
+            assert!(root.join("tracks/track-002.wav").exists());
+            assert!(!root.join("tracks/track-001.wav").exists());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test]
+    fn mp3_dependency_failure_and_real_encoder_preserve_sources() {
+        let root = std::env::temp_dir().join(format!(
+            "mp3-export-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&root).unwrap();
+        let source = root.join("take");
+        let mut w =
+            TakeWriter::create_with_layout(&source, 48000, 1024, ChannelLayout::new(3).unwrap())
+                .unwrap();
+        let samples: Vec<i32> = (0..4800)
+            .flat_map(|i| [if i % 100 < 50 { 1000000 } else { -1000000 }, 0, 200000])
+            .collect();
+        w.append_interleaved(&samples).unwrap();
+        w.finish().unwrap();
+        let before = fs::read(source.join("manifest.json")).unwrap();
+        let missing = root.join("missing.mp3");
+        let err = export_range_mp3_with_encoder(
+            &source,
+            &missing,
+            0,
+            4800,
+            &[0, 2],
+            &root.join("nonexistent-ffmpeg"),
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("requires ffmpeg"));
+        assert!(!missing.exists());
+        // Exercise the real dependency when present, without requiring it for
+        // lossless storage tests or silently treating absence as MP3 success.
+        if std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            let dest = root.join("mix.mp3");
+            export_range_mp3(&source, &dest, 0, 4800, &[0, 2]).unwrap();
+            let decoded = std::process::Command::new("ffmpeg")
+                .args(["-v", "error", "-i"])
+                .arg(&dest)
+                .args(["-f", "s24le", "-acodec", "pcm_s24le", "pipe:1"])
+                .output()
+                .unwrap();
+            assert!(decoded.status.success());
+            assert_eq!(decoded.stdout.len(), 4800 * 3);
+            assert!(export_range_mp3(&source, &dest, 0, 4800, &[0]).is_err());
+            let sections = export_sections(&source, &root.join("sections"), &[0, 2]).unwrap();
+            assert_eq!(sections.len(), 1);
+            assert!(root.join("sections/full-service.mp3").exists());
+            assert!(root
+                .join("sections/section-001-tracks/track-003.wav")
+                .exists());
+            assert!(!root
+                .join("sections/section-001-tracks/track-002.wav")
+                .exists());
+        }
+        assert_eq!(fs::read(source.join("manifest.json")).unwrap(), before);
+        fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn sampled_active_channels_report_peaks_windows_and_explicit_inclusions() {
+        for channels in [2u16, 5] {
+            let root = std::env::temp_dir().join(format!(
+                "active-analysis-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let source = root.join("take");
+            let mut writer = TakeWriter::create_with_layout(
+                &source,
+                48000,
+                7,
+                ChannelLayout::new(channels).unwrap(),
+            )
+            .unwrap();
+            let mut samples = vec![0i32; 45 * usize::from(channels)];
+            samples[0] = 1_000_000;
+            samples[15 * usize::from(channels) + 1] = 2_000_000;
+            if channels == 5 {
+                samples[42 * 5 + 4] = 400_000;
+                samples[20 * 5 + 3] = 5;
+            }
+            writer.append_interleaved(&samples).unwrap();
+            writer.finish().unwrap();
+            let before = fs::read(source.join("manifest.json")).unwrap();
+            let options = ActiveChannelAnalysisOptions {
+                threshold_dbfs: -40.0,
+                window_frames: 10,
+                stride_frames: 20,
+                always_include: vec![if channels == 2 { 1 } else { 2 }],
+            };
+            let result = analyze_active_channels(&source, &options).unwrap();
+            assert_eq!(
+                result.channels,
+                if channels == 2 {
+                    vec![0, 1]
+                } else {
+                    vec![0, 2, 4]
+                }
+            );
+            assert_eq!(result.peak_absolute_pcm24[0], 1_000_000);
+            assert_eq!(result.peak_absolute_pcm24[1], 0);
+            assert_eq!(result.peaks_dbfs[1], None);
+            assert!(
+                (result.peaks_dbfs[0].unwrap() - 20.0 * (1_000_000.0f64 / 8_388_608.0).log10())
+                    .abs()
+                    < 1e-10
+            );
+            assert_eq!(result.sampled_frames, 25);
+            assert_eq!(result.total_frames, 45);
+            assert_eq!(result.channel_count, channels);
+            assert_eq!(
+                result
+                    .windows
+                    .iter()
+                    .map(|w| (w.start_frame, w.end_frame))
+                    .collect::<Vec<_>>(),
+                vec![(0, 10), (20, 30), (40, 45)]
+            );
+            assert!(serde_json::to_value(&result).unwrap()["signal_basis"]
+                .as_str()
+                .unwrap()
+                .contains("unsampled activity is unknown"));
+            for bad in [
+                ActiveChannelAnalysisOptions {
+                    threshold_dbfs: f64::NAN,
+                    ..options.clone()
+                },
+                ActiveChannelAnalysisOptions {
+                    window_frames: 0,
+                    ..options.clone()
+                },
+                ActiveChannelAnalysisOptions {
+                    stride_frames: 5,
+                    ..options.clone()
+                },
+                ActiveChannelAnalysisOptions {
+                    always_include: vec![usize::from(channels)],
+                    ..options.clone()
+                },
+                ActiveChannelAnalysisOptions {
+                    always_include: vec![0, 0],
+                    ..options.clone()
+                },
+            ] {
+                assert!(analyze_active_channels(&source, &bad).is_err());
+            }
+            assert_eq!(fs::read(source.join("manifest.json")).unwrap(), before);
+            assert!(!source.join("annotations.lock").exists());
+            fs::remove_dir_all(root).unwrap();
+        }
+    }
+    #[test]
+    fn section_mp3_uses_independent_explicit_mix_while_raw_tracks_retain_signal() {
+        if !std::process::Command::new("ffmpeg")
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        for channels in [2u16, 5] {
+            let root = std::env::temp_dir().join(format!(
+                "explicit-section-mix-{}-{}",
+                std::process::id(),
+                NEXT.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir(&root).unwrap();
+            let source = root.join("take");
+            let mut writer = TakeWriter::create_with_layout(
+                &source,
+                48000,
+                2000,
+                ChannelLayout::new(channels).unwrap(),
+            )
+            .unwrap();
+            let mut samples = vec![0i32; 4800 * usize::from(channels)];
+            for frame in 0..4800 {
+                samples[frame * usize::from(channels)] = if frame % 100 < 50 {
+                    4_000_000
+                } else {
+                    -4_000_000
+                };
+            }
+            writer.append_interleaved(&samples).unwrap();
+            writer.finish().unwrap();
+            let mix = if channels == 2 { vec![1] } else { vec![3, 4] };
+            let destination = root.join("sections");
+            export_sections_with_options(&source, &destination, &[0], &mix).unwrap();
+            let metadata: serde_json::Value =
+                serde_json::from_reader(File::open(destination.join("sections.json")).unwrap())
+                    .unwrap();
+            assert_eq!(metadata["mix_channels"], serde_json::json!(mix));
+            assert_eq!(metadata["track_channels"], serde_json::json!([0]));
+            for name in ["full-service.mp3", "section-001.mp3"] {
+                let decoded = std::process::Command::new("ffmpeg")
+                    .args(["-v", "error", "-i"])
+                    .arg(destination.join(name))
+                    .args(["-f", "s24le", "-acodec", "pcm_s24le", "pipe:1"])
+                    .output()
+                    .unwrap();
+                assert!(decoded.status.success());
+                assert_eq!(decoded.stdout.len(), 4800 * 3);
+                assert!(
+                    decoded.stdout.iter().all(|b| *b == 0),
+                    "raw channel signal leaked into explicit silent mix"
+                );
+            }
+            let mut raw =
+                File::open(destination.join("full-service-tracks/track-001.wav")).unwrap();
+            let wav = parse(&mut raw).unwrap();
+            raw.seek(SeekFrom::Start(wav.offset)).unwrap();
+            let mut first = [0u8; 3];
+            raw.read_exact(&mut first).unwrap();
+            assert_eq!(first, 4_000_000i32.to_le_bytes()[..3]);
+            assert!(!destination
+                .join("full-service-tracks/track-002.wav")
+                .exists());
+            fs::remove_dir_all(root).unwrap();
+        }
     }
 }

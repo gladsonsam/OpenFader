@@ -26,7 +26,10 @@
     "app/lib/main.dart",
     "app/lib/screens/settings/appearance.dart",
     "app/windows/runner/flutter_window.cpp",
-    "app/windows/runner/main.cpp"
+    "app/windows/runner/main.cpp",
+    "crates/audio/src/annotations.rs",
+    "crates/audio/src/transfer.rs",
+    "crates/audio/src/bin/openfader-capture-helper.rs"
   ],
   "source_globs": [
     "crates/audio/src/**/*.rs"
@@ -115,7 +118,7 @@
   "features": {
     "recording": {
       "state": "implemented",
-      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Windows session-end finalization is implemented in the host and covered by helper lifecycle fixtures. Real Windows shutdown/sign-out, physical audio timing, OS interfaces and both iOS simulators still require verification. Both transport views use the shared DAW arrangement; recording shows live waveforms and idle tracks use the selected audio interface descriptors. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
+      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Windows session-end finalization is implemented in the host and covered by helper lifecycle fixtures. Real Windows shutdown/sign-out, physical audio timing, OS interfaces and both iOS simulators still require verification. Both transport views use the shared DAW arrangement; recording shows live waveforms and idle tracks use the selected audio interface descriptors. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed. Local CLI/MCP recorder adapter wiring is present; exact-platform and physical audio acceptance remains Testing needed. Take-scoped fsynced annotation journals, durable event-ID deduplication and callback-observed sample-zero clock anchors are implemented in the audio helper. The anchor identifies host callback observation, not physical sample time; device latency remains unknown. Physical cross-device timing remains Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
@@ -124,8 +127,19 @@
         "app/lib/screens/recorder.dart",
         "app/lib/screens/recorder_arrangement.dart",
         "app/lib/shell/recorder_store.dart",
-        "crates/audio/src/take_gain.rs"
-      ]
+        "crates/audio/src/take_gain.rs",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/audio/src/annotations.rs",
+        "crates/audio/src/transfer.rs"
+      ],
+      "acceptance": {
+        "local_automation": "Authenticated local CLI/MCP recorder state/start/stop uses the existing host coordinator and actual selected OS audio interface counts/rates independently of mixer connectivity. Require explicit take identity, preserve active-transport guards, finalize capture on stop and expose failures/uncertain receipts. Replay identical request IDs without duplicate take creation or transport transitions; timeout/disconnect must not abandon writer finalization. Verify actual PCM and OS/driver behavior on each host platform; generic engine completion is not physical capture evidence.",
+        "annotations": "Persist take identity, verbatim labels, snapshot slot including Off/unnamed boundaries, stable event IDs, exact frame and observed source timestamp with clock authority. Derive snapshot frames only from persisted OS-monotonic callback anchor and actual source ingress observations; reject prerecord events, wrong take, unavailable clocks and gaps. Retry writer-lag events only after fsynced audio advances; drain pending events against finalized take after stop. Manual marks require explicit recorded frame and source time without requiring a mixer. Verify exact physical latency independently; host callback observation is not mixer event time or ADC time."
+      }
     },
     "take_browser": {
       "state": "implemented",
@@ -144,27 +158,37 @@
     },
     "export_tracks": {
       "state": "implemented",
-      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and both iOS simulators still require verification. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
+      "reason": "Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and manual UI verification still require verification. Shared host recording/playback is implemented with saved capture provenance, explicit imported-track mapping, silent output preparation and persistent playback transport. Physical audio timing, OS interfaces and both iOS simulators still require verification. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed. Streaming frame-range WAV/MP3 and snapshot-derived section exports are implemented with explicit zero-based active-channel selection, numeric filenames and verbatim boundary metadata. MP3 requires ffmpeg on PATH and surfaces missing encoder/dependency errors. Export writes a new destination and preserves recording sources. Platform packaging and physical audio acceptance remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
         "app/lib/shell/recorder_store.dart",
-        "crates/audio/src/take_gain.rs"
-      ]
+        "crates/audio/src/take_gain.rs",
+        "crates/audio/src/annotations.rs",
+        "crates/audio/src/transfer.rs"
+      ],
+      "acceptance": {
+        "sections": "Export full-service and snapshot-boundary sections preserving repeated labels, Off and unnamed boundaries. Use actual manifest channel count and explicitly selected active channels; never infer channels from a mixer default. Verify frame-exact segmented WAV PCM, no overwrite, missing ffmpeg handling and actual MP3 decode. MP3 mix is documented mono sum with fixed 1/N channel gain and saved take gain; mono track WAVs remain lossless. New destination publication must preserve originals on failure. Select MP3 mix channels independently from raw multitracks using an explicit main-mix mapping; never average all active microphones into a requested main LR delivery. Compatibility export API uses the same explicit selection for both only when no independent mix is requested. Sampled raw-channel peak analysis requires an explicit finite dBFS threshold, window and stride, returns actual indices/peaks/complete sampling schedule, and always includes only explicitly requested channels; unsampled activity remains unknown."
+      }
     },
     "export_mix": {
       "state": "implemented",
-      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed.",
+      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Saved per-take audio gain is implemented for playback and WAV export; physical level/clipping and simulator verification remain Testing needed. Streaming frame-range WAV/MP3 and snapshot-derived section exports are implemented with explicit zero-based active-channel selection, numeric filenames and verbatim boundary metadata. MP3 requires ffmpeg on PATH and surfaces missing encoder/dependency errors. Export writes a new destination and preserves recording sources. Platform packaging and physical audio acceptance remain Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
         "app/lib/shell/recorder_store.dart",
-        "crates/audio/src/take_gain.rs"
-      ]
+        "crates/audio/src/take_gain.rs",
+        "crates/audio/src/annotations.rs",
+        "crates/audio/src/transfer.rs"
+      ],
+      "acceptance": {
+        "sections": "Export full-service and snapshot-boundary sections preserving repeated labels, Off and unnamed boundaries. Use actual manifest channel count and explicitly selected active channels; never infer channels from a mixer default. Verify frame-exact segmented WAV PCM, no overwrite, missing ffmpeg handling and actual MP3 decode. MP3 mix is documented mono sum with fixed 1/N channel gain and saved take gain; mono track WAVs remain lossless. New destination publication must preserve originals on failure. Select MP3 mix channels independently from raw multitracks using an explicit main-mix mapping; never average all active microphones into a requested main LR delivery. Compatibility export API uses the same explicit selection for both only when no independent mix is requested. Sampled raw-channel peak analysis requires an explicit finite dBFS threshold, window and stride, returns actual indices/peaks/complete sampling schedule, and always includes only explicitly requested channels; unsampled activity remains unknown."
+      }
     },
     "import_takes": {
       "state": "implemented",
@@ -191,18 +215,29 @@
     },
     "recovery": {
       "state": "implemented",
-      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate.",
+      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Local CLI/MCP recorder adapter wiring is present; exact-platform and physical audio acceptance remains Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
         "crates/serve/src/soundcheck.rs",
         "app/lib/screens/recorder.dart",
-        "app/lib/shell/recorder_store.dart"
-      ]
+        "app/lib/shell/recorder_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs",
+        "crates/audio/src/annotations.rs",
+        "crates/audio/src/transfer.rs"
+      ],
+      "acceptance": {
+        "local_automation": "For local CLI/MCP recording start/stop, distinguish an HTTP timeout, client exit or uncertain receipt from actual recorder termination. Inspect recorder state and reuse the identical request ID on the same host without redispatch; never retry writes with a new ID automatically. After host loss/restart, expose deduplication lifetime and durable take/checkpoint state, preserve sources and verify actual writer finalization/recovery on each OS/audio driver.",
+        "annotation_journal": "After restart, replay identical IDs without duplicating events and reject payload conflicts. Fsync each append; preserve a torn tail in an exclusive fsynced backup before truncation. Refuse corruption of complete records without rewriting the journal. Never silently discard annotation boundaries outside recovered audio. Persist callback/writer failures and interrupted-take recovery in capture-integrity.jsonl plus source-gap evidence independently of new native events. Reading a saved clock merges durable integrity evidence into failed=true. Recovered WAV/native export remains available; complete section segmentation must stay visibly uncertain."
+      }
     },
     "remote_recorder": {
       "state": "partial",
-      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Desktop browser hosting has a persistent start/stop choice and transient overlay feedback; Linux host restart, saved disable, bind-failure and fixed-layout UI checks pass; other desktop platforms remain Testing needed. Native and browser server discovery advertisements and client rows are implemented; combined build, local roundtrip, platform permission and physical-device acceptance remain Testing needed.",
+      "reason": "Recorder implementation is present in the host coordinator, audio engine and recorder UI. OS/audio-device verification is separate. Desktop browser hosting has a persistent start/stop choice and transient overlay feedback; Linux host restart, saved disable, bind-failure and fixed-layout UI checks pass; other desktop platforms remain Testing needed. Native and browser server discovery advertisements and client rows are implemented; combined build, local roundtrip, platform permission and physical-device acceptance remain Testing needed. Local CLI/MCP recorder adapter wiring is present; exact-platform and physical audio acceptance remains Testing needed.",
       "references": [
         "crates/audio/src/lib.rs",
         "crates/serve/src/recorder.rs",
@@ -217,8 +252,17 @@
         "crates/transport/src/server_discovery.rs",
         "app/lib/engine.dart",
         "app/lib/screens/start.dart",
-        "app/lib/shell/connection_store.dart"
-      ]
+        "app/lib/shell/connection_store.dart",
+        "crates/serve/src/automation.rs",
+        "crates/cli/src/main.rs",
+        "crates/cli/src/host.rs",
+        "crates/cli/src/mcp.rs",
+        "crates/cli/src/operations.rs"
+      ],
+      "acceptance": {
+        "local_automation": "Local CLI/MCP is an explicit local-host administration path, separate from paired remote recorder access. Validate protected descriptor/token access, missing/invalid credentials, remote-audience rejection and listener isolation. State and errors remain available without a network mixer; local-only authentication must not grant LAN administration or alter browser/native listener choices. Verify request deduplication, uncertain outcomes and packaging/session-descriptor discovery on each desktop OS.",
+        "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action."
+      }
     },
     "input_monitoring": {
       "state": "partial",

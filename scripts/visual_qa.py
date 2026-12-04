@@ -74,6 +74,8 @@ def build(bundle):
             "-p",
             "openfader-serve",
             "-p",
+            "openfader-cli",
+            "-p",
             "openfader-audio",
         ],
         cwd=ROOT,

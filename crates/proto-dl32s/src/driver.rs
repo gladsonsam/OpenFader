@@ -107,11 +107,17 @@ impl MixerDriver for Dl32sDriver {
 
     fn fx_reset_targets(&self) -> Vec<String> {
         let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
-        self.native.lock().ok().filter(|n| n.generation == generation && n.view.connected)
-            .map(|n| n.fx.reset_targets()).unwrap_or_default()
+        self.native
+            .lock()
+            .ok()
+            .filter(|n| n.generation == generation && n.view.connected)
+            .map(|n| n.fx.reset_targets())
+            .unwrap_or_default()
     }
     async fn reset_fx_guarded(
-        &self, target: &str, snapshot: &[openfader_core::destinations::DestinationControl],
+        &self,
+        target: &str,
+        snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
         self.write_fx_reset_guarded(target, snapshot, context).await
@@ -120,11 +126,14 @@ impl MixerDriver for Dl32sDriver {
         crate::fx::factory::presets()
     }
     async fn apply_fx_preset_guarded(
-        &self, target: &str, values: &openfader_core::fx::FxPresetValues,
+        &self,
+        target: &str,
+        values: &openfader_core::fx::FxPresetValues,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        self.write_fx_preset_guarded(target, values, snapshot, context).await
+        self.write_fx_preset_guarded(target, values, snapshot, context)
+            .await
     }
 
     async fn set_fx_control_guarded(
@@ -705,6 +714,25 @@ impl MixerDriver for Dl32sDriver {
         &["in"]
     }
 
+    async fn snapshot_history(
+        &self,
+        cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
+        let session = self.session.lock().await;
+        match session.as_ref() {
+            Some(session) => session.snapshot_history(cursor),
+            None => openfader_core::snapshot_history::SnapshotHistoryBatch::unavailable(
+                "Provider disconnected; previous in-memory history unavailable",
+            ),
+        }
+    }
+    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        self.session
+            .lock()
+            .await
+            .as_ref()
+            .map(|session| session.subscribe_snapshot_history())
+    }
     fn native_library(&self) -> Option<serde_json::Value> {
         self.library_inventory()
     }

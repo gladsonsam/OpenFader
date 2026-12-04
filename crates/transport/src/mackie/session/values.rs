@@ -350,3 +350,63 @@ impl MackieSession {
         self.cached_type2_verified(address).map(|v| v != 0)
     }
 }
+
+impl MackieSession {
+    pub fn snapshot_history(
+        &self,
+        cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
+        self.caches
+            .snapshot_history
+            .lock()
+            .expect("snapshot history poisoned")
+            .read(cursor)
+    }
+    pub fn subscribe_snapshot_history(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.caches.snapshot_history_tx.subscribe()
+    }
+}
+
+impl MackieSession {
+    pub fn snapshot_name_witness(
+        &self,
+    ) -> Option<openfader_core::snapshot_history::SnapshotNameWitness> {
+        self.caches
+            .verified_snapshot_names
+            .lock()
+            .expect("snapshot names poisoned")
+            .witness()
+    }
+    pub fn publish_verified_snapshot_names(
+        &self,
+        witness: &openfader_core::snapshot_history::SnapshotNameWitness,
+        names: std::collections::BTreeMap<u32, String>,
+    ) -> bool {
+        self.caches
+            .verified_snapshot_names
+            .lock()
+            .expect("snapshot names poisoned")
+            .publish(witness, names)
+    }
+    pub fn invalidate_snapshot_names(&self) {
+        self.caches
+            .verified_snapshot_names
+            .lock()
+            .expect("snapshot names poisoned")
+            .invalidate();
+        self.caches
+            .snapshot_names_pushed
+            .lock()
+            .expect("snapshot names poisoned")
+            .clear();
+    }
+}
+impl super::MackieValueCache {
+    pub fn current_snapshot_pushed(&self) -> Option<u32> {
+        self.caches
+            .current_snapshot_pushed
+            .lock()
+            .ok()
+            .and_then(|v| *v)
+    }
+}

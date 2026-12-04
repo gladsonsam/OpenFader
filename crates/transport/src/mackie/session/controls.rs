@@ -54,6 +54,7 @@ impl MackieSession {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         let body = build_snapshot_save(snapshot_1_based, epoch, name);
+        self.invalidate_snapshot_names();
         self.send_request(Command::ShowSnapshot, body, REQUEST_TIMEOUT)
             .await?;
         // No echo comes back for our own save; cache it like the relay would.
@@ -79,11 +80,18 @@ impl MackieSession {
         let epoch = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_secs();
+        let dispatch = || {
+            if !authorize() {
+                return false;
+            }
+            self.invalidate_snapshot_names();
+            true
+        };
         self.send_request_guarded(
             Command::ShowSnapshot,
             build_snapshot_save(slot, epoch, name),
             REQUEST_TIMEOUT,
-            authorize,
+            &dispatch,
         )
         .await?;
         Ok(())
@@ -105,7 +113,14 @@ impl MackieSession {
         } else {
             super::super::names::build_snapshot_store(slot, timestamp)?
         };
-        self.send_request_guarded(Command::ShowSnapshot, body, REQUEST_TIMEOUT, authorize)
+        let dispatch = || {
+            if !authorize() {
+                return false;
+            }
+            self.invalidate_snapshot_names();
+            true
+        };
+        self.send_request_guarded(Command::ShowSnapshot, body, REQUEST_TIMEOUT, &dispatch)
             .await?;
         self.caches.snapshot_names.lock().unwrap().clear();
         Ok(())
@@ -225,6 +240,7 @@ impl MackieSession {
             .map(|d| d.as_secs())
             .unwrap_or(0) as u32;
         let body = super::super::names::build_snapshot_delete(snapshot_1_based, epoch)?;
+        self.invalidate_snapshot_names();
         self.send_request(Command::ShowSnapshot, body, REQUEST_TIMEOUT)
             .await?;
         if let Ok(mut c) = self.caches.snapshot_names.lock() {

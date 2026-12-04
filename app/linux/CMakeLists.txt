@@ -127,7 +127,7 @@ if(NOT CMAKE_BUILD_TYPE MATCHES "Debug")
     COMPONENT Runtime)
 endif()
 
-# The recorder host and isolated capture helper live alongside the runner.
+# The recorder host, CLI and isolated capture helper live alongside the runner.
 if(DEFINED ENV{CARGO_TARGET_DIR})
   set(OPENFADER_CARGO_TARGET "$ENV{CARGO_TARGET_DIR}")
 else()
@@ -139,6 +139,7 @@ else()
   set(OPENFADER_RUST_PROFILE release)
 endif()
 install(PROGRAMS "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-serve"
+  "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-cli"
   "${OPENFADER_CARGO_TARGET}/${OPENFADER_RUST_PROFILE}/openfader-capture-helper"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
 

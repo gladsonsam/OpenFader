@@ -12,7 +12,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = 'x86_64-pc-windows-msvc'
-NATIVE = ('openfader-serve.exe', 'openfader-capture-helper.exe',
+NATIVE = ('openfader-serve.exe', 'openfader-cli.exe', 'openfader-capture-helper.exe',
           'openfader_flutter_bridge.dll')
 
 
@@ -60,9 +60,9 @@ def main():
     # actual compiler, headers and libraries; no vcvarsall.bat is needed.
     env['VCINSTALLDIR'] = env.get('VCINSTALLDIR', 'cargo-xwin')
     command = ['cargo', 'xwin', 'build', '--target', TARGET, '--release', '--locked',
-               '-p', 'openfader-serve', '-p', 'openfader-flutter-bridge',
+               '-p', 'openfader-serve', '-p', 'openfader-cli', '-p', 'openfader-flutter-bridge',
                '-p', 'openfader-audio', '--bin', 'openfader-serve',
-               '--bin', 'openfader-capture-helper', '--lib']
+               '--bin', 'openfader-cli', '--bin', 'openfader-capture-helper', '--lib']
     subprocess.run(command, cwd=ROOT, env=env, check=True)
     commit = output('git', 'rev-parse', 'HEAD')
     dest.mkdir(parents=True, exist_ok=True)
