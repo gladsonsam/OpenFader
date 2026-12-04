@@ -66,8 +66,9 @@ class OutputMeterSample {
   final OutputMeterVm meter;
   final DateTime sampledAt;
   const OutputMeterSample(this.meter, this.sampledAt);
-  bool get isFresh =>
-      DateTime.now().difference(sampledAt) < const Duration(seconds: 1);
+  bool get isFresh => isFreshAt(DateTime.now());
+  bool isFreshAt(DateTime now) =>
+      now.difference(sampledAt) < const Duration(seconds: 1);
 }
 
 /// Validates the optional target-keyed R2 stream independently of widget state.
