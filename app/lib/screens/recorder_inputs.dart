@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
@@ -51,7 +52,8 @@ String _nameAt(Map state, int count, int i) {
       (auto[i] as String).trim().isNotEmpty) {
     return auto[i] as String;
   }
-  return 'Input ${i + 1}';
+  // Same placeholder as the timeline, so saving one name keeps the others.
+  return 'Channel ${i + 1}';
 }
 
 String? _sourceAt(Map state, int count, int i) {
@@ -222,17 +224,28 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
             children: [
               Expanded(
                 child: _finding
-                    ? TextField(
-                        controller: _find,
-                        autofocus: true,
-                        style: TextStyle(
-                          color: ConsolePalette.of(context).text,
+                    ? CallbackShortcuts(
+                        // Escape ends the search instead of closing the panel.
+                        bindings: {
+                          const SingleActivator(
+                            LogicalKeyboardKey.escape,
+                          ): () => setState(() {
+                            _finding = false;
+                            _find.clear();
+                          }),
+                        },
+                        child: TextField(
+                          controller: _find,
+                          autofocus: true,
+                          style: TextStyle(
+                            color: ConsolePalette.of(context).text,
+                          ),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            hintText: 'Number or name',
+                          ),
+                          onChanged: (_) => setState(() {}),
                         ),
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          hintText: 'Number or name',
-                        ),
-                        onChanged: (_) => setState(() {}),
                       )
                     : ConsoleText(
                         monitor.hostCanMonitor
@@ -661,7 +674,8 @@ class _InputTile extends StatelessWidget {
                   ConsoleText(
                     name,
                     role: ConsoleTextRole.smallLabel,
-                    maxLines: 1,
+                    // Without a source row the name gets the second line.
+                    maxLines: source == null ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (source != null)
