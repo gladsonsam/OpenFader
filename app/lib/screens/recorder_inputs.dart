@@ -9,9 +9,13 @@ import '../ui/console.dart';
 import 'recorder.dart';
 import 'recorder_monitor.dart';
 
-/// Smallest tile width; the column count follows from the allocated width.
-const _tileMinWidth = 80.0;
-const _tileHeight = 68.0;
+/// Smallest tile width: fits a short name on one line. The column count
+/// follows from the allocated width.
+const _tileMinWidth = AppDesign.touchTarget * 2;
+
+/// Tile heights: number, name and mixer source, or number and name only.
+const _tileSourceHeight = AppDesign.compactSettingsRowHeight;
+const _tileNameHeight = AppDesign.touchTarget + AppDesign.spaceSm;
 const _dimmedOpacity = .35;
 const _editorWidth = 360.0;
 const _peakFloorDb = -60.0;
@@ -450,6 +454,7 @@ class _InputGridState extends State<_InputGrid> {
   static const _gap = AppDesign.spaceSm;
 
   double _tileWidth = _tileMinWidth;
+  double _tileHeight = _tileNameHeight;
   int _columns = 1;
 
   // State of one paint stroke across tiles.
@@ -559,14 +564,23 @@ class _InputGridState extends State<_InputGrid> {
         ? state['live_peaks'] as List
         : const [];
     final canEdit = monitor.editReason == null;
+    // Every tile keeps one height; the source line only exists when the
+    // interface follows the mixer's USB patch.
+    _tileHeight =
+        List.generate(
+          count,
+          (i) => _sourceAt(state, count, i),
+        ).any((source) => source != null)
+        ? _tileSourceHeight
+        : _tileNameHeight;
     return LayoutBuilder(
       builder: (context, box) {
         _columns = math.max(
           1,
           ((box.maxWidth + _gap) / (_tileMinWidth + _gap)).floor(),
         );
-        _tileWidth = ((box.maxWidth - _gap * (_columns - 1)) / _columns)
-            .floorToDouble();
+        // Exact widths so the last column meets the toolbar's right edge.
+        _tileWidth = (box.maxWidth - _gap * (_columns - 1)) / _columns;
         final rows = (count / _columns).ceil();
         final grid = Column(
           spacing: _gap,
@@ -779,8 +793,7 @@ class _InputTile extends StatelessWidget {
                     name,
                     role: ConsoleTextRole.smallLabel,
                     weight: FontWeight.w600,
-                    // Without a source row the name gets the second line.
-                    maxLines: source == null ? 2 : 1,
+                    maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (source != null)
