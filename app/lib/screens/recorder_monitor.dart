@@ -214,6 +214,17 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
         .firstOrNull
         ?.$3;
 
+    if (widget.section == RecorderMonitorSection.output &&
+        outputs.isEmpty &&
+        outputsError != null &&
+        !active) {
+      return ConsoleStatus(
+        icon: Icons.headset_off,
+        label: 'Monitor output unavailable',
+        detail: outputsError,
+      );
+    }
+
     if (widget.section == RecorderMonitorSection.output) {
       return _buildOutput(
         context,
