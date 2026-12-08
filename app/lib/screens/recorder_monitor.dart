@@ -215,6 +215,17 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
         .firstOrNull
         ?.$3;
 
+    if (widget.section == RecorderMonitorSection.output &&
+        outputs.isEmpty &&
+        outputsError != null &&
+        !active) {
+      return ConsoleStatus(
+        icon: Icons.headset_off,
+        label: 'Monitor output unavailable',
+        detail: outputsError,
+      );
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -230,18 +241,18 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
                 : 'Input monitoring is off. It uses the recorder computer’s audio '
                       'interface and does not depend on a network mixer.',
             tone: controlError != null
-                ? ConsoleTextTone.warning
+                ? ConsoleTextTone.normal
                 : active
                 ? ConsoleTextTone.success
                 : ConsoleTextTone.muted,
           ),
         if (error != null) ...[
           const SizedBox(height: AppDesign.spaceXs),
-          ConsoleText(error, tone: ConsoleTextTone.warning),
+          RecorderNotice(error),
         ],
         if (configError != null) ...[
           const SizedBox(height: AppDesign.spaceXs),
-          ConsoleText(configError, tone: ConsoleTextTone.warning),
+          RecorderNotice(configError),
         ],
         if (widget.section == RecorderMonitorSection.output) ...[
           const SizedBox(height: AppDesign.spaceMd),
@@ -260,9 +271,7 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
                       ? outputsError ?? 'Monitor outputs appear after the host scans the audio interfaces.'
                       : 'Inputs are mixed to this endpoint at its own sample rate.',
                   role: ConsoleTextRole.caption,
-                  tone: outputsError != null && outputs.isEmpty
-                      ? ConsoleTextTone.warning
-                      : ConsoleTextTone.muted,
+                  tone: ConsoleTextTone.muted,
                 ),
                 const SizedBox(height: AppDesign.spaceSm),
                 Align(
@@ -511,11 +520,9 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
                 ),
                 if (_needsReview) ...[
                   const SizedBox(height: AppDesign.spaceXs),
-                  const ConsoleText(
+                  const RecorderNotice(
                     'The interface input count changed. Review the channel list, '
                     'then save the monitor settings.',
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.warning,
                   ),
                 ],
                 if (config.channels.isNotEmpty) ...[
@@ -596,6 +603,30 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
       ],
     );
   }
+}
+
+/// A problem the user should read, shown in body text with an icon rather
+/// than in a warning colour.
+class RecorderNotice extends StatelessWidget {
+  const RecorderNotice(this.message, {super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppDesign.spaceSm,
+      children: [
+        Icon(
+          Icons.info_outline,
+          size: AppDesign.sectionTitle,
+          color: ConsolePalette.of(context).mutedText,
+        ),
+        Expanded(child: ConsoleText(message)),
+      ],
+    ),
+  );
 }
 
 class _ChannelEditor extends StatelessWidget {
@@ -701,39 +732,20 @@ class _DbSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = value.clamp(_min, _max).toDouble();
-    return Row(
-      children: [
-        SizedBox(
-          width: 72,
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
-        Expanded(
-          child: _sliderTheme(
-            context,
-            Slider(
-              value: clamped,
-              min: _min,
-              max: _max,
-              label: '${clamped.toStringAsFixed(1)} dB',
-              onChanged: enabled ? onChanged : null,
-              onChangeEnd: onChangeEnd,
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 64,
-          child: ConsoleText(
-            '${clamped.toStringAsFixed(1)} dB',
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-            textAlign: TextAlign.right,
-          ),
-        ),
-      ],
+    final text = '${clamped.toStringAsFixed(1)} dB';
+    return ConsoleSlider(
+      label: label,
+      value: clamped,
+      min: _min,
+      max: _max,
+      text: text,
+      inline: true,
+      fillFromStart: true,
+      resetValue: 0,
+      enabled: enabled,
+      onChanged: onChanged,
+      onChangeEnd: onChangeEnd,
+      trailing: _SliderValue(text),
     );
   }
 }
@@ -754,60 +766,38 @@ class _PanSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = value.clamp(-1.0, 1.0).toDouble();
-    return Row(
-      children: [
-        const SizedBox(
-          width: 72,
-          child: ConsoleText(
-            'Pan',
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
-        Expanded(
-          child: _sliderTheme(
-            context,
-            Slider(
-              value: clamped,
-              min: -1,
-              max: 1,
-              label: _panLabel(clamped),
-              onChanged: enabled ? onChanged : null,
-              onChangeEnd: onChangeEnd,
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 64,
-          child: ConsoleText(
-            _panLabel(clamped),
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-            textAlign: TextAlign.right,
-          ),
-        ),
-      ],
+    final text = _panLabel(clamped);
+    return ConsoleSlider(
+      label: 'Pan',
+      value: clamped,
+      min: -1,
+      max: 1,
+      text: text,
+      inline: true,
+      pan: true,
+      resetValue: 0,
+      enabled: enabled,
+      onChanged: onChanged,
+      onChangeEnd: onChangeEnd,
+      trailing: _SliderValue(text),
     );
   }
 }
 
-Widget _sliderTheme(BuildContext context, Widget slider) {
-  final p = ConsolePalette.of(context);
-  return SliderTheme(
-    data: SliderTheme.of(context).copyWith(
-      trackHeight: 3,
-      activeTrackColor: p.accent,
-      inactiveTrackColor: p.lineCtl,
-      thumbColor: p.accent,
-      overlayColor: p.accent.withValues(alpha: .12),
-      valueIndicatorColor: p.chip,
-      valueIndicatorTextStyle: consoleTextStyle(
-        context,
-        ConsoleTextRole.caption,
-        tone: ConsoleTextTone.normal,
-      ),
+class _SliderValue extends StatelessWidget {
+  const _SliderValue(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: AppDesign.touchTarget + AppDesign.spaceLg,
+    child: ConsoleText(
+      text,
+      role: ConsoleTextRole.caption,
+      weight: FontWeight.w600,
+      textAlign: TextAlign.right,
+      maxLines: 1,
     ),
-    child: slider,
   );
 }
 

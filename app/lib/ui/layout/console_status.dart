@@ -13,12 +13,16 @@ class ConsoleStatus extends StatelessWidget {
   final bool loading;
   final Widget? action;
 
+  /// Optional reason or next step under the label.
+  final String? detail;
+
   const ConsoleStatus({
     super.key,
     required this.label,
     this.icon = Icons.tune_rounded,
     this.loading = false,
     this.action,
+    this.detail,
   });
 
   @override
@@ -49,6 +53,14 @@ class ConsoleStatus extends StatelessWidget {
                     role: ConsoleTextRole.sectionTitle,
                     textAlign: TextAlign.center,
                   ),
+                  if (detail != null) ...[
+                    const SizedBox(height: AppDesign.spaceXs),
+                    ConsoleText(
+                      detail!,
+                      tone: ConsoleTextTone.muted,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                   if (loading) ...[
                     const SizedBox(height: AppDesign.spaceLg),
                     SizedBox(
