@@ -272,6 +272,20 @@ fn main() {
                         seq,
                     ))?;
                 }
+                Some("start_meter") if !playback => {
+                    // Run the already prepared input so status reports live
+                    // input peaks during setup. Nothing is recorded or played.
+                    let error = service.start_input_meter().err().map(|e| e.to_string());
+                    send(with_seq(
+                        json!({
+                            "state":"METER",
+                            "generation":generation,
+                            "error":error,
+                            "status":service.status(),
+                        }),
+                        seq,
+                    ))?;
+                }
                 Some("stop_recording") if !playback => {
                     // Preserve the live input and monitor output for the next
                     // take; only the legacy `stop` session is terminal.

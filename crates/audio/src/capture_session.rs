@@ -67,8 +67,36 @@ pub(super) struct StreamSignal {
     pub native_error: Arc<Mutex<Option<String>>>,
 }
 
+/// Time for a held input peak to fall to 1/e. Long enough for a client polling
+/// every 80–250 ms to see transients, short enough to read as live.
+const PEAK_HOLD_SECONDS: f32 = 0.3;
+
+/// Per-input peak hold written by the callback and read by status. Values are
+/// normalized absolute peaks stored as `f32` bits; reading never resets them,
+/// so any number of status readers see the same levels.
+pub(super) struct InputPeaks {
+    levels: [AtomicU32; MAX_CHANNELS],
+}
+
+impl InputPeaks {
+    pub(super) fn new() -> Arc<Self> {
+        Arc::new(Self {
+            levels: std::array::from_fn(|_| AtomicU32::new(0)),
+        })
+    }
+
+    pub(super) fn read(&self, channels: usize) -> Vec<f32> {
+        self.levels[..channels.min(MAX_CHANNELS)]
+            .iter()
+            .map(|level| f32::from_bits(level.load(Ordering::Relaxed)))
+            .collect()
+    }
+}
+
 pub(super) struct CaptureCallback {
     pub(super) channels: usize,
+    pub(super) rate: u32,
+    pub(super) input_peaks: Arc<InputPeaks>,
     pub(super) control_rx: rtrb::Consumer<Control>,
     pub(super) retired_tx: rtrb::Producer<Retired>,
     pub(super) signal: Arc<StreamSignal>,
@@ -155,10 +183,12 @@ impl CaptureCallback {
             self.signal.failed.store(true, Ordering::Release);
             return;
         }
+        let mut block = [0u32; MAX_CHANNELS];
         for chunk in data.chunks_exact(self.channels) {
             let mut frame = [0i32; MAX_CHANNELS];
-            for (dst, &v) in frame.iter_mut().zip(chunk) {
+            for ((dst, &v), max) in frame.iter_mut().zip(chunk).zip(block.iter_mut()) {
                 *dst = super::capture_sample(v);
+                *max = (*max).max(dst.unsigned_abs());
             }
             // Recorder is served first and monitor overflow never affects it.
             if let Some((producer, signal)) = &mut self.recorder {
@@ -174,6 +204,24 @@ impl CaptureCallback {
             if let Some(tap) = &mut self.monitor {
                 tap.push(&frame[..self.channels]);
             }
+        }
+        self.hold_peaks(&block, data.len() / self.channels);
+    }
+
+    /// Fold this callback's peaks into the decaying hold. Atomics only: no
+    /// allocation, locking or waiting on the realtime thread.
+    fn hold_peaks(&self, block: &[u32; MAX_CHANNELS], frames: usize) {
+        if self.rate == 0 || frames == 0 {
+            return;
+        }
+        let fall = (-(frames as f32) / (self.rate as f32 * PEAK_HOLD_SECONDS)).exp();
+        for (level, &peak) in self.input_peaks.levels[..self.channels]
+            .iter()
+            .zip(block.iter())
+        {
+            let held = f32::from_bits(level.load(Ordering::Relaxed)) * fall;
+            let now = (peak as f32 / 8_388_608.0).min(1.0);
+            level.store(held.max(now).to_bits(), Ordering::Relaxed);
         }
     }
 }
@@ -315,6 +363,7 @@ impl ControlLink {
 
 pub(super) struct CaptureSession {
     pub signal: Arc<StreamSignal>,
+    pub input_peaks: Arc<InputPeaks>,
     pub channels: usize,
     pub rate: u32,
     pub sample_format: String,
@@ -324,9 +373,11 @@ pub(super) struct CaptureSession {
 }
 
 impl CaptureSession {
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn new(
         stream: cpal::Stream,
         signal: Arc<StreamSignal>,
+        input_peaks: Arc<InputPeaks>,
         channels: usize,
         rate: u32,
         sample_format: String,
@@ -335,6 +386,7 @@ impl CaptureSession {
     ) -> Self {
         Self {
             signal,
+            input_peaks,
             channels,
             rate,
             sample_format,
@@ -365,6 +417,11 @@ impl CaptureSession {
 
     pub(super) fn detach_monitor(&mut self) -> io::Result<()> {
         self.control.detach_monitor()
+    }
+
+    /// True once the stream runs, so its peaks describe live input.
+    pub(super) fn playing(&self) -> bool {
+        self.playing
     }
 
     pub(super) fn play(&mut self) -> io::Result<()> {
@@ -477,6 +534,8 @@ mod tests {
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));
         let mut cb = CaptureCallback {
             channels: 2,
+            rate: 48_000,
+            input_peaks: InputPeaks::new(),
             control_rx,
             retired_tx,
             signal: signal.clone(),
@@ -527,6 +586,8 @@ mod tests {
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));
         let mut cb = CaptureCallback {
             channels: 1,
+            rate: 48_000,
+            input_peaks: InputPeaks::new(),
             control_rx,
             retired_tx,
             signal: signal.clone(),
@@ -568,6 +629,8 @@ mod tests {
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));
         let mut cb = CaptureCallback {
             channels: 1,
+            rate: 48_000,
+            input_peaks: InputPeaks::new(),
             control_rx,
             retired_tx,
             signal,
@@ -598,6 +661,8 @@ mod tests {
         let frames: Frames = Arc::new(Mutex::new(Vec::new()));
         let mut cb = CaptureCallback {
             channels: 2,
+            rate: 48_000,
+            input_peaks: InputPeaks::new(),
             control_rx,
             retired_tx,
             signal: signal.clone(),
@@ -619,6 +684,8 @@ mod tests {
         signal.failed.store(true, Ordering::Release);
         let mut cb = CaptureCallback {
             channels: 1,
+            rate: 48_000,
+            input_peaks: InputPeaks::new(),
             control_rx,
             retired_tx,
             signal,

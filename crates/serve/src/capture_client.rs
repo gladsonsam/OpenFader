@@ -268,6 +268,20 @@ impl CaptureClient {
         )
         .await
     }
+    /// Run the prepared input for setup level meters only.
+    pub async fn start_meter(&self, deadline: Instant) -> Result<Value, String> {
+        self.request_kind(
+            json!({"op":"start_meter", "generation":self.generation}),
+            "METER",
+            deadline,
+            false,
+        )
+        .await
+        .and_then(|value| match value["error"].as_str() {
+            Some(error) => Err(format!("input meter: {error}")),
+            None => Ok(value),
+        })
+    }
     async fn monitor_request(&self, value: Value, deadline: Instant) -> Result<Value, String> {
         self.request_kind(value, "MONITOR", deadline, false).await
     }

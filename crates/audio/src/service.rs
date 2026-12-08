@@ -79,7 +79,8 @@ fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
 #[path = "capture_session.rs"]
 mod capture_session;
 use capture_session::{
-    box_tap, monitor_status, CaptureCallback, CaptureSession, Frame, RecorderSignal, StreamSignal,
+    box_tap, monitor_status, CaptureCallback, CaptureSession, Frame, InputPeaks, RecorderSignal,
+    StreamSignal,
 };
 
 /// A dead input stream must make the monitor read as inactive even while the
@@ -766,12 +767,22 @@ impl RecorderService {
                     .playback
                     .as_ref()
                     .map_or(0, |p| p.xruns.load(Ordering::Relaxed)),
-            live_peaks: c.filter(|c| c.frames.load(Ordering::Relaxed) > 0).map(|c| {
-                c.peaks[..c.channels]
-                    .iter()
-                    .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
-                    .collect()
-            }),
+            live_peaks: match c {
+                // A take reports the writer's batch peaks, as before.
+                Some(c) => (c.frames.load(Ordering::Relaxed) > 0).then(|| {
+                    c.peaks[..c.channels]
+                        .iter()
+                        .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+                        .collect()
+                }),
+                // Otherwise a running, healthy input stream (setup metering,
+                // monitoring, or between takes) reports its held peaks.
+                None => self
+                    .session
+                    .as_ref()
+                    .filter(|s| s.playing() && !s.signal.failed.load(Ordering::Acquire))
+                    .map(|s| s.input_peaks.read(s.channels)),
+            },
             capture_sample_format: c.map(|c| c.sample_format.clone()),
             recording_clock: c.map(|c| {
                 c.clock
@@ -878,6 +889,31 @@ impl RecorderService {
             self.last_error = None;
         }
         Ok(())
+    }
+
+    /// Open and run the selected input so `status().live_peaks` reports levels
+    /// before recording. Reuses an open stream; never records or outputs audio.
+    pub fn start_input_meter(&mut self) -> io::Result<()> {
+        if self.playback.is_some() {
+            return Err(error("stop playback before metering inputs"));
+        }
+        if self
+            .session
+            .as_ref()
+            .is_some_and(|s| s.signal.failed.load(Ordering::Acquire))
+        {
+            if self.capture.is_some() {
+                return Err(error("capture input failed; recover the take first"));
+            }
+            self.close_failed_session();
+        }
+        if self.session.is_none() {
+            self.open_session_with(|_| {})?;
+        }
+        self.session
+            .as_mut()
+            .ok_or_else(|| error("capture session unavailable"))?
+            .play()
     }
 
     /// Stop monitoring only. Recording and the shared input stream continue.
@@ -1057,8 +1093,11 @@ impl RecorderService {
             reason: Arc::new(AtomicU32::new(0)),
             native_error: Arc::new(std::sync::Mutex::new(None)),
         });
+        let input_peaks = InputPeaks::new();
         let mut callback = CaptureCallback {
             channels: channels as usize,
+            rate,
+            input_peaks: input_peaks.clone(),
             control_rx,
             retired_tx,
             signal: signal.clone(),
@@ -1095,6 +1134,7 @@ impl RecorderService {
         self.session = Some(CaptureSession::new(
             stream,
             signal,
+            input_peaks,
             channels as usize,
             rate,
             sample_format,

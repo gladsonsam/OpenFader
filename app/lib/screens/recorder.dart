@@ -36,6 +36,10 @@ abstract class RecorderStore extends ChangeNotifier {
   List<Map<String, dynamic>> get takes;
   Map<int, String> get channelNames;
   Future<void> command(String action, [Map<String, dynamic> args = const {}]);
+
+  /// Asks the host for live input levels in `state['live_peaks']` while a
+  /// setup view shows them. Best effort: never sets [error] or [pending].
+  void setInputMeter(bool wanted);
   Future<bool> quitHost();
   Future<void> refreshDevices();
   Future<Map<String, dynamic>> inspectTake(String takeId);
