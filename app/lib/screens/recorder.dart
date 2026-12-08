@@ -1691,19 +1691,6 @@ class _RecorderPageState extends State<RecorderPage> {
         '${(seconds % 60).toString().padLeft(2, '0')}';
   }
 
-  /// 24-bit WAV segments: bytes per second of capture for [channels] at [rate].
-  static String? _remaining(dynamic freeBytes, int channels, dynamic rate) {
-    if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
-      return null;
-    }
-    final seconds = freeBytes / (channels * rate * 3);
-    final minutes = (seconds / 60).floor();
-    if (minutes >= 60 * 100) return '100+ h';
-    return minutes >= 60
-        ? '${minutes ~/ 60} h ${(minutes % 60).toString().padLeft(2, '0')} m'
-        : '$minutes m';
-  }
-
   PopupMenuItem<String> _menuItem(
     String value,
     String label, {
@@ -2142,7 +2129,7 @@ class _RecorderPageState extends State<RecorderPage> {
         '24-bit',
         if (channels > 0) '$channels ch',
       ].join(', ');
-      final remaining = _remaining(
+      final remaining = recorderRemainingLabel(
         s['disk_free_bytes'],
         channels,
         s['sample_rate'] ?? device?['sample_rate'],
@@ -2404,7 +2391,7 @@ class _RecorderPageState extends State<RecorderPage> {
         final note = monitorState.error != null
             ? 'Monitor, ${monitorState.error}'
             : recordReason != null && !recording && store.connected
-            ? 'Recording, $recordReason'
+            ? recordReason
             : null;
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -3193,4 +3180,18 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
       ],
     );
   }
+}
+
+/// Remaining capture time on [freeBytes] of disk for 24-bit WAV segments of
+/// [channels] at [rate]; null when any input is unknown.
+String? recorderRemainingLabel(dynamic freeBytes, int channels, dynamic rate) {
+  if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
+    return null;
+  }
+  final seconds = freeBytes / (channels * rate * 3);
+  final minutes = (seconds / 60).floor();
+  if (minutes >= 60 * 100) return '100+ h';
+  return minutes >= 60
+      ? '${minutes ~/ 60} h ${(minutes % 60).toString().padLeft(2, '0')} m'
+      : '$minutes m';
 }
