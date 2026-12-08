@@ -978,7 +978,7 @@ class _InputDelayControl extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _ProcessingSlider(
+        ConsoleSlider(
           label: 'Delay',
           compact: true,
           inline: true,
@@ -1082,7 +1082,7 @@ class _InputPreampControl extends StatelessWidget {
       );
     }
 
-    return _ProcessingSlider(
+    return ConsoleSlider(
       label: label,
       compact: true,
       inline: inlineLabel,
