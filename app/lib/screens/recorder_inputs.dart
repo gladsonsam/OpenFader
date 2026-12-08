@@ -221,6 +221,7 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
         spacing: AppDesign.spaceSm,
         children: [
           Row(
+            spacing: AppDesign.spaceXs,
             children: [
               Expanded(
                 child: _finding
@@ -247,16 +248,30 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                           onChanged: (_) => setState(() {}),
                         ),
                       )
-                    : ConsoleText(
-                        monitor.hostCanMonitor
-                            ? '$monitored of $count monitored'
-                            : '$count inputs',
-                        role: ConsoleTextRole.rowLabel,
-                        weight: FontWeight.w600,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                    : Row(
+                        spacing: AppDesign.spaceXs,
+                        children: [
+                          ConsoleText(
+                            monitor.hostCanMonitor ? '$monitored' : '$count',
+                            weight: FontWeight.w600,
+                            maxLines: 1,
+                          ),
+                          Flexible(
+                            child: ConsoleText(
+                              monitor.hostCanMonitor
+                                  ? 'of $count monitored'
+                                  : count == 1
+                                  ? 'input'
+                                  : 'inputs',
+                              tone: ConsoleTextTone.muted,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
                       ),
               ),
+
               ConsoleIconButton(
                 label: monitorReason == null
                     ? 'Monitor all inputs'
@@ -264,7 +279,8 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                 onPressed: monitorReason == null && monitored < count
                     ? () => _setAll(true, count)
                     : null,
-                child: const Icon(Icons.headphones),
+                filled: true,
+                child: const Icon(Icons.select_all),
               ),
               ConsoleIconButton(
                 label: monitorReason == null
@@ -273,7 +289,8 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                 onPressed: monitorReason == null && monitored > 0
                     ? () => _setAll(false, count)
                     : null,
-                child: const Icon(Icons.headset_off),
+                filled: true,
+                child: const Icon(Icons.deselect),
               ),
               ConsoleIconButton(
                 label: automatic
@@ -283,14 +300,16 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                               ? 'Use automatic names. $autoReason'
                               : 'Use automatic names'),
                 selected: automatic,
+                filled: true,
                 onPressed: namesReason == null && !automatic && !_busy
                     ? _useAutoNames
                     : null,
-                child: const Icon(Icons.usb),
+                child: const Icon(Icons.link),
               ),
               ConsoleIconButton(
                 label: _finding ? 'Close find' : 'Find input',
                 selected: _finding,
+                filled: true,
                 onPressed: () => setState(() {
                   _finding = !_finding;
                   _find.clear();
@@ -316,17 +335,100 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
                 ),
               ],
             ),
-          if (monitorReason != null && store.connected)
-            RecorderNotice(monitorReason),
-          _InputGrid(
-            monitor: monitor,
-            query: _finding ? _find.text.trim().toLowerCase() : '',
-            namesBusy: _busy,
+          Expanded(
+            child: SingleChildScrollView(
+              child: _InputGrid(
+                monitor: monitor,
+                query: _finding ? _find.text.trim().toLowerCase() : '',
+                namesBusy: _busy,
+              ),
+            ),
+          ),
+          _HintRow(
+            reason: store.connected ? monitorReason : null,
+            canMonitor: monitorReason == null,
           ),
         ],
       );
     },
   );
+}
+
+/// Fixed footer: why monitoring is unavailable on the left, gestures on the
+/// right. Gestures drop first when the row is narrow.
+class _HintRow extends StatelessWidget {
+  const _HintRow({required this.reason, required this.canMonitor});
+
+  final String? reason;
+  final bool canMonitor;
+
+  @override
+  Widget build(BuildContext context) {
+    final hints = canMonitor
+        ? const [
+            (Icons.touch_app_outlined, 'Tap: monitor'),
+            (Icons.swipe_right_outlined, 'Drag: paint'),
+            (Icons.more_horiz, 'Hold: edit'),
+          ]
+        : const [(Icons.touch_app_outlined, 'Tap: edit')];
+    final p = ConsolePalette.of(context);
+    return SizedBox(
+      height: AppDesign.touchTarget / 2,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final showHints = box.maxWidth >= AppDesign.narrowBreakpoint;
+          return Row(
+            spacing: AppDesign.spaceLg,
+            children: [
+              if (reason != null)
+                Expanded(
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Row(
+                      spacing: AppDesign.spaceXs,
+                      children: [
+                        Icon(
+                          Icons.info_outline,
+                          size: AppDesign.body,
+                          color: p.mutedText,
+                        ),
+                        Flexible(
+                          child: ConsoleText(
+                            reason!,
+                            role: ConsoleTextRole.caption,
+                            tone: ConsoleTextTone.muted,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                const Spacer(),
+              if (showHints)
+                for (final (icon, label) in hints)
+                  ExcludeSemantics(
+                    child: Row(
+                      spacing: AppDesign.spaceXs,
+                      children: [
+                        Icon(icon, size: AppDesign.body, color: p.textSubtle),
+                        ConsoleText(
+                          label,
+                          role: ConsoleTextRole.caption,
+                          tone: ConsoleTextTone.subtle,
+                          maxLines: 1,
+                        ),
+                      ],
+                    ),
+                  ),
+            ],
+          );
+        },
+      ),
+    );
+  }
 }
 
 class _InputGrid extends StatefulWidget {
@@ -632,9 +734,11 @@ class _InputTile extends StatelessWidget {
               -_peakFloorDb;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: monitored ? p.processingSelected : p.well,
+        color: monitored ? p.recorderOlive : p.chip,
         borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-        border: Border.all(color: monitored ? p.selectedLine : p.linePanel),
+        border: Border.all(
+          color: monitored ? p.recorderOliveBorder : p.recorderBorder,
+        ),
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
@@ -656,9 +760,9 @@ class _InputTile extends StatelessWidget {
                         child: ConsoleText(
                           '$number',
                           role: ConsoleTextRole.caption,
-                          weight: FontWeight.w600,
+                          weight: FontWeight.w700,
                           tone: monitored
-                              ? ConsoleTextTone.normal
+                              ? ConsoleTextTone.accent
                               : ConsoleTextTone.muted,
                           maxLines: 1,
                         ),
@@ -674,51 +778,40 @@ class _InputTile extends StatelessWidget {
                   ConsoleText(
                     name,
                     role: ConsoleTextRole.smallLabel,
+                    weight: FontWeight.w600,
                     // Without a source row the name gets the second line.
                     maxLines: source == null ? 2 : 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                   if (source != null)
-                    Row(
-                      spacing: AppDesign.spaceXs,
-                      children: [
-                        Icon(
-                          Icons.account_tree_outlined,
-                          size: AppDesign.minorText,
-                          color: p.mutedText,
-                        ),
-                        Expanded(
-                          child: ConsoleText(
-                            source!,
-                            role: ConsoleTextRole.micro,
-                            tone: ConsoleTextTone.muted,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ],
+                    ConsoleText(
+                      source!,
+                      role: ConsoleTextRole.minor,
+                      tone: ConsoleTextTone.subtle,
+                      weight: FontWeight.w600,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                 ],
               ),
             ),
-            if (peak != null)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                height: AppDesign.valueBarHeight,
-                child: ColoredBox(
-                  color: p.well,
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: FractionallySizedBox(
-                      widthFactor: fraction.clamp(0.0, 1.0),
-                      heightFactor: 1,
-                      child: ColoredBox(color: p.meter),
-                    ),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: AppDesign.valueBarHeight,
+              child: ColoredBox(
+                color: p.arrangementGrid,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FractionallySizedBox(
+                    widthFactor: fraction.clamp(0.0, 1.0),
+                    heightFactor: 1,
+                    child: ColoredBox(color: p.meter),
                   ),
                 ),
               ),
+            ),
           ],
         ),
       ),

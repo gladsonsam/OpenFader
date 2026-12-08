@@ -109,6 +109,15 @@ class RecorderMonitorController extends ChangeNotifier {
   double gainDb(int index) => _config.channels[index].gainDb;
   double pan(int index) => _config.channels[index].pan;
 
+  /// True while the monitor output is running.
+  bool get active => _monitor['active'] == true;
+
+  /// Why monitoring cannot exist on this host at all, or null.
+  String? get unavailableReason =>
+      _outputs.isEmpty && _outputsError != null && !active
+      ? _outputsError
+      : null;
+
   /// True when this host lists monitor outputs at all.
   bool get hostCanMonitor => _outputs.isNotEmpty;
 
@@ -243,6 +252,7 @@ class RecorderMonitorPanel extends StatelessWidget {
           icon: Icons.headset_off,
           label: 'Monitor output unavailable',
           detail: outputsError,
+          framed: false,
         );
       }
       return _buildOutput(
@@ -289,17 +299,6 @@ class RecorderMonitorPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (active) ...[
-          ConsoleText(
-            enabled == 0
-                ? 'Monitoring, no inputs'
-                : 'Monitoring $enabled ${enabled == 1 ? 'input' : 'inputs'}',
-            tone: ConsoleTextTone.success,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: AppDesign.spaceSm),
-        ],
         Row(
           spacing: AppDesign.spaceXs,
           children: [
@@ -394,17 +393,21 @@ class RecorderMonitorPanel extends StatelessWidget {
           const SizedBox(height: AppDesign.spaceSm),
           Align(alignment: Alignment.centerLeft, child: save),
         ],
-        const SizedBox(height: AppDesign.spaceSm),
-        MonitorDbSlider(
-          label: 'Master gain',
-          value: config.masterGainDb,
-          enabled: !busy,
-          onChanged: (value) =>
-              controller._edit((config) => config.masterGainDb = value),
-          onChangeEnd: (_) => controller.apply(),
+        const SizedBox(height: AppDesign.spaceMd),
+        ConsolePanel(
+          color: ConsolePalette.of(context).chip,
+          child: MonitorDbSlider(
+            label: 'Master gain',
+            value: config.masterGainDb,
+            enabled: !busy,
+            onChanged: (value) =>
+                controller._edit((config) => config.masterGainDb = value),
+            onChangeEnd: (_) => controller.apply(),
+          ),
         ),
         const SizedBox(height: AppDesign.spaceSm),
         ConsolePanel(
+          color: ConsolePalette.of(context).chip,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
