@@ -172,6 +172,37 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
+  bool _meterWanted = false;
+  DateTime _meterSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  /// The host holds the meter for 10 s per request; renew well inside that.
+  static const _meterRenewal = Duration(seconds: 3);
+
+  @override
+  void setInputMeter(bool wanted) {
+    if (wanted == _meterWanted || _disposed) return;
+    _meterWanted = wanted;
+    _meterSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+    unawaited(_sendInputMeter(wanted));
+  }
+
+  Future<void> _sendInputMeter(bool enabled) async {
+    _meterSentAt = DateTime.now();
+    final id = List.generate(
+            16, (_) => _random.nextInt(256).toRadixString(16).padLeft(2, '0'))
+        .join();
+    try {
+      await _request('command', body: {
+        'request_id': id,
+        'action': 'input_meter',
+        'args': {'enabled': enabled},
+      });
+    } catch (e) {
+      // Levels are optional; the inputs stay usable without them.
+      debugPrint('Recorder input meter request failed: $e');
+    }
+  }
+
   void tick() {
     // File transfers serialize on the recorder worker. State requests queued
     // behind a large transfer would time out and falsely show a lost host.
@@ -181,7 +212,12 @@ class ShellRecorderStore extends RecorderStore {
             const Duration(seconds: 2)) {
       unawaited(_refreshRemote());
     }
-    if ((_state['transport'] == 'recording' ||
+    if (_meterWanted &&
+        DateTime.now().difference(_meterSentAt) >= _meterRenewal) {
+      unawaited(_sendInputMeter(true));
+    }
+    if ((_meterWanted ||
+            _state['transport'] == 'recording' ||
             _state['transport'] == 'playing' ||
             (_state['monitor'] is Map &&
                 (_state['monitor'] as Map)['active'] == true)) &&

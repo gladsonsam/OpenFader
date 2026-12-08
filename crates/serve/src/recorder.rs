@@ -379,6 +379,8 @@ fn write_device_preference(
 // Monitor preferences are one versioned document beside the capture-device
 // preference. No channel layout or endpoint is inferred when restoring.
 const MONITOR_CONFIG_SCHEMA: u32 = 1;
+/// How long one `input_meter` request keeps setup metering running.
+const METER_LEASE: Duration = Duration::from_secs(10);
 struct SavedMonitor {
     /// Exact capture-interface identity the routing was reviewed against.
     input: openfader_audio::DeviceInfo,
@@ -617,6 +619,31 @@ async fn worker_with_config(
     #[cfg(windows)]
     let mut monitor_scan_started = false;
     let mut monitor_pending: Option<Pending> = None;
+    // Setup level meters: a helper that only runs the selected input so its
+    // status carries live peaks. It is never active capture; any device
+    // action closes it first, and it ends when the client's lease lapses.
+    let mut meter_until: Option<Instant> = None;
+    let mut meter_only = false;
+    let mut meter_pending: Option<
+        tokio::task::JoinHandle<Result<crate::capture_client::CaptureClient, String>>,
+    > = None;
+    macro_rules! close_meter {
+        () => {
+            if let Some(task) = meter_pending.take() {
+                task.abort();
+            }
+            if meter_only {
+                meter_only = false;
+                capture_status = None;
+                if let Some(c) = client.take() {
+                    generation = generation.wrapping_add(1);
+                    if let Err(e) = c.stop(Instant::now() + Duration::from_secs(2)).await {
+                        capture_error = Some(format!("input meter did not stop: {e}"));
+                    }
+                }
+            }
+        };
+    }
     // Unattended restore: retry without app polling, never duplicate the ASIO
     // owner and never tear down a take to retry the output endpoint.
     let mut monitor_auto = monitor_pref
@@ -875,6 +902,28 @@ async fn worker_with_config(
                 };
                 requests.insert(id, (cmd, response.clone()));
                 for reply in replies { let _ = reply.send(response.clone()); }
+                continue;
+            },
+            completion = async { meter_pending.as_mut().unwrap().await }, if meter_pending.is_some() => {
+                meter_pending = None;
+                if let Ok(Ok(c)) = completion {
+                    if client.is_none() && pending.is_none() && monitor_pending.is_none() && meter_until.is_some() {
+                        client = Some(c);
+                        meter_only = true;
+                        capture_status = None;
+                    } else {
+                        // Superseded while starting: release the input again.
+                        let _ = c.stop(Instant::now() + Duration::from_secs(2)).await;
+                    }
+                }
+                // A failed meter start is not a recorder fault; levels stay absent.
+                continue;
+            },
+            _ = async { tokio::time::sleep_until(tokio::time::Instant::from_std(meter_until.unwrap())).await }, if meter_until.is_some() && (meter_only || meter_pending.is_some()) => {
+                if meter_until.is_some_and(|until| Instant::now() >= until) {
+                    meter_until = None;
+                    close_meter!();
+                }
                 continue;
             },
             request = rx.recv(), if rx_open => match request { Some(v) => v, None => { rx_open = false; continue; } },
@@ -1423,6 +1472,9 @@ async fn worker_with_config(
                         v
                     }
                     "devices" | "refresh_devices" => {
+                        if request["op"] == "refresh_devices" {
+                            close_meter!();
+                        }
                         if let Some(rx) = &scan {
                             match rx.try_recv() {
                                 Ok(Ok(found)) => {
@@ -1646,9 +1698,84 @@ async fn worker_with_config(
                                 let _ = reply.send(response);
                                 continue;
                             }
+                            if action == "input_meter" {
+                                let response = if args["enabled"].as_bool() == Some(true) {
+                                    meter_until = Some(Instant::now() + METER_LEASE);
+                                    let reason = if client.is_some() || meter_pending.is_some() {
+                                        // An open input already reports levels.
+                                        None
+                                    } else if shutting_down {
+                                        Some("host shutting down")
+                                    } else if pending.is_some() || monitor_pending.is_some() {
+                                        Some("capture starting")
+                                    } else if root.join("routing-journal.json").exists()
+                                        || root.join("manual-routing-pending").exists()
+                                        || cached_backend.as_ref().is_some_and(|(state, _)| {
+                                            state.input_mode != "live"
+                                                || state.transport != "stopped"
+                                        })
+                                        || s.status().transport != "stopped"
+                                    {
+                                        Some("stop transport and return to live first")
+                                    } else if let Some(device) = selected.clone() {
+                                        match helper.clone().filter(|path| path.is_file()) {
+                                            Some(path) => {
+                                                generation = generation.wrapping_add(1);
+                                                let prep =
+                                                    crate::capture_client::CaptureClient::prepare(
+                                                        path,
+                                                        device,
+                                                        root.clone(),
+                                                        generation,
+                                                        Instant::now() + Duration::from_secs(30),
+                                                    );
+                                                meter_pending = Some(tokio::spawn(async move {
+                                                    let c = prep.ready().await?;
+                                                    c.start_meter(
+                                                        Instant::now() + Duration::from_secs(10),
+                                                    )
+                                                    .await?;
+                                                    Ok(c)
+                                                }));
+                                                None
+                                            }
+                                            None => Some("capture helper unavailable"),
+                                        }
+                                    } else {
+                                        Some("select an audio interface first")
+                                    };
+                                    match reason {
+                                        None => json!({"ok":true,"request_id":id,"error":null}),
+                                        Some(error) => {
+                                            meter_until = None;
+                                            json!({"ok":false,"request_id":id,"error":error})
+                                        }
+                                    }
+                                } else {
+                                    meter_until = None;
+                                    close_meter!();
+                                    json!({"ok":true,"request_id":id,"error":null})
+                                };
+                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                let _ = reply.send(response);
+                                continue;
+                            }
+                            // Device actions never share the input with a meter.
+                            if !matches!(
+                                action,
+                                "set_capture_channel_names"
+                                    | "configure_monitor"
+                                    | "set_take_gain"
+                                    | "annotate"
+                                    | "list_annotations"
+                                    | "export_sections"
+                                    | "analyze_channels"
+                            ) {
+                                close_meter!();
+                            }
                             let capture_active = pending.is_some()
                                 || monitor_pending.is_some()
-                                || client.is_some()
+                                || (client.is_some() && !meter_only)
                                 || s.status().transport == "recording";
                             if matches!(
                                 action,

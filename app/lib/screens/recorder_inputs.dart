@@ -169,7 +169,24 @@ class _RecorderInputsTabState extends State<RecorderInputsTab> {
   RecorderStore get store => monitor.store;
 
   @override
+  void initState() {
+    super.initState();
+    // Levels run only while this grid is on screen.
+    store.setInputMeter(true);
+  }
+
+  @override
+  void didUpdateWidget(covariant RecorderInputsTab oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.monitor.store != store) {
+      oldWidget.monitor.store.setInputMeter(false);
+      store.setInputMeter(true);
+    }
+  }
+
+  @override
   void dispose() {
+    store.setInputMeter(false);
     _find.dispose();
     super.dispose();
   }

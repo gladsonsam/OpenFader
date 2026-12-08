@@ -42,9 +42,20 @@ visible range and should discard stale responses when zooming or changing takes.
 Bounded concurrency may return HTTP 503; clients can retry.
 
 During capture, `state.live_peaks` is an array of normalized absolute peak
-values from the latest batch processed by the capture writer; it is `null`
-when not recording or before the first captured batch. These are lightweight transient meters, not waveform
-history, and are computed off the audio callback.
+values from the latest batch processed by the capture writer. Outside a take,
+while an input stream is open and running (setup metering, monitoring, or
+between takes), it carries each input's peak hold from the capture callback,
+decaying with a 0.3 s time constant. It is `null` when no input stream runs or
+the stream has failed. These are lightweight transient meters, not waveform
+history.
+
+`input_meter` with `{"enabled":true}` opens the selected interface's input for
+these meters without recording or producing output, and holds it for 10 s;
+clients repeat the request while the levels are visible and send
+`{"enabled":false}` when done. It reuses an input that is already open. The
+meter never counts as active capture: any device, transport, monitor or
+soundcheck command closes it first, and it is refused while transport is
+active or outside live mode.
 
 ### Windows build prerequisites
 

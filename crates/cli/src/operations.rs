@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 pub const RECORDER_ACTIONS: &[&str] = &[
     "select_device",
     "set_capture_channel_names",
+    "input_meter",
     "configure_monitor",
     "start_monitor",
     "stop_monitor",
