@@ -271,7 +271,7 @@ class _AutomixWeight extends StatelessWidget {
           resolveRange: range,
           apply: apply,
         ));
-    return _ProcessingSlider(
+    return ConsoleSlider(
       label: 'Automix weight',
       compact: true,
       inline: true,
@@ -383,7 +383,7 @@ class _ProcessingSend extends StatelessWidget {
                       'send${send.slot}_level', v.clamp(live.first, live.last));
                 }));
 
-            return _ProcessingSlider(
+            return ConsoleSlider(
                 label: send.destName,
                 compact: !wide,
                 inline: true,
@@ -466,7 +466,7 @@ class _ProcessingSend extends StatelessWidget {
 
               return Padding(
                   padding: EdgeInsets.only(top: wide ? 7 : 0, right: 50),
-                  child: _ProcessingSlider(
+                  child: ConsoleSlider(
                       label: '${send.destName} pan',
                       value: pan,
                       enabled: range != null,

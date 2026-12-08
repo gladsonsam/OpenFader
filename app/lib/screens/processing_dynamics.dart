@@ -59,7 +59,7 @@ class _DynTab extends StatelessWidget {
       if (parameterChoices(knobMetadata[k.prop]).isNotEmpty) {
         return choiceControl(k);
       }
-      return _ProcessingSlider(
+      return ConsoleSlider(
           label: k.label,
           text: controlText(k),
           value: k.value,
@@ -363,7 +363,7 @@ class _AdvancedDynamics extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           decoration: BoxDecoration(
               color: palette.processingPanel, borderRadius: AppDesign.radius),
-          child: _ProcessingSlider(
+          child: ConsoleSlider(
               label: label,
               text: '${value.toStringAsFixed(value < 10 ? 1 : 0)} $unit',
               value: value,
