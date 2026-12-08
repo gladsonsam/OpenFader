@@ -178,41 +178,23 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
   }
 
   Widget _header(BuildContext context) {
-    final device = _selectedDevice;
-    final reason = _selectReason;
     return ConstrainedBox(
       constraints: const BoxConstraints(
         minHeight: AppDesign.controlBarMinHeight,
       ),
       child: Padding(
+        // Title lines up with the tab strip; the close glyph with its edge.
         padding: const EdgeInsets.only(
-          left: AppDesign.spaceLg,
+          left: AppDesign.spaceMd,
           right: AppDesign.spaceXs,
         ),
         child: Row(
-          spacing: AppDesign.spaceMd,
           children: [
-            const ConsoleText(
-              'Recording setup',
-              role: ConsoleTextRole.sectionTitle,
-              maxLines: 1,
-            ),
-            Expanded(
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _maybeTooltip(
-                  reason,
-                  ConsoleButton(
-                    icon: device == null ? Icons.usb_off : Icons.usb,
-                    label: device == null
-                        ? 'No interface'
-                        : '${device['name']}',
-                    trailing: const Icon(Icons.expand_more),
-                    onPressed: reason == null && store.devices.isNotEmpty
-                        ? _chooseInterface
-                        : null,
-                  ),
-                ),
+            const Expanded(
+              child: ConsoleText(
+                'Recording setup',
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
               ),
             ),
             ConsoleIconButton(
@@ -282,9 +264,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                       : s['device_scan_pending'] == true
                       ? 'Scanning audio interfaces…'
                       : 'Connect an audio interface to the recorder computer, then refresh.',
-                  tone: s['device_scan_error'] != null
-                      ? ConsoleTextTone.warning
-                      : ConsoleTextTone.muted,
+                  tone: ConsoleTextTone.muted,
                 )
               else ...[
                 if (device != null) ...[
@@ -299,11 +279,14 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
                 ],
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: ConsoleButton(
-                    label: device == null
-                        ? 'Choose interface'
-                        : 'Change interface',
-                    onPressed: _canSelect ? _chooseInterface : null,
+                  child: _maybeTooltip(
+                    _selectReason,
+                    ConsoleButton(
+                      label: device == null
+                          ? 'Choose interface'
+                          : 'Change interface',
+                      onPressed: _canSelect ? _chooseInterface : null,
+                    ),
                   ),
                 ),
                 if (recording || soundcheck)
@@ -338,10 +321,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         ],
         if (s['device_restore_reason'] != null) ...[
           const SizedBox(height: AppDesign.spaceSm),
-          ConsoleText(
-            '${s['device_restore_reason']}',
-            tone: ConsoleTextTone.warning,
-          ),
+          RecorderNotice('${s['device_restore_reason']}'),
         ],
       ],
     );
@@ -686,7 +666,7 @@ class _CaptureNamesDialogState extends State<_CaptureNamesDialog> {
                 ),
               ),
             ),
-            if (_error != null) Text(_error!, style: TextStyle(color: p.amber)),
+            if (_error != null) RecorderNotice(_error!),
           ],
         ),
       ),
