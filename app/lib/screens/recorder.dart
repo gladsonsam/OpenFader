@@ -17,7 +17,7 @@ import '../core/native_library_store.dart';
 import '../ui/console.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
-import 'recorder_monitor.dart';
+import 'recorder_setup.dart';
 import 'recorder_takes.dart';
 
 /// Recorder data and commands are supplied by the shell's host adapter.
@@ -1510,7 +1510,7 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!_canPrepare || _startingRecord) return;
     final deviceId = store.state['selected_device_id'] as String?;
     if (deviceId == null) {
-      _showSetup(context, store);
+      showRecorderSetup(context, store);
       _snapshotMessage('Choose an audio interface, then press Record.');
       return;
     }
@@ -1823,7 +1823,7 @@ class _RecorderPageState extends State<RecorderPage> {
       ),
       _menuItem(
         'setup',
-        'Audio setup',
+        'Recording setup',
         enabled: !recording,
         reason: 'Stop recording first.',
       ),
@@ -1908,23 +1908,24 @@ class _RecorderPageState extends State<RecorderPage> {
       case 'new':
         await _newTake();
       case 'setup':
-        _showSetup(
+        await showRecorderSetup(
           context,
           store,
-          onGain:
-              take?['complete'] == true &&
-                  store.connected &&
-                  s0['input_mode'] == 'live' &&
-                  s0['transport'] == 'stopped' &&
-                  !store.pending &&
-                  !_transferBusy
-              ? () => _adjustGain(take!)
-              : null,
-          gainTakeId: take?['id'] as String?,
-          gainDb: take?['complete'] == true
-              ? (take?['manifest'] is Map
-                    ? (take!['manifest'] as Map)['audio_gain_db'] as num? ?? 0
-                    : 0)
+          takeGain: take?['complete'] == true
+              ? RecorderTakeGain(
+                  takeId: take!['id'] as String,
+                  db: take['manifest'] is Map
+                      ? (take['manifest'] as Map)['audio_gain_db'] as num? ?? 0
+                      : 0,
+                  onAdjust:
+                      store.connected &&
+                          s0['input_mode'] == 'live' &&
+                          s0['transport'] == 'stopped' &&
+                          !store.pending &&
+                          !_transferBusy
+                      ? () => _adjustGain(take)
+                      : null,
+                )
               : null,
         );
       case 'web_access':
@@ -1939,7 +1940,7 @@ class _RecorderPageState extends State<RecorderPage> {
           ),
         );
       case 'monitor':
-        await showRecorderMonitor(context, store);
+        await showRecorderSetup(context, store, tab: RecorderSetupTab.monitor);
       case 'fit':
         setState(() => _fitTimelineRequest++);
       case 'zoom_in':
@@ -2050,9 +2051,9 @@ class _RecorderPageState extends State<RecorderPage> {
           : _draftId != null && _draftDeviceId != s['selected_device_id']
           ? 'The audio interface changed. Review the named take.'
           : device == null
-          ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Audio setup.'}'
+          ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Recording setup.'}'
           : (device['input_channels'] as num? ?? 0) <= 0
-          ? 'This interface has no capture inputs. Choose another in Audio setup.'
+          ? 'This interface has no capture inputs. Choose another in Recording setup.'
           : null;
       Widget panel({required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
@@ -2434,7 +2435,11 @@ class _RecorderPageState extends State<RecorderPage> {
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
                 monitor: monitorState,
                 onMonitor: store.connected
-                    ? () => showRecorderMonitor(context, store)
+                    ? () => showRecorderSetup(
+                        context,
+                        store,
+                        tab: RecorderSetupTab.monitor,
+                      )
                     : null,
               ),
             ],
@@ -2724,557 +2729,6 @@ class _RecorderPageState extends State<RecorderPage> {
         _loopEnd = null;
       }
     });
-  }
-
-  static void _showSetup(
-    BuildContext context,
-    RecorderStore store, {
-    VoidCallback? onGain,
-    num? gainDb,
-    String? gainTakeId,
-  }) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 720),
-      builder: (context) => ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final p = ConsolePalette.of(context);
-          final s = store.state;
-          final gainTake = store.takes
-              .where((take) => take['id'] == gainTakeId)
-              .firstOrNull;
-          final gainManifest = gainTake?['manifest'];
-          final currentGainDb = gainManifest is Map
-              ? gainManifest['audio_gain_db'] as num? ?? 0
-              : gainDb;
-          final selectedDevice = s['selected_device_id'];
-          final enabled =
-              store.connected && !store.pending && s['available'] == true;
-          final recording = '${s['transport']}'.toLowerCase().contains(
-            'record',
-          );
-          final soundcheck = '${s['input_mode']}'.toLowerCase().contains(
-            'soundcheck',
-          );
-          final device = store.devices
-              .where((d) => d['id'] == selectedDevice)
-              .firstOrNull;
-          final canSelect =
-              enabled &&
-              !recording &&
-              !soundcheck &&
-              s['input_mode'] == 'live' &&
-              s['transport'] == 'stopped';
-          Future<void> chooseInterface() async {
-            final id = await showConsoleSelection<String>(
-              context,
-              title: 'Choose audio interface',
-              selected: device?['id'] as String?,
-              options: [
-                for (final item in store.devices)
-                  ConsoleSelectionOption(
-                    value: '${item['id']}',
-                    label: '${item['name']}',
-                    detail:
-                        '${item['input_channels']} inputs, '
-                        '${item['output_channels']} outputs, ${item['sample_rate']} Hz',
-                  ),
-              ],
-            );
-            if (id == null ||
-                id == selectedDevice ||
-                !context.mounted ||
-                !store.connected ||
-                store.pending ||
-                store.state['available'] != true ||
-                store.state['input_mode'] != 'live' ||
-                store.state['transport'] != 'stopped' ||
-                !store.devices.any((d) => d['id'] == id)) {
-              return;
-            }
-            await store.command('select_device', {'device_id': id});
-          }
-
-          Widget panel({required Widget child}) => Container(
-            padding: const EdgeInsets.all(12),
-            color: p.panel,
-            child: child,
-          );
-          return SizedBox(
-            height: MediaQuery.sizeOf(context).height * .75,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: ConsoleText(
-                          'Audio setup',
-                          role: ConsoleTextRole.sheetTitle,
-                        ),
-                      ),
-                      ConsoleIconButton(
-                        label: 'Close audio setup',
-                        onPressed: () => Navigator.pop(context),
-                        child: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                  panel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: ConsoleText(
-                                'Audio interface',
-                                role: ConsoleTextRole.sectionTitle,
-                              ),
-                            ),
-                            ConsoleButton(
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed:
-                                  store.pending ||
-                                      !store.connected ||
-                                      s['device_scan_pending'] == true
-                                  ? null
-                                  : store.refreshDevices,
-                              label: 'Refresh',
-                              icon: Icons.refresh,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        if (store.devices.isEmpty)
-                          ConsoleText(
-                            s['device_scan_error'] != null
-                                ? 'Interface scan failed: ${s['device_scan_error']}. '
-                                      'Press Refresh to try again.'
-                                : s['device_scan_pending'] == true
-                                ? 'Scanning audio interfaces…'
-                                : 'Connect an audio interface to the recorder computer, then refresh.',
-                            tone: s['device_scan_error'] != null
-                                ? ConsoleTextTone.warning
-                                : ConsoleTextTone.muted,
-                          )
-                        else ...[
-                          if (device != null) ...[
-                            ConsoleText(
-                              '${device['name']}',
-                              weight: FontWeight.w600,
-                            ),
-                            ConsoleText(
-                              '${device['input_channels']} inputs, '
-                              '${device['output_channels']} outputs, ${device['sample_rate']} Hz'
-                              '${s['disk_free_bytes'] is num ? ', ${((s['disk_free_bytes'] as num) / 1073741824).toStringAsFixed(1)} GB free' : ''}',
-                              tone: ConsoleTextTone.muted,
-                            ),
-                            const SizedBox(height: AppDesign.spaceSm),
-                          ],
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: ConsoleButton(
-                              label: device == null
-                                  ? 'Choose interface'
-                                  : 'Change interface',
-                              onPressed: canSelect ? chooseInterface : null,
-                            ),
-                          ),
-                          if (recording || soundcheck)
-                            const ConsoleText(
-                              'Stop recording or return to live to change the interface.',
-                              role: ConsoleTextRole.caption,
-                              tone: ConsoleTextTone.muted,
-                            ),
-                        ],
-                        ConsoleFeedback(message: store.error),
-                      ],
-                    ),
-                  ),
-                  if (selectedDevice != null) ...[
-                    const SizedBox(height: 12),
-                    ConsoleButton(
-                      variant: ConsoleButtonVariant.quiet,
-                      onPressed: enabled && !recording && !soundcheck
-                          ? () => showConsoleDialog<void>(
-                              context,
-                              builder: (_) => _CaptureNamesDialog(store: store),
-                            )
-                          : null,
-                      icon: Icons.account_tree_outlined,
-                      label: 'Link channels & input names',
-                    ),
-                    // One line: the host's reason when automatic names are
-                    // unavailable, otherwise the current naming source.
-                    ConsoleText(
-                      s['capture_names_automatic'] != true
-                          ? 'Custom names are in use.'
-                          : s['channel_names_reason'] is String
-                          ? s['channel_names_reason'] as String
-                          : s['device_match_reason'] is String
-                          ? s['device_match_reason'] as String
-                          : 'Names follow the mixer’s USB patch.',
-                      role: ConsoleTextRole.caption,
-                      tone: ConsoleTextTone.muted,
-                    ),
-                  ],
-                  const SizedBox(height: AppDesign.spaceMd),
-                  if (gainDb != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: ConsoleText(
-                              'Take gain',
-                              role: ConsoleTextRole.sectionTitle,
-                            ),
-                          ),
-                          ConsoleButton(
-                            label: '$currentGainDb dB',
-                            icon: Icons.volume_up,
-                            onPressed: canSelect ? onGain : null,
-                          ),
-                        ],
-                      ),
-                    ),
-                  RecorderMonitorPanel(store: store),
-                  if (s['device_restore_reason'] != null) ...[
-                    const SizedBox(height: AppDesign.spaceSm),
-                    ConsoleText(
-                      '${s['device_restore_reason']}',
-                      tone: ConsoleTextTone.warning,
-                    ),
-                  ],
-                  if (store.canAdminRemote) ...[
-                    const SizedBox(height: 24),
-                    panel(child: _RemoteAdminPanel(store: store)),
-                  ],
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _CaptureNamesDialog extends StatefulWidget {
-  const _CaptureNamesDialog({required this.store});
-  final RecorderStore store;
-  @override
-  State<_CaptureNamesDialog> createState() => _CaptureNamesDialogState();
-}
-
-class _CaptureNamesDialogState extends State<_CaptureNamesDialog> {
-  late final Map<String, dynamic>? _device;
-  late final List<TextEditingController> _labels;
-  bool _saving = false;
-  bool _edited = false;
-  String? _error;
-  @override
-  void initState() {
-    super.initState();
-    final s = widget.store.state;
-    final device = widget.store.devices
-        .where((d) => d['id'] == s['selected_device_id'])
-        .firstOrNull;
-    _device = device == null ? null : Map<String, dynamic>.of(device);
-    final count = recorderChannelCount(
-      device == null ? null : device['input_channels'],
-    );
-    final saved = s['capture_names_automatic'] == true
-        ? s['channel_names']
-        : s['capture_channel_names'];
-    _labels = List.generate(
-      count,
-      (i) => TextEditingController(
-        text:
-            saved is List &&
-                saved.length == count &&
-                saved[i] is String &&
-                (saved[i] as String).trim().isNotEmpty
-            ? saved[i] as String
-            : 'Input ${i + 1}',
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    for (final label in _labels) {
-      label.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final store = widget.store;
-    if (!_edited && store.state['capture_names_automatic'] == true) {
-      Navigator.pop(context);
-      return;
-    }
-    final device = store.devices
-        .where((d) => d['id'] == _device?['id'])
-        .firstOrNull;
-    final names = _labels.map((c) => c.text.trim()).toList();
-    if (_device == null ||
-        device == null ||
-        _labels.isEmpty ||
-        [
-          'id',
-          'input_channels',
-          'output_channels',
-          'sample_rate',
-        ].any((key) => device[key] != _device[key]) ||
-        store.state['selected_device_id'] != _device['id'] ||
-        store.state['transport'] != 'stopped' ||
-        store.state['input_mode'] != 'live') {
-      setState(
-        () =>
-            _error = 'The interface changed. Close and open input names again.',
-      );
-      return;
-    }
-    if (names.any(
-      (name) =>
-          name.isEmpty ||
-          name.runes.length > 120 ||
-          utf8.encode(name).length > 512 ||
-          name.runes.any((c) => c < 32 || c >= 127 && c <= 159),
-    )) {
-      setState(
-        () => _error = names.any((name) => name.isEmpty)
-            ? 'Input ${names.indexWhere((name) => name.isEmpty) + 1} needs a name.'
-            : 'Use up to 120 characters, without control characters.',
-      );
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    await store.command('set_capture_channel_names', {
-      'device_id': _device['id'],
-      'channel_names': names,
-    });
-    if (!mounted) return;
-    if (store.error != null) {
-      setState(() {
-        _saving = false;
-        _error = store.error;
-      });
-      return;
-    }
-    final saved = store.state['capture_channel_names'];
-    if (saved is! List ||
-        saved.length != names.length ||
-        List.generate(
-          names.length,
-          (i) => saved[i] == names[i],
-        ).contains(false)) {
-      setState(() {
-        _saving = false;
-        _error = 'The recorder did not confirm these names. Try saving again.';
-      });
-      return;
-    }
-    Navigator.pop(context);
-  }
-
-  Future<void> _useAutoNames() async {
-    if (_saving || _device == null) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    await widget.store.command('set_capture_channel_names', {
-      'device_id': _device['id'],
-      'auto': true,
-    });
-    if (!mounted) return;
-    if (widget.store.error != null ||
-        widget.store.state['capture_names_automatic'] != true) {
-      setState(() {
-        _saving = false;
-        _error =
-            widget.store.error ??
-            'The recorder did not confirm automatic names. Try again.';
-      });
-      return;
-    }
-    Navigator.pop(context);
-  }
-
-  Future<void> _chooseMixerInput(int input) async {
-    var query = '';
-    final inputs = widget.store.channelNames.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    final name = await showConsoleDialog<String>(
-      context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) {
-          final matches = inputs
-              .where(
-                (e) => '${e.key + 1} ${e.value}'.toLowerCase().contains(query),
-              )
-              .toList();
-          return ConsoleDialog(
-            title: 'Choose input channel, ${inputs.length} inputs',
-            scrollable: false,
-            content: SizedBox(
-              width: 440,
-              height: min(480, MediaQuery.sizeOf(context).height * .55),
-              child: Column(
-                children: [
-                  TextField(
-                    decoration: const InputDecoration(
-                      hintText: 'Search by channel number or name',
-                      prefixIcon: Icon(Icons.search),
-                    ),
-                    onChanged: (value) =>
-                        update(() => query = value.trim().toLowerCase()),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: matches.isEmpty
-                        ? const Center(child: Text('No input channels match.'))
-                        : ListView.builder(
-                            itemCount: matches.length,
-                            itemBuilder: (context, i) => ListTile(
-                              title: Text(
-                                '${matches[i].key + 1}, ${matches[i].value}',
-                              ),
-                              onTap: () =>
-                                  Navigator.pop(context, matches[i].value),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(context),
-                label: 'Cancel',
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (!mounted || name == null) return;
-    _labels[input].text = name;
-    _edited = true;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final mixerNames =
-        widget.store.channelNames.entries
-            .where((e) => e.value.trim().isNotEmpty)
-            .toList()
-          ..sort((a, b) => a.key.compareTo(b.key));
-    return ConsoleDialog(
-      title: 'Input names and mixer mapping',
-      scrollable: false,
-      content: SizedBox(
-        width: 520,
-        height: min(480, MediaQuery.sizeOf(context).height * .55),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '${_device?['name'] ?? 'No interface selected'}',
-              style: TextStyle(color: p.text, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Auto follows the mixer’s USB patch. Names do not change routing.',
-              style: TextStyle(color: p.mutedText),
-            ),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                onPressed: _saving ? null : _useAutoNames,
-                icon: Icons.usb,
-                label: 'Auto from USB patch',
-              ),
-            ),
-            if (widget.store.state['channel_names_reason'] is String)
-              Text(
-                widget.store.state['channel_names_reason'] as String,
-                style: TextStyle(color: p.mutedText),
-              ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: ListView.builder(
-                itemCount: _labels.length,
-                itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 60,
-                        child: Text(
-                          'Input ${i + 1}',
-                          style: TextStyle(color: p.mutedText),
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _labels[i],
-                          onChanged: (_) => _edited = true,
-                          enabled: !_saving,
-                          decoration: const InputDecoration(
-                            labelText: 'Recorded track name',
-                          ),
-                        ),
-                      ),
-                      if (mixerNames.isNotEmpty)
-                        ConsoleIconButton(
-                          label: 'Choose mixer input channel',
-                          onPressed: _saving
-                              ? null
-                              : () => _chooseMixerInput(i),
-                          child: const Icon(Icons.account_tree_outlined),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (_error != null) Text(_error!, style: TextStyle(color: p.amber)),
-          ],
-        ),
-      ),
-      actions: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          label: 'Cancel',
-        ),
-        ConsoleButton(
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: _saving || _labels.isEmpty ? null : _save,
-          label: _saving ? 'Saving…' : 'Save input names',
-        ),
-      ],
-    );
   }
 }
 

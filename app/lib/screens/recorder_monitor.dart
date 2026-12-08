@@ -6,34 +6,21 @@ import 'package:material_ui/material_ui.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 
-/// Opens the input-monitor panel from the recorder toolbar.
-Future<void> showRecorderMonitor(BuildContext context, RecorderStore store) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 720),
-      builder: (sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * .85,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppDesign.spaceLg),
-          child: RecorderMonitorPanel(
-            store: store,
-            onClose: () => Navigator.pop(sheetContext),
-          ),
-        ),
-      ),
-    );
-
 /// Routes interface inputs to an OS output endpoint. The recorder store owns
 /// state, commands and polling; this panel only edits the monitor config.
+enum RecorderMonitorSection { output, inputs }
+
 class RecorderMonitorPanel extends StatefulWidget {
-  const RecorderMonitorPanel({super.key, required this.store, this.onClose});
+  const RecorderMonitorPanel({
+    super.key,
+    required this.store,
+    required this.section,
+  });
 
   final RecorderStore store;
 
-  /// Shown as a close action when the panel is presented on its own.
-  final VoidCallback? onClose;
+  /// Which part of the monitor config this instance edits.
+  final RecorderMonitorSection section;
 
   @override
   State<RecorderMonitorPanel> createState() => _RecorderMonitorPanelState();
@@ -206,7 +193,7 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
     final startReason = !store.connected
         ? 'Reconnect the recorder computer to start monitoring.'
         : config.channels.isEmpty
-        ? 'Choose an audio interface with inputs in Audio setup.'
+        ? 'Choose an audio interface with inputs.'
         : outputs.isEmpty
         ? outputsError ?? 'No monitor outputs are available on this host.'
         : endpoint == null
@@ -231,39 +218,23 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Row(
-          children: [
-            const Expanded(
-              child: ConsoleText(
-                'Input monitoring',
-                role: ConsoleTextRole.sectionTitle,
-              ),
-            ),
-            if (widget.onClose case final close?)
-              ConsoleIconButton(
-                label: 'Close input monitoring',
-                onPressed: close,
-                child: const Icon(Icons.close),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppDesign.spaceSm),
-        ConsoleText(
-          controlError != null
-              ? 'Monitor status is unavailable. Audio may still be running.'
-              : active
-              ? enabled == 0
-                    ? 'Monitoring is active with no inputs enabled.'
-                    : 'Monitoring $enabled ${enabled == 1 ? 'input' : 'inputs'}'
-                          '${endpoint == null ? '' : ' through ${endpoint['name']}'}.'
-              : 'Input monitoring is off. It uses the recorder computer’s audio '
-                    'interface and does not depend on a network mixer.',
-          tone: controlError != null
-              ? ConsoleTextTone.warning
-              : active
-              ? ConsoleTextTone.success
-              : ConsoleTextTone.muted,
-        ),
+        if (widget.section == RecorderMonitorSection.output)
+          ConsoleText(
+            controlError != null
+                ? 'Monitor status is unavailable. Audio may still be running.'
+                : active
+                ? enabled == 0
+                      ? 'Monitoring is active with no inputs enabled.'
+                      : 'Monitoring $enabled ${enabled == 1 ? 'input' : 'inputs'}'
+                            '${endpoint == null ? '' : ' through ${endpoint['name']}'}.'
+                : 'Input monitoring is off. It uses the recorder computer’s audio '
+                      'interface and does not depend on a network mixer.',
+            tone: controlError != null
+                ? ConsoleTextTone.warning
+                : active
+                ? ConsoleTextTone.success
+                : ConsoleTextTone.muted,
+          ),
         if (error != null) ...[
           const SizedBox(height: AppDesign.spaceXs),
           ConsoleText(error, tone: ConsoleTextTone.warning),
@@ -272,346 +243,354 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
           const SizedBox(height: AppDesign.spaceXs),
           ConsoleText(configError, tone: ConsoleTextTone.warning),
         ],
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const ConsoleText(
-                'Monitor output',
-                role: ConsoleTextRole.rowLabel,
-                weight: FontWeight.w600,
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              ConsoleText(
-                outputs.isEmpty
-                    ? outputsError ?? 'Monitor outputs appear after the host scans the audio interfaces.'
-                    : 'Inputs are mixed to this endpoint at its own sample rate.',
-                role: ConsoleTextRole.caption,
-                tone: outputsError != null && outputs.isEmpty
-                    ? ConsoleTextTone.warning
-                    : ConsoleTextTone.muted,
-              ),
-              const SizedBox(height: AppDesign.spaceSm),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: ConsoleSelect<String>(
-                  label: 'Monitor output',
-                  value: config.outputDeviceId,
-                  options: [
-                    const ('', 'Choose an output'),
-                    for (final item in outputs)
-                      ('${item['id']}', '${item['name']}'),
-                  ],
-                  onChanged: busy || outputs.isEmpty
-                      ? null
-                      : (id) {
-                          _edit((config) => config.outputDeviceId = id);
-                          _apply();
-                        },
+        if (widget.section == RecorderMonitorSection.output) ...[
+          const SizedBox(height: AppDesign.spaceMd),
+          ConsolePanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const ConsoleText(
+                  'Monitor output',
+                  role: ConsoleTextRole.rowLabel,
+                  weight: FontWeight.w600,
                 ),
-              ),
-              if (endpoint != null) ...[
                 const SizedBox(height: AppDesign.spaceXs),
                 ConsoleText(
-                  '${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
-                  'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz',
+                  outputs.isEmpty
+                      ? outputsError ?? 'Monitor outputs appear after the host scans the audio interfaces.'
+                      : 'Inputs are mixed to this endpoint at its own sample rate.',
                   role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
+                  tone: outputsError != null && outputs.isEmpty
+                      ? ConsoleTextTone.warning
+                      : ConsoleTextTone.muted,
                 ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              ConsolePreferenceRow(
-                label: 'Start automatically',
-                description: 'Resume monitoring when the recorder computer starts OpenFader.',
-                trailing: ConsoleToggle(
-                  label: 'Start monitoring automatically',
-                  value: config.autoStart,
-                  onChanged: busy
-                      ? null
-                      : (value) {
-                          _edit((config) => config.autoStart = value);
-                          _apply();
-                        },
-                ),
-              ),
-              Divider(height: 1, color: p.line),
-              ConsolePreferenceRow(
-                label: 'Mute monitor output',
-                description: 'Keeps the endpoint open and silent.',
-                trailing: ConsoleToggle(
-                  label: 'Mute monitor output',
-                  value: config.muted,
-                  onChanged: busy
-                      ? null
-                      : (value) {
-                          _edit((config) => config.muted = value);
-                          _apply();
-                        },
-                ),
-              ),
-              Divider(height: 1, color: p.line),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceLg,
-                  vertical: AppDesign.spaceSm,
-                ),
-                child: _DbSlider(
-                  label: 'Master gain',
-                  value: config.masterGainDb,
-                  enabled: !busy,
-                  onChanged: (value) =>
-                      _edit((config) => config.masterGainDb = value),
-                  onChangeEnd: (_) => _apply(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: ConsoleText(
-                      'Levels',
-                      role: ConsoleTextRole.rowLabel,
-                      weight: FontWeight.w600,
-                    ),
+                const SizedBox(height: AppDesign.spaceSm),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: ConsoleSelect<String>(
+                    label: 'Monitor output',
+                    value: config.outputDeviceId,
+                    options: [
+                      const ('', 'Choose an output'),
+                      for (final item in outputs)
+                        ('${item['id']}', '${item['name']}'),
+                    ],
+                    onChanged: busy || outputs.isEmpty
+                        ? null
+                        : (id) {
+                            _edit((config) => config.outputDeviceId = id);
+                            _apply();
+                          },
                   ),
+                ),
+                if (endpoint != null) ...[
+                  const SizedBox(height: AppDesign.spaceXs),
                   ConsoleText(
-                    active ? 'Live' : 'Idle',
-                    role: ConsoleTextRole.caption,
-                    tone: active
-                        ? ConsoleTextTone.success
-                        : ConsoleTextTone.muted,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              _PeakMeter(
-                label: 'L',
-                peak: _number(monitor['peak_left']),
-                muted: config.muted,
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              _PeakMeter(
-                label: 'R',
-                peak: _number(monitor['peak_right']),
-                muted: config.muted,
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              ConsoleText(
-                active
-                    ? 'Peaks are reported by the host output stream.'
-                    : 'Peaks appear while monitoring is active.',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: ConsoleText(
-                      'Input channels',
-                      role: ConsoleTextRole.rowLabel,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                  ConsoleText(
-                    '$enabled of ${config.channels.length} enabled',
+                    '${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
+                    'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz',
                     role: ConsoleTextRole.caption,
                     tone: ConsoleTextTone.muted,
                   ),
                 ],
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              ConsoleText(
-                config.channels.isEmpty
-                    ? 'Choose an audio interface with inputs in Audio setup.'
-                    : 'Every input starts disabled. A stereo pair preset enables '
-                          'that pair only; gains and pans are kept when you '
-                          'change the selection.',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
-              if (_needsReview) ...[
-                const SizedBox(height: AppDesign.spaceXs),
-                const ConsoleText(
-                  'The interface input count changed. Review the channel list, '
-                  'then save the monitor settings.',
-                  role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.warning,
+              ],
+            ),
+          ),
+          const SizedBox(height: AppDesign.spaceMd),
+          ConsolePanel(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                ConsolePreferenceRow(
+                  label: 'Start automatically',
+                  description: 'Resume monitoring when the recorder computer starts OpenFader.',
+                  trailing: ConsoleToggle(
+                    label: 'Start monitoring automatically',
+                    value: config.autoStart,
+                    onChanged: busy
+                        ? null
+                        : (value) {
+                            _edit((config) => config.autoStart = value);
+                            _apply();
+                          },
+                  ),
+                ),
+                Divider(height: 1, color: p.line),
+                ConsolePreferenceRow(
+                  label: 'Mute monitor output',
+                  description: 'Keeps the endpoint open and silent.',
+                  trailing: ConsoleToggle(
+                    label: 'Mute monitor output',
+                    value: config.muted,
+                    onChanged: busy
+                        ? null
+                        : (value) {
+                            _edit((config) => config.muted = value);
+                            _apply();
+                          },
+                  ),
+                ),
+                Divider(height: 1, color: p.line),
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppDesign.spaceLg,
+                    vertical: AppDesign.spaceSm,
+                  ),
+                  child: _DbSlider(
+                    label: 'Master gain',
+                    value: config.masterGainDb,
+                    enabled: !busy,
+                    onChanged: (value) =>
+                        _edit((config) => config.masterGainDb = value),
+                    onChangeEnd: (_) => _apply(),
+                  ),
                 ),
               ],
-              if (config.channels.isNotEmpty) ...[
-                const SizedBox(height: AppDesign.spaceSm),
-                Wrap(
-                  spacing: AppDesign.spaceXs,
-                  runSpacing: AppDesign.spaceXs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+            ),
+          ),
+          const SizedBox(height: AppDesign.spaceMd),
+          ConsolePanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
                   children: [
-                    ConsoleButton(
-                      label: 'All off',
-                      onPressed: busy || enabled == 0
-                          ? null
-                          : () {
-                              _edit((config) {
-                                for (final channel in config.channels) {
-                                  channel.enabled = false;
-                                }
-                              });
-                              _apply();
-                            },
+                    const Expanded(
+                      child: ConsoleText(
+                        'Levels',
+                        role: ConsoleTextRole.rowLabel,
+                        weight: FontWeight.w600,
+                      ),
                     ),
-                    for (final pair in pairs)
+                    ConsoleText(
+                      active ? 'Live' : 'Idle',
+                      role: ConsoleTextRole.caption,
+                      tone: active
+                          ? ConsoleTextTone.success
+                          : ConsoleTextTone.muted,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppDesign.spaceXs),
+                _PeakMeter(
+                  label: 'L',
+                  peak: _number(monitor['peak_left']),
+                  muted: config.muted,
+                ),
+                const SizedBox(height: AppDesign.spaceXs),
+                _PeakMeter(
+                  label: 'R',
+                  peak: _number(monitor['peak_right']),
+                  muted: config.muted,
+                ),
+                const SizedBox(height: AppDesign.spaceXs),
+                ConsoleText(
+                  active
+                      ? 'Peaks are reported by the host output stream.'
+                      : 'Peaks appear while monitoring is active.',
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppDesign.spaceMd),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConsoleButton(
+              label: _showDiagnostics ? 'Hide diagnostics' : 'Diagnostics',
+              icon: Icons.monitor_heart_outlined,
+              selected: _showDiagnostics,
+              onPressed: () =>
+                  setState(() => _showDiagnostics = !_showDiagnostics),
+            ),
+          ),
+          if (_showDiagnostics) ...[
+            const SizedBox(height: AppDesign.spaceXs),
+            ConsolePanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ConsoleText(
+                    'Counters come from the host output stream. Missing values '
+                    'stay blank rather than showing invented telemetry.',
+                    role: ConsoleTextRole.caption,
+                    tone: ConsoleTextTone.muted,
+                  ),
+                  const SizedBox(height: AppDesign.spaceSm),
+                  _DiagnosticRow(
+                    label: 'Dropped frames',
+                    value: _counter(monitor['dropped_frames']),
+                  ),
+                  _DiagnosticRow(
+                    label: 'Underrun frames',
+                    value: _counter(monitor['underrun_frames']),
+                  ),
+                  _DiagnosticRow(
+                    label: 'Clipped frames',
+                    value: _counter(monitor['clipped_frames']),
+                  ),
+                  _DiagnosticRow(
+                    label: 'Queued frames',
+                    value: _counter(monitor['queue_frames']),
+                  ),
+                  _DiagnosticRow(
+                    label: 'Clock drift',
+                    value: _drift(monitor['drift_ppm']),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: AppDesign.spaceMd),
+          Wrap(
+            spacing: AppDesign.spaceSm,
+            runSpacing: AppDesign.spaceXs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConsoleButton(
+                label: active ? 'Stop monitoring' : 'Start monitoring',
+                variant: active
+                    ? ConsoleButtonVariant.danger
+                    : ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
+                onPressed: busy
+                    ? null
+                    : active
+                    ? _stop
+                    : ready
+                    ? () => _apply(startAfter: true)
+                    : null,
+              ),
+              if (_dirty && config.outputDeviceId.isNotEmpty)
+                ConsoleButton(
+                  label: _saving ? 'Saving…' : 'Save settings',
+                  size: ConsoleButtonSize.regular,
+                  onPressed: busy ? null : _apply,
+                ),
+            ],
+          ),
+          if (startReason != null && !active) ...[
+            const SizedBox(height: AppDesign.spaceXs),
+            ConsoleText(
+              startReason,
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
+            ),
+          ],
+        ] else ...[
+          const SizedBox(height: AppDesign.spaceMd),
+          ConsolePanel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    const Expanded(
+                      child: ConsoleText(
+                        'Input channels',
+                        role: ConsoleTextRole.rowLabel,
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                    ConsoleText(
+                      '$enabled of ${config.channels.length} enabled',
+                      role: ConsoleTextRole.caption,
+                      tone: ConsoleTextTone.muted,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppDesign.spaceXs),
+                ConsoleText(
+                  config.channels.isEmpty
+                      ? 'Choose an audio interface with inputs.'
+                      : 'Every input starts disabled. A stereo pair preset enables '
+                            'that pair only; gains and pans are kept when you '
+                            'change the selection.',
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                ),
+                if (_needsReview) ...[
+                  const SizedBox(height: AppDesign.spaceXs),
+                  const ConsoleText(
+                    'The interface input count changed. Review the channel list, '
+                    'then save the monitor settings.',
+                    role: ConsoleTextRole.caption,
+                    tone: ConsoleTextTone.warning,
+                  ),
+                ],
+                if (config.channels.isNotEmpty) ...[
+                  const SizedBox(height: AppDesign.spaceSm),
+                  Wrap(
+                    spacing: AppDesign.spaceXs,
+                    runSpacing: AppDesign.spaceXs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
                       ConsoleButton(
-                        label: pair.$2,
-                        selected: selectedPair == pair.$3,
-                        onPressed: busy
+                        label: 'All off',
+                        onPressed: busy || enabled == 0
                             ? null
                             : () {
                                 _edit((config) {
-                                  for (
-                                    var index = 0;
-                                    index < config.channels.length;
-                                    index++
-                                  ) {
-                                    config.channels[index].enabled =
-                                        index == pair.$1 ||
-                                        index == pair.$1 + 1;
+                                  for (final channel in config.channels) {
+                                    channel.enabled = false;
                                   }
                                 });
                                 _apply();
                               },
                       ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: AppDesign.spaceXs),
-              for (var index = 0; index < config.channels.length; index++) ...[
-                if (index > 0) Divider(height: 1, color: p.line),
-                _ChannelEditor(
-                  index: index,
-                  name: names[index],
-                  channel: config.channels[index],
-                  busy: busy,
-                  onEnabled: (value) {
-                    _edit((config) {
-                      config.channels[index].enabled = value;
-                    });
-                    _apply();
-                  },
-                  onGain: (value) =>
-                      _edit((config) => config.channels[index].gainDb = value),
-                  onGainEnd: (_) => _apply(),
-                  onPan: (value) =>
-                      _edit((config) => config.channels[index].pan = value),
-                  onPanEnd: (_) => _apply(),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ConsoleButton(
-            label: _showDiagnostics ? 'Hide diagnostics' : 'Diagnostics',
-            icon: Icons.monitor_heart_outlined,
-            selected: _showDiagnostics,
-            onPressed: () =>
-                setState(() => _showDiagnostics = !_showDiagnostics),
-          ),
-        ),
-        if (_showDiagnostics) ...[
-          const SizedBox(height: AppDesign.spaceXs),
-          ConsolePanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ConsoleText(
-                  'Counters come from the host output stream. Missing values '
-                  'stay blank rather than showing invented telemetry.',
-                  role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
-                ),
-                const SizedBox(height: AppDesign.spaceSm),
-                _DiagnosticRow(
-                  label: 'Dropped frames',
-                  value: _counter(monitor['dropped_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Underrun frames',
-                  value: _counter(monitor['underrun_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Clipped frames',
-                  value: _counter(monitor['clipped_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Queued frames',
-                  value: _counter(monitor['queue_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Clock drift',
-                  value: _drift(monitor['drift_ppm']),
-                ),
+                      for (final pair in pairs)
+                        ConsoleButton(
+                          label: pair.$2,
+                          selected: selectedPair == pair.$3,
+                          onPressed: busy
+                              ? null
+                              : () {
+                                  _edit((config) {
+                                    for (
+                                      var index = 0;
+                                      index < config.channels.length;
+                                      index++
+                                    ) {
+                                      config.channels[index].enabled =
+                                          index == pair.$1 ||
+                                          index == pair.$1 + 1;
+                                    }
+                                  });
+                                  _apply();
+                                },
+                        ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: AppDesign.spaceXs),
+                for (
+                  var index = 0;
+                  index < config.channels.length;
+                  index++
+                ) ...[
+                  if (index > 0) Divider(height: 1, color: p.line),
+                  _ChannelEditor(
+                    index: index,
+                    name: names[index],
+                    channel: config.channels[index],
+                    busy: busy,
+                    onEnabled: (value) {
+                      _edit((config) {
+                        config.channels[index].enabled = value;
+                      });
+                      _apply();
+                    },
+                    onGain: (value) => _edit(
+                      (config) => config.channels[index].gainDb = value,
+                    ),
+                    onGainEnd: (_) => _apply(),
+                    onPan: (value) =>
+                        _edit((config) => config.channels[index].pan = value),
+                    onPanEnd: (_) => _apply(),
+                  ),
+                ],
               ],
             ),
-          ),
-        ],
-        const SizedBox(height: AppDesign.spaceMd),
-        Wrap(
-          spacing: AppDesign.spaceSm,
-          runSpacing: AppDesign.spaceXs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ConsoleButton(
-              label: active ? 'Stop monitoring' : 'Start monitoring',
-              variant: active
-                  ? ConsoleButtonVariant.danger
-                  : ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: busy
-                  ? null
-                  : active
-                  ? _stop
-                  : ready
-                  ? () => _apply(startAfter: true)
-                  : null,
-            ),
-            if (_dirty && config.outputDeviceId.isNotEmpty)
-              ConsoleButton(
-                label: _saving ? 'Saving…' : 'Save settings',
-                size: ConsoleButtonSize.regular,
-                onPressed: busy ? null : _apply,
-              ),
-          ],
-        ),
-        if (startReason != null && !active) ...[
-          const SizedBox(height: AppDesign.spaceXs),
-          ConsoleText(
-            startReason,
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
           ),
         ],
       ],
