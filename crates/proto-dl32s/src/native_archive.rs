@@ -9,17 +9,17 @@ pub struct NativeArchive {
     original: Vec<u8>,
     entries: BTreeMap<String, Vec<u8>>,
 }
-fn u16le(bytes: &[u8], offset: usize) -> Result<usize> {
+fn field<const N: usize>(bytes: &[u8], offset: usize) -> Result<[u8; N]> {
     let b = bytes
-        .get(offset..offset + 2)
+        .get(offset..offset + N)
         .ok_or_else(|| anyhow::anyhow!("Truncated ZIP field"))?;
-    Ok(u16::from_le_bytes(b.try_into()?) as usize)
+    Ok(b.try_into()?)
+}
+fn u16le(bytes: &[u8], offset: usize) -> Result<usize> {
+    Ok(u16::from_le_bytes(field(bytes, offset)?) as usize)
 }
 fn u32le(bytes: &[u8], offset: usize) -> Result<usize> {
-    let b = bytes
-        .get(offset..offset + 4)
-        .ok_or_else(|| anyhow::anyhow!("Truncated ZIP field"))?;
-    Ok(u32::from_le_bytes(b.try_into()?) as usize)
+    Ok(u32::from_le_bytes(field(bytes, offset)?) as usize)
 }
 pub(crate) fn crc32(bytes: &[u8]) -> u32 {
     let mut crc = !0u32;
@@ -123,30 +123,29 @@ impl NativeArchive {
                     && bytes.get(local + 30..local + 30 + local_name) == Some(raw_name),
                 "ZIP local name/size mismatch"
             );
-            if flags & 8 == 0 {
+            let range_end = if flags & 8 == 0 {
                 ensure!(
                     u32le(&bytes, local + 14)? == crc as usize
                         && u32le(&bytes, local + 18)? == compressed
                         && u32le(&bytes, local + 22)? == size,
                     "ZIP local integrity mismatch"
                 );
-            }
-            let mut range_end = data_end;
-            if flags & 8 != 0 {
+                data_end
+            } else {
                 let descriptor = if bytes.get(data_end..data_end + 4) == Some(b"PK\x07\x08") {
                     data_end + 4
                 } else {
                     data_end
                 };
-                range_end = descriptor + 12;
                 ensure!(
-                    range_end <= start
+                    descriptor + 12 <= start
                         && u32le(&bytes, descriptor)? == crc as usize
                         && u32le(&bytes, descriptor + 4)? == compressed
                         && u32le(&bytes, descriptor + 8)? == size,
                     "ZIP descriptor mismatch"
                 );
-            }
+                descriptor + 12
+            };
             ensure!(
                 ranges.iter().all(|&(a, b)| range_end <= a || local >= b),
                 "Overlapping ZIP entries"
