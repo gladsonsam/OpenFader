@@ -658,7 +658,6 @@ impl Engine {
             }
         }
         for (s, r) in &strips {
-            let want_mute = scope.is_none_or(|sc| sc.allows_param("mute"));
             if want_mute && s.mute {
                 check()?;
                 fade.write(StripId(*r), "mute", ParamValue::Bool(true))
@@ -675,7 +674,7 @@ impl Engine {
                 self.reconcile_scene_write(StripId(*r), "mute", &json!(s.mute))
                     .await;
             }
-            if scope.is_none_or(|sc| sc.allows_param("fader")) {
+            if want_fader {
                 // No per-param readback on the recall path (best-effort fan
                 // out on hardware): provenance per the `proven` flag above.
                 out.push(Event::Param {
@@ -1099,34 +1098,14 @@ impl Engine {
         if scope.is_some_and(|sc| !sc.allows_global("mute_groups") && !sc.allows_group("config")) {
             return Ok(());
         }
+        // Validation covers the count, masks, keys and per-family support.
         validate_mute_group_snapshot(groups, topo, drv)?;
         let count = usize::from(drv.mute_group_count());
-        anyhow::ensure!(
-            drv.mute_group_snapshot_supported() && count <= 32 && groups.masters.len() == count,
-            "mute-group snapshot is incompatible with this mixer"
-        );
-        let max_mask = if count == 32 {
-            u32::MAX
-        } else {
-            (1u32 << count) - 1
-        };
         let mut members = Vec::new();
         for member in &groups.memberships {
-            anyhow::ensure!(member.mask <= max_mask, "invalid mute-group snapshot mask");
             let index = resolve_mute_group_strip(topo, &member.key).ok_or_else(|| {
                 anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
             })?;
-            let family = topo
-                .iter()
-                .find(|f| index >= f.first && index < f.first + f.count)
-                .ok_or_else(|| {
-                    anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
-                })?;
-            anyhow::ensure!(
-                drv.mute_group_snapshot_applies(family.kind),
-                "mute-group membership unavailable for {}",
-                member.key
-            );
             if scope.is_none_or(|sc| {
                 let exact_key = sc
                     .strip_keys
