@@ -19,8 +19,7 @@ impl Engine {
         writer: &str,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Option<Event>> {
-        self.note_write(writer);
-        self.touch_holder_locks(writer);
+        self.note_writer_activity(writer);
         out.push(self.fx_message().await);
         Ok(None)
     }
@@ -40,8 +39,7 @@ impl Engine {
             format!("patch/{target}")
         };
         self.offline_note(strip, &key, from, to).await;
-        self.note_write(writer);
-        self.touch_holder_locks(writer);
+        self.note_writer_activity(writer);
         out.push(self.routing_message().await);
         Ok(None)
     }

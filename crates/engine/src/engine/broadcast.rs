@@ -221,6 +221,12 @@ impl Engine {
     }
 
     /// Refresh expiry on every non-expired hold owned by `writer`.
+    /// A completed write: record client activity and extend its strip locks.
+    pub(super) fn note_writer_activity(&self, writer: &str) {
+        self.note_write(writer);
+        self.touch_holder_locks(writer);
+    }
+
     pub(super) fn touch_holder_locks(&self, writer: &str) {
         let deadline = Instant::now() + self.lock_ttl;
         let now = Instant::now();

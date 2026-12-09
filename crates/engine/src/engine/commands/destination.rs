@@ -310,8 +310,7 @@ impl Engine {
                         context(),
                         "FX access or connection changed; result uncertain"
                     );
-                    self.note_write(writer);
-                    self.touch_holder_locks(writer);
+                    self.note_writer_activity(writer);
                     Ok(())
                 }
                 .await;
@@ -807,8 +806,7 @@ impl Engine {
                         epoch == self.connection_gen.load(Ordering::Acquire),
                         "Destination connection changed while writing; result uncertain."
                     );
-                    self.note_write(writer);
-                    self.touch_holder_locks(writer);
+                    self.note_writer_activity(writer);
                     out.extend(self.destination_controls_message());
                     Ok(())
                 }
@@ -881,8 +879,7 @@ impl Engine {
                     )
                     .await?;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(match (self.bus_message(bus).await, muted) {
                     (Ok(mut m), _) => {
                         match &mut m {
@@ -946,8 +943,7 @@ impl Engine {
                     )
                     .await?;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(match (self.bus_message(bus).await, fader) {
                     (Ok(mut m), _) => {
                         // Bool agreement is exact; retain the accepted
@@ -997,8 +993,7 @@ impl Engine {
                         .set_subgroup_fader(group, value)
                         .await?;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(match (self.subgroup_message(group).await, muted) {
                     (Ok(m), _) => m,
                     (Err(_), Some(muted)) => Event::Subgroup {
@@ -1034,8 +1029,7 @@ impl Engine {
                 {
                     self.drv(&driver_id).set_subgroup_mute(group, muted).await?;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(match (self.subgroup_message(group).await, fader) {
                     (Ok(m), _) => m,
                     (Err(_), Some(fader)) => Event::Subgroup {
@@ -1115,8 +1109,7 @@ impl Engine {
                         .set_subgroup_assign(StripId(ch), group, member)
                         .await?;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(Event::SubgroupAssign {
                     ch,
                     group,
@@ -1128,8 +1121,7 @@ impl Engine {
             Cmd::MuteGroup { group, muted } => {
                 policy.allow_master_mute()?;
                 self.active_drv().set_mute_group(group, muted).await?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 // Display-continuity echo: the inclusive getter already
                 // carries own writes, so fall back to the submitted value
                 // only when nothing was ever pushed (no fabrication: this IS
@@ -1172,8 +1164,7 @@ impl Engine {
                 driver
                     .set_mute_group_assign_checked(StripId(ch), group, member, &check)
                     .await?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(Event::MuteGroupAssign {
                     ch,
                     group,
