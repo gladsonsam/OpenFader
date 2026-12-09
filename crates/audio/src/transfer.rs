@@ -64,6 +64,13 @@ pub fn reject_link(path: &Path) -> io::Result<()> {
         Ok(())
     }
 }
+/// Apply [`reject_link`] only when something exists at `path`.
+pub(crate) fn reject_existing_link(path: &Path) -> io::Result<()> {
+    if path.symlink_metadata().is_ok() {
+        reject_link(path)?;
+    }
+    Ok(())
+}
 fn no_target(path: &Path) -> io::Result<()> {
     match path.symlink_metadata() {
         Ok(_) => Err(io::Error::new(
