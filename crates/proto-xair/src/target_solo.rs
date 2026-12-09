@@ -4,27 +4,7 @@ use openfader_core::destinations::{DestinationChoice, DestinationControl, Destin
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Default)]
-struct Row {
-    revision: u64,
-    value: Option<bool>,
-    observed: Option<Instant>,
-    floor: Option<Instant>,
-    pending: bool,
-}
-impl Row {
-    fn invalidate(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
-        self.value = None;
-        self.observed = None;
-        self.floor = Some(Instant::now());
-    }
-}
-#[derive(Default)]
-pub(super) struct Cache {
-    pub generation: u64,
-    rows: [Row; 5],
-}
+pub(super) type Cache = super::prefs::BoolRows<5>;
 fn target_index(target: &str) -> Option<usize> {
     match target {
         "main" => Some(0),
@@ -38,14 +18,6 @@ fn target_index(target: &str) -> Option<usize> {
 fn value(msg: &OscMessage, index: usize) -> anyhow::Result<bool> {
     anyhow::ensure!(msg.addr == addrs::SOLO_SW, "Unexpected solo reply");
     super::monitor::solo_value(msg.args.get(49 + index), 49 + index)
-}
-pub(super) fn invalidate(cache: &std::sync::Mutex<Cache>, generation: u64) {
-    let mut c = cache.lock().unwrap();
-    if c.generation == generation {
-        for row in &mut c.rows {
-            row.invalidate();
-        }
-    }
 }
 pub(super) fn record(
     cache: &std::sync::Mutex<Cache>,
@@ -66,46 +38,16 @@ pub(super) fn record(
         return;
     }
     for (i, row) in c.rows.iter_mut().enumerate() {
-        if leaf.is_some_and(|n| n != i + 50)
-            || row.pending
-            || row.floor.is_some_and(|floor| at < floor)
-            || row.observed.is_some_and(|prior| at < prior)
-        {
+        if leaf.is_some_and(|n| n != i + 50) {
             continue;
         }
-        let decoded = if leaf.is_some() {
-            super::monitor::solo_value(msg.args.first(), i + 49)
-        } else {
-            value(msg, i)
-        };
-        match decoded {
-            Ok(v) => {
-                if row.value != Some(v) {
-                    row.revision = row.revision.wrapping_add(1);
-                }
-                row.value = Some(v);
-                row.observed = Some(at);
+        row.observe(at, || {
+            if leaf.is_some() {
+                super::monitor::solo_value(msg.args.first(), i + 49)
+            } else {
+                value(msg, i)
             }
-            Err(_) => row.invalidate(),
-        }
-    }
-}
-struct Pending<'a> {
-    driver: &'a XAirDriver,
-    generation: u64,
-    index: usize,
-    confirmed: bool,
-}
-impl Drop for Pending<'_> {
-    fn drop(&mut self) {
-        let mut c = self.driver.target_solo.lock().unwrap();
-        if c.generation == self.generation {
-            let row = &mut c.rows[self.index];
-            if !self.confirmed {
-                row.invalidate();
-            }
-            row.pending = false;
-        }
+        });
     }
 }
 impl XAirDriver {
@@ -253,8 +195,8 @@ impl XAirDriver {
             c.rows[i].pending = true;
             c.rows[i].invalidate();
         }
-        let mut pending = Pending {
-            driver: self,
+        let mut pending = super::prefs::RowPending {
+            cache: &*self.target_solo,
             generation,
             index: i,
             confirmed: false,
