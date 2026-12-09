@@ -10,6 +10,14 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn hex_words(words: &[u32]) -> String {
+    words
+        .iter()
+        .map(|word| format!("{word:08x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn value_label(kind: u8, address: u32) -> Option<String> {
     if kind != VALUE_TYPE_PARAM {
         return None;
@@ -86,21 +94,13 @@ impl Dl32sDriver {
                             format!("enabled={enabled}, IP={ip}, mask={mask}, gateway={gateway}")
                         },
                     ),
-                    18 => session.get_network_config(INFO_TIMEOUT).await.map(|words| {
-                        words
-                            .iter()
-                            .map(|word| format!("{word:08x}"))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    }),
+                    18 => session
+                        .get_network_config(INFO_TIMEOUT)
+                        .await
+                        .map(|words| hex_words(&words)),
                     19 => session.site_survey(INFO_TIMEOUT).await.map(|rows| {
                         rows.iter()
-                            .map(|row| {
-                                row.iter()
-                                    .map(|word| format!("{word:08x}"))
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            })
+                            .map(|row| hex_words(row))
                             .collect::<Vec<_>>()
                             .join("; ")
                     }),
