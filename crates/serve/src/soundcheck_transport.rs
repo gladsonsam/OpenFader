@@ -70,14 +70,13 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
         let playback = prepare(take).await?;
         self.playback = Some(playback);
         self.generation = generation;
-        if let Err(e) = self.controller.enter(&mut self.routing, plan).await {
+        let entered = self
+            .controller
+            .enter(&mut self.routing, plan)
+            .await
+            .and_then(|()| self.routing.check_cancelled());
+        if let Err(e) = entered {
             // Preparation is silent, but still close the helper before returning.
-            if let Err(stop) = self.close_helper(deadline).await {
-                return Err(e.context(format!("playback stop failed: {stop:#}")));
-            }
-            return Err(e);
-        }
-        if let Err(e) = self.routing.check_cancelled() {
             if let Err(stop) = self.close_helper(deadline).await {
                 return Err(e.context(format!("playback stop failed: {stop:#}")));
             }
