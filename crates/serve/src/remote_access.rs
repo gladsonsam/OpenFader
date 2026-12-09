@@ -70,16 +70,9 @@ impl IdentityStorage for FileIdentity {
         std::fs::create_dir_all(parent)?;
         let identity = create()?;
         let temporary = parent.join(format!(".remote-identity-{}", random_hex(12)?));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         let result = (|| -> anyhow::Result<()> {
             use std::io::Write;
-            let mut file = options.open(&temporary)?;
+            let mut file = create_private(&temporary)?;
             file.write_all(&serde_json::to_vec(&serde_json::json!({"certificate":identity.certificate_der,"private_key":identity.private_key_der}))?)?;
             file.sync_all()?;
             match std::fs::hard_link(&temporary, &self.0) {
@@ -94,6 +87,18 @@ impl IdentityStorage for FileIdentity {
         std::fs::File::open(parent)?.sync_all()?;
         read()
     }
+}
+
+/// Create a new file readable only by its owner.
+fn create_private(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 /// A bearer credential returned exactly once to a newly paired client.
@@ -251,16 +256,9 @@ impl RemoteAccess {
             .ok_or_else(|| anyhow::anyhow!("Invalid settings path"))?;
         std::fs::create_dir_all(parent)?;
         let temporary = parent.join(format!(".remote-password-{}", random_hex(12)?));
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         let result = (|| -> anyhow::Result<()> {
             use std::io::Write;
-            let mut file = options.open(&temporary)?;
+            let mut file = create_private(&temporary)?;
             file.write_all(&serde_json::to_vec(&document)?)?;
             file.sync_all()?;
             std::fs::rename(&temporary, path)?;

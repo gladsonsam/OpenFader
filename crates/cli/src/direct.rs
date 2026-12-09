@@ -82,45 +82,39 @@ pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
     let mut rest: Vec<String> = Vec::new();
     let mut i = 0;
     while i < argv.len() {
-        match argv[i].as_str() {
-            "--driver" => {
-                driver_explicit = true;
-                i += 1;
-                driver = argv
-                    .get(i)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("--driver needs a value"))?;
+        let arg = argv[i].as_str();
+        // `--flag value` and `--flag=value` spell the same option.
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if matches!(flag, "--driver" | "--addr" | "--preset") => {
+                (flag, Some(value.to_string()))
             }
-            v if v.starts_with("--driver=") => {
-                driver_explicit = true;
-                driver = v["--driver=".len()..].to_string();
-            }
-            "--addr" => {
-                i += 1;
-                addr = Some(
-                    argv.get(i)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("--addr needs a value"))?,
-                );
-            }
-            v if v.starts_with("--addr=") => {
-                addr = Some(v["--addr=".len()..].to_string());
-            }
-            "--preset" => {
-                i += 1;
-                let raw = argv
-                    .get(i)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("--preset needs a value"))?;
-                preset = openfader_sim::SimPreset::parse(&raw).ok_or_else(|| {
-                    anyhow::anyhow!("unknown preset {raw:?}; expected generic|xr18|dl32s|studio")
-                })?;
-            }
-            v if v.starts_with("--preset=") => {
-                let raw = &v["--preset=".len()..];
-                preset = openfader_sim::SimPreset::parse(raw).ok_or_else(|| {
-                    anyhow::anyhow!("unknown preset {raw:?}; expected generic|xr18|dl32s|studio")
-                })?;
+            _ => (arg, None),
+        };
+        match flag {
+            "--driver" | "--addr" | "--preset" => {
+                if flag == "--driver" {
+                    driver_explicit = true;
+                }
+                let value = match inline {
+                    Some(value) => value,
+                    None => {
+                        i += 1;
+                        argv.get(i)
+                            .cloned()
+                            .ok_or_else(|| anyhow::anyhow!("{flag} needs a value"))?
+                    }
+                };
+                match flag {
+                    "--driver" => driver = value,
+                    "--addr" => addr = Some(value),
+                    _ => {
+                        preset = openfader_sim::SimPreset::parse(&value).ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "unknown preset {value:?}; expected generic|xr18|dl32s|studio"
+                            )
+                        })?
+                    }
+                }
             }
             "-h" | "--help" | "help" => {
                 print!("{HELP}");
@@ -191,6 +185,7 @@ pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
         std::process::exit(1);
     }
     let count = drv.channel_count();
+    let arg = |n: usize, usage: &str| rest.get(n).ok_or_else(|| anyhow::anyhow!("usage: {usage}"));
 
     match rest[0].as_str() {
         "list" => {
@@ -212,14 +207,9 @@ pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
             }
         }
         "fader" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: fader <ch> <0-100>"))?,
-                count,
-            )?;
-            let pct: f32 = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: fader <ch> <0-100>"))?
+            const USAGE: &str = "fader <ch> <0-100>";
+            let strip = parse_ch(arg(1, USAGE)?, count)?;
+            let pct: f32 = arg(2, USAGE)?
                 .parse()
                 .map_err(|_| anyhow::anyhow!("level must be 0..=100"))?;
             if !(0.0..=100.0).contains(&pct) {
@@ -229,15 +219,9 @@ pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
             println!("ch{} fader -> {pct:.0}", strip.0 + 1);
         }
         "mute" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: mute <ch> <on|off>"))?,
-                count,
-            )?;
-            let state = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: mute <ch> <on|off>"))?;
-            let muted = match state.to_lowercase().as_str() {
+            const USAGE: &str = "mute <ch> <on|off>";
+            let strip = parse_ch(arg(1, USAGE)?, count)?;
+            let muted = match arg(2, USAGE)?.to_lowercase().as_str() {
                 "on" | "1" | "true" | "mute" => true,
                 "off" | "0" | "false" | "unmute" => false,
                 _ => anyhow::bail!("mute state must be on|off"),
@@ -250,26 +234,16 @@ pub async fn run(argv: Vec<String>) -> anyhow::Result<()> {
             );
         }
         "name" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: name <ch> <name>"))?,
-                count,
-            )?;
-            let name = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: name <ch> <name>"))?;
+            const USAGE: &str = "name <ch> <name>";
+            let strip = parse_ch(arg(1, USAGE)?, count)?;
+            let name = arg(2, USAGE)?;
             drv.set_name(strip, name).await?;
             println!("ch{} name -> {name}", strip.0 + 1);
         }
         "param" => {
-            let strip = parse_ch(
-                rest.get(1)
-                    .ok_or_else(|| anyhow::anyhow!("usage: param <ch> <id> [value]"))?,
-                count,
-            )?;
-            let id = rest
-                .get(2)
-                .ok_or_else(|| anyhow::anyhow!("usage: param <ch> <id> [value]"))?;
+            const USAGE: &str = "param <ch> <id> [value]";
+            let strip = parse_ch(arg(1, USAGE)?, count)?;
+            let id = arg(2, USAGE)?;
             match rest.get(3) {
                 None => match drv.get_param(strip, id).await? {
                     ParamValue::Float(v) => println!("ch{} {id} = {v}", strip.0 + 1),

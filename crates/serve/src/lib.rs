@@ -125,13 +125,9 @@ async fn ws_handler(
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
     let active = if app.remote_audience {
-        (if app.web_audience {
-            web_host::authorized_token(&app, &headers)
-        } else {
-            bearer(&headers)
-        })
-        .and_then(|t| app.remote.access.authenticate_connection(t))
-        .map(|(_, rx)| rx)
+        remote_token(&app, &headers)
+            .and_then(|t| app.remote.access.authenticate_connection(t))
+            .map(|(_, rx)| rx)
     } else {
         None
     };
@@ -167,6 +163,7 @@ enum StreamKind {
 /// Everything else queues in `control` FIFO with reliable ordered
 /// delivery. The sender task drains control first, then one stream frame
 /// per pass.
+#[derive(Default)]
 struct Outbox {
     binary: bool,
     /// R2 taps preference (`hello {"taps":true}`): taps frames encode as
@@ -191,27 +188,6 @@ struct Outbox {
 }
 
 impl Outbox {
-    fn new() -> Self {
-        Self {
-            binary: false,
-            taps_binary: false,
-            seq: 0,
-            meters: None,
-            meters_sent: 0,
-            meters_dropped: 0,
-            taps: HashMap::new(),
-            spectrum: HashMap::new(),
-            spectrum_sent: 0,
-            spectrum_dropped: 0,
-            gr: HashMap::new(),
-            gr_sent: 0,
-            gr_dropped: 0,
-            outputs: None,
-            control: VecDeque::new(),
-            pump_closed: false,
-        }
-    }
-
     /// Store one engine event: meter-class events collapse into bounded
     /// slots of 1 (replacement counts a drop), everything else queues in
     /// the reliable control FIFO. The pump task calls this per mailbox
@@ -240,8 +216,7 @@ impl Outbox {
                 }
             }
             E::Taps { tap, .. } => {
-                let key = tap.clone();
-                if self.taps.insert(key, frame).is_some() {
+                if self.taps.insert(tap.clone(), frame).is_some() {
                     self.meters_dropped += 1;
                 }
             }
@@ -251,14 +226,12 @@ impl Outbox {
                 }
             }
             E::Spectrum { ch, .. } => {
-                let key = *ch;
-                if self.spectrum.insert(key, frame).is_some() {
+                if self.spectrum.insert(*ch, frame).is_some() {
                     self.spectrum_dropped += 1;
                 }
             }
             E::Gr { ch, .. } => {
-                let key = *ch;
-                if self.gr.insert(key, frame).is_some() {
+                if self.gr.insert(*ch, frame).is_some() {
                     self.gr_dropped += 1;
                 }
             }
@@ -320,28 +293,14 @@ impl Outbox {
                 StreamKind::Meters,
             ));
         }
-        if let Some(tap) = self.taps.keys().next().cloned() {
-            let event = self.taps.remove(&tap).expect("key just read");
-            return Some((
-                encode_stream(event, &mut self.seq, t_ms, self.taps_binary),
-                StreamKind::Meters,
-            ));
-        }
-        if let Some(ch) = self.spectrum.keys().next().copied() {
-            let event = self.spectrum.remove(&ch).expect("key just read");
-            return Some((
-                encode_stream(event, &mut self.seq, t_ms, self.binary),
-                StreamKind::Spectrum,
-            ));
-        }
-        if let Some(ch) = self.gr.keys().next().copied() {
-            let event = self.gr.remove(&ch).expect("key just read");
-            return Some((
-                encode_stream(event, &mut self.seq, t_ms, self.binary),
-                StreamKind::Gr,
-            ));
-        }
-        None
+        let (event, binary, kind) = if let Some(event) = pop_any(&mut self.taps) {
+            (event, self.taps_binary, StreamKind::Meters)
+        } else if let Some(event) = pop_any(&mut self.spectrum) {
+            (event, self.binary, StreamKind::Spectrum)
+        } else {
+            (pop_any(&mut self.gr)?, self.binary, StreamKind::Gr)
+        };
+        Some((encode_stream(event, &mut self.seq, t_ms, binary), kind))
     }
 
     fn mark_sent(&mut self, kind: StreamKind) {
@@ -352,6 +311,11 @@ impl Outbox {
             StreamKind::Control => {}
         }
     }
+}
+
+fn pop_any<K: Clone + Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) -> Option<V> {
+    let key = map.keys().next()?.clone();
+    map.remove(&key)
 }
 
 fn encode_stream(
@@ -417,6 +381,42 @@ fn is_stats_request(text: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Commands a simulation-only host refuses: hardware connections and discovery.
+pub(crate) fn sim_only_blocks(cmd: &openfader_engine::Cmd) -> bool {
+    use openfader_engine::Cmd;
+    match cmd {
+        Cmd::Connect { driver, .. } => driver != "sim",
+        Cmd::Scan
+        | Cmd::Probe { .. }
+        | Cmd::ConnectDevice { .. }
+        | Cmd::RefreshDevices { .. }
+        | Cmd::DiscoverDevices { .. } => true,
+        _ => false,
+    }
+}
+
+/// The unicast reply a simulation-only socket sends instead of forwarding `cmd`.
+fn sim_only_refusal(cmd: openfader_engine::Cmd) -> Option<openfader_engine::Event> {
+    use openfader_engine::{Cmd, Event};
+    let (request_id, operation) = match cmd {
+        Cmd::RefreshDevices { request_id, .. } => (request_id, "refresh"),
+        Cmd::DiscoverDevices { request_id } => (request_id, "discover"),
+        cmd => {
+            return sim_only_blocks(&cmd).then(|| Event::Error {
+                message: "Simulation only: hardware connections and discovery are disabled".into(),
+                locked_by: None,
+                ch: None,
+            })
+        }
+    };
+    Some(Event::DeviceOperationComplete {
+        request_id,
+        operation: operation.into(),
+        results: Vec::new(),
+        error: Some("Simulation only: hardware discovery is disabled".into()),
+    })
+}
+
 enum SenderJob {
     Stats,
 }
@@ -438,7 +438,7 @@ async fn handle_socket(
     let client = engine.attach(name).await;
     let id = client.id.clone();
     let (ws_tx, ws_rx) = socket.split();
-    let outbox = Arc::new(Mutex::new(Outbox::new()));
+    let outbox = Arc::new(Mutex::new(Outbox::default()));
     let notify = Arc::new(Notify::new());
     let (job_tx, job_rx) = mpsc::channel::<SenderJob>(8);
 
@@ -459,54 +459,18 @@ async fn handle_socket(
                         if active.as_ref().is_some_and(|rx| !*rx.borrow()) {
                             break;
                         }
-                        if sim_only {
-                            use openfader_engine::Cmd;
-                            let operation = match openfader_engine::parse_cmd(&text) {
-                                Ok(Cmd::RefreshDevices { request_id, .. }) => {
-                                    Some((request_id, "refresh"))
-                                }
-                                Ok(Cmd::DiscoverDevices { request_id }) => {
-                                    Some((request_id, "discover"))
-                                }
-                                _ => None,
-                            };
-                            if let Some((request_id, operation)) = operation {
-                                outbox.lock().await.control.push_back(
-                                    openfader_engine::SharedEvent::new(
-                                        openfader_engine::Event::DeviceOperationComplete {
-                                            request_id,
-                                            operation: operation.into(),
-                                            results: Vec::new(),
-                                            error: Some(
-                                                "Simulation only: hardware discovery is disabled"
-                                                    .into(),
-                                            ),
-                                        },
-                                    ),
-                                );
-                                notify.notify_one();
-                                continue;
-                            }
-                            let blocked = match openfader_engine::parse_cmd(&text) {
-                                Ok(Cmd::Connect { driver, .. }) => driver != "sim",
-                                Ok(
-                                    Cmd::Scan
-                                    | Cmd::Probe { .. }
-                                    | Cmd::ConnectDevice { .. }
-                                    | Cmd::RefreshDevices { .. }
-                                    | Cmd::DiscoverDevices { .. },
-                                ) => true,
-                                _ => false,
-                            };
-                            if blocked {
-                                outbox.lock().await.control.push_back(openfader_engine::SharedEvent::new(openfader_engine::Event::Error {
-                                    message: "Simulation only: hardware connections and discovery are disabled".into(),
-                                    locked_by: None,
-                                    ch: None,
-                                }));
-                                notify.notify_one();
-                                continue;
-                            }
+                        let refusal = sim_only
+                            .then(|| openfader_engine::parse_cmd(&text).ok())
+                            .flatten()
+                            .and_then(sim_only_refusal);
+                        if let Some(event) = refusal {
+                            outbox
+                                .lock()
+                                .await
+                                .control
+                                .push_back(openfader_engine::SharedEvent::new(event));
+                            notify.notify_one();
+                            continue;
                         }
                         if is_stats_request(&text) {
                             if job_tx.send(SenderJob::Stats).await.is_err() {
@@ -557,55 +521,47 @@ async fn handle_socket(
         let mut job_rx = job_rx;
         tokio::spawn(async move {
             let mut tx = ws_tx;
-            loop {
-                while job_rx.try_recv().is_ok() {
-                    let text = stats_json(&outbox.lock().await.snapshot());
-                    if tx.send(Message::Text(text.into())).await.is_err() {
-                        engine.detach_client(&id).await;
-                        return;
+            // Runs until the socket fails or everything is drained.
+            let _ = async {
+                loop {
+                    while job_rx.try_recv().is_ok() {
+                        let text = stats_json(&outbox.lock().await.snapshot());
+                        tx.send(Message::Text(text.into())).await?;
                     }
-                }
-                let next = outbox.lock().await.take_next(&engine);
-                match next {
-                    Some((msg, kind)) => {
-                        if tx.send(msg).await.is_err() {
-                            engine.detach_client(&id).await;
-                            return;
-                        }
+                    let next = outbox.lock().await.take_next(&engine);
+                    if let Some((msg, kind)) = next {
+                        tx.send(msg).await?;
                         outbox.lock().await.mark_sent(kind);
+                        continue;
                     }
-                    None => {
-                        let drained = {
-                            let o = outbox.lock().await;
-                            o.pump_closed && o.is_empty() && job_rx.is_closed()
-                        };
-                        if drained {
-                            engine.detach_client(&id).await;
-                            return;
+                    let drained = {
+                        let o = outbox.lock().await;
+                        o.pump_closed && o.is_empty() && job_rx.is_closed()
+                    };
+                    if drained {
+                        return Ok::<(), axum::Error>(());
+                    }
+                    // Wait for pump output or a stats request. A job
+                    // received here must be answered, not dropped (the
+                    // top-of-loop drain only sees jobs queued while a
+                    // frame was ready).
+                    let job = if job_rx.is_closed() {
+                        notify.notified().await;
+                        None
+                    } else {
+                        tokio::select! {
+                            _ = notify.notified() => None,
+                            res = job_rx.recv() => res,
                         }
-                        // Wait for pump output or a stats request. A job
-                        // received here must be answered, not dropped (the
-                        // top-of-loop drain only sees jobs queued while a
-                        // frame was ready).
-                        let job = if job_rx.is_closed() {
-                            notify.notified().await;
-                            None
-                        } else {
-                            tokio::select! {
-                                _ = notify.notified() => None,
-                                res = job_rx.recv() => res,
-                            }
-                        };
-                        if job.is_some() {
-                            let text = stats_json(&outbox.lock().await.snapshot());
-                            if tx.send(Message::Text(text.into())).await.is_err() {
-                                engine.detach_client(&id).await;
-                                return;
-                            }
-                        }
+                    };
+                    if job.is_some() {
+                        let text = stats_json(&outbox.lock().await.snapshot());
+                        tx.send(Message::Text(text.into())).await?;
                     }
                 }
             }
+            .await;
+            engine.detach_client(&id).await;
         })
     };
 
@@ -629,6 +585,14 @@ async fn health(AxumState(app): AxumState<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({"ok": true, "driver": app.engine.active_driver()}))
 }
 
+/// A JSON `{"error": ...}` reply with `status`.
+pub(crate) fn error_reply(
+    status: StatusCode,
+    error: impl Into<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    (status, Json(serde_json::json!({ "error": error.into() })))
+}
+
 // Recorder access is enabled only for an explicitly provisioned loopback host.
 fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
@@ -637,24 +601,22 @@ fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
         .ok()?
         .strip_prefix("Bearer ")
 }
+/// The remote client token: the browser session cookie on the web host, the
+/// bearer header on the native listener.
+fn remote_token<'a>(app: &AppState, headers: &'a axum::http::HeaderMap) -> Option<&'a str> {
+    if app.web_audience {
+        web_host::authorized_token(app, headers)
+    } else {
+        bearer(headers)
+    }
+}
 fn recorder_authorized(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
     if app.remote_audience {
-        return (if app.web_audience {
-            web_host::authorized_token(app, headers)
-        } else {
-            bearer(headers)
-        })
-        .and_then(|t| app.remote.access.authenticate(t))
-        .is_some();
+        return remote_token(app, headers)
+            .and_then(|t| app.remote.access.authenticate(t))
+            .is_some();
     }
-    let Some(expected) = app.recorder_token.as_deref() else {
-        return false;
-    };
-    let Some(actual) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-    else {
+    let (Some(expected), Some(actual)) = (app.recorder_token.as_deref(), bearer(headers)) else {
         return false;
     };
     let a = actual.as_bytes();
@@ -670,16 +632,13 @@ async fn recorder_request(
     request: serde_json::Value,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if app.recorder_token.is_none() || app.recorder.is_none() {
-        return (
+        return error_reply(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"recorder bootstrap unavailable"})),
+            "recorder bootstrap unavailable",
         );
     }
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if app.remote_audience
         && request["op"] == "command"
@@ -742,20 +701,14 @@ async fn desktop_host(
     headers: axum::http::HeaderMap,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     match &app.desktop_instance {
         Some(id) => (
             StatusCode::OK,
             Json(serde_json::json!({"version":1,"instance_id":id.as_str()})),
         ),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error":"desktop host unavailable"})),
-        ),
+        None => error_reply(StatusCode::NOT_FOUND, "desktop host unavailable"),
     }
 }
 async fn desktop_shutdown(
@@ -823,16 +776,10 @@ async fn recorder_waveform(
     Json(request): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let Some(root) = recorder::data_dir() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"recorder unavailable"})),
-        );
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
     let (Some(id), Some(start), Some(end), Some(buckets)) = (
         request["take_id"].as_str(),
@@ -840,51 +787,53 @@ async fn recorder_waveform(
         request["end_frame"].as_u64(),
         request["buckets"].as_u64(),
     ) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"invalid waveform request"})),
-        );
+        return error_reply(StatusCode::BAD_REQUEST, "invalid waveform request");
     };
     let Ok(buckets) = usize::try_from(buckets) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"invalid waveform resolution"})),
-        );
+        return error_reply(StatusCode::BAD_REQUEST, "invalid waveform resolution");
     };
-    static LIMIT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    let Ok(permit) = LIMIT
-        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
-        .clone()
-        .try_acquire_owned()
-    else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"waveform workers busy"})),
-        );
-    };
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let id = id.to_owned();
     let worker_id = id.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    match take_worker(&LIMIT, "waveform", move || {
         openfader_audio::waveform_preview(&root, &worker_id, start, end, buckets)
     })
-    .await;
-    match result {
-        Ok(Ok(preview)) => (
+    .await
+    {
+        Ok(preview) => (
             StatusCode::OK,
             Json(
                 serde_json::json!({"take_id":id,"start_frame":preview.start_frame,"end_frame":preview.end_frame,"buckets":preview.buckets,"complete":preview.complete,"channels":preview.channels}),
             ),
         ),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":e.to_string()})),
-        ),
-        Err(_) => (
+        Err(reply) => reply,
+    }
+}
+/// Run blocking take analysis on a bounded worker pool; `kind` names the
+/// worker in the busy and failure replies.
+async fn take_worker<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    limit: &'static tokio::sync::Semaphore,
+    kind: &str,
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, (StatusCode, Json<serde_json::Value>)> {
+    let Ok(permit) = limit.try_acquire() else {
+        return Err(error_reply(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{kind} workers busy"),
+        ));
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(error_reply(StatusCode::BAD_REQUEST, e.to_string())),
+        Err(_) => Err(error_reply(
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error":"waveform worker failed"})),
-        ),
+            format!("{kind} worker failed"),
+        )),
     }
 }
 async fn recorder_inspect(
@@ -893,45 +842,20 @@ async fn recorder_inspect(
     Json(request): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let (Some(root), Some(id)) = (recorder::data_dir(), request["take_id"].as_str()) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"invalid inspection request"})),
-        );
+        return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
     };
-    static LIMIT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    let Ok(permit) = LIMIT
-        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
-        .clone()
-        .try_acquire_owned()
-    else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"inspection workers busy"})),
-        );
-    };
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let id = id.to_owned();
-    match tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    match take_worker(&LIMIT, "inspection", move || {
         openfader_audio::inspect_take(&root, &id)
     })
     .await
     {
-        Ok(Ok(value)) => (StatusCode::OK, Json(value)),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":e.to_string()})),
-        ),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error":"inspection worker failed"})),
-        ),
+        Ok(value) => (StatusCode::OK, Json(value)),
+        Err(reply) => reply,
     }
 }
 async fn recorder_takes(
@@ -1073,6 +997,13 @@ type RemoteListener = (
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 );
+/// Signal a listener to stop and wait for its task.
+async fn stop_listener(listener: Option<RemoteListener>) {
+    if let Some((_, stop, task)) = listener {
+        let _ = stop.send(());
+        let _ = task.await;
+    }
+}
 struct RemoteHost {
     access: remote_access::RemoteAccess,
     listener: tokio::sync::Mutex<Option<RemoteListener>>,
@@ -1122,10 +1053,7 @@ async fn remote_admin(
     body: Option<Json<serde_json::Value>>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let mut listener = app.remote.listener.lock().await;
     let result = match (method.as_str(), uri.path()) {
@@ -1145,25 +1073,16 @@ async fn remote_admin(
                 .and_then(|v| v.0["port"].as_u64())
                 .unwrap_or(8846);
             let (Ok(ip), Ok(port)) = (ip, u16::try_from(port)) else {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({"error":"Invalid browser address or port"})),
-                );
+                return error_reply(StatusCode::BAD_REQUEST, "Invalid browser address or port");
             };
             if let Err(error) = web_host::set_enabled(&app, ip, port, listener.is_some()).await {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(serde_json::json!({"error":error})),
-                );
+                return error_reply(StatusCode::CONFLICT, error);
             }
             web_host::status(&app).await
         }
         ("POST", "/api/remote/v1/web_disable") => {
             if let Err(error) = web_host::save_preference(&app, None) {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(serde_json::json!({"error":error})),
-                );
+                return error_reply(StatusCode::CONFLICT, error);
             }
             web_host::disable(&app, listener.is_some()).await;
             *app.remote.web_startup_error.lock().unwrap() = None;
@@ -1175,10 +1094,7 @@ async fn remote_admin(
                 .and_then(|v| v.0.get("password"))
                 .and_then(|v| v.as_str())
             else {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({"error":"password must be a string"})),
-                );
+                return error_reply(StatusCode::BAD_REQUEST, "password must be a string");
             };
             let password = password.to_owned();
             let remote = app.remote.clone();
@@ -1187,9 +1103,9 @@ async fn remote_admin(
                     serde_json::json!({"password_required":app.remote.access.password_required()})
                 }
                 _ => {
-                    return (
+                    return error_reply(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(serde_json::json!({"error":"Could not save server password"})),
+                        "Could not save server password",
                     )
                 }
             }
@@ -1213,10 +1129,7 @@ async fn remote_admin(
                     .and_then(|v| v.as_str())
                     .unwrap_or("0.0.0.0");
                 let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        Json(serde_json::json!({"error":"invalid ip"})),
-                    );
+                    return error_reply(StatusCode::BAD_REQUEST, "invalid ip");
                 };
                 let port = body
                     .as_ref()
@@ -1224,16 +1137,10 @@ async fn remote_admin(
                     .and_then(|v| v.as_u64())
                     .unwrap_or(8845);
                 let Ok(port) = u16::try_from(port) else {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        Json(serde_json::json!({"error":"invalid port"})),
-                    );
+                    return error_reply(StatusCode::BAD_REQUEST, "invalid port");
                 };
                 if let Err(error) = enable_app_listener(&app, &mut listener, ip, port).await {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(serde_json::json!({"error":error})),
-                    );
+                    return error_reply(StatusCode::INTERNAL_SERVER_ERROR, error);
                 }
             }
             serde_json::json!({"enabled":true,"port":listener.as_ref().unwrap().0.port()})
@@ -1249,10 +1156,7 @@ async fn remote_admin(
                     }
                 }
             }
-            if let Some((_, tx, task)) = listener.take() {
-                let _ = tx.send(());
-                let _ = task.await;
-            }
+            stop_listener(listener.take()).await;
             serde_json::json!({"enabled":false})
         }
         ("POST", "/api/remote/v1/pairing") => match (
@@ -1262,12 +1166,7 @@ async fn remote_admin(
             (Some((addr, _, _)), Ok(secret)) => {
                 serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port()})
             }
-            _ => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(serde_json::json!({"error":"remote access disabled"})),
-                )
-            }
+            _ => return error_reply(StatusCode::CONFLICT, "remote access disabled"),
         },
         ("GET", "/api/remote/v1/clients") => {
             serde_json::json!({"clients":app.remote.access.clients()})
@@ -1280,12 +1179,7 @@ async fn remote_admin(
                 .unwrap_or("");
             serde_json::json!({"revoked":app.remote.access.revoke(id)})
         }
-        _ => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error":"not found"})),
-            )
-        }
+        _ => return error_reply(StatusCode::NOT_FOUND, "not found"),
     };
     (StatusCode::OK, Json(result))
 }
@@ -1293,10 +1187,7 @@ async fn remote_connect_info(
     AxumState(app): AxumState<AppState>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !app.remote.access.is_enabled() {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"remote access disabled"})),
-        );
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "remote access disabled");
     }
     (
         StatusCode::OK,
@@ -1316,13 +1207,13 @@ async fn remote_connect(
             StatusCode::OK,
             Json(serde_json::json!({"client_id":c.client_id,"token":c.bearer_token})),
         ),
-        Ok(Err(e)) if e.to_string() == "retry later" => (
+        Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({"error":"Please wait before trying again"})),
+            "Please wait before trying again",
         ),
-        _ => (
+        _ => error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"Invalid server password or server disabled"})),
+            "Invalid server password or server disabled",
         ),
     }
 }
@@ -1339,16 +1230,15 @@ async fn remote_pair(
             StatusCode::OK,
             Json(serde_json::json!({"client_id":c.client_id,"token":c.bearer_token})),
         ),
-        Err(_) => (
+        Err(_) => error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"invalid or expired pairing secret"})),
+            "invalid or expired pairing secret",
         ),
     }
 }
-fn remote_router(app: AppState) -> Router {
+/// Routes every audience shares: the mixer socket and the recorder API.
+fn client_routes() -> Router<AppState> {
     Router::new()
-        .route("/connect", get(remote_connect_info).post(remote_connect))
-        .route("/pair", axum::routing::post(remote_pair))
         .route("/ws", get(ws_handler))
         .route("/api/recorder/v1/state", get(recorder_state))
         .route("/api/recorder/v1/devices", get(recorder_devices))
@@ -1365,6 +1255,12 @@ fn remote_router(app: AppState) -> Router {
             "/api/recorder/v1/command",
             axum::routing::post(recorder_command),
         )
+}
+fn remote_router(app: AppState) -> Router {
+    Router::new()
+        .route("/connect", get(remote_connect_info).post(remote_connect))
+        .route("/pair", axum::routing::post(remote_pair))
+        .merge(client_routes())
         .with_state(app)
 }
 
@@ -1592,7 +1488,7 @@ pub async fn run_with_full(
             "/api/remote/v1/{action}",
             get(remote_admin).post(remote_admin),
         )
-        .route("/ws", get(ws_handler))
+        .merge(client_routes())
         .route("/healthz", get(health))
         .route("/api/automation/v1/state", get(automation::state))
         .route(
@@ -1609,24 +1505,9 @@ pub async fn run_with_full(
             "/api/recorder/v1/shutdown",
             axum::routing::post(desktop_shutdown),
         )
-        .route("/api/recorder/v1/state", get(recorder_state))
-        .route("/api/recorder/v1/devices", get(recorder_devices))
         .route(
             "/api/recorder/v1/devices/refresh",
             axum::routing::post(recorder_refresh_devices),
-        )
-        .route("/api/recorder/v1/takes", get(recorder_takes))
-        .route(
-            "/api/recorder/v1/inspect",
-            axum::routing::post(recorder_inspect),
-        )
-        .route(
-            "/api/recorder/v1/waveform",
-            axum::routing::post(recorder_waveform),
-        )
-        .route(
-            "/api/recorder/v1/command",
-            axum::routing::post(recorder_command),
         )
         .route("/", get(static_root))
         .route("/{*path}", get(static_file));
@@ -1663,10 +1544,7 @@ pub async fn run_with_full(
     if let Some(port) = opts.web_port {
         if let Err(error) = web_host::enable(&state, opts.web_bind, port).await {
             remote.access.set_enabled(false);
-            if let Some((_, stop, task)) = remote.listener.lock().await.take() {
-                let _ = stop.send(());
-                let _ = task.await;
-            }
+            stop_listener(remote.listener.lock().await.take()).await;
             return Err(anyhow::Error::msg(error));
         }
     }
@@ -1682,10 +1560,7 @@ pub async fn run_with_full(
     let result = serve_loop(listener, app, shutdown).await;
     remote.access.set_enabled(false);
     web_host::disable(&state, false).await;
-    if let Some((_, stop, task)) = remote.listener.lock().await.take() {
-        let _ = stop.send(());
-        let _ = task.await;
-    }
+    stop_listener(remote.listener.lock().await.take()).await;
     result?;
     Ok(())
 }
@@ -1818,7 +1693,7 @@ mod tests {
         use openfader_engine::protocol::BIN_TYPE_TAPS;
         use openfader_engine::Event;
         let engine = openfader_engine::Engine::new(openfader_engine::EngineConfig::default());
-        let mut o = Outbox::new();
+        let mut o = Outbox::default();
         let shared = openfader_engine::SharedEvent::new;
         o.store(shared(Event::Taps {
             tap: "in".into(),
@@ -1864,7 +1739,7 @@ mod tests {
     fn outbox_latest_only_slots() {
         use openfader_engine::Event;
         let engine = openfader_engine::Engine::new(openfader_engine::EngineConfig::default());
-        let mut o = Outbox::new();
+        let mut o = Outbox::default();
         let shared = openfader_engine::SharedEvent::new;
         // Two meter frames with no take in between: one drop.
         o.store(shared(Event::Meters { levels: vec![0.1] }));
