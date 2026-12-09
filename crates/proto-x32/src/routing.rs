@@ -251,38 +251,28 @@ pub fn input_source_index(group: &str, index: u8) -> anyhow::Result<i32> {
 
 /// `/config/userrout/out/NN` label (wire int `0..208`).
 pub fn userrout_out_label(index: i32) -> anyhow::Result<String> {
-    Ok(match index {
-        0 => "Off 1".to_string(),
-        1..=32 => format!("Local {}", index),
-        33..=80 => format!("AesA {}", index - 32),
-        81..=128 => format!("AesB {}", index - 80),
-        129..=160 => format!("Card {}", index - 128),
-        161..=166 => format!("AuxIn {}", index - 160),
-        167 => "Talkback 1".to_string(),
-        168 => "Talkback 2".to_string(),
-        169..=184 => format!("Output {}", index - 168),
-        185..=200 => format!("P16 {}", index - 184),
-        201..=206 => format!("AuxOut {}", index - 200),
-        // Canonical numeric identities: the shared capture/recall path
-        // parses every output source as `{Group} {index}`.
-        207..=208 => format!("Monitor {}", index - 206),
-        _ => anyhow::bail!("x32: userrout out {index} out of range 0..208"),
-    })
+    grouped_source_label(USERROUT_OUT_GROUPS, index)
+        .ok_or_else(|| anyhow::anyhow!("x32: userrout out {index} out of range 0..208"))
 }
 
 /// `/config/userrout/in/NN` label (wire int `0..168`).
 pub fn userrout_in_label(index: i32) -> anyhow::Result<String> {
-    Ok(match index {
-        0 => "Off 1".to_string(),
-        1..=32 => format!("Local {}", index),
-        33..=80 => format!("AesA {}", index - 32),
-        81..=128 => format!("AesB {}", index - 80),
-        129..=160 => format!("Card {}", index - 128),
-        161..=166 => format!("AuxIn {}", index - 160),
-        167 => "Talkback 1".to_string(),
-        168 => "Talkback 2".to_string(),
-        _ => anyhow::bail!("x32: userrout in {index} out of range 0..168"),
-    })
+    grouped_source_label(USERROUT_IN_GROUPS, index)
+        .ok_or_else(|| anyhow::anyhow!("x32: userrout in {index} out of range 0..168"))
+}
+
+/// Canonical `{Group} {index}` label for a wire int in a running-sum group
+/// table whose first group starts at wire `0`. The shared capture/recall
+/// path parses every output source as `{Group} {index}`.
+pub(crate) fn grouped_source_label(groups: &[(&str, &str, usize)], index: i32) -> Option<String> {
+    let mut raw = usize::try_from(index).ok()?;
+    for (key, _, count) in groups {
+        if raw < *count {
+            return Some(format!("{key} {}", raw + 1));
+        }
+        raw -= count;
+    }
+    None
 }
 
 /// Source groups for the `/outputs/*` patch planes (counts sum to 77).
@@ -343,14 +333,6 @@ pub fn fx_source_ids() -> Vec<String> {
     ids
 }
 
-fn group_sources(
-    groups: &'static [(&'static str, &'static str, usize)],
-) -> Vec<(&'static str, &'static str, usize)> {
-    // The tables above are `const` so they can be shared; the plane
-    // contract wants owned statics, which these are.
-    groups.to_vec()
-}
-
 /// Output-patch + user planes for the engine `output_planes` helper.
 /// Routing *bank* planes (`routing/*`) are described separately by
 /// [`BANK_PLANES`]: their sockets take one bank enum each, so the engine
@@ -370,7 +352,7 @@ pub fn planes() -> Vec<OutputPlane> {
             label,
             count: *count,
             clearable: false,
-            sources: group_sources(OUTPUT_SOURCE_GROUPS),
+            sources: OUTPUT_SOURCE_GROUPS.to_vec(),
         })
         .collect();
     planes.extend(
@@ -384,7 +366,7 @@ pub fn planes() -> Vec<OutputPlane> {
             label,
             count,
             clearable: false,
-            sources: group_sources(groups),
+            sources: groups.to_vec(),
         }),
     );
     planes
@@ -697,15 +679,18 @@ pub fn route_dest_label(id: &str) -> anyhow::Result<String> {
     }
 }
 
-/// Illuminated tap control row behind an `/outputs/*` destination, for the
-/// telemetry owner and scene-recall results. Sync `destination_controls`
-/// rows are built from the same read-fed cache this constructor feeds, so
-/// cached and recalled rows cannot drift apart.
-pub fn tap_control_row(
+/// Shared `routing`-surface row behind an `/outputs/*` destination.
+#[allow(clippy::too_many_arguments)]
+fn output_control_row(
     id: &str,
-    detail: &OutputPatchDetail,
     revision: u64,
     generation: u64,
+    control: &str,
+    label: &str,
+    description: &str,
+    choices: &[&str],
+    range: Option<openfader_core::destinations::DestinationRange>,
+    value: f32,
 ) -> anyhow::Result<DestinationControl> {
     Ok(DestinationControl {
         active_when: None,
@@ -719,12 +704,12 @@ pub fn tap_control_row(
         target_name: None,
         send_slot: None,
         surface: "routing".into(),
-        description: "Select the signal tap for this physical output. The captured source must still be live.".into(),
-        id: "tap".into(),
-        label: "Tap position".into(),
+        description: description.into(),
+        id: control.into(),
+        label: label.into(),
         tap_tempo: false,
         gesture: None,
-        choices: addrs::OUT_POSITIONS
+        choices: choices
             .iter()
             .enumerate()
             .map(|(i, label)| DestinationChoice {
@@ -732,12 +717,35 @@ pub fn tap_control_row(
                 label: (*label).into(),
             })
             .collect(),
-        range: None,
+        range,
         current: Some(DestinationValue {
-            value: f32::from(detail.tap),
+            value,
             verified: true,
         }),
     })
+}
+
+/// Illuminated tap control row behind an `/outputs/*` destination, for the
+/// telemetry owner and scene-recall results. Sync `destination_controls`
+/// rows are built from the same read-fed cache this constructor feeds, so
+/// cached and recalled rows cannot drift apart.
+pub fn tap_control_row(
+    id: &str,
+    detail: &OutputPatchDetail,
+    revision: u64,
+    generation: u64,
+) -> anyhow::Result<DestinationControl> {
+    output_control_row(
+        id,
+        revision,
+        generation,
+        "tap",
+        "Tap position",
+        "Select the signal tap for this physical output. The captured source must still be live.",
+        addrs::OUT_POSITIONS,
+        None,
+        f32::from(detail.tap),
+    )
 }
 /// Phase-invert control row behind an `/outputs/*` destination.
 /// Documented on every tap-carrying plane except `rec` (whose invert
@@ -750,39 +758,17 @@ pub fn invert_control_row(
     revision: u64,
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
-    Ok(DestinationControl {
-        active_when: None,
-        read_only: false,
-        revision: Some(revision),
-        generation: Some(generation),
-        preset: false,
-        members: vec![id.to_string()],
-        target: id.to_string(),
-        target_label: route_dest_label(id)?,
-        target_name: None,
-        send_slot: None,
-        surface: "routing".into(),
-        description:
-            "Invert the polarity of this physical output. The captured source must still be live."
-                .into(),
-        id: "invert".into(),
-        label: "Invert".into(),
-        tap_tempo: false,
-        gesture: None,
-        choices: ["OFF", "ON"]
-            .iter()
-            .enumerate()
-            .map(|(i, label)| DestinationChoice {
-                value: i as f32,
-                label: (*label).into(),
-            })
-            .collect(),
-        range: None,
-        current: Some(DestinationValue {
-            value: if invert { 1.0 } else { 0.0 },
-            verified: true,
-        }),
-    })
+    output_control_row(
+        id,
+        revision,
+        generation,
+        "invert",
+        "Invert",
+        "Invert the polarity of this physical output. The captured source must still be live.",
+        &["OFF", "ON"],
+        None,
+        if invert { 1.0 } else { 0.0 },
+    )
 }
 
 /// Delay-enable control row behind a `/outputs/main/*` destination
@@ -793,39 +779,17 @@ pub fn delay_on_control_row(
     revision: u64,
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
-    Ok(DestinationControl {
-        active_when: None,
-        read_only: false,
-        revision: Some(revision),
-        generation: Some(generation),
-        preset: false,
-        members: vec![id.to_string()],
-        target: id.to_string(),
-        target_label: route_dest_label(id)?,
-        target_name: None,
-        send_slot: None,
-        surface: "routing".into(),
-        description:
-            "Enable the output delay for this main output. The captured source must still be live."
-                .into(),
-        id: "delay_on".into(),
-        label: "Delay enable".into(),
-        tap_tempo: false,
-        gesture: None,
-        choices: ["OFF", "ON"]
-            .iter()
-            .enumerate()
-            .map(|(i, label)| DestinationChoice {
-                value: i as f32,
-                label: (*label).into(),
-            })
-            .collect(),
-        range: None,
-        current: Some(DestinationValue {
-            value: if on { 1.0 } else { 0.0 },
-            verified: true,
-        }),
-    })
+    output_control_row(
+        id,
+        revision,
+        generation,
+        "delay_on",
+        "Delay enable",
+        "Enable the output delay for this main output. The captured source must still be live.",
+        &["OFF", "ON"],
+        None,
+        if on { 1.0 } else { 0.0 },
+    )
 }
 
 /// Delay-time control row behind a `/outputs/main/*` destination
@@ -837,36 +801,23 @@ pub fn delay_time_control_row(
     revision: u64,
     generation: u64,
 ) -> anyhow::Result<DestinationControl> {
-    Ok(DestinationControl {
-        active_when: None,
-        read_only: false,
-        revision: Some(revision),
-        generation: Some(generation),
-        preset: false,
-        members: vec![id.to_string()],
-        target: id.to_string(),
-        target_label: route_dest_label(id)?,
-        target_name: None,
-        send_slot: None,
-        surface: "routing".into(),
-        description: "Output delay time for this main output in milliseconds. The captured source must still be live.".into(),
-        id: "delay_time".into(),
-        label: "Delay time".into(),
-        tap_tempo: false,
-        gesture: None,
-        choices: Vec::new(),
-        range: Some(openfader_core::destinations::DestinationRange {
+    output_control_row(
+        id,
+        revision,
+        generation,
+        "delay_time",
+        "Delay time",
+        "Output delay time for this main output in milliseconds. The captured source must still be live.",
+        &[],
+        Some(openfader_core::destinations::DestinationRange {
             min: addrs::OUTPUT_DELAY_MIN_MS,
             max: addrs::OUTPUT_DELAY_MAX_MS,
             unit: "ms".to_string(),
             decimals: 1,
             step: Some(addrs::OUTPUT_DELAY_STEP_MS),
         }),
-        current: Some(DestinationValue {
-            value: ms,
-            verified: true,
-        }),
-    })
+        ms,
+    )
 }
 /// True for addresses whose desk-side change invalidates cached routing or
 /// source-bound preamp state. The push plane already reroutes
@@ -913,66 +864,44 @@ fn bank_name<'a>(names: &[&'a str], slot: u16) -> anyhow::Result<&'a str> {
         .ok_or_else(|| anyhow::anyhow!("x32: routing slot out of range"))
 }
 
+const BANK_SLOTS_32: &[&str] = &["1-8", "9-16", "17-24", "25-32"];
+const BANK_SLOTS_48: &[&str] = &["1-8", "9-16", "17-24", "25-32", "33-40", "41-48"];
+
 fn bank_addr(bank: &str, slot: u16) -> anyhow::Result<(String, &'static [&'static str])> {
-    let (addr, options) = match bank {
-        "in" => (
-            format!(
-                "/config/routing/IN/{}",
-                bank_name(&["1-8", "9-16", "17-24", "25-32"], slot)?
-            ),
-            ROUTING_IN,
-        ),
-        "play" => (
-            format!(
-                "/config/routing/PLAY/{}",
-                bank_name(&["1-8", "9-16", "17-24", "25-32"], slot)?
-            ),
-            ROUTING_IN,
-        ),
-        "inaux" => ("/config/routing/IN/AUX".to_string(), ROUTING_IN_AUX),
-        "playaux" => ("/config/routing/PLAY/AUX".to_string(), ROUTING_IN_AUX),
-        "aes50a" => (
-            format!(
-                "/config/routing/AES50A/{}",
-                bank_name(&["1-8", "9-16", "17-24", "25-32", "33-40", "41-48"], slot)?
-            ),
-            ROUTING_AES,
-        ),
-        "aes50b" => (
-            format!(
-                "/config/routing/AES50B/{}",
-                bank_name(&["1-8", "9-16", "17-24", "25-32", "33-40", "41-48"], slot)?
-            ),
-            ROUTING_AES,
-        ),
+    let (root, names, options): (&str, &[&str], _) = match bank {
+        "in" => ("IN", BANK_SLOTS_32, ROUTING_IN),
+        "play" => ("PLAY", BANK_SLOTS_32, ROUTING_IN),
+        // Single-destination banks only serve slot 1.
+        "inaux" | "playaux" => {
+            anyhow::ensure!(slot == 1, "x32: routing slot out of range");
+            let root = if bank == "inaux" { "IN" } else { "PLAY" };
+            return Ok((format!("/config/routing/{root}/AUX"), ROUTING_IN_AUX));
+        }
+        "aes50a" => ("AES50A", BANK_SLOTS_48, ROUTING_AES),
+        "aes50b" => ("AES50B", BANK_SLOTS_48, ROUTING_AES),
         // The document lists CARD bank addresses without an option table;
         // the independent emulator serves the AES table there, so the AES
         // table applies pending a hardware check (see coverage report).
-        "card" => (
-            format!(
-                "/config/routing/CARD/{}",
-                bank_name(&["1-8", "9-16", "17-24", "25-32"], slot)?
-            ),
-            ROUTING_AES,
-        ),
-        "out-a" => (
-            format!("/config/routing/OUT/{}", bank_name(&["1-4", "9-12"], slot)?),
-            ROUTING_OUT_A,
-        ),
-        "out-b" => (
-            format!(
-                "/config/routing/OUT/{}",
-                bank_name(&["5-8", "13-16"], slot)?
-            ),
-            ROUTING_OUT_B,
-        ),
+        "card" => ("CARD", BANK_SLOTS_32, ROUTING_AES),
+        "out-a" => ("OUT", &["1-4", "9-12"], ROUTING_OUT_A),
+        "out-b" => ("OUT", &["5-8", "13-16"], ROUTING_OUT_B),
         _ => anyhow::bail!("x32: unknown routing bank {bank:?}"),
     };
-    // Single-destination banks only serve slot 1.
-    if matches!(bank, "inaux" | "playaux") {
-        anyhow::ensure!(slot == 1, "x32: routing slot out of range");
-    }
-    Ok((addr, options))
+    Ok((
+        format!("/config/routing/{root}/{}", bank_name(names, slot)?),
+        options,
+    ))
+}
+
+/// `(head, slot)` from a `head/NN` id tail.
+fn id_slot<'a, T: std::str::FromStr>(
+    rest: &'a str,
+    id: &str,
+    what: &str,
+) -> anyhow::Result<(&'a str, T)> {
+    let invalid = || anyhow::anyhow!("x32: invalid {what} {id:?}");
+    let (head, slot) = rest.split_once('/').ok_or_else(invalid)?;
+    Ok((head, slot.parse().map_err(|_| invalid())?))
 }
 
 fn route_addr(id: &str) -> anyhow::Result<RouteAddr> {
@@ -993,12 +922,7 @@ fn route_addr(id: &str) -> anyhow::Result<RouteAddr> {
         });
     }
     if let Some(rest) = id.strip_prefix("outputs/") {
-        let (plane, slot) = rest
-            .split_once('/')
-            .ok_or_else(|| anyhow::anyhow!("x32: invalid output route {id:?}"))?;
-        let slot: u16 = slot
-            .parse()
-            .map_err(|_| anyhow::anyhow!("x32: invalid output route {id:?}"))?;
+        let (plane, slot) = id_slot(rest, id, "output route")?;
         addrs::output_addr(plane, slot, "src")?;
         return Ok(RouteAddr::OutputPatch {
             plane: plane.to_string(),
@@ -1006,22 +930,12 @@ fn route_addr(id: &str) -> anyhow::Result<RouteAddr> {
         });
     }
     if let Some(rest) = id.strip_prefix("routing/") {
-        let (bank, slot) = rest
-            .split_once('/')
-            .ok_or_else(|| anyhow::anyhow!("x32: invalid routing id {id:?}"))?;
-        let slot: u16 = slot
-            .parse()
-            .map_err(|_| anyhow::anyhow!("x32: invalid routing id {id:?}"))?;
+        let (bank, slot) = id_slot(rest, id, "routing id")?;
         let (addr, options) = bank_addr(bank, slot)?;
         return Ok(RouteAddr::Bank { addr, options });
     }
     if let Some(rest) = id.strip_prefix("userrout/") {
-        let (dir, slot) = rest
-            .split_once('/')
-            .ok_or_else(|| anyhow::anyhow!("x32: invalid userrout id {id:?}"))?;
-        let slot: u16 = slot
-            .parse()
-            .map_err(|_| anyhow::anyhow!("x32: invalid userrout id {id:?}"))?;
+        let (dir, slot): (_, u16) = id_slot(rest, id, "userrout id")?;
         match dir {
             "out" => {
                 anyhow::ensure!((1..=48).contains(&slot), "x32: userrout slot out of range");
@@ -1045,10 +959,10 @@ fn route_source_label(addr: &RouteAddr, raw: i32) -> anyhow::Result<String> {
     match addr {
         RouteAddr::OutputPatch { .. } => addrs::output_source_label(raw),
         RouteAddr::Bank { options, .. } => {
-            let option = options
-                .get(raw as usize)
-                .ok_or_else(|| anyhow::anyhow!("x32: bank source {raw} out of range"))?;
-            let _ = option;
+            anyhow::ensure!(
+                options.get(raw as usize).is_some(),
+                "x32: bank source {raw} out of range"
+            );
             Ok(format!("Bank {}", raw + 1))
         }
         RouteAddr::User { out: true, .. } => userrout_out_label(raw),
@@ -1075,19 +989,7 @@ fn route_source_label(addr: &RouteAddr, raw: i32) -> anyhow::Result<String> {
 fn route_source_index(addr: &RouteAddr, source: &str) -> anyhow::Result<i32> {
     match addr {
         RouteAddr::OutputPatch { .. } => {
-            let (group, index) = addrs::output_source_split(source)?;
-            let mut base = 0;
-            for (key, _, count) in OUTPUT_SOURCE_GROUPS {
-                if *key == group {
-                    anyhow::ensure!(
-                        (1..=*count).contains(&index),
-                        "x32: output source is not advertised"
-                    );
-                    return Ok(base + index as i32 - 1);
-                }
-                base += *count as i32;
-            }
-            anyhow::bail!("x32: output source is not advertised: {source:?}")
+            grouped_source_index(OUTPUT_SOURCE_GROUPS, "output", source)
         }
         RouteAddr::Bank { options, .. } => {
             let (group, index) = addrs::output_source_split(source)?;
@@ -1097,36 +999,12 @@ fn route_source_index(addr: &RouteAddr, source: &str) -> anyhow::Result<i32> {
             );
             Ok(index as i32 - 1)
         }
+        // `Talkback 1|2` (internal/external) parse through the group table.
         RouteAddr::User { out: true, .. } => {
-            let (group, index) = addrs::output_source_split(source)?;
-            let mut base = 0;
-            for (key, _, count) in USERROUT_OUT_GROUPS {
-                if *key == group {
-                    anyhow::ensure!(
-                        (1..=*count).contains(&index),
-                        "x32: userrout source is not advertised"
-                    );
-                    return Ok(base + index as i32 - 1);
-                }
-                base += *count as i32;
-            }
-            // `Talkback 1|2` (internal/external) parse through the group table.
-            anyhow::bail!("x32: userrout source is not advertised: {source:?}")
+            grouped_source_index(USERROUT_OUT_GROUPS, "userrout", source)
         }
         RouteAddr::User { out: false, .. } => {
-            let (group, index) = addrs::output_source_split(source)?;
-            let mut base = 0;
-            for (key, _, count) in USERROUT_IN_GROUPS {
-                if *key == group {
-                    anyhow::ensure!(
-                        (1..=*count).contains(&index),
-                        "x32: userrout source is not advertised"
-                    );
-                    return Ok(base + index as i32 - 1);
-                }
-                base += *count as i32;
-            }
-            anyhow::bail!("x32: userrout source is not advertised: {source:?}")
+            grouped_source_index(USERROUT_IN_GROUPS, "userrout", source)
         }
         RouteAddr::Mode => {
             let (group, index) = addrs::output_source_split(source)?;
@@ -1138,6 +1016,28 @@ fn route_source_index(addr: &RouteAddr, source: &str) -> anyhow::Result<i32> {
         }
         RouteAddr::FxSource { .. } => addrs::fx_source_index(source),
     }
+}
+
+/// Wire int for a `{Group} {index}` label in a running-sum group table
+/// whose first group starts at wire `0`.
+fn grouped_source_index(
+    groups: &[(&str, &str, usize)],
+    what: &str,
+    source: &str,
+) -> anyhow::Result<i32> {
+    let (group, index) = addrs::output_source_split(source)?;
+    let mut base = 0;
+    for (key, _, count) in groups {
+        if *key == group {
+            anyhow::ensure!(
+                (1..=*count).contains(&index),
+                "x32: {what} source is not advertised"
+            );
+            return Ok(base + index as i32 - 1);
+        }
+        base += *count as i32;
+    }
+    anyhow::bail!("x32: {what} source is not advertised: {source:?}")
 }
 
 fn route_src_addr(addr: &RouteAddr) -> String {
@@ -1400,6 +1300,14 @@ fn remember_route(
 /// Sync cache read for the engine `output_route` contract. Returns a hit
 /// only for a fresh independently-verified state on the live session.
 pub(crate) fn cached_route_state(session_ptr: Option<u64>, id: &str) -> anyhow::Result<RouteState> {
+    fresh_route(session_ptr, id, |hit| hit.state.clone())
+}
+
+fn fresh_route<T>(
+    session_ptr: Option<u64>,
+    id: &str,
+    read: impl FnOnce(&CachedRoute) -> T,
+) -> anyhow::Result<T> {
     let generation = session_ptr.ok_or_else(|| anyhow::anyhow!("x32: not connected"))?;
     let cache = ROUTE_CACHE
         .lock()
@@ -1411,7 +1319,7 @@ pub(crate) fn cached_route_state(session_ptr: Option<u64>, id: &str) -> anyhow::
         hit.state.generation == generation && hit.at.elapsed() < ROUTE_CACHE_TTL,
         "x32: waiting for independent route readback at {id}"
     );
-    Ok(hit.state.clone())
+    Ok(read(hit))
 }
 
 /// Raw triple behind a fresh cached route state, for exact integer guard
@@ -1420,18 +1328,7 @@ pub(crate) fn cached_route_raws(
     session_ptr: Option<u64>,
     id: &str,
 ) -> anyhow::Result<(i32, i32, i32)> {
-    let generation = session_ptr.ok_or_else(|| anyhow::anyhow!("x32: not connected"))?;
-    let cache = ROUTE_CACHE
-        .lock()
-        .map_err(|_| anyhow::anyhow!("x32: route cache unavailable"))?;
-    let hit = cache
-        .get(&(generation, id.to_string()))
-        .ok_or_else(|| anyhow::anyhow!("x32: waiting for independent route readback at {id}"))?;
-    anyhow::ensure!(
-        hit.state.generation == generation && hit.at.elapsed() < ROUTE_CACHE_TTL,
-        "x32: waiting for independent route readback at {id}"
-    );
-    Ok((hit.src, hit.tap, hit.invert))
+    fresh_route(session_ptr, id, |hit| (hit.src, hit.tap, hit.invert))
 }
 
 /// Every advertised route destination id: routing-bank rows, output-patch
@@ -1963,6 +1860,23 @@ async fn read_output_invert(
     read_route_int(session, &addrs::output_addr(plane, slot, "invert")?).await
 }
 
+/// Bool extra-control leaves agree exactly; `delay/time` is a normalized
+/// wire float, so it agrees within one assumed 0.1 ms desk step plus f32
+/// round-trip error.
+fn extra_control_agrees(
+    control: &str,
+    a: &openfader_core::ParamValue,
+    b: &openfader_core::ParamValue,
+) -> bool {
+    match (a, b) {
+        (openfader_core::ParamValue::Bool(a), openfader_core::ParamValue::Bool(b)) => a == b,
+        (openfader_core::ParamValue::Float(a), openfader_core::ParamValue::Float(b)) => {
+            a.is_finite() && b.is_finite() && control == "delay_time" && (a - b).abs() <= 0.101
+        }
+        _ => false,
+    }
+}
+
 /// Every tap-carrying output destination id (`outputs/*` planes only:
 /// routing banks and user planes carry no tap leaf).
 pub(crate) fn output_tap_ids() -> Vec<String> {
@@ -2471,31 +2385,17 @@ impl X32Driver {
         if matches!(control, "delay_on" | "delay_time") && *plane != "main" {
             anyhow::bail!("x32: output delay is main outputs only");
         }
-        match control {
-            "invert" | "delay_on" => {
+        for v in [value, expected] {
+            if control == "delay_time" {
                 anyhow::ensure!(
-                    value.is_finite() && value.fract() == 0.0 && (0.0..=1.0).contains(&value),
-                    "x32: output {control} is not advertised"
-                );
-                anyhow::ensure!(
-                    expected.is_finite()
-                        && expected.fract() == 0.0
-                        && (0.0..=1.0).contains(&expected),
-                    "x32: output {control} is not advertised"
-                );
-            }
-            _ => {
-                anyhow::ensure!(
-                    value.is_finite()
-                        && (addrs::OUTPUT_DELAY_MIN_MS..=addrs::OUTPUT_DELAY_MAX_MS)
-                            .contains(&value),
+                    v.is_finite()
+                        && (addrs::OUTPUT_DELAY_MIN_MS..=addrs::OUTPUT_DELAY_MAX_MS).contains(&v),
                     "x32: output delay time out of range 0.3..500 ms"
                 );
+            } else {
                 anyhow::ensure!(
-                    expected.is_finite()
-                        && (addrs::OUTPUT_DELAY_MIN_MS..=addrs::OUTPUT_DELAY_MAX_MS)
-                            .contains(&expected),
-                    "x32: output delay time out of range 0.3..500 ms"
+                    v.is_finite() && v.fract() == 0.0 && (0.0..=1.0).contains(&v),
+                    "x32: output {control} is not advertised"
                 );
             }
         }
@@ -2629,19 +2529,9 @@ impl X32Driver {
             self.ensure_current(&session)?;
             mapping.decode(&reply)?
         };
-        // Bool leaves agree exactly; `delay/time` is a normalized wire
-        // float, so the live leaf agrees within one assumed 0.1 ms desk
-        // step plus f32 round-trip error. A real desk move still fails
-        // closed through the revision net above.
-        let live_agrees = match (&want_expected, &live_read) {
-            (openfader_core::ParamValue::Bool(a), openfader_core::ParamValue::Bool(b)) => a == b,
-            (openfader_core::ParamValue::Float(a), openfader_core::ParamValue::Float(b)) => {
-                a.is_finite() && b.is_finite() && control == "delay_time" && (a - b).abs() <= 0.101
-            }
-            _ => false,
-        };
+        // A real desk move still fails closed through the revision net above.
         anyhow::ensure!(
-            live_agrees,
+            extra_control_agrees(control, &want_expected, &live_read),
             "x32: output {control} changed; reopen the control"
         );
         // Re-resolve the source under the write lane: a desk-side repatch
@@ -2659,14 +2549,10 @@ impl X32Driver {
             .await?;
         self.ensure_current(&session)?;
         let read = mapping.decode(&reply)?;
-        let agrees = match (&want, &read) {
-            (openfader_core::ParamValue::Bool(a), openfader_core::ParamValue::Bool(b)) => a == b,
-            (openfader_core::ParamValue::Float(a), openfader_core::ParamValue::Float(b)) => {
-                a.is_finite() && b.is_finite() && control == "delay_time" && (a - b).abs() <= 0.101
-            }
-            _ => false,
-        };
-        anyhow::ensure!(agrees, "x32: output readback did not match requested value");
+        anyhow::ensure!(
+            extra_control_agrees(control, &want, &read),
+            "x32: output readback did not match requested value"
+        );
         // Post-write verification: source companion unchanged, control
         // value re-observed (never echoed). Companion leaves are
         // re-cached alongside so no stale sibling survives this write.
@@ -2731,14 +2617,12 @@ impl X32Driver {
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
         anyhow::ensure!(control == "tap", "x32: unknown output control {control:?}");
-        anyhow::ensure!(
-            value.is_finite() && value.fract() == 0.0 && (0.0..=8.0).contains(&value),
-            "x32: output tap is not advertised"
-        );
-        anyhow::ensure!(
-            expected.is_finite() && expected.fract() == 0.0 && (0.0..=8.0).contains(&expected),
-            "x32: output tap is not advertised"
-        );
+        for v in [value, expected] {
+            anyhow::ensure!(
+                v.is_finite() && v.fract() == 0.0 && (0.0..=8.0).contains(&v),
+                "x32: output tap is not advertised"
+            );
+        }
         let tap = value as u8;
         let mut before = self
             .tap_control_rows()

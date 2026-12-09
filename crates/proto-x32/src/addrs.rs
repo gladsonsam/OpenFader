@@ -293,18 +293,8 @@ pub fn fx_source_index(source: &str) -> anyhow::Result<i32> {
 /// OFF, Main L/R/M-C, MixBus 01..16, Matrix 1..6, direct outs, Monitor,
 /// Talkback).
 pub fn output_source_label(index: i32) -> anyhow::Result<String> {
-    Ok(match index {
-        0 => "Off 1".to_string(),
-        1..=3 => format!("Main {}", index),
-        4..=19 => format!("MixBus {}", index - 3),
-        20..=25 => format!("Matrix {}", index - 19),
-        26..=57 => format!("DirCh {}", index - 25),
-        58..=65 => format!("DirAux {}", index - 57),
-        66..=73 => format!("DirFx {}", index - 65),
-        74..=75 => format!("Monitor {}", index - 73),
-        76 => "Talkback 1".to_string(),
-        _ => anyhow::bail!("x32: output source {index} out of range 0..76"),
-    })
+    crate::routing::grouped_source_label(crate::routing::OUTPUT_SOURCE_GROUPS, index)
+        .ok_or_else(|| anyhow::anyhow!("x32: output source {index} out of range 0..76"))
 }
 
 /// `(group, index-in-group)` for an output-patch source label.
