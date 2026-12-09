@@ -220,16 +220,11 @@ pub async fn execute(host: &Host, name: &str, args: Value, id: &str) -> Result<V
             if name == "status" {
                 return Ok(state);
             }
-            let wanted = if name == "list" {
-                "state"
-            } else {
-                "native_snapshots"
-            };
             let frames: Vec<Value> = state["frames"]
                 .as_array()
                 .unwrap()
                 .iter()
-                .filter(|v| v["type"] == wanted)
+                .filter(|v| v["type"] == "state")
                 .cloned()
                 .collect();
             Ok(json!({"version":1,"status":state["status"],"frames":frames}))
