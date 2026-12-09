@@ -116,9 +116,7 @@ impl Dl32sDriver {
         let guard = self.session().await?;
         let session = &*guard;
         let address = AUX_SEND_SOURCE_ADDRESSES[slot - 1];
-        let pair = crate::output_links::pairs()
-            .iter()
-            .find(|p| p.members.iter().any(|m| m == target))
+        let pair = crate::output_links::pair_for(target)
             .ok_or_else(|| anyhow::anyhow!("Destination pair unavailable"))?;
         let relation_addresses = pair.relationship_addresses();
         let addresses: Vec<_> = std::iter::once(address)

@@ -558,10 +558,7 @@ pub(super) fn native_parameter_addresses(target: &str) -> std::collections::BTre
 
 /// Pair metadata stays native. Main is intrinsically LR and has no link words.
 fn pair_addresses(target: &str) -> Option<[u32; 2]> {
-    crate::output_links::pairs()
-        .iter()
-        .find(|pair| pair.members.iter().any(|m| m == target))
-        .map(|pair| pair.flags)
+    crate::output_links::pair_for(target).map(|pair| pair.flags)
 }
 
 /// Full actual block, including dormant shelf Q, modes and both link flags.
@@ -601,10 +598,7 @@ impl NativeWitness {
                 addresses.insert(row.address - 1);
             }
         }
-        if let Some(pair) = crate::output_links::pairs()
-            .iter()
-            .find(|p| p.members.contains(&spec.target))
-        {
+        if let Some(pair) = crate::output_links::pair_for(&spec.target) {
             addresses.extend(pair.relationship_addresses());
         }
         let addresses: Vec<_> = addresses.into_iter().collect();

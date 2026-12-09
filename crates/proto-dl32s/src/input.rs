@@ -230,9 +230,7 @@ impl Dl32sDriver {
             key.strip_prefix("aux").and_then(|s| s.split_once('_'))
         {
             let target = format!("bus/{:02}", number.parse::<u32>()?);
-            let pair = crate::output_links::pairs()
-                .iter()
-                .find(|p| p.members.contains(&target))
+            let pair = crate::output_links::pair_for(&target)
                 .ok_or_else(|| anyhow::anyhow!("Send pan destination unavailable"))?;
             let member = pair
                 .members
@@ -544,9 +542,7 @@ impl Dl32sDriver {
                     mapped.split_once('_').expect("native send").1
                 )
             };
-            let pair = crate::output_links::pairs()
-                .iter()
-                .find(|p| p.members.iter().any(|m| m == target))
+            let pair = crate::output_links::pair_for(target)
                 .ok_or_else(|| anyhow::anyhow!("Send pair unavailable"))?;
             addresses.extend(pair.relationship_addresses());
             if *role == "send" && (native_key.ends_with("_pan") || native_key.ends_with("_mute")) {
