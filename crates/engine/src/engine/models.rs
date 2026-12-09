@@ -325,9 +325,6 @@ pub struct RecallScope {
 }
 
 impl RecallScope {
-    pub fn allows_strip(&self, strip: u16) -> bool {
-        self.strips.as_ref().is_none_or(|s| s.contains(&strip))
-    }
     /// Key-aware strip match against the active topology: union semantics
     /// both lists absent means all strips; otherwise a strip matches when
     /// its index is in `strips` OR its canonical key (see
