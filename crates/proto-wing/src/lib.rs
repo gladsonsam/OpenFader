@@ -23,9 +23,7 @@ mod show_library;
 pub mod soundcheck;
 pub mod source;
 pub(crate) use catalogue::capabilities;
-pub use processors::{
-    validate_complete_native_processor_snapshot, validate_native_processor_snapshot,
-};
+pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::ROUTING_GROUPS;
 
 use lifecycle::Link;
