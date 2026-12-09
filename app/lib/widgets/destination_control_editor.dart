@@ -139,25 +139,20 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
               ],
             ),
           ),
-          actions: [
-            ConsoleButton(
-              label: 'Cancel',
-              size: ConsoleButtonSize.regular,
-              onPressed: _sending ? null : () => Navigator.of(context).pop(),
-            ),
-            ConsoleButton(
-              label: _sending ? 'Sending…' : 'Apply to ${control.targetLabel}',
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed:
-                  current &&
-                      !_sending &&
-                      control.allowsValue(_selected) &&
-                      _selected != control.value
-                  ? _apply
-                  : null,
-            ),
-          ],
+          actions: consoleDialogActions(
+            context,
+            canCancel: !_sending,
+            confirmLabel: _sending
+                ? 'Sending…'
+                : 'Apply to ${control.targetLabel}',
+            onConfirm:
+                current &&
+                    !_sending &&
+                    control.allowsValue(_selected) &&
+                    _selected != control.value
+                ? _apply
+                : null,
+          ),
         ),
       );
     },

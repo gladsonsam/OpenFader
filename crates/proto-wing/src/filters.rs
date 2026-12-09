@@ -2,6 +2,7 @@
 //! Aux strips have no flt node. Tool-model segments in the frozen schema are
 //! synthetic: real OSC addresses are flt/tilt, flt/low, flt/proc, flt/f, flt/q.
 use crate::mapping::{Mapping, WireKind};
+use crate::presentation::choice;
 use openfader_core::params::*;
 
 pub const MODELS: &[&str] = &["TILT", "MAX", "AP1", "AP2"];
@@ -130,60 +131,27 @@ pub const PRESENTATIONS: &[ParamPresentation] = &[
         "hpf_slope",
         None,
         &[
-            ParamChoice {
-                value: 0.,
-                label: "6 dB/oct",
-            },
-            ParamChoice {
-                value: 1.,
-                label: "12 dB/oct",
-            },
-            ParamChoice {
-                value: 2.,
-                label: "18 dB/oct",
-            },
-            ParamChoice {
-                value: 3.,
-                label: "24 dB/oct",
-            },
+            choice(0., "6 dB/oct"),
+            choice(1., "12 dB/oct"),
+            choice(2., "18 dB/oct"),
+            choice(3., "24 dB/oct"),
         ],
         false,
     ),
     presentation(
         "wing:hcf_slope",
         None,
-        &[
-            ParamChoice {
-                value: 6.,
-                label: "6 dB/oct",
-            },
-            ParamChoice {
-                value: 12.,
-                label: "12 dB/oct",
-            },
-        ],
+        &[choice(6., "6 dB/oct"), choice(12., "12 dB/oct")],
         false,
     ),
     presentation(
         "wing:filter_model",
         None,
         &[
-            ParamChoice {
-                value: 0.,
-                label: "Tilt EQ",
-            },
-            ParamChoice {
-                value: 1.,
-                label: "Maxer",
-            },
-            ParamChoice {
-                value: 2.,
-                label: "All-pass 90°",
-            },
-            ParamChoice {
-                value: 3.,
-                label: "All-pass 180°",
-            },
+            choice(0., "Tilt EQ"),
+            choice(1., "Maxer"),
+            choice(2., "All-pass 90°"),
+            choice(3., "All-pass 180°"),
         ],
         false,
     ),

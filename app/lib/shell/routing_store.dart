@@ -42,7 +42,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
             g,
       ];
   String _target = '';
-  String _group = '';
+  final String _group = '';
   int? _sel;
   String? _selection;
   int _sequence = 0;
@@ -261,9 +261,6 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   int? get selectedStrip => _selected == null ? null : _sel;
   @override
   String get selectedName => _selected == null ? '' : _name(_selected!);
-  @override
-  String get selectedSrc =>
-      _selected == null ? '' : _sourceLabel(_route(_selected!));
 
   @override
   List<RouteSrcTile> get srcTiles => _tilesForGroup(group);
@@ -273,41 +270,23 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
         for (final sourceGroup in groups) ..._tilesForGroup(sourceGroup),
       ];
 
-  List<RouteSrcTile> _tilesForGroup(String group) => [
-        for (var i = 1;
-            i <=
-                ((_groups.where((g) => g['key'] == group).firstOrNull?['count']
-                            as num?)
-                        ?.toInt() ??
-                    0);
-            i++)
-          RouteSrcTile(
-            label: _sourceLabel({'group': group, 'index': i}),
-            displayGroupLabel:
-                _groups.where((g) => g['key'] == group).firstOrNull?['count'] ==
-                        1
-                    ? null
-                    : groupLabel(group),
-            group: group,
-            index: i,
-            mode:
-                _groups.where((g) => g['key'] == group).firstOrNull?['mode'] ==
-                    true,
-            operationKey: _identity(_selected),
-            current: _selected != null &&
-                _route(_selected!)?['group'] == group &&
-                _route(_selected!)?['index'] == i,
-            usedBy: _destinations
-                    .where(
-                      (d) =>
-                          _route(d)?['group'] == group &&
-                          _route(d)?['index'] == i,
-                    )
-                    .map(_name)
-                    .firstOrNull ??
-                '',
-          ),
-      ];
+  List<RouteSrcTile> _tilesForGroup(String group) {
+    final spec = _groups.where((g) => g['key'] == group).firstOrNull;
+    return [
+      for (var i = 1; i <= ((spec?['count'] as num?)?.toInt() ?? 0); i++)
+        RouteSrcTile(
+          label: _sourceLabel({'group': group, 'index': i}),
+          group: group,
+          index: i,
+          mode: spec?['mode'] == true,
+          operationKey: _identity(_selected),
+          current: _selected != null &&
+              _route(_selected!)?['group'] == group &&
+              _route(_selected!)?['index'] == i,
+        ),
+    ];
+  }
+
   @override
   void selectStrip(int strip) {
     final d = _destination(strip);
@@ -315,13 +294,6 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     _sequence++;
     _sel = strip;
     _selection = _identity(d);
-    notifyListeners();
-  }
-
-  @override
-  void selectGroup(String value) {
-    if (!groups.contains(value)) return;
-    _group = value;
     notifyListeners();
   }
 

@@ -11,10 +11,22 @@ pub(super) fn selected_preamp_strip(
     strip: StripId,
 ) -> anyhow::Result<u32> {
     let (table, channel) = crate::strips::resolve(strip)?;
-    let base = table.address(channel, "source_a")?;
-    let [a, b, selected] = session
-        .cached_range::<3>(base)
-        .ok_or_else(|| anyhow::anyhow!("preamp routing context is unavailable"))?;
+    routed_preamp(preamp_route(session, table, channel)?)
+}
+
+/// Inclusive `[source_a, source_b, source_select]` words of one strip.
+pub(super) fn preamp_route(
+    session: &MackieSession,
+    table: &addrs::ChannelBlock,
+    channel: u32,
+) -> anyhow::Result<[u32; 3]> {
+    session
+        .cached_range::<3>(table.address(channel, "source_a")?)
+        .ok_or_else(|| anyhow::anyhow!("preamp routing context is unavailable"))
+}
+
+/// The physical preamp (1-based) behind a strip's selected A/B source.
+pub(super) fn routed_preamp([a, b, selected]: [u32; 3]) -> anyhow::Result<u32> {
     let source = match selected {
         1 => a,
         0 => b,
@@ -40,13 +52,13 @@ pub(super) fn routed_preamp_updates(session: &MackieSession, push: &PushEvent) -
     let mut out = Vec::new();
     let received_at = std::time::Instant::now();
     for strip in 0..34_u16 {
-        let Ok(preamp) = selected_preamp_strip(session, StripId(strip)) else {
-            continue;
-        };
         let Ok((table, channel)) = crate::strips::resolve(StripId(strip)) else {
             continue;
         };
         let Ok(source_base) = table.address(channel, "source_a") else {
+            continue;
+        };
+        let Ok(preamp) = preamp_route(session, table, channel).and_then(routed_preamp) else {
             continue;
         };
         let route_changed = (0..3).any(|i| touched(source_base + i));

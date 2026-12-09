@@ -101,8 +101,18 @@ impl ChannelLayout {
     fn frame_bytes(self) -> u64 {
         u64::from(self.0) * 3
     }
+    /// Largest segment that keeps a 44-byte RIFF header within 32-bit sizes.
+    fn max_segment_frames(self) -> u64 {
+        (u64::from(u32::MAX) - 36) / self.frame_bytes()
+    }
 }
 const HEADER_BYTES: u64 = 44;
+
+/// Sign-extend one little-endian 24-bit PCM sample.
+#[inline]
+fn pcm24_sample(b: &[u8]) -> i32 {
+    i32::from_le_bytes([b[0], b[1], b[2], if b[2] & 0x80 != 0 { 0xff } else { 0 }])
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Segment {
@@ -202,7 +212,7 @@ fn validate(m: &TakeManifest) -> io::Result<()> {
         if s.file != format!("segment-{i:06}.wav")
             || s.start_frame != frame
             || s.frames == 0
-            || s.frames > (u32::MAX as u64 - 36) / (u64::from(m.channels) * 3)
+            || s.frames > ChannelLayout(m.channels).max_segment_frames()
         {
             return Err(invalid("invalid segment"));
         }
@@ -257,21 +267,12 @@ impl TakeWriter {
         segment_frames: u64,
         layout: ChannelLayout,
     ) -> io::Result<Self> {
-        Self::create_with_layout_and_name(dir, sample_rate, segment_frames, layout, None)
-    }
-    pub fn create_with_layout_and_name(
-        dir: impl AsRef<Path>,
-        sample_rate: u32,
-        segment_frames: u64,
-        layout: ChannelLayout,
-        name: Option<&str>,
-    ) -> io::Result<Self> {
         Self::create_with_layout_name_and_channels(
             dir,
             sample_rate,
             segment_frames,
             layout,
-            name,
+            None,
             None,
         )
     }
@@ -290,7 +291,7 @@ impl TakeWriter {
                 .checked_mul(layout.frame_bytes() as u32)
                 .is_none()
             || segment_frames == 0
-            || segment_frames > (u32::MAX as u64 - 36) / layout.frame_bytes()
+            || segment_frames > layout.max_segment_frames()
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -326,14 +327,6 @@ impl TakeWriter {
             file: None,
         })
     }
-    pub fn set_channel_names(&mut self, names: Vec<String>) -> io::Result<()> {
-        if !names.is_empty() && names.len() != usize::from(self.manifest.channels) {
-            return Err(invalid("channel name count differs from capture layout"));
-        }
-        self.manifest.channel_names = names;
-        publish(&self.dir, &self.manifest)
-    }
-
     pub fn append_interleaved(&mut self, samples: &[i32]) -> io::Result<()> {
         let channels = self.manifest.channels as usize;
         if !samples.len().is_multiple_of(channels)
@@ -593,18 +586,15 @@ mod service;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use service::{RecorderService, RecorderStatus};
 
-/// Read a bounded interval of a completed take and aggregate real PCM extrema.
-pub fn waveform_peaks(
-    root: &Path,
-    id: &str,
-    start: u64,
-    end: u64,
-    buckets: usize,
-) -> io::Result<Vec<Vec<[f32; 2]>>> {
-    use std::io::BufReader;
+fn check_take_id(id: &str) -> io::Result<()> {
     if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
         return Err(invalid("invalid take ID"));
     }
+    Ok(())
+}
+/// Validate a waveform request and return its frame length.
+fn waveform_range(id: &str, start: u64, end: u64, buckets: usize) -> io::Result<u64> {
+    check_take_id(id)?;
     let length = end
         .checked_sub(start)
         .ok_or_else(|| invalid("invalid range"))?;
@@ -616,6 +606,19 @@ pub fn waveform_peaks(
     {
         return Err(invalid("invalid waveform range or resolution"));
     }
+    Ok(length)
+}
+
+/// Read a bounded interval of a completed take and aggregate real PCM extrema.
+pub fn waveform_peaks(
+    root: &Path,
+    id: &str,
+    start: u64,
+    end: u64,
+    buckets: usize,
+) -> io::Result<Vec<Vec<[f32; 2]>>> {
+    use std::io::BufReader;
+    let length = waveform_range(id, start, end, buckets)?;
     let dir = root.join(id);
     let manifest = read_manifest(&dir)?;
     if !manifest.complete || end > manifest.frames {
@@ -640,13 +643,7 @@ pub fn waveform_peaks(
             // The inverse of floor(bucket * length / buckets).
             let bucket = (((frame - start + 1) * buckets as u64 - 1) / length) as usize;
             for (channel, sample) in bytes.as_chunks::<3>().0.iter().enumerate() {
-                let value = i32::from_le_bytes([
-                    sample[0],
-                    sample[1],
-                    sample[2],
-                    if sample[2] & 0x80 != 0 { 0xff } else { 0 },
-                ]) as f32
-                    / 8_388_608.0;
+                let value = pcm24_sample(sample) as f32 / 8_388_608.0;
                 result[channel][bucket][0] = result[channel][bucket][0].min(value);
                 result[channel][bucket][1] = result[channel][bucket][1].max(value);
             }
@@ -674,20 +671,7 @@ pub fn waveform_preview(
     end: u64,
     buckets: usize,
 ) -> io::Result<WaveformPreview> {
-    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
-        return Err(invalid("invalid take ID"));
-    }
-    let length = end
-        .checked_sub(start)
-        .ok_or_else(|| invalid("invalid range"))?;
-    if length == 0
-        || length > 1_000_000
-        || buckets == 0
-        || buckets > 2048
-        || buckets as u64 > length
-    {
-        return Err(invalid("invalid waveform range or resolution"));
-    }
+    waveform_range(id, start, end, buckets)?;
     let manifest = read_manifest(root.join(id))?;
     if !manifest.complete {
         return live_waveform::read(&root.join(id), &manifest, start, end, buckets);
@@ -704,9 +688,7 @@ pub fn waveform_preview(
 /// Inspect WAV headers and a bounded initial interval without exposing samples.
 pub fn inspect_take(root: &Path, id: &str) -> io::Result<serde_json::Value> {
     use std::io::BufReader;
-    if id.is_empty() || id == "." || id == ".." || id.contains(['/', '\\']) {
-        return Err(invalid("invalid take ID"));
-    }
+    check_take_id(id)?;
     let dir = root.join(id);
     let manifest = read_manifest(&dir)?;
     if !manifest.complete || manifest.frames == 0 {
@@ -746,13 +728,7 @@ pub fn inspect_take(root: &Path, id: &str) -> io::Result<serde_json::Value> {
         for _ in 0..count {
             f.read_exact(&mut bytes)?;
             for (ch, sample) in bytes.as_chunks::<3>().0.iter().enumerate() {
-                let value = i32::from_le_bytes([
-                    sample[0],
-                    sample[1],
-                    sample[2],
-                    if sample[2] & 0x80 != 0 { 255 } else { 0 },
-                ]) as f64
-                    / 8_388_608.0;
+                let value = pcm24_sample(sample) as f64 / 8_388_608.0;
                 min[ch] = min[ch].min(value);
                 max[ch] = max[ch].max(value);
                 squares[ch] += value * value;

@@ -128,22 +128,29 @@ impl Controls {
         controls
     }
     fn update(&self, config: &MonitorConfig) {
-        let master = if config.muted {
-            0.0
-        } else {
-            10f32.powf(config.master_gain_db / 20.0)
-        };
-        for (channel, slots) in config.channels.iter().zip(&self.gains) {
-            let gain = if channel.enabled {
-                master * 10f32.powf(channel.gain_db / 20.0)
-            } else {
-                0.0
-            };
-            let angle = (channel.pan + 1.0) * std::f32::consts::FRAC_PI_4;
-            slots[0].store((gain * angle.cos()).to_bits(), Ordering::Relaxed);
-            slots[1].store((gain * angle.sin()).to_bits(), Ordering::Relaxed);
+        for (gains, slots) in channel_gains(config).zip(&self.gains) {
+            slots[0].store(gains[0].to_bits(), Ordering::Relaxed);
+            slots[1].store(gains[1].to_bits(), Ordering::Relaxed);
         }
     }
+}
+/// Left/right linear gains per input: master and channel gain with a
+/// constant-power pan; muted or disabled inputs are silent.
+fn channel_gains(config: &MonitorConfig) -> impl Iterator<Item = [f32; 2]> + '_ {
+    let master = if config.muted {
+        0.0
+    } else {
+        10f32.powf(config.master_gain_db / 20.0)
+    };
+    config.channels.iter().map(move |channel| {
+        let gain = if channel.enabled {
+            master * 10f32.powf(channel.gain_db / 20.0)
+        } else {
+            0.0
+        };
+        let angle = (channel.pan + 1.0) * std::f32::consts::FRAC_PI_4;
+        [gain * angle.cos(), gain * angle.sin()]
+    })
 }
 pub struct MonitorRuntime {
     controls: Arc<Controls>,
@@ -370,24 +377,7 @@ mod render {
             )
             .map_err(|e| io::Error::other(e.to_string()))?;
             let output = vec![vec![0.0; resampler.output_frames_max()]; 2];
-            let master = if config.muted {
-                0.0
-            } else {
-                10f32.powf(config.master_gain_db / 20.0)
-            };
-            let gains: Vec<[f32; 2]> = config
-                .channels
-                .iter()
-                .map(|c| {
-                    let gain = if c.enabled {
-                        master * 10f32.powf(c.gain_db / 20.0)
-                    } else {
-                        0.0
-                    };
-                    let angle = (c.pan + 1.0) * std::f32::consts::FRAC_PI_4;
-                    [gain * angle.cos(), gain * angle.sin()]
-                })
-                .collect();
+            let gains: Vec<[f32; 2]> = channel_gains(config).collect();
             Ok(Self {
                 consumer,
                 metrics,

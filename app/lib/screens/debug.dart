@@ -54,6 +54,11 @@ class _U4DebugPageState extends State<U4DebugPage> {
           listenable: widget.store,
           builder: (context, _) {
             final store = widget.store;
+            final palette = ConsolePalette.of(context);
+            final heading = TextStyle(
+                fontFamily: 'monospace',
+                fontSize: AppDesign.caption,
+                color: palette.accent);
             return SingleChildScrollView(
               padding: const EdgeInsets.all(12),
               child: Column(
@@ -64,7 +69,7 @@ class _U4DebugPageState extends State<U4DebugPage> {
                           fontFamily: 'monospace',
                           fontSize: AppDesign.body,
                           fontWeight: FontWeight.w700,
-                          color: ConsolePalette.of(context).text)),
+                          color: palette.text)),
                   const SizedBox(height: 8),
                   ConsoleActionGroup(
                     children: [
@@ -76,23 +81,17 @@ class _U4DebugPageState extends State<U4DebugPage> {
                     ],
                   ),
                   const SizedBox(height: 10),
-                  Text('meters',
-                      style: TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: AppDesign.caption,
-                          color: ConsolePalette.of(context).accent)),
+                  Text('meters', style: heading),
                   const SizedBox(height: 4),
                   Container(
                     decoration: BoxDecoration(
-                      color: ConsolePalette.of(context).panel,
-                      border:
-                          Border.all(color: ConsolePalette.of(context).lineCtl),
+                      color: palette.panel,
+                      border: Border.all(color: palette.lineCtl),
                     ),
                     child: CustomPaint(
                       size: const Size(double.infinity, 64),
-                      painter: _SparkPainter(
-                          levels: store.spark,
-                          palette: ConsolePalette.of(context)),
+                      painter:
+                          _SparkPainter(levels: store.spark, palette: palette),
                     ),
                   ),
                   const SizedBox(height: 10),
@@ -102,18 +101,14 @@ class _U4DebugPageState extends State<U4DebugPage> {
                   ),
                   const SizedBox(height: 10),
                   for (final s in store.sections) ...[
-                    Text(s.title,
-                        style: TextStyle(
-                            fontFamily: 'monospace',
-                            fontSize: AppDesign.caption,
-                            color: ConsolePalette.of(context).accent)),
+                    Text(s.title, style: heading),
                     for (final l in s.lines)
                       Text(l,
                           style: TextStyle(
                               fontFamily: 'monospace',
                               fontSize: AppDesign.minorText,
                               height: 1.45,
-                              color: ConsolePalette.of(context).text)),
+                              color: palette.text)),
                     const SizedBox(height: 8),
                   ],
                 ],

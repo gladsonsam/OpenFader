@@ -66,12 +66,9 @@ impl SoloState {
         self.observations.resize(62, 0);
         if typ == VALUE_TYPE_MUTE_GROUP {
             for i in 0..2 {
-                if let Some(word) = (i as u32 + 1)
-                    .checked_sub(start)
-                    .and_then(|n| words.get(n as usize))
-                {
-                    if self.configuration[i] != Some(*word) {
-                        self.configuration[i] = Some(*word);
+                if let Some(word) = crate::native::pushed_word(start, words, i as u32 + 1) {
+                    if self.configuration[i] != Some(word) {
+                        self.configuration[i] = Some(word);
                         for revision in &mut self.revisions {
                             *revision = revision.wrapping_add(1);
                         }
@@ -79,12 +76,9 @@ impl SoloState {
                 }
             }
             for i in 0..62 {
-                if let Some(word) = (23 + i as u32)
-                    .checked_sub(start)
-                    .and_then(|n| words.get(n as usize))
-                {
+                if let Some(word) = crate::native::pushed_word(start, words, 23 + i as u32) {
                     self.observations[i] = self.observations[i].wrapping_add(1);
-                    let value = (*word <= 1).then_some(*word);
+                    let value = (word <= 1).then_some(word);
                     if self.values[i] != value {
                         self.values[i] = value;
                         self.revisions[i] = self.revisions[i].wrapping_add(1);
@@ -97,11 +91,8 @@ impl SoloState {
             }
         } else if typ == VALUE_TYPE_PARAM {
             for (&address, old) in &mut self.links {
-                if let Some(word) = address
-                    .checked_sub(start)
-                    .and_then(|n| words.get(n as usize))
-                {
-                    let value = (*word <= 1).then_some(*word);
+                if let Some(word) = crate::native::pushed_word(start, words, address) {
+                    let value = (word <= 1).then_some(word);
                     if *old != value {
                         *old = value;
                         let revision = self.link_revisions.entry(address).or_default();
@@ -163,7 +154,7 @@ impl Dl32sDriver {
         let _write = self.output_write.lock().await;
         let generation = self.generation.load(Ordering::Acquire);
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked");
+        let session = &*guard;
         let validate = |invalidate: bool| {
             if !context()
                 || self.generation.load(Ordering::Acquire) != generation
@@ -171,48 +162,44 @@ impl Dl32sDriver {
             {
                 return false;
             }
-            let Ok(mut native) = self.native.lock() else {
-                return false;
-            };
-            if native.generation != generation || !native.view.connected {
-                return false;
-            }
-            let rows = native.solos.controls(generation);
-            let block: Vec<_> = rows
-                .iter()
-                .filter(|r| r.target == target)
-                .cloned()
-                .collect();
-            let valid = snapshot == block
-                && rows[i]
-                    .current
-                    .as_ref()
-                    .is_some_and(|v| v.verified && v.value == expected)
-                && session.cached_type2_verified(23 + i as u32) == Some(expected as u32)
-                && native
-                    .solos
-                    .configuration
+            self.native_holds(generation, |native| {
+                let rows = native.solos.controls(generation);
+                let block: Vec<_> = rows
                     .iter()
-                    .enumerate()
-                    .all(|(n, raw)| {
-                        raw.is_some_and(|v| v <= 2)
-                            && session.cached_type2_verified(n as u32 + 1) == *raw
-                    })
-                && pair(i).is_none_or(|(left, a)| {
-                    a.iter().all(|a| {
-                        session.cached_verified(*a).is_some_and(|v| v <= 1)
-                            && native.solos.links.get(a) == Some(&session.cached_verified(*a))
-                    }) && [left, left + 1].iter().all(|peer| {
-                        native.solos.values[*peer].is_some()
-                            && session.cached_type2_verified(23 + *peer as u32)
-                                == native.solos.values[*peer]
-                    })
-                });
-            if valid && invalidate {
-                native.solos.values[i] = None;
-                native.solos.revisions[i] = native.solos.revisions[i].wrapping_add(1);
-            }
-            valid
+                    .filter(|r| r.target == target)
+                    .cloned()
+                    .collect();
+                let valid = snapshot == block
+                    && rows[i]
+                        .current
+                        .as_ref()
+                        .is_some_and(|v| v.verified && v.value == expected)
+                    && session.cached_type2_verified(23 + i as u32) == Some(expected as u32)
+                    && native
+                        .solos
+                        .configuration
+                        .iter()
+                        .enumerate()
+                        .all(|(n, raw)| {
+                            raw.is_some_and(|v| v <= 2)
+                                && session.cached_type2_verified(n as u32 + 1) == *raw
+                        })
+                    && pair(i).is_none_or(|(left, a)| {
+                        a.iter().all(|a| {
+                            session.cached_verified(*a).is_some_and(|v| v <= 1)
+                                && native.solos.links.get(a) == Some(&session.cached_verified(*a))
+                        }) && [left, left + 1].iter().all(|peer| {
+                            native.solos.values[*peer].is_some()
+                                && session.cached_type2_verified(23 + *peer as u32)
+                                    == native.solos.values[*peer]
+                        })
+                    });
+                if valid && invalidate {
+                    native.solos.values[i] = None;
+                    native.solos.revisions[i] = native.solos.revisions[i].wrapping_add(1);
+                }
+                valid
+            })
         };
         anyhow::ensure!(
             validate(false),
@@ -268,14 +255,11 @@ impl Dl32sDriver {
                 "Solo context changed; result uncertain"
             );
             {
-                let native = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Solo cache unavailable"))?;
-                anyhow::ensure!(
-                    native.generation == generation && native.view.connected,
-                    "Solo connection changed; result uncertain"
-                );
+                let native = self.native_at(
+                    generation,
+                    "Solo cache unavailable",
+                    "Solo connection changed; result uncertain",
+                )?;
                 let rows = native.solos.controls(generation);
                 if let Some(current) = &rows[i].current {
                     anyhow::ensure!(

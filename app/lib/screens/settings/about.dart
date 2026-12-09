@@ -176,6 +176,7 @@ class _LinkRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Semantics(
@@ -204,7 +205,7 @@ class _LinkRow extends StatelessWidget {
                         fontSize: AppDesign.rowLabel,
                         height: wide ? 1.25 : 24 / 18,
                         fontWeight: FontWeight.w500,
-                        color: ConsolePalette.of(context).text,
+                        color: palette.text,
                       ),
                     ),
                     if (desc != null) ...[
@@ -215,7 +216,7 @@ class _LinkRow extends StatelessWidget {
                           fontFamily: AppDesign.font,
                           fontSize: AppDesign.body,
                           height: wide ? 1.4 : 21 / 15,
-                          color: ConsolePalette.of(context).mutedText,
+                          color: palette.mutedText,
                         ),
                       ),
                     ],
@@ -223,11 +224,7 @@ class _LinkRow extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: AppDesign.spaceLg),
-              _SettingsIcon(
-                icon,
-                size: 22,
-                color: ConsolePalette.of(context).mutedText,
-              ),
+              _SettingsIcon(icon, size: 22, color: palette.mutedText),
             ],
           ),
         ),
@@ -250,6 +247,7 @@ class _HelpAccordionState extends State<_HelpAccordion> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Column(
@@ -277,7 +275,7 @@ class _HelpAccordionState extends State<_HelpAccordion> {
                         fontSize: AppDesign.rowLabel,
                         height: 1.2,
                         fontWeight: FontWeight.w500,
-                        color: ConsolePalette.of(context).text,
+                        color: palette.text,
                       ),
                     ),
                   ),
@@ -311,7 +309,7 @@ class _HelpAccordionState extends State<_HelpAccordion> {
                       fontFamily: AppDesign.font,
                       fontSize: AppDesign.body,
                       height: wide ? 1.5 : 22 / 15,
-                      color: ConsolePalette.of(context).mutedText,
+                      color: palette.mutedText,
                     ),
                   ),
                 ],

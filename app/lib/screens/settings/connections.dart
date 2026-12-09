@@ -3,12 +3,7 @@ part of '../settings.dart';
 class _ConnectionsDetail extends StatelessWidget {
   final SettingsStore store;
   final void Function(String) toast;
-  final Future<void> Function({
-    required String title,
-    required String body,
-    required String action,
-    required Future<void> Function() onConfirm,
-  }) confirm;
+  final _SettingsConfirm confirm;
 
   const _ConnectionsDetail({
     required this.store,
@@ -32,9 +27,7 @@ class _ConnectionsDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Find mixers automatically',
                 value: prefs.autoFind,
-                onChanged: (v) async {
-                  await prefs.setAutoFind(v);
-                },
+                onChanged: prefs.setAutoFind,
               ),
             ),
             _PrefRow(
@@ -42,9 +35,7 @@ class _ConnectionsDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Reconnect to the last mixer',
                 value: prefs.reconnectLast,
-                onChanged: (v) async {
-                  await prefs.setReconnectLast(v);
-                },
+                onChanged: prefs.setReconnectLast,
               ),
             ),
             _PrefRow(
@@ -56,9 +47,7 @@ class _ConnectionsDetail extends StatelessWidget {
                   ('connections', 'Connections'),
                   ('last', 'Last mixer'),
                 ],
-                onChanged: (v) async {
-                  await prefs.setStartupDest(v);
-                },
+                onChanged: prefs.setStartupDest,
               ),
             ),
           ],
@@ -113,6 +102,7 @@ class _SavedMixerRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Padding(
@@ -135,7 +125,7 @@ class _SavedMixerRow extends StatelessWidget {
                     fontSize: AppDesign.rowLabel,
                     height: wide ? 1.25 : 24 / 18,
                     fontWeight: FontWeight.w500,
-                    color: ConsolePalette.of(context).text,
+                    color: palette.text,
                   ),
                 ),
                 SizedBox(height: wide ? 7 : 4),
@@ -147,7 +137,7 @@ class _SavedMixerRow extends StatelessWidget {
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.body,
                     height: wide ? 1.4 : 1.5,
-                    color: ConsolePalette.of(context).mutedText,
+                    color: palette.mutedText,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),

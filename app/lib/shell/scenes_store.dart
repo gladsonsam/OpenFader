@@ -46,34 +46,6 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool get busy => _busy || nativeBusy || app.libraryResetting || app.libraryActive;
 
   @override
-  String get libraryDescription {
-    final library = engine.localLibrary;
-    if (library == null) {
-      return 'Local library durability is not yet proven. '
-          'It is not a native mixer backup.';
-    }
-    final storage = library.mode == LocalLibraryMode.device
-        ? library.status == LocalLibraryHealth.ready
-            ? 'Local scenes and shows are stored on this device.'
-            : 'Local library uses device storage; current contents are not confirmed.'
-        : 'Local library is in memory only and lasts until the engine restarts.';
-    final health = switch (library.status) {
-      LocalLibraryHealth.ready => '',
-      LocalLibraryHealth.error =>
-        ' Library unavailable: ${library.error ?? 'load failed'}. Writes are blocked until an explicit reset.',
-      LocalLibraryHealth.uncertain =>
-        ' Library state is uncertain: ${library.error ?? 'commit could not be confirmed'}. Changes may have taken effect; writes are blocked until an explicit reset.',
-    };
-    return '$storage$health Numbered snapshots include writable strip '
-        'catalogue parameters, basic FX rack settings and input/output patches. '
-        'Provider-specific shared, global and FX controls outside this set '
-        'are not captured. Named show captures include strip names, faders, '
-        'mutes and main level. '
-        'Local snapshot export/import is not available here. '
-        'It is not a native mixer backup.';
-  }
-
-  @override
   String? get status {
     // Global errors remain visible as separate context, never evidence for
     // the outcome of a particular library request.

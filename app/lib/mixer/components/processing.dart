@@ -141,44 +141,36 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                                       color: ConsolePalette.of(context).mutedText,
                                       weight: FontWeight.w700)))))
                       : LayoutBuilder(
+                      // Only built for an editable input gain.
                       builder: (context, gainBox) => Semantics(
                           container: true,
                           label: '${widget.channel.name} gain',
-                          slider: !widget.channel.master &&
-                              widget.gainRange != null,
-                          enabled:
-                              widget.channel.master || widget.gainRange != null,
+                          slider: true,
+                          enabled: true,
                           child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onHorizontalDragStart: widget.channel.master ||
-                                      widget.gainRange == null
-                                  ? null
-                                  : (_) => _gainDrag =
-                                      (widget.channel.params['gain'] as num?)
-                                              ?.toDouble() ??
-                                          0,
-                              onHorizontalDragUpdate: widget.channel.master ||
-                                      widget.gainRange == null
-                                  ? null
-                                  : (d) {
-                                      final current = _gainDrag;
-                                      if (current == null) return;
-                                      final range = widget.gainRange!;
-                                      final next = (current +
-                                              d.delta.dx /
-                                                  gainBox.maxWidth *
-                                                  (range.last - range.first))
-                                          .clamp(range.first, range.last);
-                                      _gainDrag = next;
-                                      widget.onGain(next);
-                                    },
+                              onHorizontalDragStart: (_) => _gainDrag =
+                                  (widget.channel.params['gain'] as num?)
+                                          ?.toDouble() ??
+                                      0,
+                              onHorizontalDragUpdate: (d) {
+                                final current = _gainDrag;
+                                if (current == null) return;
+                                final range = widget.gainRange!;
+                                final next = (current +
+                                        d.delta.dx /
+                                            gainBox.maxWidth *
+                                            (range.last - range.first))
+                                    .clamp(range.first, range.last);
+                                _gainDrag = next;
+                                widget.onGain(next);
+                              },
                               onHorizontalDragEnd: (_) => _gainDrag = null,
                               onHorizontalDragCancel: () => _gainDrag = null,
                               child: CustomPaint(
                                   painter: _GainPainter(
                                       ConsolePalette.of(context),
                                       widget.channel.params,
-                                      widget.demo,
                                       widget.gainRange,
                                       widget.showPhantom,
                                       widget.phantomLabelSize))))),
@@ -236,7 +228,9 @@ class MixerEqPreview extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Semantics(
       button: true,
       label: '${channel.name} EQ and processing',
       child: Tooltip(
@@ -245,7 +239,7 @@ class MixerEqPreview extends StatelessWidget {
               child: Stack(fit: StackFit.expand, children: [
                 CustomPaint(
                     painter:
-                        _EqPainter(ConsolePalette.of(context),
+                        _EqPainter(palette,
                             channel.eqPreview, channel.eqBands)),
                 if (compact && showPhantom)
                   Positioned(
@@ -259,37 +253,31 @@ class MixerEqPreview extends StatelessWidget {
                                                       true ||
                                                   channel.params['phantom'] ==
                                                       1)
-                                              ? ConsolePalette.of(context)
-                                                  .phantom
-                                              : ConsolePalette.of(context)
-                                                  .mutedText,
+                                              ? palette.phantom
+                                              : palette.mutedText,
                                           weight: FontWeight.w700)
                                       .copyWith(
-                                          backgroundColor:
-                                              ConsolePalette.of(context)
-                                                  .eqBg))))),
+                                          backgroundColor: palette.eqBg))))),
                 Material(
                     color: Colors.transparent,
                     child: InkWell(
                         onTap: onOpen,
                         overlayColor: WidgetStateProperty.resolveWith(
                             (states) => states.contains(WidgetState.pressed)
-                                ? ConsolePalette.of(context)
-                                    .text
-                                    .withValues(alpha: .16)
+                                ? palette.text.withValues(alpha: .16)
                                 : null))),
               ]))));
+  }
 }
 
 class _GainPainter extends CustomPainter {
   final ConsolePalette palette;
   final Map<String, Object> params;
-  final bool demo;
   final List<double>? gainRange;
   final bool showPhantom;
   final double phantomLabelSize;
-  _GainPainter(this.palette, this.params, this.demo, this.gainRange,
-      this.showPhantom, this.phantomLabelSize);
+  _GainPainter(this.palette, this.params, this.gainRange, this.showPhantom,
+      this.phantomLabelSize);
   @override
   void paint(Canvas c, Size s) {
     mixerBox(c, Offset.zero & s, palette.panel, radius: 6);
@@ -336,7 +324,6 @@ class _GainPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GainPainter old) =>
       old.palette != palette ||
-      old.demo != demo ||
       old.showPhantom != showPhantom ||
       old.phantomLabelSize != phantomLabelSize ||
       !listEquals(old.gainRange, gainRange) ||

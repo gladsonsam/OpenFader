@@ -58,6 +58,11 @@ pub(crate) fn resolve(strip: StripId) -> anyhow::Result<(&'static ChannelBlock, 
         _ => anyhow::bail!("DL32S strip identity {} is unavailable", strip.0),
     })
 }
+/// The native address of `key` on `strip`.
+pub(crate) fn address(strip: StripId, key: &str) -> anyhow::Result<u32> {
+    let (table, channel) = resolve(strip)?;
+    table.address(channel, key)
+}
 pub(crate) fn name_slot(strip: StripId) -> anyhow::Result<u32> {
     let (_, n) = resolve(strip)?;
     // DLF32ParameterModel::{input,ipadin,fxreturn,vca}Name getters.

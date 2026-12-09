@@ -31,7 +31,7 @@ acyclic and avoid accidentally coupling primitives to the whole library.
 - Dialogs: `showConsoleConfirmation` (yes/no), `showConsoleChoice` (2-3
   outcomes, Cancel returns null), `showConsoleTextInput` / `showConsoleNameDialog`
   (text, with optional inline `validate`), `showConsoleDialog` + `ConsoleDialog`
-  for custom content.
+  for custom content; `consoleDialogActions` gives its Cancel + primary pair.
 - Selection list: `showConsoleSelection` (pick one of several options, optional
   detail line and check on the selected one; Cancel returns null).
 - Tappable row that opens a page or action: `ConsoleNavigationTile` (label,

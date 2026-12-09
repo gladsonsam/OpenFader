@@ -20,15 +20,16 @@ pub(super) struct Pair {
 }
 
 impl Pair {
+    /// Each member's use-LR mute and pan policy words (aux pairs only).
+    fn policy_addresses(&self) -> [u32; 4] {
+        let [left, right] = self.bases;
+        [left + 1, left + 2, right + 1, right + 2]
+    }
+
     pub(super) fn relationship_addresses(&self) -> Vec<u32> {
         let mut addresses = self.flags.to_vec();
         if !self.subgroup {
-            addresses.extend([
-                self.bases[0] + 1,
-                self.bases[0] + 2,
-                self.bases[1] + 1,
-                self.bases[1] + 2,
-            ]);
+            addresses.extend(self.policy_addresses());
         }
         addresses
     }
@@ -57,6 +58,13 @@ pub(super) fn pairs() -> &'static [Pair] {
         })
         .collect()
     })
+}
+
+/// The linked pair `target` belongs to, if any.
+pub(super) fn pair_for(target: &str) -> Option<&'static Pair> {
+    pairs()
+        .iter()
+        .find(|p| p.members.iter().any(|m| m == target))
 }
 
 #[derive(Debug, Default)]
@@ -92,14 +100,9 @@ impl OutputLinks {
         let policies = if pair.subgroup {
             Some(Vec::new())
         } else {
-            self.values.as_ref().and_then(|v| {
-                v.verified_snapshot(&[
-                    pair.bases[0] + 1,
-                    pair.bases[0] + 2,
-                    pair.bases[1] + 1,
-                    pair.bases[1] + 2,
-                ])
-            })
+            self.values
+                .as_ref()
+                .and_then(|v| v.verified_snapshot(&pair.policy_addresses()))
         };
         let policy_ready = policies
             .as_ref()
@@ -167,10 +170,7 @@ impl OutputLinks {
     }
 
     pub(super) fn for_target(&self, target: &str, generation: u64) -> Option<OutputRelationship> {
-        pairs()
-            .iter()
-            .find(|p| p.members.iter().any(|m| m == target))
-            .map(|pair| self.relationship(pair, generation))
+        pair_for(target).map(|pair| self.relationship(pair, generation))
     }
 
     pub(super) fn controls(&self, generation: u64) -> Vec<DestinationControl> {
@@ -266,12 +266,8 @@ impl OutputLinks {
 
 impl Dl32sDriver {
     pub(super) fn native_output_relationships(&self) -> Vec<OutputRelationship> {
-        let generation = self.generation.load(Ordering::Acquire);
-        self.native
-            .lock()
-            .ok()
-            .filter(|n| n.generation == generation && n.view.connected)
-            .map(|n| n.output_links.relationships(generation))
+        self.native_current()
+            .map(|n| n.output_links.relationships(n.generation))
             .unwrap_or_default()
     }
 
@@ -300,7 +296,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked session");
+        let session = &*guard;
         let links = self
             .native
             .lock()
@@ -317,10 +313,8 @@ impl Dl32sDriver {
             {
                 return false;
             }
-            self.native.lock().is_ok_and(|n| {
-                n.generation == generation
-                    && n.view.connected
-                    && snapshot.len() == 1
+            self.native_holds(generation, |n| {
+                snapshot.len() == 1
                     && n.output_links.controls(generation).iter().any(|row| {
                         snapshot.contains(row)
                             && row.target == target
@@ -372,14 +366,11 @@ impl Dl32sDriver {
                 current.verify_expected(&wanted)?;
                 if current.fresh_after(baseline) {
                     let receipt = {
-                        let native = self
-                            .native
-                            .lock()
-                            .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-                        anyhow::ensure!(
-                            native.generation == generation && native.view.connected,
-                            "Output link connection changed; result uncertain"
-                        );
+                        let native = self.native_at(
+                            generation,
+                            "Output cache unavailable",
+                            "Output link connection changed; result uncertain",
+                        )?;
                         if native
                             .output_processing
                             .matches_readback(&values, &pair.members)

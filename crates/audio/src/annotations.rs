@@ -99,9 +99,7 @@ fn journal_lock(dir: &Path, wait: bool) -> io::Result<JournalGuard> {
 fn load(dir: &Path) -> io::Result<(Vec<Annotation>, Vec<u8>, u64)> {
     let path = dir.join("annotations.jsonl");
     let mut bytes = Vec::new();
-    if path.symlink_metadata().is_ok() {
-        crate::transfer::reject_link(&path)?;
-    }
+    crate::transfer::reject_existing_link(&path)?;
     match File::open(&path) {
         Ok(mut f) => {
             crate::transfer::reject_link(&path)?;
@@ -718,9 +716,7 @@ pub fn record_capture_failure(
     bytes.push(b'\n');
     for name in ["capture-integrity.jsonl", "annotations-source-gaps.jsonl"] {
         let path = dir.join(name);
-        if path.symlink_metadata().is_ok() {
-            crate::transfer::reject_link(&path)?;
-        }
+        crate::transfer::reject_existing_link(&path)?;
         let mut f = OpenOptions::new().create(true).append(true).open(&path)?;
         f.write_all(&bytes)?;
         f.sync_all()?;

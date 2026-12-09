@@ -116,7 +116,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     });
     store.selectStrip(strip.strip);
     final tile = store.allSrcTiles
-        .where((t) => t.group == source.group && t.index == source.index)
+        .where((t) => _sameSource(t, source))
         .firstOrNull;
     if (tile == null || !store.canPatch) {
       if (mounted) {
@@ -262,16 +262,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     );
     return Column(
       children: [
-        Padding(
-          padding: AppDesign.pagePadding,
-          child: Row(
-            spacing: 8,
-            children: [
-              Expanded(child: _targetSelector()),
-              _mapButton(),
-            ],
-          ),
-        ),
+        _targetBar(),
         Container(
           height: 48,
           color: p.well,
@@ -333,25 +324,28 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     );
   }
 
+  Widget _targetBar() => Padding(
+    padding: AppDesign.pagePadding,
+    child: Row(
+      spacing: 8,
+      children: [
+        Expanded(child: _targetSelector()),
+        _mapButton(),
+      ],
+    ),
+  );
+
   Widget _mapButton() => Builder(
-    builder: (anchor) {
-      final action = store.strips.isEmpty || store.allSrcTiles.isEmpty
+    builder: (anchor) => ConsoleButton(
+      variant: ConsoleButtonVariant.quiet,
+      onPressed: store.strips.isEmpty || store.allSrcTiles.isEmpty
           ? null
-          : () => _quickMap(anchor);
-      if (MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint) {
-        return ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          onPressed: action,
-          label: 'Map',
-        );
-      }
-      return ConsoleButton(
-        variant: ConsoleButtonVariant.quiet,
-        onPressed: action,
-        icon: Icons.alt_route,
-        label: 'Map',
-      );
-    },
+          : () => _quickMap(anchor),
+      icon: MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
+          ? null
+          : Icons.alt_route,
+      label: 'Map',
+    ),
   );
 
   Future<void> _quickMap(BuildContext anchor) async {
@@ -420,11 +414,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         ? strips.indexWhere((s) => s.id == _pickedStrip?.id)
         : 0;
     final firstColumn = mode == 'selected'
-        ? sources.indexWhere(
-            (s) =>
-                s.group == _pickedSource?.group &&
-                s.index == _pickedSource?.index,
-          )
+        ? sources.indexWhere((s) => _sameSource(_pickedSource, s))
         : 0;
     if (firstRow < 0 || firstColumn < 0) return;
     final count = (strips.length - firstRow) < (sources.length - firstColumn)
@@ -541,16 +531,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final p = ConsolePalette.of(context);
     return Column(
       children: [
-        Padding(
-          padding: AppDesign.pagePadding,
-          child: Row(
-            spacing: 8,
-            children: [
-              Expanded(child: _targetSelector()),
-              _mapButton(),
-            ],
-          ),
-        ),
+        _targetBar(),
         Expanded(
           child: store.strips.isEmpty
               ? const ConsoleStatus(
@@ -766,9 +747,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                               itemCount: tiles.length,
                               itemBuilder: (context, index) {
                                 final tile = tiles[index];
-                                final active =
-                                    preview?.group == tile.group &&
-                                    preview?.index == tile.index;
+                                final active = _sameSource(preview, tile);
                                 return Padding(
                                   padding: const EdgeInsets.all(4),
                                   child: Material(
@@ -916,24 +895,11 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     final preview =
                         activeTarget == store.target &&
                         strips.any((s) => s.id == activeStrip?.id) &&
-                        sources.any(
-                          (s) =>
-                              s.group == activeSource?.group &&
-                              s.index == activeSource?.index,
-                        );
+                        sources.any((s) => _sameSource(activeSource, s));
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Padding(
-                          padding: AppDesign.pagePadding,
-                          child: Row(
-                            spacing: 8,
-                            children: [
-                              Expanded(child: _targetSelector()),
-                              _mapButton(),
-                            ],
-                          ),
-                        ),
+                        _targetBar(),
                         Expanded(
                           child: sources.isEmpty || strips.isEmpty
                               ? const ConsoleStatus(
@@ -987,13 +953,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                                     decoration: BoxDecoration(
                                                       color:
                                                           preview &&
-                                                              activeSource
-                                                                      ?.group ==
-                                                                  source
-                                                                      .group &&
-                                                              activeSource
-                                                                      ?.index ==
-                                                                  source.index
+                                                              _sameSource(
+                                                                activeSource,
+                                                                source,
+                                                              )
                                                           ? p.selected
                                                           : p.well,
                                                       border: Border.all(
@@ -1052,121 +1015,21 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                                           ),
                                                           for (final source
                                                               in sources)
-                                                            Builder(
-                                                              builder: (context) {
-                                                                final connected =
-                                                                    strip.src ==
-                                                                    source
-                                                                        .label;
-                                                                final rowActive =
-                                                                    preview &&
-                                                                    activeStrip
-                                                                            ?.id ==
-                                                                        strip
-                                                                            .id;
-                                                                final columnActive =
-                                                                    preview &&
-                                                                    activeSource
-                                                                            ?.group ==
-                                                                        source
-                                                                            .group &&
-                                                                    activeSource
-                                                                            ?.index ==
-                                                                        source
-                                                                            .index;
-                                                                final planned = _dragPending.any(
-                                                                  (m) =>
-                                                                      m.$1 ==
-                                                                          strip
-                                                                              .strip &&
-                                                                      m.$2.group ==
-                                                                          source
-                                                                              .group &&
-                                                                      m.$2.index ==
-                                                                          source
-                                                                              .index,
-                                                                );
-                                                                final highlighted =
-                                                                    rowActive &&
-                                                                        columnActive ||
-                                                                    planned;
-                                                                return MouseRegion(
-                                                                  onEnter: (_) =>
-                                                                      _preview(
-                                                                        strip,
-                                                                        source,
-                                                                      ),
-                                                                  onExit: (_) {
-                                                                    if (!_confirming) {
-                                                                      setState(() {
-                                                                        _previewStrip =
-                                                                            null;
-                                                                        _previewSource =
-                                                                            null;
-                                                                      });
-                                                                    }
-                                                                  },
-                                                                  child: Semantics(
-                                                                    label:
-                                                                        '${source.label} to ${strip.name}',
-                                                                    button:
-                                                                        true,
-                                                                    selected:
-                                                                        connected,
-                                                                    child: SizedBox(
-                                                                      width:
-                                                                          _cell,
-                                                                      height:
-                                                                          _row,
-                                                                      child: Padding(
-                                                                        padding:
-                                                                            const EdgeInsets.all(
-                                                                              3,
-                                                                            ),
-                                                                        child: Material(
-                                                                          color:
-                                                                              connected
-                                                                              ? p.accent
-                                                                              : highlighted || rowActive || columnActive
-                                                                              ? p.selected
-                                                                              : p.well,
-                                                                          shape: RoundedRectangleBorder(
-                                                                            borderRadius:
-                                                                                AppDesign.radius,
-                                                                            side: BorderSide(
-                                                                              color: highlighted ? p.accent : p.tileBorder,
-                                                                              width: highlighted ? 2 : 1,
-                                                                            ),
-                                                                          ),
-                                                                          child: InkWell(
-                                                                            borderRadius:
-                                                                                AppDesign.radius,
-                                                                            onTap: () => _choose(
-                                                                              strip,
-                                                                              source,
-                                                                            ),
-                                                                            child: Center(
-                                                                              child: Icon(
-                                                                                connected
-                                                                                    ? Icons.check_rounded
-                                                                                    : highlighted
-                                                                                    ? Icons.add
-                                                                                    : Icons.circle_outlined,
-                                                                                size: connected || highlighted ? 22 : 10,
-                                                                                color: connected
-                                                                                    ? p.onAccent
-                                                                                    : highlighted
-                                                                                    ? p.accent
-                                                                                    : p.mutedText,
-                                                                              ),
-                                                                            ),
-                                                                          ),
-                                                                        ),
-                                                                      ),
-                                                                    ),
+                                                            _matrixCell(
+                                                              p,
+                                                              strip,
+                                                              source,
+                                                              rowActive:
+                                                                  preview &&
+                                                                  activeStrip
+                                                                          ?.id ==
+                                                                      strip.id,
+                                                              columnActive:
+                                                                  preview &&
+                                                                  _sameSource(
+                                                                    activeSource,
+                                                                    source,
                                                                   ),
-                                                                );
-                                                              },
                                                             ),
                                                         ],
                                                       ),
@@ -1192,6 +1055,76 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       ),
     ),
   );
+
+  Widget _matrixCell(
+    ConsolePalette p,
+    RouteStrip strip,
+    RouteSrcTile source, {
+    required bool rowActive,
+    required bool columnActive,
+  }) {
+    final connected = strip.src == source.label;
+    final planned = _dragPending.any(
+      (m) => m.$1 == strip.strip && _sameSource(m.$2, source),
+    );
+    final highlighted = rowActive && columnActive || planned;
+    return MouseRegion(
+      onEnter: (_) => _preview(strip, source),
+      onExit: (_) {
+        if (!_confirming) {
+          setState(() {
+            _previewStrip = null;
+            _previewSource = null;
+          });
+        }
+      },
+      child: Semantics(
+        label: '${source.label} to ${strip.name}',
+        button: true,
+        selected: connected,
+        child: SizedBox(
+          width: _cell,
+          height: _row,
+          child: Padding(
+            padding: const EdgeInsets.all(3),
+            child: Material(
+              color: connected
+                  ? p.accent
+                  : highlighted || rowActive || columnActive
+                  ? p.selected
+                  : p.well,
+              shape: RoundedRectangleBorder(
+                borderRadius: AppDesign.radius,
+                side: BorderSide(
+                  color: highlighted ? p.accent : p.tileBorder,
+                  width: highlighted ? 2 : 1,
+                ),
+              ),
+              child: InkWell(
+                borderRadius: AppDesign.radius,
+                onTap: () => _choose(strip, source),
+                child: Center(
+                  child: Icon(
+                    connected
+                        ? Icons.check_rounded
+                        : highlighted
+                        ? Icons.add
+                        : Icons.circle_outlined,
+                    size: connected || highlighted ? 22 : 10,
+                    color: connected
+                        ? p.onAccent
+                        : highlighted
+                        ? p.accent
+                        : p.mutedText,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _destinationLabel(RouteStrip strip, bool active) => SizedBox(
     width: _labelWidth,
@@ -1299,3 +1232,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     }
   }
 }
+
+bool _sameSource(RouteSrcTile? a, RouteSrcTile b) =>
+    a?.group == b.group && a?.index == b.index;

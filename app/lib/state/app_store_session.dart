@@ -8,14 +8,12 @@ abstract interface class _AppStoreSessionContract {
   set _online(bool value);
   bool get _demo;
   set _demo(bool value);
-  String get _deskName;
-  set _deskName(String value);
+
   String get _transportError;
   set _transportError(String value);
   set _transportErrorAt(DateTime? value);
   set _engineErrorAt(DateTime? value);
-  int get _errorRevision;
-  set _errorRevision(int value);
+
   void _noteTransportError(Object e);
   void _trackEngineError();
   void _clearSessionValues();
@@ -28,9 +26,6 @@ mixin _AppStoreSession on _AppStoreContext {
   bool _online = false;
   @override
   bool _demo = true;
-  @override
-  String _deskName = 'sim';
-  String _message = 'Not connected';
 
   // --- visible transport errors (never silently swallowed) ---
   // Engine `error` frames already land in engine.error; poll/cmd transport
@@ -43,8 +38,6 @@ mixin _AppStoreSession on _AppStoreContext {
   String _lastEngineError = '';
   @override
   DateTime? _engineErrorAt;
-  @override
-  int _errorRevision = 0;
 
   // ------------------------------------------------------------------
   // Lifecycle
@@ -76,22 +69,14 @@ mixin _AppStoreSession on _AppStoreContext {
     if (!v) _stopPresetRecalls('Connection changed or lost. Reopen presets.');
     if (_online == v) return;
     _online = v;
-    _message = v ? 'online' : 'Not connected';
+
     _invalidateDerived(); // groups renders an offline placeholder
     notifyListeners();
   }
 
-  bool get onlineFlag => _online;
-  String get statusMessage => _message;
-
   // Most recent poll or cmd transport failure, or '' when none.
 
   String get transportError => _transportError;
-  DateTime? get transportErrorAt => _transportErrorAt;
-
-  // Each received failure is distinct even when its message repeats.
-
-  int get errorRevision => _errorRevision;
 
   // Transport failure wins because it explains silent probes, else the engine error frame.
 
@@ -114,8 +99,8 @@ mixin _AppStoreSession on _AppStoreContext {
     _stopPresetRecalls('A connection error interrupted recall: $e. '
         'The last setting may have changed; its result is uncertain.');
     final s = '$e';
-    _errorRevision++;
     _transportError = s;
+
     _transportErrorAt = DateTime.now();
     notifyListeners();
   }

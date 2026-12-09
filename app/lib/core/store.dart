@@ -1,4 +1,4 @@
-// W2a param store: caps index plus confirmed values and optimistic pending
+// W2a param store: confirmed values and optimistic pending
 // edits. Pure Dart: no Flutter, no transport.
 //
 // The confirmation epsilon covers the desk quantization quantum (~2e-3,
@@ -8,106 +8,7 @@ library;
 /// Wire param value: string | bool | finite number (mirrors TS ParamValue).
 typedef ParamValue = Object;
 
-/// One indexed caps row (ranges in engineering units).
-class CapsRow {
-  final String id;
-  final String kind;
-  final double min;
-  final double max;
-  final String unit;
-  final ParamValue def;
-  final String label;
-  final List<String> scopes;
-
-  const CapsRow({
-    required this.id,
-    required this.kind,
-    required this.min,
-    required this.max,
-    required this.unit,
-    required this.def,
-    required this.label,
-    this.scopes = const [],
-  });
-}
-
-/// Indexed capabilities: `ready` is false until the first caps frame lands.
-class CapsSnapshot {
-  final bool ready;
-  final String driver;
-  final Map<String, CapsRow> defs;
-  final List<String> supported;
-  final List<String> unsupported;
-
-  const CapsSnapshot({
-    required this.ready,
-    required this.driver,
-    required this.defs,
-    required this.supported,
-    required this.unsupported,
-  });
-}
-
 const int confirmTimeoutMs = 2000;
-
-/// Rapid focus scroll/layer changes coalesce into one frame.
-const int focusDebounceMs = 150;
-
-CapsSnapshot emptyCaps() => const CapsSnapshot(
-      ready: false,
-      driver: '',
-      defs: {},
-      supported: [],
-      unsupported: [],
-    );
-
-double _numOf(Object? v) => v is num && v.isFinite ? v.toDouble() : 0;
-
-ParamValue _defOf(Object? raw) {
-  if (raw is String) return raw;
-  if (raw is bool) return raw;
-  if (raw is num && raw.isFinite) return raw;
-  return 0;
-}
-
-/// Index a caps frame, skipping unknown or malformed entries.
-CapsSnapshot capsFromInput(Map<String, dynamic> input) {
-  final defs = <String, CapsRow>{};
-  final supported = <String>[];
-  final params = input['params'];
-  if (params is List) {
-    for (final p in params) {
-      if (p is! Map) continue;
-      final id = p['id'];
-      if (id is! String || id.isEmpty) continue;
-      if (defs.containsKey(id)) continue;
-      final scopesRaw = p['scopes'];
-      defs[id] = CapsRow(
-        id: id,
-        kind: p['kind'] is String ? p['kind'] as String : '',
-        min: _numOf(p['min']),
-        max: _numOf(p['max']),
-        unit: p['unit'] is String ? p['unit'] as String : '',
-        def: _defOf(p['default']),
-        label: p['label'] is String ? p['label'] as String : id,
-        scopes: scopesRaw is List
-            ? [for (final s in scopesRaw) if (s is String) s]
-            : const [],
-      );
-      supported.add(id);
-    }
-  }
-  final unsupportedRaw = input['unsupported'];
-  return CapsSnapshot(
-    ready: true,
-    driver: input['driver'] is String ? input['driver'] as String : '',
-    defs: defs,
-    supported: supported,
-    unsupported: unsupportedRaw is List
-        ? [for (final s in unsupportedRaw) if (s is String && s.isNotEmpty) s]
-        : const [],
-  );
-}
 
 /// Confirmed per-channel values (channel -> id -> engineering value).
 typedef ChannelValues = Map<int, Map<String, ParamValue>>;
@@ -127,8 +28,6 @@ class StoreMaps {
   final ChannelValues confirmed = {};
   final PendingMap pending = {};
 }
-
-StoreMaps emptyMaps() => StoreMaps();
 
 String pendingKey(int ch, String id) => '$ch:$id';
 
@@ -202,26 +101,6 @@ List<String> sweepPending(PendingMap pending, double nowMs, int timeoutMs) {
 ParamValue? optimisticValue(StoreMaps maps, int ch, String id) =>
     maps.pending[pendingKey(ch, id)]?.value ?? maps.confirmed[ch]?[id];
 
-bool isPending(StoreMaps maps, int ch, String id) =>
-    maps.pending.containsKey(pendingKey(ch, id));
-
 bool confirmedKnown(StoreMaps maps, int ch, String id) =>
     maps.confirmed[ch]?.containsKey(id) ?? false;
 
-/// Clamp or round a write into the caps row: floats clamp into range,
-/// enum-ish numbers round, unknown ids pass through untouched.
-ParamValue coerceWrite(Map<String, CapsRow> defs, String id, ParamValue v) {
-  final row = defs[id];
-  if (row == null) return v;
-  if (v is num && v.isFinite) {
-    final lo = row.min;
-    final hi = row.max;
-    if (row.kind == 'enum' || row.kind == 'int') {
-      return v.round().clamp(lo.toInt(), hi.toInt());
-    }
-    if (row.kind == 'float' || row.kind == '') {
-      return v.toDouble().clamp(lo, hi);
-    }
-  }
-  return v;
-}

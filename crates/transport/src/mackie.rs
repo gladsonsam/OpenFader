@@ -34,6 +34,7 @@ mod values;
 /// DL32S-only geometry and native meter addresses; shared handshake stays legacy.
 pub mod dl32s_meters;
 
+use frame::swap_padded;
 pub use frame::{
     decode_one, word_swap, Command, FrameError, Message, MessageType, FRAME_PREFIX_LEN, HEADER_LEN,
     HEADER_MARKER,
@@ -48,10 +49,11 @@ pub use protocol::{
     dl32s_meter_addresses, dl32s_output_meter_addresses, dl32s_return_comp_meter_addresses,
     mute_group_master_address, mute_group_name_slot, BROADCAST_CONTROL_BODY, DEFAULT_PORT,
     DIAL_TIMEOUT, GENERAL_INFO_REPLY, HANDSHAKE_REPLY, KEEPALIVE_INTERVAL, MUTE_GROUP_BASE_ADDRESS,
-    MUTE_GROUP_COUNT, MUTE_GROUP_NAME_SLOT_BASE, REQUEST_TIMEOUT, VALUE_TYPE_FILE,
-    VALUE_TYPE_METERS, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM, VALUE_TYPE_SHOW,
+    MUTE_GROUP_COUNT, MUTE_GROUP_NAME_SLOT_BASE, REQUEST_TIMEOUT, VALUE_TYPE_METERS,
+    VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM,
 };
 pub use session::{MackieSession, MackieValueCache, PushEvent, ReceivedState};
+use values::be_words;
 pub use values::{
     build_multi_set, build_read_request, build_single_set, decode_word, parse_value_block,
     parse_value_blocks, DecodedWord, RawValue, ValueBlock,

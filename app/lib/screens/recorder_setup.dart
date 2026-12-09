@@ -329,10 +329,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       child: SizedBox(
         height: AppDesign.touchTarget,
         child: Padding(
-          padding: const EdgeInsets.only(
-            left: AppDesign.spaceMd,
-            right: AppDesign.spaceMd,
-          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
           child: Row(
             spacing: AppDesign.spaceSm,
             children: [
@@ -373,6 +370,7 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
         ? '${(rate / 1000).toStringAsFixed(rate % 1000 == 0 ? 0 : 1)} kHz'
         : null;
     final detail = ['$ins in', if (outs > 0) '$outs out', ?kHz];
+    final onTap = enabled && !selected ? () => _selectDevice(id) : null;
     final tone = enabled || selected
         ? ConsoleTextTone.normal
         : ConsoleTextTone.subtle;
@@ -386,13 +384,13 @@ class _RecorderSetupPanelState extends State<RecorderSetupPanel> {
       value: detail.join(', '),
       hint: reason,
       excludeSemantics: true,
-      onTap: enabled && !selected ? () => _selectDevice(id) : null,
+      onTap: onTap,
       child: Tooltip(
         message: reason == null ? name : '$name\n$reason',
         child: Material(
           color: selected ? p.recorderOlive : p.chip,
           child: InkWell(
-            onTap: enabled && !selected ? () => _selectDevice(id) : null,
+            onTap: onTap,
             child: ConstrainedBox(
               constraints: const BoxConstraints(
                 minHeight: AppDesign.toolbarCompactHeight,

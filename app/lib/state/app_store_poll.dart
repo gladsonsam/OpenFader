@@ -174,8 +174,8 @@ mixin _AppStorePoll on _AppStoreContext {
         _receiveAssignmentEvent(e);
         _confirmEcho(e);
         if (e['type'] == 'error') {
-          _errorRevision++;
-          _engineErrorAt = DateTime.now();
+          _engineErrorAt
+ = DateTime.now();
           _stopPresetRecalls(
               'The mixer reported an error during recall: ${e['message'] ?? 'Unknown error'}. '
               'The last setting may have changed; its result is uncertain.');
@@ -221,7 +221,6 @@ mixin _AppStorePoll on _AppStoreContext {
     }
     if (_online && engine.strips.isNotEmpty) {
       _demo = engine.driver == 'sim';
-      _deskName = engine.linkName.isNotEmpty ? engine.linkName : engine.driver;
     }
     _syncMeters(now);
     // Push any control traffic (local optimistic writes already did; echoes

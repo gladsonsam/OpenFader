@@ -12,6 +12,7 @@ class _Section extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Column(
@@ -33,31 +34,28 @@ class _Section extends StatelessWidget {
               fontSize: wide ? 18 : 17,
               height: 1.3,
               fontWeight: FontWeight.w500,
-              color: ConsolePalette.of(context).mutedText,
+              color: palette.mutedText,
             ),
           ),
         ),
         ConsolePanel(
-          color: ConsolePalette.of(context).chip,
+          color: palette.chip,
           padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: _divided(context, children),
+            children: _divided(palette.line, children),
           ),
         ),
       ],
     );
   }
 
-  static List<Widget> _divided(BuildContext context, List<Widget> children) => [
+  static List<Widget> _divided(Color line, List<Widget> children) => [
         for (var i = 0; i < children.length; i++)
           DecoratedBox(
             decoration: BoxDecoration(
               border: i < children.length - 1
-                  ? Border(
-                      bottom:
-                          BorderSide(color: ConsolePalette.of(context).line),
-                    )
+                  ? Border(bottom: BorderSide(color: line))
                   : null,
             ),
             child: children[i],

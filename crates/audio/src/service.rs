@@ -71,9 +71,26 @@ fn validate_playback_config(channels: u16, rate: u32, take_rate: u32) -> io::Res
     Ok(())
 }
 
+/// Largest layout of at most 64 channels that runs at `rate`.
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+fn max_channels_at(
+    configs: Option<impl Iterator<Item = cpal::SupportedStreamConfigRange>>,
+    rate: u32,
+) -> u16 {
+    configs
+        .into_iter()
+        .flatten()
+        .filter(|c| {
+            c.channels() <= 64 && c.min_sample_rate() <= rate && c.max_sample_rate() >= rate
+        })
+        .map(|c| c.channels())
+        .max()
+        .unwrap_or(0)
+}
+
 fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
     // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit.
-    (u64::from(rate) * 600).min((u64::from(u32::MAX) - 36) / layout.frame_bytes())
+    (u64::from(rate) * 600).min(layout.max_segment_frames())
 }
 
 #[path = "capture_session.rs"]
@@ -92,15 +109,7 @@ fn overlay_input_failure(mut status: MonitorStatus, input: Option<&StreamSignal>
             status.active = false;
             let input_error = match signal.reason.load(Ordering::Acquire) {
                 1 => "input stream failed: audio callback channel layout changed".to_owned(),
-                3 => format!(
-                    "input device failed: {}",
-                    signal
-                        .native_error
-                        .lock()
-                        .unwrap()
-                        .as_deref()
-                        .unwrap_or("unknown native device error")
-                ),
+                3 => format!("input device failed: {}", signal.native_error_text()),
                 _ => "input stream failed".to_owned(),
             };
             status.error = Some(match status.error.take() {
@@ -184,6 +193,15 @@ impl CaptureWriter {
         let mut waveform = crate::live_waveform::Writer::create(&waveform_dir, rate, channels)
             .map_err(|e| eprintln!("live waveform unavailable: {e}"))
             .ok();
+        // Mark the take failed and journal the reason with the durable count.
+        let record_failure = |reason: String| {
+            worker_failed.store(true, Ordering::Release);
+            crate::annotations::record_capture_failure(
+                &waveform_dir,
+                &reason,
+                durable_frames.load(Ordering::Acquire),
+            )
+        };
         let mut batch = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
         let mut clock_saved = false;
@@ -235,12 +253,7 @@ impl CaptureWriter {
                     slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
                 }
                 if let Err(e) = writer.append_interleaved(&batch) {
-                    worker_failed.store(true, Ordering::Release);
-                    crate::annotations::record_capture_failure(
-                        &waveform_dir,
-                        &format!("Audio writer failed: {e}"),
-                        durable_frames.load(Ordering::Acquire),
-                    )?;
+                    record_failure(format!("Audio writer failed: {e}"))?;
                     return Err(e);
                 }
                 if let Some(peaks) = &mut waveform {
@@ -255,12 +268,7 @@ impl CaptureWriter {
                 batch.clear();
                 if since_checkpoint >= rate as u64 * 5 {
                     if let Err(e) = writer.checkpoint() {
-                        worker_failed.store(true, Ordering::Release);
-                        crate::annotations::record_capture_failure(
-                            &waveform_dir,
-                            &format!("Audio checkpoint failed: {e}"),
-                            durable_frames.load(Ordering::Acquire),
-                        )?;
+                        record_failure(format!("Audio checkpoint failed: {e}"))?;
                         return Err(e);
                     }
                     durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
@@ -278,16 +286,9 @@ impl CaptureWriter {
             return Err(error("capture interrupted; recover take"));
         }
         let result = writer.finish();
-        if let Err(e) = &result {
-            worker_failed.store(true, Ordering::Release);
-            crate::annotations::record_capture_failure(
-                &waveform_dir,
-                &format!("Audio finalization failed: {e}"),
-                durable_frames.load(Ordering::Acquire),
-            )?;
-        }
-        if result.is_ok() {
-            durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
+        match &result {
+            Err(e) => record_failure(format!("Audio finalization failed: {e}"))?,
+            Ok(_) => durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release),
         }
         drop(waveform);
         if result.is_ok() {
@@ -515,8 +516,7 @@ fn playback_worker_inner(
             *next_frame = at + 1;
             let mut samples = [0f32; MAX_CHANNELS];
             for (sample, b) in samples.iter_mut().zip(bytes.as_chunks::<3>().0.iter()) {
-                let value =
-                    i32::from_le_bytes([b[0], b[1], b[2], if b[2] & 128 != 0 { 255 } else { 0 }]);
+                let value = crate::pcm24_sample(b);
                 *sample = (value as f32 / 8_388_608.0 * audio_gain).clamp(-1.0, 1.0);
             }
             // Fade the end of a region before wrapping, and the end of the
@@ -633,32 +633,9 @@ impl RecorderService {
                 else {
                     continue;
                 };
-                let ins = d
-                    .supported_input_configs()
-                    .ok()
-                    .into_iter()
-                    .flatten()
-                    .filter(|c| {
-                        c.channels() <= 64
-                            && c.min_sample_rate() <= rate
-                            && c.max_sample_rate() >= rate
-                    })
-                    .map(|c| c.channels())
-                    .max()
-                    .unwrap_or(0);
+                let ins = max_channels_at(d.supported_input_configs().ok(), rate);
                 let outs = if output.as_ref().is_some_and(|c| c.sample_rate() == rate) {
-                    d.supported_output_configs()
-                        .ok()
-                        .into_iter()
-                        .flatten()
-                        .filter(|c| {
-                            c.channels() <= 64
-                                && c.min_sample_rate() <= rate
-                                && c.max_sample_rate() >= rate
-                        })
-                        .map(|c| c.channels())
-                        .max()
-                        .unwrap_or(0)
+                    max_channels_at(d.supported_output_configs().ok(), rate)
                 } else {
                     0
                 };
@@ -675,7 +652,7 @@ impl RecorderService {
             Ok(result)
         }
     }
-    pub fn select_device(&mut self, id: &str) -> io::Result<()> {
+    fn ensure_no_device_in_use(&self) -> io::Result<()> {
         if self.capture.is_some()
             || self.prepared.is_some()
             || self.session.is_some()
@@ -684,6 +661,19 @@ impl RecorderService {
         {
             return Err(error("stop transport before selecting a device"));
         }
+        Ok(())
+    }
+    /// True while a take is recording or prepared, or playback is open.
+    fn transport_busy(&self) -> bool {
+        self.capture.is_some() || self.prepared.is_some() || self.playback.is_some()
+    }
+    fn selected_info(&self) -> io::Result<&DeviceInfo> {
+        self.selected_info
+            .as_ref()
+            .ok_or_else(|| error("select a device first"))
+    }
+    pub fn select_device(&mut self, id: &str) -> io::Result<()> {
+        self.ensure_no_device_in_use()?;
         let d = self
             .devices()?
             .into_iter()
@@ -694,14 +684,7 @@ impl RecorderService {
     /// Select a device from a recent enumeration performed by the caller.
     /// Opening streams still validates that the device is present.
     pub fn select_discovered_device(&mut self, d: DeviceInfo) -> io::Result<()> {
-        if self.capture.is_some()
-            || self.prepared.is_some()
-            || self.session.is_some()
-            || self.monitor.is_some()
-            || self.playback.is_some()
-        {
-            return Err(error("stop transport before selecting a device"));
-        }
+        self.ensure_no_device_in_use()?;
         if d.sample_rate == 0 {
             return Err(error("invalid device sample rate"));
         }
@@ -723,12 +706,7 @@ impl RecorderService {
                 1 => "capture failed: audio callback channel layout changed; recover take".into(),
                 3 => format!(
                     "capture device failed: {}; recover take",
-                    s.signal
-                        .native_error
-                        .lock()
-                        .unwrap()
-                        .as_deref()
-                        .unwrap_or("unknown native device error")
+                    s.signal.native_error_text()
                 ),
                 _ => "capture failed; recover take".into(),
             })
@@ -817,33 +795,40 @@ impl RecorderService {
         )
     }
 
-    /// Drop a failed input stream and its output after the take is stopped.
-    fn close_failed_session(&mut self) {
+    /// Drop the input stream and its monitor output.
+    fn close_session(&mut self) {
         self.monitor = None;
         if let Some(session) = self.session.take() {
+            // Mark teardown before dropping so the error callback cannot
+            // report an intentional stream close as a device failure.
             session.signal.closing.store(true, Ordering::Release);
             drop(session);
         }
     }
 
-    /// Start (or reconfigure) the live input monitor. Uses the existing input
-    /// stream when one is already open for recording, so monitoring never
-    /// reopens the device or interrupts a take.
-    pub fn start_monitor(&mut self, config: MonitorConfig) -> io::Result<()> {
+    /// A failed input stream with no take to protect is closed, so the next
+    /// open starts a fresh device session instead of "reconfiguring" it.
+    fn reopen_failed_session(&mut self, take_message: &str) -> io::Result<()> {
         if self
             .session
             .as_ref()
             .is_some_and(|s| s.signal.failed.load(Ordering::Acquire))
         {
             if self.capture.is_some() {
-                return Err(error(
-                    "capture input failed; recover the take before starting monitoring",
-                ));
+                return Err(error(take_message));
             }
-            // No take to protect: close the dead stream and output so the
-            // retry opens a fresh device session instead of "reconfiguring" it.
-            self.close_failed_session();
+            self.close_session();
         }
+        Ok(())
+    }
+
+    /// Start (or reconfigure) the live input monitor. Uses the existing input
+    /// stream when one is already open for recording, so monitoring never
+    /// reopens the device or interrupts a take.
+    pub fn start_monitor(&mut self, config: MonitorConfig) -> io::Result<()> {
+        self.reopen_failed_session(
+            "capture input failed; recover the take before starting monitoring",
+        )?;
         if let Some(runtime) = &self.monitor {
             // In-place gain/mute/routing changes must not reset the output or
             // hide an error from an active take.
@@ -897,16 +882,7 @@ impl RecorderService {
         if self.playback.is_some() {
             return Err(error("stop playback before metering inputs"));
         }
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.signal.failed.load(Ordering::Acquire))
-        {
-            if self.capture.is_some() {
-                return Err(error("capture input failed; recover the take first"));
-            }
-            self.close_failed_session();
-        }
+        self.reopen_failed_session("capture input failed; recover the take first")?;
         if self.session.is_none() {
             self.open_session_with(|_| {})?;
         }
@@ -941,7 +917,7 @@ impl RecorderService {
         Ok(out)
     }
     pub fn set_take_gain(&mut self, id: &str, db: f64) -> io::Result<()> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.transport_busy() {
             return Err(error(
                 "stop recording, playback and monitoring before changing audio gain",
             ));
@@ -952,10 +928,7 @@ impl RecorderService {
         let dir = self.root.join(id);
         crate::transfer::reject_link(&dir)?;
         crate::transfer::reject_link(&dir.join("manifest.json"))?;
-        let temporary = dir.join("manifest.tmp");
-        if temporary.symlink_metadata().is_ok() {
-            crate::transfer::reject_link(&temporary)?;
-        }
+        crate::transfer::reject_existing_link(&dir.join("manifest.tmp"))?;
         let mut manifest = read_manifest(&dir)?;
         if !manifest.complete {
             return Err(error("recover the take before changing audio gain"));
@@ -966,7 +939,7 @@ impl RecorderService {
         crate::publish(&dir, &manifest)
     }
     pub fn delete_take(&mut self, id: &str) -> io::Result<()> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.transport_busy() {
             return Err(error("transport active"));
         }
         valid_id(id)?;
@@ -989,7 +962,7 @@ impl RecorderService {
         Ok(())
     }
     pub fn recover_take(&mut self, id: &str) -> io::Result<TakeManifest> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.transport_busy() {
             return Err(error("transport active"));
         }
         valid_id(id)?;
@@ -1011,10 +984,7 @@ impl RecorderService {
         if checkpoint.complete {
             return Err(error("take is already complete"));
         }
-        let temporary_manifest = dir.join("manifest.tmp");
-        if temporary_manifest.symlink_metadata().is_ok() {
-            crate::transfer::reject_link(&temporary_manifest)?;
-        }
+        crate::transfer::reject_existing_link(&dir.join("manifest.tmp"))?;
         // Preflight every segment before truncating any file.
         for segment in &checkpoint.segments {
             let path = dir.join(&segment.file);
@@ -1053,10 +1023,7 @@ impl RecorderService {
         progress("reading_input_configuration");
         let default = device.default_input_config().map_err(error)?;
         let rate = default.sample_rate();
-        let selected_info = self
-            .selected_info
-            .as_ref()
-            .ok_or_else(|| error("select a device first"))?;
+        let selected_info = self.selected_info()?;
         let channels = selected_info.input_channels;
         ChannelLayout::new(channels)?;
         if rate == 0 || rate != selected_info.sample_rate {
@@ -1147,60 +1114,30 @@ impl RecorderService {
     /// Prepare a recorder queue. Reuses an existing live input stream, so a
     /// monitor-only session never reopens the device when recording starts.
     /// This operation may block in the native driver in an owned helper.
-    pub fn prepare_capture(&mut self) -> io::Result<()> {
-        self.prepare_capture_with(|_| {})
-    }
     pub fn prepare_capture_with(&mut self, mut progress: impl FnMut(&str)) -> io::Result<()> {
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.transport_busy() {
             return Err(error("transport active"));
         }
         if self.session.is_none() {
             self.open_session_with(&mut progress)?;
         }
-        let (producer, consumer) = {
-            let session = self
-                .session
-                .as_ref()
-                .ok_or_else(|| error("capture session unavailable"))?;
-            rtrb::RingBuffer::<Frame>::new(session.rate as usize * 4)
-        };
-        let (rate, channels, sample_format) = {
-            let session = self.session.as_ref().expect("session opened above");
-            (
-                session.rate,
-                session.channels,
-                session.sample_format.clone(),
-            )
-        };
+        let session = self
+            .session
+            .as_ref()
+            .ok_or_else(|| error("capture session unavailable"))?;
+        let (producer, consumer) = rtrb::RingBuffer::<Frame>::new(session.rate as usize * 4);
         self.prepared = Some(PreparedRecorder {
             producer,
             consumer,
-            channels,
-            rate,
-            sample_format,
+            channels: session.channels,
+            rate: session.rate,
+            sample_format: session.sample_format.clone(),
         });
         Ok(())
     }
 
-    /// Commit an already prepared stream to a new take.
-    pub fn commit_capture(&mut self, id: &str) -> io::Result<()> {
-        self.commit_capture_named(id, None)
-    }
-
-    /// Commit a prepared stream with an optional user-facing take name.
-    pub fn commit_capture_named(&mut self, id: &str, name: Option<&str>) -> io::Result<()> {
-        self.commit_capture_with_channels(id, name, None)
-    }
-
-    pub fn commit_capture_with_channels(
-        &mut self,
-        id: &str,
-        name: Option<&str>,
-        channel_names: Option<&[String]>,
-    ) -> io::Result<()> {
-        self.commit_capture_with_channels_progress(id, name, channel_names, |_| {})
-    }
-
+    /// Commit a prepared stream to a new take with an optional user-facing
+    /// take name and channel names.
     pub fn commit_capture_with_channels_progress(
         &mut self,
         id: &str,
@@ -1288,23 +1225,23 @@ impl RecorderService {
             .ok_or_else(|| error("capture session unavailable"))?;
         // Start the callback first: a stopped stream cannot acknowledge the
         // attach command. Frames before the recorder is attached are dropped.
-        if let Err(e) = session.play() {
-            failed.store(true, Ordering::Release);
-            reason.store(4, Ordering::Release);
-            done.store(true, Ordering::Release);
-            let _ = worker.join();
-            return Err(error(e));
-        }
-        if let Err(e) = session.attach_recorder(
-            producer,
-            RecorderSignal {
-                clock: clock.clone(),
-                failed: failed.clone(),
-                reason: reason.clone(),
-                xruns: xruns.clone(),
-            },
-        ) {
-            session.detach_recorder().ok();
+        let attached = match session.play() {
+            Err(e) => Err(error(e)),
+            Ok(()) => session
+                .attach_recorder(
+                    producer,
+                    RecorderSignal {
+                        clock: clock.clone(),
+                        failed: failed.clone(),
+                        reason: reason.clone(),
+                        xruns: xruns.clone(),
+                    },
+                )
+                .inspect_err(|_| {
+                    session.detach_recorder().ok();
+                }),
+        };
+        if let Err(e) = attached {
             failed.store(true, Ordering::Release);
             reason.store(4, Ordering::Release);
             done.store(true, Ordering::Release);
@@ -1386,11 +1323,7 @@ impl RecorderService {
         if self.capture.is_some() || self.playback.is_some() {
             return Err(error("transport active"));
         }
-        let channels = self
-            .selected_info
-            .as_ref()
-            .ok_or_else(|| error("select a device first"))?
-            .input_channels;
+        let channels = self.selected_info()?.input_channels;
         crate::validate_capture_sources(&sources, channels)?;
         self.capture_sources = sources;
         Ok(())
@@ -1398,8 +1331,8 @@ impl RecorderService {
 
     pub fn start_recording(&mut self, id: &str) -> io::Result<()> {
         valid_id(id)?;
-        self.prepare_capture()?;
-        self.commit_capture(id)
+        self.prepare_capture_with(|_| {})?;
+        self.commit_capture_with_channels_progress(id, None, None, |_| {})
     }
 
     /// Finish the current take without closing the shared input stream or
@@ -1491,11 +1424,7 @@ impl RecorderService {
         if self.playback.is_some() {
             return Err(error("transport active"));
         }
-        let count = self
-            .selected_info
-            .as_ref()
-            .ok_or_else(|| error("select a device first"))?
-            .output_channels as usize;
+        let count = self.selected_info()?.output_channels as usize;
         ChannelLayout::new(count as u16)?;
         if mask.len() != count {
             return Err(error("output mask length differs from device channels"));
@@ -1505,11 +1434,7 @@ impl RecorderService {
     }
     /// Map each take track to a distinct zero-based output channel.
     pub fn set_playback_mapping(&mut self, mapping: Vec<Option<usize>>) -> io::Result<()> {
-        let outputs = self
-            .selected_info
-            .as_ref()
-            .ok_or_else(|| error("select a device first"))?
-            .output_channels as usize;
+        let outputs = self.selected_info()?.output_channels as usize;
         if self.playback.is_some()
             || mapping.is_empty()
             || mapping.len() > 64
@@ -1526,7 +1451,7 @@ impl RecorderService {
     }
     pub fn load_take(&mut self, id: &str) -> io::Result<TakeManifest> {
         valid_id(id)?;
-        if self.capture.is_some() || self.prepared.is_some() || self.playback.is_some() {
+        if self.transport_busy() {
             return Err(error("transport active"));
         }
         let m = read_manifest(self.root.join(id))?;
@@ -1708,11 +1633,6 @@ impl RecorderService {
         pcm_stream!(sample_format, build_output)
     }
 
-    /// Validate and construct an output stream without starting it.
-    pub fn probe_output(device_id: &str, sample_rate: u32) -> io::Result<()> {
-        Self::probe_output_with(device_id, sample_rate, || {})
-    }
-
     /// Probe an output and invoke `built` after construction, before dropping the stream.
     pub fn probe_output_with(
         device_id: &str,
@@ -1779,11 +1699,7 @@ impl RecorderService {
             .selected
             .as_ref()
             .ok_or_else(|| error("select a device first"))?;
-        let outputs = self
-            .selected_info
-            .as_ref()
-            .ok_or_else(|| error("select a device first"))?
-            .output_channels as usize;
+        let outputs = self.selected_info()?.output_channels as usize;
         ChannelLayout::new(outputs as u16)?;
         let mask = self
             .playback_mask
@@ -1920,12 +1836,7 @@ impl RecorderService {
         self.prepared = None;
         self.paused = false;
         self.position = 0;
-        if let Some(session) = self.session.take() {
-            // Mark teardown before dropping so the error callback cannot
-            // report an intentional stream close as a device failure.
-            session.signal.closing.store(true, Ordering::Release);
-            drop(session);
-        }
+        self.close_session();
         record_result?;
         monitor_result?;
         playback_result

@@ -31,9 +31,7 @@ class _AppearanceDetail extends StatelessWidget {
                   ('light', 'Light'),
                   ('system', 'System'),
                 ],
-                onChanged: (v) async {
-                  await prefs.setAppearance(v);
-                },
+                onChanged: prefs.setAppearance,
               ),
             ),
             _PrefRow(
@@ -47,9 +45,7 @@ class _AppearanceDetail extends StatelessWidget {
                   ('violet', 'Violet'),
                   ('amber', 'Amber'),
                 ],
-                onChanged: (v) async {
-                  await prefs.setAccent(v);
-                },
+                onChanged: prefs.setAccent,
               ),
             ),
             _PrefRow(
@@ -62,9 +58,7 @@ class _AppearanceDetail extends StatelessWidget {
                   ('compact', 'Compact'),
                   ('large', 'Large'),
                 ],
-                onChanged: (v) async {
-                  await prefs.setInterfaceSize(v);
-                },
+                onChanged: prefs.setInterfaceSize,
               ),
             ),
             _PrefRow(
@@ -72,9 +66,7 @@ class _AppearanceDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Keep screen awake',
                 value: prefs.keepAwake,
-                onChanged: (v) async {
-                  await prefs.setKeepAwake(v);
-                },
+                onChanged: prefs.setKeepAwake,
               ),
             ),
           ],
@@ -113,9 +105,7 @@ class _AppearanceDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Hold clip indicators',
                 value: prefs.holdClips,
-                onChanged: (v) async {
-                  await prefs.setHoldClips(v);
-                },
+                onChanged: prefs.setHoldClips,
               ),
             ),
           ],
@@ -128,9 +118,7 @@ class _AppearanceDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Larger fader touch targets',
                 value: prefs.largeTargets,
-                onChanged: (v) async {
-                  await prefs.setLargeTargets(v);
-                },
+                onChanged: prefs.setLargeTargets,
               ),
             ),
           ],

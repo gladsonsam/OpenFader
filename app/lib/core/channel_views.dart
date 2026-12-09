@@ -1,49 +1,10 @@
-// Channel DSP view-models and write helpers (EQ, dynamics, sends, source).
+// Channel DSP view-models (EQ, dynamics, sends, source).
 //
-// Pure Dart: no Flutter, no Area A store. Writes go through an injected
-// [ChannelWrite] so the owner can attach its own coalescing. This file never
-// imports lib/core/store.
+// Pure Dart: no Flutter, no Area A store. This file never imports
+// lib/core/store.
 
-import 'dart:async';
 import 'dart:math' as math;
 import 'destination_controls.dart';
-
-/// Raw engine write: leaf plus value.
-typedef ChannelWrite = void Function(String leaf, Object value);
-
-/// Coalescing writer: at most one flush per [interval]; the last queued
-/// value per leaf wins.
-class ChannelWrites {
-  final ChannelWrite _write;
-  final Duration interval;
-  final Map<String, Object> _pending = {};
-  Timer? _timer;
-
-  ChannelWrites(this._write,
-      {this.interval = const Duration(milliseconds: 16)});
-
-  void queue(String leaf, Object value) {
-    _pending[leaf] = value;
-    _timer ??= Timer(interval, flush);
-  }
-
-  void flush() {
-    _timer?.cancel();
-    _timer = null;
-    if (_pending.isEmpty) return;
-    final batch = Map<String, Object>.of(_pending);
-    _pending.clear();
-    for (final e in batch.entries) {
-      _write(e.key, e.value);
-    }
-  }
-
-  void dispose() {
-    _timer?.cancel();
-    _timer = null;
-    _pending.clear();
-  }
-}
 
 /// Finite engineering-unit limits advertised by the active driver.
 List<double>? parameterRange(Map<String, dynamic>? metadata) {
@@ -281,14 +242,6 @@ double specFromDrag(
   return min + (max - min) * n;
 }
 
-double toN(double min, double max, double v) =>
-    ((v - min) / (max - min)).clamp(0.0, 1.0);
-
-double fromN(double min, double max, double n) =>
-    min + (max - min) * n.clamp(0.0, 1.0);
-
-enum EqBandType { low, mid, high, lowCut, highCut }
-
 /// Independently selected display model; never the mixer's sample rate.
 enum EqCutModel { unavailable, xairButterworth96k }
 
@@ -441,24 +394,12 @@ class EqGraphGeom {
   static const double dbTop = 15;
   static const double dbBottom = -15;
 
-  /// Band node colours, index 0 is HPF (eqModel.ts EQ_BAND_COLORS).
-  static const bandColors = <int>[
-    0xFFD7DDE8,
-    0xFFFF9F43,
-    0xFFF6D743,
-    0xFF3ED0E0,
-    0xFFB28CFF,
-  ];
-  static const bandNames = <String>['HPF', 'Low', 'Lo-Mid', 'Hi-Mid', 'High'];
-
   static double xOf(double f) => math.log(f / fMin) / math.log(fMax / fMin) * w;
 
   static double yOf(double db) => (dbTop - db) / (dbTop - dbBottom) * h;
 
   static double fOfX(double x) =>
       fMin * math.pow(fMax / fMin, x / w).toDouble();
-
-  static double dbOfY(double y) => dbTop - y / h * (dbTop - dbBottom);
 }
 
 // --- RBJ biquad magnitude response at 48 kHz (designData.ts filters/resp) ---
@@ -669,10 +610,6 @@ class ChannelDynVm {
   final int? mode;
   final int? detector;
   final int? envelope;
-  final int? keySource;
-  final bool? filterOn;
-  final int? filterType;
-  final double? filterFreq;
   final double? mix;
   final bool? auto;
   final bool? softKnee; // Driver-specific enum interpretation.
@@ -694,41 +631,13 @@ class ChannelDynVm {
     this.mode,
     this.detector,
     this.envelope,
-    this.keySource,
-    this.filterOn,
-    this.filterType,
-    this.filterFreq,
     this.mix,
     this.auto,
     this.softKnee,
   });
 
   double get lo => kind == DynKind.gate ? -80 : -60;
-
-  /// Static defaults (inputDyn.ts DYN_RESET tables).
-  static ChannelDynVm resetDefault(DynKind kind) => ChannelDynVm(
-        kind: kind,
-        thr: kind == DynKind.gate ? -50 : -20,
-        att: kind == DynKind.gate ? 0.5 : 10,
-        rel: kind == DynKind.gate ? 150 : 120,
-      );
 }
-
-const dynResetGate = <String, double>{
-  'thr': -50,
-  'range': 40,
-  'att': 0.5,
-  'hold': 50,
-  'rel': 150,
-};
-const dynResetComp = <String, double>{
-  'thr': -20,
-  'ratio': 3,
-  'knee': 3,
-  'att': 10,
-  'rel': 120,
-  'makeup': 0,
-};
 
 /// Configured Gate output for input [x] dB. Providers may advertise a
 /// verified attenuation response; otherwise retain the legacy expander preview.
@@ -781,12 +690,6 @@ List<(double, double)> dynCurve(ChannelDynVm p) {
   return pts;
 }
 
-/// Gain reduction in dB for an input level (negative or zero).
-double dynReductionDb(ChannelDynVm p, double levelDb) {
-  if (!p.on) return 0;
-  return (dynOut(p, levelDb) - levelDb).clamp(-40.0, 0.0);
-}
-
 // --- Sends / groups / source ---
 
 /// One provider-described send row (bus, matrix, main or FX).
@@ -798,7 +701,6 @@ class ChannelSendVm {
   final bool muted;
   final bool canMute;
   final double? pan; // -1..1; null unless a stereo destination is known.
-  final bool? grpon; // null = unsupported leaf
   final int? tap; // desk tap enum 0..5, null = unknown
   final List<int> tapOptions;
 
@@ -810,7 +712,6 @@ class ChannelSendVm {
     this.muted = false,
     this.canMute = false,
     this.pan,
-    this.grpon,
     this.tap,
     this.tapOptions = const [],
   });
@@ -913,23 +814,18 @@ class ChannelDelayVm {
 }
 
 class ChannelPreampVm {
-  final bool hasInput;
   final double gain; // dB
   final double trim; // dB
   final bool phantom;
   final bool invert;
-  final double delayMs;
-  final bool delayOn;
 
   const ChannelPreampVm({
-    this.hasInput = true,
     this.gain = 30,
     this.trim = 0,
     this.phantom = false,
     this.invert = false,
-    this.delayMs = 0,
-    this.delayOn = false,
   });
+
 }
 
 class ChannelSourceVm {
@@ -951,22 +847,3 @@ class ChannelSourceVm {
     this.levelDb = -90,
   });
 }
-
-// Write helpers. Leaf names match the desk param plane.
-
-void writeEqParam(ChannelWrites w, int band, String param, double v) =>
-    w.queue('eq${band}_$param', v);
-
-void writeDynParam(ChannelWrites w, DynKind kind, String prop, double v) =>
-    w.queue('${kind.name}_$prop', v);
-
-void writeSendLevel(ChannelWrites w, int slot, double v) =>
-    w.queue('send${slot}_level', v);
-
-void writeSendTap(ChannelWrites w, int slot, int tap) =>
-    w.queue('send${slot}_tap', tap);
-
-/// Leaf names for subgroup and mute-group assignment (cmdSubgroupAssign and
-/// cmdMuteGroupAssign equivalents on XR-style desks).
-String subgroupLeaf(int g) => 'subgroup_$g';
-String muteGroupLeaf(int g) => 'mute_group_$g';

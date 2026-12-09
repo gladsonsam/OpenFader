@@ -40,9 +40,6 @@ abstract class ScenesStore extends ChangeNotifier
   List<String> get showScenes;
   bool get busy;
   String? get status;
-  String get libraryDescription =>
-      'Local library durability is not yet proven. '
-      'It is not a native mixer backup.';
   String? get show; // active show for capture/recall, null = numbered only
   bool get online;
 

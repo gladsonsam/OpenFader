@@ -4,7 +4,7 @@ use crate::{destination, fx, Dl32sDriver};
 use openfader_transport::mackie::{
     MackieSession, PushEvent, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM,
 };
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, MutexGuard};
 
 /// Private generation-tagged wrapper around the public
 /// [`openfader_core::NativeSnapshots`] view: `generation` names the
@@ -33,12 +33,46 @@ pub(super) struct NativeCache {
 }
 
 impl Dl32sDriver {
-    pub(super) fn native_param_label_overrides(&self) -> Vec<(&'static str, String)> {
+    /// Native cache for `generation`; `changed` once it moved on or disconnected.
+    pub(super) fn native_at(
+        &self,
+        generation: u64,
+        unavailable: &'static str,
+        changed: &'static str,
+    ) -> anyhow::Result<MutexGuard<'_, NativeCache>> {
+        let native = self
+            .native
+            .lock()
+            .map_err(|_| anyhow::anyhow!(unavailable))?;
+        anyhow::ensure!(
+            native.generation == generation && native.view.connected,
+            changed
+        );
+        Ok(native)
+    }
+
+    /// Whether the connected cache of `generation` satisfies `check`.
+    pub(super) fn native_holds(
+        &self,
+        generation: u64,
+        check: impl FnOnce(&mut NativeCache) -> bool,
+    ) -> bool {
+        self.native
+            .lock()
+            .is_ok_and(|mut n| n.generation == generation && n.view.connected && check(&mut n))
+    }
+
+    /// The connected native cache of the current generation, if any.
+    pub(super) fn native_current(&self) -> Option<MutexGuard<'_, NativeCache>> {
         let generation = self.generation.load(Ordering::Acquire);
         self.native
             .lock()
             .ok()
             .filter(|n| n.generation == generation && n.view.connected)
+    }
+
+    pub(super) fn native_param_label_overrides(&self) -> Vec<(&'static str, String)> {
+        self.native_current()
             .map(|n| {
                 n.parameter_labels
                     .iter()
@@ -68,6 +102,16 @@ impl Dl32sDriver {
 }
 
 impl NativeCache {
+    /// Drop the stored index and every observed slot position.
+    pub(super) fn forget_library(&mut self) {
+        self.library_index = None;
+        self.view.slots.clear();
+        self.view.current = None;
+        self.view.received = false;
+        self.view.complete = false;
+        self.library_revision += 1;
+    }
+
     pub(super) fn latest_snapshot(&self) -> Option<u32> {
         self.snapshot_ingress
             .as_ref()
@@ -116,94 +160,83 @@ impl NativeCache {
     }
 }
 
+/// The word a push block starting at `start` carries for `address`.
+pub(crate) fn pushed_word(start: u32, words: &[u32], address: u32) -> Option<u32> {
+    words.get(address.checked_sub(start)? as usize).copied()
+}
+
 /// Ingest desk-originated metadata; false retires an obsolete connection task.
 pub(super) fn ingest_native(
     native: &std::sync::Mutex<NativeCache>,
     generation: u64,
     push: &PushEvent,
 ) -> bool {
+    if matches!(push, PushEvent::Values { value_type, .. }
+        if !matches!(*value_type, VALUE_TYPE_PARAM | VALUE_TYPE_MUTE_GROUP))
+    {
+        return true;
+    }
+    let Ok(mut v) = native.lock() else {
+        return true;
+    };
+    if v.generation != generation {
+        return false;
+    }
+    if !v.view.connected {
+        return true;
+    }
     match push {
         PushEvent::Values {
             value_type,
             start,
             raws,
-        } if matches!(*value_type, VALUE_TYPE_PARAM | VALUE_TYPE_MUTE_GROUP) => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    if *value_type == VALUE_TYPE_PARAM {
-                        v.destinations.ingest(*start, raws);
-                        v.output_routes.ingest(*start, raws);
-                        v.fx.ingest(*start, raws);
-                    }
-                    if *value_type == VALUE_TYPE_MUTE_GROUP {
-                        v.globals.ingest(*start, raws);
-                    }
-                    v.solos.ingest(*value_type, *start, raws);
-                    v.output_processing.ingest(*value_type, *start, raws);
-                }
+        } => {
+            if *value_type == VALUE_TYPE_PARAM {
+                v.output_routes.ingest(*start, raws);
+                v.fx.ingest(*start, raws);
             }
+            if *value_type == VALUE_TYPE_MUTE_GROUP {
+                v.globals.ingest(*start, raws);
+            }
+            v.solos.ingest(*value_type, *start, raws);
+            v.output_processing.ingest(*value_type, *start, raws);
         }
-        openfader_transport::mackie::PushEvent::Names { pairs } => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    for (slot, name) in pairs {
-                        v.destinations.name(*slot, name);
-                        v.output_processing.rename(*slot, name);
-                        if let Some(id) = assignment_name_parameter(*slot) {
-                            if let Some(label) = assignment_name_label(*slot, name) {
-                                v.parameter_labels.insert(id, label);
-                            } else {
-                                v.parameter_labels.remove(id);
-                            }
-                        }
+        PushEvent::Names { pairs } => {
+            for (slot, name) in pairs {
+                v.destinations.name(*slot, name);
+                v.output_processing.rename(*slot, name);
+                if let Some(id) = assignment_name_parameter(*slot) {
+                    if let Some(label) = assignment_name_label(*slot, name) {
+                        v.parameter_labels.insert(id, label);
+                    } else {
+                        v.parameter_labels.remove(id);
                     }
                 }
             }
         }
-        openfader_transport::mackie::PushEvent::SnapshotRecall(n) => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    v.library_revision += 1;
-                    v.view.current = v
-                        .snapshot_ingress
-                        .as_ref()
-                        .map(|ingress| ingress.current_snapshot_pushed())
-                        .unwrap_or(Some(*n));
-                    v.view.received = true;
-                }
-            }
+        PushEvent::SnapshotRecall(n) => {
+            v.library_revision += 1;
+            v.view.current = v
+                .snapshot_ingress
+                .as_ref()
+                .map(|ingress| ingress.current_snapshot_pushed())
+                .unwrap_or(Some(*n));
+            v.view.received = true;
         }
-        openfader_transport::mackie::PushEvent::SnapshotRename { slot, name } => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    v.library_revision += 1;
-                    v.library_index = None;
-                    v.view.complete = false;
-                    match v.view.slots.iter_mut().find(|s| s.slot == *slot) {
-                        Some(row) => row.name = name.clone(),
-                        None => v.view.slots.push(openfader_core::NativeSnapshotSlot {
-                            slot: *slot,
-                            name: name.clone(),
-                        }),
-                    }
-                    v.view.slots.sort_by_key(|s| s.slot);
-                    v.view.received = true;
-                }
+        PushEvent::SnapshotRename { slot, name } => {
+            v.library_revision += 1;
+            v.library_index = None;
+            v.view.complete = false;
+            match v.view.slots.iter_mut().find(|s| s.slot == *slot) {
+                Some(row) => row.name = name.clone(),
+                None => v.view.slots.push(openfader_core::NativeSnapshotSlot {
+                    slot: *slot,
+                    name: name.clone(),
+                }),
             }
+            v.view.slots.sort_by_key(|s| s.slot);
+            v.view.received = true;
         }
-        _ => {}
     }
     true
 }

@@ -79,20 +79,16 @@ async fn origin_guard(
         axum::http::Method::GET | axum::http::Method::HEAD
     ) || request.uri().path() == "/ws";
     if needs_origin && !same_origin(request.headers()) {
-        return (
+        return error_reply(
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error":"same-origin browser request required"})),
+            "same-origin browser request required",
         )
-            .into_response();
+        .into_response();
     }
     if request.uri().path().starts_with("/api/")
         && authorized_token(&app, request.headers()).is_none()
     {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"Browser login required"})),
-        )
-            .into_response();
+        return error_reply(StatusCode::UNAUTHORIZED, "Browser login required").into_response();
     }
     let sensitive =
         request.uri().path().starts_with("/api/") || request.uri().path().starts_with("/web/");
@@ -134,16 +130,16 @@ async fn connect(
             )
                 .into_response()
         }
-        Ok(Err(e)) if e.to_string() == "retry later" => (
+        Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({"error":"Please wait before trying again"})),
+            "Please wait before trying again",
         )
-            .into_response(),
-        _ => (
+        .into_response(),
+        _ => error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"Invalid server password or server disabled"})),
+            "Invalid server password or server disabled",
         )
-            .into_response(),
+        .into_response(),
     }
 }
 async fn disconnect(
@@ -212,25 +208,10 @@ fn router(app: AppState) -> Router {
     Router::new()
         .route("/web/connect", get(connect_info).post(connect))
         .route("/web/disconnect", axum::routing::post(disconnect))
-        .route("/ws", get(ws_handler))
-        .route("/api/recorder/v1/state", get(recorder_state))
-        .route("/api/recorder/v1/devices", get(recorder_devices))
-        .route("/api/recorder/v1/takes", get(recorder_takes))
+        .merge(client_routes())
         .route(
             "/api/recorder/v1/devices/refresh",
             axum::routing::post(recorder_refresh_devices),
-        )
-        .route(
-            "/api/recorder/v1/inspect",
-            axum::routing::post(recorder_inspect),
-        )
-        .route(
-            "/api/recorder/v1/waveform",
-            axum::routing::post(recorder_waveform),
-        )
-        .route(
-            "/api/recorder/v1/command",
-            axum::routing::post(recorder_command),
         )
         .route("/", get(root))
         .route("/{*path}", get(file))
@@ -404,10 +385,7 @@ pub(super) async fn disable(app: &AppState, native_enabled: bool) {
     for id in clients {
         app.remote.access.revoke(&id);
     }
-    if let Some((_, stop, task)) = app.remote.web_listener.lock().await.take() {
-        let _ = stop.send(());
-        let _ = task.await;
-    }
+    stop_listener(app.remote.web_listener.lock().await.take()).await;
     if !native_enabled {
         app.remote.access.set_enabled(false);
     }

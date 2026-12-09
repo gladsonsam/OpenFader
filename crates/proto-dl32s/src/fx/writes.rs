@@ -2,6 +2,16 @@
 use super::*;
 use openfader_transport::mackie::{REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
 
+fn verified_algorithm(snapshot: &[DestinationControl]) -> anyhow::Result<f32> {
+    Ok(snapshot
+        .iter()
+        .find(|r| r.id == "algorithm")
+        .and_then(|r| r.current.as_ref())
+        .filter(|v| v.verified)
+        .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
+        .value)
+}
+
 impl Dl32sDriver {
     pub(crate) async fn write_fx_guarded(
         &self,
@@ -25,13 +35,7 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        let expected = snapshot
-            .iter()
-            .find(|r| r.id == "algorithm")
-            .and_then(|r| r.current.as_ref())
-            .filter(|v| v.verified)
-            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
-            .value;
+        let expected = verified_algorithm(snapshot)?;
         self.write_fx_transaction(
             target,
             "algorithm",
@@ -52,13 +56,7 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        let expected = snapshot
-            .iter()
-            .find(|r| r.id == "algorithm")
-            .and_then(|r| r.current.as_ref())
-            .filter(|v| v.verified)
-            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
-            .value;
+        let expected = verified_algorithm(snapshot)?;
         self.write_fx_transaction(
             target,
             "algorithm",
@@ -91,19 +89,17 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("session checked");
+        let session = &*guard;
         let addresses = banks::addresses(slot);
         anyhow::ensure!(context(), "FX authority or session changed");
         let (before, operation, pairs) = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("FX cache unavailable"))?;
+            let mut native = self.native_at(
+                generation,
+                "FX cache unavailable",
+                "FX authority or session changed",
+            )?;
             anyhow::ensure!(
-                session.is_alive()
-                    && native.generation == generation
-                    && native.view.connected
-                    && self.generation.load(Ordering::Acquire) == generation,
+                session.is_alive() && self.generation.load(Ordering::Acquire) == generation,
                 "FX authority or session changed"
             );
             let rows = native.fx.rows(slot, generation);
@@ -220,11 +216,8 @@ impl Dl32sDriver {
             {
                 return false;
             }
-            self.native.lock().is_ok_and(|mut n| {
-                if n.generation != generation
-                    || !n.view.connected
-                    || n.fx.slots[slot as usize - 1].operation != operation
-                {
+            self.native_holds(generation, |n| {
+                if n.fx.slots[slot as usize - 1].operation != operation {
                     return false;
                 }
                 let Some(now) = n.fx.observed(slot) else {
@@ -257,14 +250,13 @@ impl Dl32sDriver {
             })?;
         anyhow::ensure!(context(), "FX session changed; result uncertain");
         {
-            let mut n = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("FX cache unavailable; result uncertain"))?;
+            let mut n = self.native_at(
+                generation,
+                "FX cache unavailable; result uncertain",
+                "FX session changed; result uncertain",
+            )?;
             anyhow::ensure!(
-                n.generation == generation
-                    && n.view.connected
-                    && self.generation.load(Ordering::Acquire) == generation,
+                self.generation.load(Ordering::Acquire) == generation,
                 "FX session changed; result uncertain"
             );
             // Demand evidence after ACK, including unchanged siblings. ACKs
@@ -287,14 +279,13 @@ impl Dl32sDriver {
                 "FX authority/session changed; result uncertain"
             );
             {
-                let n = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("FX cache unavailable"))?;
+                let n = self.native_at(
+                    generation,
+                    "FX cache unavailable",
+                    "FX reservation changed; result uncertain",
+                )?;
                 anyhow::ensure!(
-                    n.generation == generation
-                        && n.view.connected
-                        && n.fx.slots[slot as usize - 1].operation == operation,
+                    n.fx.slots[slot as usize - 1].operation == operation,
                     "FX reservation changed; result uncertain"
                 );
                 if n.fx.ready(slot) {

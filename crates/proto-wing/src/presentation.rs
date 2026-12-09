@@ -21,76 +21,59 @@ pub const COMP: &[StripKind] = &[
 ];
 pub const SENDS: &[StripKind] = &[StripKind::In, StripKind::Ret, StripKind::Bus];
 
+pub(crate) const fn choice(value: f32, label: &'static str) -> ParamChoice {
+    ParamChoice { value, label }
+}
+
+/// Channel-scoped switch defaulting to off.
+pub(crate) const fn bool_def(
+    id: &'static str,
+    label: &'static str,
+    scopes: &'static [StripKind],
+) -> ParamDef {
+    ParamDef {
+        id,
+        label,
+        kind: ParamKind::Bool,
+        scope: ParamScope::Channel,
+        scopes,
+        min: 0.,
+        max: 1.,
+        unit: "",
+        default: ParamDefault::Bool(false),
+    }
+}
+
+/// Channel-scoped native selector `0..=max`, defaulting to 0.
+const fn enum_def(
+    id: &'static str,
+    label: &'static str,
+    scopes: &'static [StripKind],
+    max: f32,
+) -> ParamDef {
+    ParamDef {
+        id,
+        label,
+        kind: ParamKind::Enum,
+        scope: ParamScope::Channel,
+        scopes,
+        min: 0.,
+        max,
+        unit: "",
+        default: ParamDefault::Float(0.),
+    }
+}
+
 pub fn defs() -> &'static [ParamDef] {
     static DEFS: OnceLock<Vec<ParamDef>> = OnceLock::new();
     DEFS.get_or_init(|| {
         let mut defs = vec![
-            ParamDef {
-                id: "wing:send_tap",
-                label: "Pre tap source",
-                kind: ParamKind::Enum,
-                scope: ParamScope::Channel,
-                scopes: SCOPES_INPUT,
-                min: 0.,
-                max: 7.,
-                unit: "",
-                default: ParamDefault::Float(0.),
-            },
-            ParamDef {
-                id: "solo",
-                label: "Solo",
-                kind: ParamKind::Bool,
-                scope: ParamScope::Channel,
-                scopes: SCOPES_ALL,
-                min: 0.,
-                max: 1.,
-                unit: "",
-                default: ParamDefault::Bool(false),
-            },
-            ParamDef {
-                id: "source_select",
-                label: "Main/alternate input",
-                kind: ParamKind::Enum,
-                scope: ParamScope::Channel,
-                scopes: INPUTS,
-                min: 0.,
-                max: 1.,
-                unit: "",
-                default: ParamDefault::Float(0.),
-            },
-            ParamDef {
-                id: "source_a",
-                label: "Main input source",
-                kind: ParamKind::Enum,
-                scope: ParamScope::Channel,
-                scopes: INPUTS,
-                min: 0.,
-                max: 16064.,
-                unit: "",
-                default: ParamDefault::Float(0.),
-            },
-            ParamDef {
-                id: "source_b",
-                label: "Alternate input source",
-                kind: ParamKind::Enum,
-                scope: ParamScope::Channel,
-                scopes: INPUTS,
-                min: 0.,
-                max: 16064.,
-                unit: "",
-                default: ParamDefault::Float(0.),
-            },
-            ParamDef {
-                id: "eq_mode",
-                label: "EQ model",
-                kind: ParamKind::Enum,
-                scope: ParamScope::Channel,
-                scopes: DSP,
-                min: 0.,
-                max: 7.,
-                unit: "",
-                default: ParamDefault::Float(0.),
-            },
+            enum_def("wing:send_tap", "Pre tap source", SCOPES_INPUT, 7.),
+            bool_def("solo", "Solo", SCOPES_ALL),
+            enum_def("source_select", "Main/alternate input", INPUTS, 1.),
+            enum_def("source_a", "Main input source", INPUTS, 16064.),
+            enum_def("source_b", "Alternate input source", INPUTS, 16064.),
+            enum_def("eq_mode", "EQ model", DSP, 7.),
         ];
         for (id, label, kind, max) in [
             ("delay_on", "Delay", ParamKind::Bool, 1.),
@@ -126,17 +109,7 @@ pub fn defs() -> &'static [ParamDef] {
             ("_mg7", "Mute group 7"),
             ("_mg8", "Mute group 8"),
         ] {
-            defs.push(ParamDef {
-                id,
-                label,
-                kind: ParamKind::Bool,
-                scope: ParamScope::Channel,
-                scopes: DSP,
-                min: 0.,
-                max: 1.,
-                unit: "",
-                default: ParamDefault::Bool(false),
-            });
+            defs.push(bool_def(id, label, DSP));
         }
         defs.push(ParamDef {
             id: "wing:eq_bands",
@@ -163,17 +136,7 @@ pub fn defs() -> &'static [ParamDef] {
             ("dca15_assign", "DCA 15"),
             ("dca16_assign", "DCA 16"),
         ] {
-            defs.push(ParamDef {
-                id,
-                label,
-                kind: ParamKind::Bool,
-                scope: ParamScope::Channel,
-                scopes: DSP,
-                min: 0.,
-                max: 1.,
-                unit: "",
-                default: ParamDefault::Bool(false),
-            });
+            defs.push(bool_def(id, label, DSP));
         }
         for (id, label, min, max, unit) in [
             ("eq7_gain", "EQ 7 gain", -15., 15., "dB"),
@@ -218,10 +181,7 @@ fn choices(models: &'static [&'static str]) -> Vec<ParamChoice> {
     models
         .iter()
         .enumerate()
-        .map(|(i, label)| ParamChoice {
-            value: i as f32,
-            label,
-        })
+        .map(|(i, label)| choice(i as f32, label))
         .collect()
 }
 pub fn presentations() -> &'static [ParamPresentation] {
@@ -232,61 +192,29 @@ pub fn presentations() -> &'static [ParamPresentation] {
     ROWS.get_or_init(|| {
         let mut rows = vec![
             ParamPresentation {
-                choices: &[
-                    ParamChoice {
-                        value: 0.,
-                        label: "Metres",
-                    },
-                    ParamChoice {
-                        value: 1.,
-                        label: "Feet",
-                    },
-                    ParamChoice {
-                        value: 2.,
-                        label: "Milliseconds",
-                    },
-                    ParamChoice {
-                        value: 3.,
-                        label: "Samples",
-                    },
-                ],
+                choices: const {
+                    &[
+                        choice(0., "Metres"),
+                        choice(1., "Feet"),
+                        choice(2., "Milliseconds"),
+                        choice(3., "Samples"),
+                    ]
+                },
                 ..row("wing:delay_unit")
             },
             ParamPresentation {
-                choices: &[
-                    ParamChoice {
-                        value: 0.,
-                        label: "Input",
-                    },
-                    ParamChoice {
-                        value: 1.,
-                        label: "After filter",
-                    },
-                    ParamChoice {
-                        value: 2.,
-                        label: "Processing tap 3",
-                    },
-                    ParamChoice {
-                        value: 3.,
-                        label: "Processing tap 4",
-                    },
-                    ParamChoice {
-                        value: 4.,
-                        label: "Processing tap 5",
-                    },
-                    ParamChoice {
-                        value: 5.,
-                        label: "Pre-fader",
-                    },
-                    ParamChoice {
-                        value: 6.,
-                        label: "Post-fader",
-                    },
-                    ParamChoice {
-                        value: 7.,
-                        label: "After processing",
-                    },
-                ],
+                choices: const {
+                    &[
+                        choice(0., "Input"),
+                        choice(1., "After filter"),
+                        choice(2., "Processing tap 3"),
+                        choice(3., "Processing tap 4"),
+                        choice(4., "Processing tap 5"),
+                        choice(5., "Pre-fader"),
+                        choice(6., "Post-fader"),
+                        choice(7., "After processing"),
+                    ]
+                },
                 ..row("wing:send_tap")
             },
             ParamPresentation {
@@ -302,89 +230,31 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 ..row("eq_mode")
             },
             ParamPresentation {
-                choices: &[
-                    ParamChoice {
-                        value: 0.,
-                        label: "Main",
-                    },
-                    ParamChoice {
-                        value: 1.,
-                        label: "Alternate",
-                    },
-                ],
+                choices: const { &[choice(0., "Main"), choice(1., "Alternate")] },
                 ..row("source_select")
             },
             ParamPresentation {
-                choices: &[
-                    ParamChoice {
-                        value: 1.1,
-                        label: "1.1:1",
-                    },
-                    ParamChoice {
-                        value: 1.2,
-                        label: "1.2:1",
-                    },
-                    ParamChoice {
-                        value: 1.3,
-                        label: "1.3:1",
-                    },
-                    ParamChoice {
-                        value: 1.5,
-                        label: "1.5:1",
-                    },
-                    ParamChoice {
-                        value: 1.7,
-                        label: "1.7:1",
-                    },
-                    ParamChoice {
-                        value: 2.,
-                        label: "2:1",
-                    },
-                    ParamChoice {
-                        value: 2.5,
-                        label: "2.5:1",
-                    },
-                    ParamChoice {
-                        value: 3.,
-                        label: "3:1",
-                    },
-                    ParamChoice {
-                        value: 3.5,
-                        label: "3.5:1",
-                    },
-                    ParamChoice {
-                        value: 4.,
-                        label: "4:1",
-                    },
-                    ParamChoice {
-                        value: 5.,
-                        label: "5:1",
-                    },
-                    ParamChoice {
-                        value: 6.,
-                        label: "6:1",
-                    },
-                    ParamChoice {
-                        value: 8.,
-                        label: "8:1",
-                    },
-                    ParamChoice {
-                        value: 10.,
-                        label: "10:1",
-                    },
-                    ParamChoice {
-                        value: 20.,
-                        label: "20:1",
-                    },
-                    ParamChoice {
-                        value: 50.,
-                        label: "50:1",
-                    },
-                    ParamChoice {
-                        value: 100.,
-                        label: "100:1",
-                    },
-                ],
+                choices: const {
+                    &[
+                        choice(1.1, "1.1:1"),
+                        choice(1.2, "1.2:1"),
+                        choice(1.3, "1.3:1"),
+                        choice(1.5, "1.5:1"),
+                        choice(1.7, "1.7:1"),
+                        choice(2., "2:1"),
+                        choice(2.5, "2.5:1"),
+                        choice(3., "3:1"),
+                        choice(3.5, "3.5:1"),
+                        choice(4., "4:1"),
+                        choice(5., "5:1"),
+                        choice(6., "6:1"),
+                        choice(8., "8:1"),
+                        choice(10., "10:1"),
+                        choice(20., "20:1"),
+                        choice(50., "50:1"),
+                        choice(100., "100:1"),
+                    ]
+                },
                 ..row("comp_ratio")
             },
         ];
@@ -397,20 +267,13 @@ pub fn presentations() -> &'static [ParamPresentation] {
                 .find(|id| *id == format!("send{n}_tap"))
                 .unwrap();
             rows.push(ParamPresentation {
-                choices: &[
-                    ParamChoice {
-                        value: 3.,
-                        label: "Pre tap",
-                    },
-                    ParamChoice {
-                        value: 4.,
-                        label: "Post-fader",
-                    },
-                    ParamChoice {
-                        value: 5.,
-                        label: "Subgroup",
-                    },
-                ],
+                choices: const {
+                    &[
+                        choice(3., "Pre tap"),
+                        choice(4., "Post-fader"),
+                        choice(5., "Subgroup"),
+                    ]
+                },
                 ..row(id)
             });
         }

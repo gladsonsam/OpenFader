@@ -76,7 +76,6 @@ class BridgeTap {
 abstract class MetersStore extends ChangeNotifier {
   bool get online;
   bool get demo;
-  String? get deskName;
   List<BridgeGroup> get groups;
   BridgeTap tapOf(int ch);
   List<BridgeOutputGroup> get physicalOutputGroups => const [];
@@ -92,6 +91,14 @@ abstract class MetersStore extends ChangeNotifier {
 
   void setSpectrumTarget(int? ch);
 }
+
+/// Same provider control, ignoring its current value.
+bool _sameControl(DestinationControlVm? a, DestinationControlVm b) =>
+    a != null &&
+    a.epoch == b.epoch &&
+    a.target == b.target &&
+    a.surface == b.surface &&
+    a.id == b.id;
 
 class U4MetersPage extends StatefulWidget {
   final MetersStore store;
@@ -112,10 +119,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
     final focus = _focused;
     if (focus == null) return null;
     for (final row in widget.store.monitorControls) {
-      if (row.epoch == focus.epoch &&
-          row.target == focus.target &&
-          row.surface == focus.surface &&
-          row.id == focus.id &&
+      if (_sameControl(focus, row) &&
           row.numeric &&
           row.choices.isEmpty &&
           row.available &&
@@ -159,13 +163,9 @@ class _U4MetersPageState extends State<U4MetersPage> {
         ),
       ),
     );
-    if (!mounted ||
-        selected == null ||
-        widget.store != store ||
-        _currentFocus?.epoch != row.epoch ||
-        _currentFocus?.target != row.target ||
-        _currentFocus?.surface != row.surface ||
-        _currentFocus?.id != row.id ||
+    if (!mounted || selected == null || widget.store != store) return;
+    final current = _currentFocus;
+    if (!_sameControl(current, row) ||
         !store.monitorControlIsCurrent(row) ||
         !row.allowsValue(selected) ||
         selected == row.value) {
@@ -202,13 +202,12 @@ class _U4MetersPageState extends State<U4MetersPage> {
   /// Analyser follows the first visible ladder.
   void _retarget() {
     if (_focused != null && _currentFocus == null) _focused = null;
-    int? first;
-    for (final g in widget.store.groups) {
-      if (g.ladders.isNotEmpty) {
-        first = g.ladders.first.ch;
-        break;
-      }
-    }
+    final first = widget.store.groups
+        .where((g) => g.ladders.isNotEmpty)
+        .firstOrNull
+        ?.ladders
+        .first
+        .ch;
     if (first != _target) {
       _target = first;
       widget.store.setSpectrumTarget(first);
@@ -225,11 +224,12 @@ class _U4MetersPageState extends State<U4MetersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return InlineFeedbackScope(
       expand: true,
       controller: _feedback,
       builder: (context) => Scaffold(
-        backgroundColor: ConsolePalette.of(context).page,
+        backgroundColor: palette.page,
         body: SafeArea(
           child: ListenableBuilder(
             listenable: widget.store,
@@ -241,7 +241,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                   if (focused != null)
                     Container(
                       width: double.infinity,
-                      color: ConsolePalette.of(context).panel,
+                      color: palette.panel,
                       padding: const EdgeInsets.symmetric(horizontal: 12),
                       child: Align(
                         alignment: Alignment.centerLeft,
@@ -267,9 +267,9 @@ class _U4MetersPageState extends State<U4MetersPage> {
                               ),
                               margin: const EdgeInsets.only(bottom: 14),
                               decoration: BoxDecoration(
-                                color: ConsolePalette.of(context).panel,
+                                color: palette.panel,
                                 border: Border.all(
-                                  color: ConsolePalette.of(context).divider,
+                                  color: palette.divider,
                                 ),
                                 borderRadius: const BorderRadius.all(
                                   Radius.circular(4),
@@ -280,7 +280,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                                 style: TextStyle(
                                   fontFamily: AppDesign.font,
                                   fontSize: AppDesign.caption,
-                                  color: ConsolePalette.of(context).mutedText,
+                                  color: palette.mutedText,
                                 ),
                               ),
                             ),
@@ -475,6 +475,7 @@ class _LadderGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return ConsolePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -487,7 +488,7 @@ class _LadderGroup extends StatelessWidget {
                   fontFamily: AppDesign.font,
                   fontSize: AppDesign.caption,
                   fontWeight: FontWeight.w700,
-                  color: ConsolePalette.of(context).text,
+                  color: palette.text,
                 ),
               ),
               if (!online)
@@ -497,7 +498,7 @@ class _LadderGroup extends StatelessWidget {
                     'no data',
                     style: consoleTextStyle(context, ConsoleTextRole.micro).copyWith(
                       fontFamily: AppDesign.font,
-                      color: ConsolePalette.of(context).mutedText,
+                      color: palette.mutedText,
                     ),
                   ),
                 ),
@@ -531,6 +532,7 @@ class _CollapsedGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final reason = group.collapsedReason == 'offline'
         ? 'no data (offline)'
         : (group.collapsedReason ?? '');
@@ -539,8 +541,8 @@ class _CollapsedGroup extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: ConsolePalette.of(context).panel,
-          border: Border.all(color: ConsolePalette.of(context).selected),
+          color: palette.panel,
+          border: Border.all(color: palette.selected),
           borderRadius: const BorderRadius.all(Radius.circular(10)),
         ),
         child: Row(
@@ -551,7 +553,7 @@ class _CollapsedGroup extends StatelessWidget {
                 fontFamily: AppDesign.font,
                 fontSize: AppDesign.caption,
                 fontWeight: FontWeight.w600,
-                color: ConsolePalette.of(context).mutedText,
+                color: palette.mutedText,
               ),
             ),
             const SizedBox(width: 10),
@@ -563,7 +565,7 @@ class _CollapsedGroup extends StatelessWidget {
                 style: TextStyle(
                   fontFamily: AppDesign.font,
                   fontSize: AppDesign.minorText,
-                  color: ConsolePalette.of(context).textSubtle,
+                  color: palette.textSubtle,
                 ),
               ),
             ),
@@ -615,6 +617,7 @@ class _LadderState extends State<_Ladder> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return SizedBox(
       width: 64,
       child: Column(
@@ -629,7 +632,7 @@ class _LadderState extends State<_Ladder> {
             style: TextStyle(
               fontFamily: AppDesign.font,
               fontSize: AppDesign.caption,
-              color: ConsolePalette.of(context).text,
+              color: palette.text,
             ),
           ),
           if (widget.ladder.sub.isNotEmpty)
@@ -641,7 +644,7 @@ class _LadderState extends State<_Ladder> {
               style: TextStyle(
                 fontFamily: AppDesign.font,
                 fontSize: AppDesign.minorText,
-                color: ConsolePalette.of(context).mutedText,
+                color: palette.mutedText,
               ),
             ),
         ],
@@ -791,12 +794,6 @@ class _MonitorControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    bool isFocused(DestinationControlVm row) =>
-        focused != null &&
-        focused!.epoch == row.epoch &&
-        focused!.target == row.target &&
-        focused!.surface == row.surface &&
-        focused!.id == row.id;
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
@@ -858,10 +855,10 @@ class _MonitorControls extends StatelessWidget {
                   )
                 else if (row.numeric)
                   Semantics(
-                    selected: isFocused(row),
+                    selected: _sameControl(focused, row),
                     child: ConsoleButton(
                       label: row.label,
-                      selected: isFocused(row),
+                      selected: _sameControl(focused, row),
                       onPressed:
                           !store.monitorControlIsCurrent(row) || !row.available
                           ? null

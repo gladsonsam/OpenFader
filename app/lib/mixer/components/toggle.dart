@@ -79,7 +79,6 @@ class MixerToggle extends StatelessWidget {
   final bool on;
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
-  final double horizontalInset;
   final VoidCallback? onPressed;
   const MixerToggle(
       {super.key,
@@ -89,7 +88,6 @@ class MixerToggle extends StatelessWidget {
       required this.on,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
-      this.horizontalInset = 0,
       required this.activeColor,
       required this.activeForeground,
       required this.onPressed});
@@ -113,8 +111,6 @@ class MixerToggle extends StatelessWidget {
                   child: Center(
                       child: LayoutBuilder(
                           builder: (context, bounds) {
-                            final faceWidth = math.max(
-                                0.0, bounds.maxWidth - 2 * horizontalInset);
                             final p = ConsolePalette.of(context);
                             final skin = on
                                 ? RubberKeySkin.filled(
@@ -129,10 +125,7 @@ class MixerToggle extends StatelessWidget {
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: AppDesign.spaceXs),
                                       minimumSize:
-                                          Size(faceWidth, visualHeight),
-                                      maximumSize: horizontalInset > 0
-                                          ? Size(faceWidth, double.infinity)
-                                          : null,
+                                          Size(bounds.maxWidth, visualHeight),
                                       visualDensity: VisualDensity.standard,
                                       tapTargetSize:
                                           MaterialTapTargetSize.padded,

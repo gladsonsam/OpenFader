@@ -17,12 +17,10 @@ class RouteStrip {
 
 class RouteSrcTile {
   final String label;
-  // Numbered sources reserve space for the index independently of the group.
-  // Null keeps the complete label for unnumbered sources.
-  final String? displayGroupLabel;
+
   final String group;
   final int index;
-  final String usedBy;
+
   final bool current;
   final bool mode;
   final String? operationKey;
@@ -31,8 +29,6 @@ class RouteSrcTile {
     required this.label,
     required this.group,
     required this.index,
-    this.displayGroupLabel,
-    this.usedBy = '',
     this.operationKey,
     this.current = false,
     this.mode = false,
@@ -65,7 +61,7 @@ abstract class RoutingStore extends ChangeNotifier {
   String get group;
   int? get selectedStrip;
   String get selectedName;
-  String get selectedSrc;
+
   List<RouteSrcTile> get srcTiles;
   List<RouteSrcTile> get allSrcTiles => srcTiles;
   bool get routingSupported;
@@ -91,7 +87,6 @@ abstract class RoutingStore extends ChangeNotifier {
       'Routing tap unavailable.';
 
   void selectStrip(int strip);
-  void selectGroup(String group);
   void patch(RouteSrcTile tile);
   void clearPatch(int strip, {String? operationKey});
   List<RouteChange>? planMappings(List<(int, RouteSrcTile)> mappings);

@@ -251,14 +251,4 @@ impl Engine {
             None => false,
         }
     }
-
-    /// The client's current role (admin when unknown).
-    pub fn client_role(&self, id: &str) -> Role {
-        self.clients
-            .read()
-            .unwrap()
-            .get(id)
-            .map(|e| e.policy.role)
-            .unwrap_or(Role::Admin)
-    }
 }

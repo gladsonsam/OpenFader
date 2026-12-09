@@ -62,11 +62,7 @@ impl OutputProcessingCache {
     }
 
     pub(crate) fn ingest(&mut self, value_type: u8, start: u32, raws: &[u32]) {
-        let raw_at = |a: u32| {
-            a.checked_sub(start)
-                .and_then(|i| raws.get(i as usize))
-                .copied()
-        };
+        let raw_at = |a: u32| crate::native::pushed_word(start, raws, a);
         let mut changed = std::collections::BTreeSet::new();
         for address in specs()
             .iter()
@@ -206,29 +202,6 @@ impl OutputProcessingCache {
 }
 
 impl Dl32sDriver {
-    pub(crate) async fn write_output_processing(
-        &self,
-        target: &str,
-        control: &str,
-        value: f32,
-        expected: f32,
-    ) -> anyhow::Result<bool> {
-        self.write_output_processing_guarded(target, control, value, expected, None)
-            .await
-    }
-
-    pub(crate) async fn write_output_processing_guarded(
-        &self,
-        target: &str,
-        control: &str,
-        value: f32,
-        expected: f32,
-        snapshot: Option<&[DestinationControl]>,
-    ) -> anyhow::Result<bool> {
-        self.write_output_processing_checked(target, control, value, expected, snapshot, &|| true)
-            .await
-    }
-
     pub(crate) async fn write_output_processing_checked(
         &self,
         target: &str,
@@ -252,7 +225,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _output_write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         anyhow::ensure!(
             context() && session.is_alive(),
             "Output processing session unavailable or context changed"
@@ -276,14 +249,11 @@ impl Dl32sDriver {
             .transpose()?;
         let mut dependency_guard = None;
         let (revision, dispatch_rows) = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Output connection changed"
-            );
+            let mut native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Output connection changed",
+            )?;
             if let Some(snapshot) = snapshot {
                 let current = native.output_processing.controls(generation);
                 let block: Vec<_> = current
@@ -370,16 +340,14 @@ impl Dl32sDriver {
                     {
                         return false;
                     }
-                    self.native.lock().is_ok_and(|native| {
-                        native.generation == generation
-                            && native.view.connected
-                            && native
-                                .output_processing
-                                .controls(generation)
-                                .into_iter()
-                                .filter(|row| row.target == target && row.surface == spec.surface)
-                                .collect::<Vec<_>>()
-                                == dispatch_rows
+                    self.native_holds(generation, |native| {
+                        native
+                            .output_processing
+                            .controls(generation)
+                            .into_iter()
+                            .filter(|row| row.target == target && row.surface == spec.surface)
+                            .collect::<Vec<_>>()
+                            == dispatch_rows
                     })
                 },
             )
@@ -392,15 +360,13 @@ impl Dl32sDriver {
             "Output context changed while writing; result uncertain"
         );
         let readback_revision = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
+            let mut native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Output connection changed while writing; result uncertain",
+            )?;
             anyhow::ensure!(
-                session.is_alive()
-                    && self.generation.load(Ordering::Acquire) == generation
-                    && native.generation == generation
-                    && native.view.connected,
+                session.is_alive() && self.generation.load(Ordering::Acquire) == generation,
                 "Output connection changed while writing; result uncertain"
             );
             let cache = &mut native.output_processing;
@@ -497,15 +463,13 @@ impl Dl32sDriver {
             context(),
             "Output context changed during readback; result uncertain"
         );
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Output cache unavailable; result uncertain"))?;
+        let native = self.native_at(
+            generation,
+            "Output cache unavailable; result uncertain",
+            "Output connection changed during readback; result uncertain",
+        )?;
         anyhow::ensure!(
-            originating.is_alive()
-                && self.generation.load(Ordering::Acquire) == generation
-                && native.generation == generation
-                && native.view.connected,
+            originating.is_alive() && self.generation.load(Ordering::Acquire) == generation,
             "Output connection changed during readback; result uncertain"
         );
         witness.verify_siblings(&values, spec)?;
@@ -594,10 +558,7 @@ pub(super) fn native_parameter_addresses(target: &str) -> std::collections::BTre
 
 /// Pair metadata stays native. Main is intrinsically LR and has no link words.
 fn pair_addresses(target: &str) -> Option<[u32; 2]> {
-    crate::output_links::pairs()
-        .iter()
-        .find(|pair| pair.members.iter().any(|m| m == target))
-        .map(|pair| pair.flags)
+    crate::output_links::pair_for(target).map(|pair| pair.flags)
 }
 
 /// Full actual block, including dormant shelf Q, modes and both link flags.
@@ -637,10 +598,7 @@ impl NativeWitness {
                 addresses.insert(row.address - 1);
             }
         }
-        if let Some(pair) = crate::output_links::pairs()
-            .iter()
-            .find(|p| p.members.contains(&spec.target))
-        {
+        if let Some(pair) = crate::output_links::pair_for(&spec.target) {
             addresses.extend(pair.relationship_addresses());
         }
         let addresses: Vec<_> = addresses.into_iter().collect();

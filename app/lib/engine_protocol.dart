@@ -80,7 +80,7 @@ class Cmds {
   static String discoverDevices(String requestId) =>
       jsonEncode({'cmd': 'discover_devices', 'request_id': requestId});
   static String probe(String addr) => '{"cmd":"probe","addr":${_q(addr)}}';
-  static String probeDesk(String addr) => probe(addr);
+
   static String connectDevice(String id) =>
       '{"cmd":"connect_device","id":${_q(id)}}';
   static String disconnect() => '{"cmd":"disconnect"}';
@@ -210,16 +210,10 @@ class Cmds {
       '{"cmd":"capture_scene","show":${_q(show)},"name":${_q(name)}}';
   static String recallScene(String show, String name, [double? fadeMs]) =>
       '{"cmd":"recall_scene","show":${_q(show)},"name":${_q(name)},"fade_ms":${fadeMs ?? 'null'}}';
-  static String deleteScene(String show, String name) =>
-      '{"cmd":"delete_scene","show":${_q(show)},"name":${_q(name)}}';
-  static String sceneSave(int n, String name) =>
-      '{"cmd":"scene_save","n":$n,"name":${_q(name)}}';
+
   static String sceneRecall(int n, [double? fadeMs]) =>
       '{"cmd":"scene_recall","n":$n${fadeMs == null ? '' : ',"fade_ms":$fadeMs'}}';
-  static String sceneRename(int n, String name) =>
-      '{"cmd":"scene_rename","n":$n,"name":${_q(name)}}';
-  static String sceneDelete(int n) => '{"cmd":"scene_delete","n":$n}';
-  static String sceneClear() => '{"cmd":"scene_clear"}';
+
   static String fxSetType(int slot, String type) =>
       '{"cmd":"fx_set_type","slot":$slot,"type":${_q(type)}}';
   static String fxParam(int slot, String id, double value) =>
@@ -228,20 +222,10 @@ class Cmds {
       '{"cmd":"fx_bypass","slot":$slot,"bypass":$bypass}';
   static String fxOn(int slot, bool on) =>
       '{"cmd":"fx_on","slot":$slot,"on":$on}';
-  static String patchSet(
-    int strip,
-    String group,
-    int index, {
-    String target = '',
-  }) =>
-      '{"cmd":"patch_set","strip":$strip,"group":${_q(group)},"index":$index,"target":${_q(target)}}';
-  static String patchClear(int strip, {String target = ''}) =>
-      '{"cmd":"patch_clear","strip":$strip,"target":${_q(target)}}';
+
   static String offline(String model) =>
       '{"cmd":"offline","model":${_q(model)}}';
-  static String offlinePush(bool confirm) =>
-      '{"cmd":"offline_push","confirm":$confirm}';
-  static String offlineDiscard() => '{"cmd":"offline_discard"}';
+
   static String busFader(
     int bus,
     double value, {
@@ -303,10 +287,6 @@ class Cmds {
       '{"cmd":"mute_group","group":$group,"muted":$muted}';
   static String muteGroupAssign(int ch, int group, bool member) =>
       '{"cmd":"mute_group_assign","ch":$ch,"group":$group,"member":$member}';
-  static String fileDownload(String filename) =>
-      '{"cmd":"file_download","filename":${_q(filename)}}';
-  static String fileUpload(String filename, String data, int fileType) =>
-      '{"cmd":"file_upload","filename":${_q(filename)},"data":${_q(data)},"file_type":$fileType}';
 
   static String _q(String s) =>
       '"${s.replaceAll('\\', '\\\\').replaceAll('"', '\\"')}"';

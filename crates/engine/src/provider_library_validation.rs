@@ -36,23 +36,21 @@ pub(super) fn policy_for_provider(provider: &str) -> &'static dyn LibraryPolicy 
 
 impl LibraryPolicy for XAirLibraryPolicy {
     fn output_eq(&self, eq: &StoredOutputEq, what: &str) -> Result<(), String> {
-        {
-            for row in &eq.targets {
-                if !matches!(
-                    row.target.as_str(),
-                    "bus/01" | "bus/02" | "bus/03" | "bus/04" | "bus/05" | "bus/06" | "main"
-                ) || row.mode > 2
-                    || row.gains_db.len() != 31
-                    || row.gains_db.iter().any(|g| {
-                        !(-15.0..=15.0).contains(g) || (g * 2.0 - (g * 2.0).round()).abs() > 1e-4
-                    })
-                {
-                    return Err(format!("{what}: invalid XR18 output EQ"));
-                }
+        for row in &eq.targets {
+            if !matches!(
+                row.target.as_str(),
+                "bus/01" | "bus/02" | "bus/03" | "bus/04" | "bus/05" | "bus/06" | "main"
+            ) || row.mode > 2
+                || row.gains_db.len() != 31
+                || row.gains_db.iter().any(|g| {
+                    !(-15.0..=15.0).contains(g) || (g * 2.0 - (g * 2.0).round()).abs() > 1e-4
+                })
+            {
+                return Err(format!("{what}: invalid XR18 output EQ"));
             }
-            if eq.targets.len() != 7 {
-                return Err(format!("{what}: incomplete XR18 output EQ roster"));
-            }
+        }
+        if eq.targets.len() != 7 {
+            return Err(format!("{what}: incomplete XR18 output EQ roster"));
         }
         Ok(())
     }
@@ -65,24 +63,22 @@ impl LibraryPolicy for XAirLibraryPolicy {
     }
 
     fn monitor(&self, monitor: &StoredMonitor, what: &str) -> Result<(), String> {
-        {
-            for row in &monitor.values {
-                let max = match row.id.as_str() {
-                    "level" | "trim" | "dim_gain" => None,
-                    "source" => Some(14.0),
-                    "channel_mode" | "bus_mode" | "dim" | "mono" | "mute" | "dim_pfl" => Some(1.0),
-                    _ => return Err(format!("{what}: unknown XR18 monitor ID")),
-                };
-                if match max {
-                    Some(max) => row.value.fract() != 0.0 || !(0.0..=max).contains(&row.value),
-                    None => !(0.0..=1.0).contains(&row.value),
-                } {
-                    return Err(format!("{what}: invalid XR18 monitor value"));
-                }
+        for row in &monitor.values {
+            let max = match row.id.as_str() {
+                "level" | "trim" | "dim_gain" => None,
+                "source" => Some(14.0),
+                "channel_mode" | "bus_mode" | "dim" | "mono" | "mute" | "dim_pfl" => Some(1.0),
+                _ => return Err(format!("{what}: unknown XR18 monitor ID")),
+            };
+            if match max {
+                Some(max) => row.value.fract() != 0.0 || !(0.0..=max).contains(&row.value),
+                None => !(0.0..=1.0).contains(&row.value),
+            } {
+                return Err(format!("{what}: invalid XR18 monitor value"));
             }
-            if monitor.values.len() != 10 {
-                return Err(format!("{what}: incomplete XR18 monitor roster"));
-            }
+        }
+        if monitor.values.len() != 10 {
+            return Err(format!("{what}: incomplete XR18 monitor roster"));
         }
         Ok(())
     }

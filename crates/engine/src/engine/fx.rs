@@ -197,47 +197,15 @@ impl Engine {
     pub(super) async fn read_fx_seed_rows(&self) -> Vec<FxSlotRt> {
         let drv = self.active_drv();
         if drv.fx_flavor() == FxFlavor::Design {
-            return drv
-                .fx_snapshot()
-                .iter()
-                .enumerate()
-                .map(|(i, s)| FxSlotRt {
-                    slot: (i + 1) as u8,
-                    fx_type: s.fx_type.clone(),
-                    on: s.on,
-                    bypass: s.bypass,
-                    params: param_vec_to_map(&s.fx_type, &s.params),
-                })
-                .collect();
+            return design_rows(drv.as_ref());
         }
-        (1..=drv.fx_slot_count() as u8)
-            .map(|slot| FxSlotRt {
-                slot,
-                fx_type: "-".to_string(),
-                on: true,
-                bypass: false,
-                params: Default::default(),
-            })
-            .collect()
+        placeholder_rows(drv.fx_slot_count())
     }
 
     /// Synchronous FX cache rebuild for construction (the default driver
     /// is always sim here).
     pub(super) fn refresh_fx_cache_sync(&self) {
-        let rows: Vec<FxSlotRt> = self
-            .drv("sim")
-            .fx_snapshot()
-            .iter()
-            .enumerate()
-            .map(|(i, s)| FxSlotRt {
-                slot: (i + 1) as u8,
-                fx_type: s.fx_type.clone(),
-                on: s.on,
-                bypass: s.bypass,
-                params: param_vec_to_map(&s.fx_type, &s.params),
-            })
-            .collect();
-        *self.fx_cache.write().unwrap() = rows;
+        *self.fx_cache.write().unwrap() = design_rows(self.drv("sim").as_ref());
     }
 
     /// Read FX rows from the active driver (design racks fully mirrored;
@@ -248,18 +216,7 @@ impl Engine {
     pub(super) async fn read_fx_rows(&self) -> Vec<FxSlotRt> {
         let drv = self.active_drv();
         if drv.fx_flavor() == FxFlavor::Design {
-            return drv
-                .fx_snapshot()
-                .iter()
-                .enumerate()
-                .map(|(i, s)| FxSlotRt {
-                    slot: (i + 1) as u8,
-                    fx_type: s.fx_type.clone(),
-                    on: s.on,
-                    bypass: s.bypass,
-                    params: param_vec_to_map(&s.fx_type, &s.params),
-                })
-                .collect();
+            return design_rows(drv.as_ref());
         }
         if drv.fx_flavor() == FxFlavor::Numbered {
             let mut rows = Vec::new();
@@ -272,15 +229,7 @@ impl Engine {
         // path, writes are fire-and-forget there). Placeholder rows stay
         // placeholders: never inherit sim-seeded rows (or any unverified
         // state) as `prev`, the UI renders " " honestly.
-        (1..=drv.fx_slot_count() as u8)
-            .map(|slot| FxSlotRt {
-                slot,
-                fx_type: "-".to_string(),
-                on: true,
-                bypass: false,
-                params: Default::default(),
-            })
-            .collect()
+        placeholder_rows(drv.fx_slot_count())
     }
 
     /// Best-effort live read of one numbered-rack FX slot: type first
@@ -462,6 +411,34 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Design-rack rows mirrored from the driver's in-memory rack.
+fn design_rows(drv: &dyn DynDriver) -> Vec<FxSlotRt> {
+    drv.fx_snapshot()
+        .iter()
+        .enumerate()
+        .map(|(i, s)| FxSlotRt {
+            slot: (i + 1) as u8,
+            fx_type: s.fx_type.clone(),
+            on: s.on,
+            bypass: s.bypass,
+            params: param_vec_to_map(&s.fx_type, &s.params),
+        })
+        .collect()
+}
+
+/// Honest placeholder rows for slots whose state has not been read.
+fn placeholder_rows(count: usize) -> Vec<FxSlotRt> {
+    (1..=count as u8)
+        .map(|slot| FxSlotRt {
+            slot,
+            fx_type: "-".to_string(),
+            on: true,
+            bypass: false,
+            params: Default::default(),
+        })
+        .collect()
 }
 
 /// Map a sim slot's positional param vector onto design param ids.

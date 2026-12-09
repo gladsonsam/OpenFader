@@ -1,50 +1,49 @@
 //! Input field validation, canonical mapping, verified reads and push decoding.
 use crate::addrs::INPUT_COUNT;
 use crate::assignments::MEMBERSHIP_ALIASES;
-use crate::preamp::selected_preamp_strip;
+use crate::preamp::{preamp_route, routed_preamp, selected_preamp_strip};
 use crate::{addrs, Dl32sDriver};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use openfader_transport::mackie::VALUE_TYPE_PARAM;
 
-/// Canonical id -> native table key for renamed leaves (`None` = same name).
+/// Canonical id -> native table key for renamed leaves.
 /// Pure renames only — unit conversions (pan) and domain guards (modes)
 /// stay as explicit arms in `set_param`/`get_param`/decode.
+const RENAMES: &[(&str, &str)] = &[
+    ("lr_assign", "main_assign"),
+    ("link", "stereo_link"),
+    ("color", "colour"),
+    ("gate_thr", "gate_threshold"),
+    ("gate_att", "gate_attack"),
+    ("gate_rel", "gate_release"),
+    ("comp_thr", "comp_threshold"),
+    ("comp_makeup", "comp_gain"),
+    ("comp_att", "comp_attack"),
+    ("comp_rel", "comp_release"),
+];
+
+fn renames() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    MEMBERSHIP_ALIASES.iter().chain(RENAMES)
+}
+
+/// Canonical id -> native table key (`None` = same name).
 pub(super) fn alias_target(param: &str) -> Option<&'static str> {
-    if let Some((_, native)) = MEMBERSHIP_ALIASES.iter().find(|(id, _)| *id == param) {
-        return Some(*native);
-    }
-    Some(match param {
-        "lr_assign" => "main_assign",
-        "link" => "stereo_link",
-        "color" => "colour",
-        "gate_thr" => "gate_threshold",
-        "gate_att" => "gate_attack",
-        "gate_rel" => "gate_release",
-        "comp_thr" => "comp_threshold",
-        "comp_makeup" => "comp_gain",
-        "comp_att" => "comp_attack",
-        "comp_rel" => "comp_release",
-        _ => return None,
-    })
+    renames().find(|(id, _)| *id == param).map(|(_, key)| *key)
 }
 
 pub(super) fn canonical_for_table_key(key: &str) -> Option<&'static str> {
-    if let Some((id, _)) = MEMBERSHIP_ALIASES.iter().find(|(_, native)| *native == key) {
-        return Some(*id);
+    renames()
+        .find(|(_, native)| *native == key)
+        .map(|(id, _)| *id)
+}
+
+/// Preamp fields live on the physical input strip, not the routed strip.
+fn field_table(table: &'static addrs::ChannelBlock, key: &str) -> &'static addrs::ChannelBlock {
+    if matches!(key, "gain" | "phantom") {
+        addrs::dl32s_inputs()
+    } else {
+        table
     }
-    Some(match key {
-        "main_assign" => "lr_assign",
-        "stereo_link" => "link",
-        "colour" => "color",
-        "gate_threshold" => "gate_thr",
-        "gate_attack" => "gate_att",
-        "gate_release" => "gate_rel",
-        "comp_threshold" => "comp_thr",
-        "comp_gain" => "comp_makeup",
-        "comp_attack" => "comp_att",
-        "comp_release" => "comp_rel",
-        _ => return None,
-    })
 }
 
 /// Generic send slot -> native table key. `send1-8` ride the aux sends
@@ -61,6 +60,14 @@ pub(super) fn send_table_key(param: &str) -> Option<String> {
         _ => return None,
     };
     Some(native)
+}
+
+/// Wire pan -1.0..+1.0 back out to canonical -100..+100.
+fn pan_out(value: ParamValue) -> ParamValue {
+    match value {
+        ParamValue::Float(v) => ParamValue::Float(v * 100.0),
+        other => other,
+    }
 }
 
 pub(super) fn decode_colour(raw: u32) -> f32 {
@@ -105,11 +112,7 @@ impl Dl32sDriver {
         expected: Option<&std::collections::BTreeMap<String, ParamValue>>,
     ) -> anyhow::Result<()> {
         let (table, channel) = crate::strips::resolve(strip)?;
-        let field = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().field(key)?
-        } else {
-            table.field(key)?
-        };
+        let field = field_table(table, key).field(key)?;
         anyhow::ensure!(
             crate::strips::supports(table, key),
             "Control unavailable for this strip family"
@@ -158,13 +161,9 @@ impl Dl32sDriver {
             (enc, got) => anyhow::bail!("{key} has {enc:?} encoding, got {got:?}"),
         };
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let route = if matches!(key, "gain" | "phantom") {
-            Some(
-                session
-                    .cached_range::<3>(table.address(channel, "source_a")?)
-                    .ok_or_else(|| anyhow::anyhow!("preamp routing context is unavailable"))?,
-            )
+            Some(preamp_route(session, table, channel)?)
         } else {
             None
         };
@@ -185,25 +184,11 @@ impl Dl32sDriver {
                 );
             }
         }
-        let physical = if let Some([a, b, selected]) = route {
-            let source = match selected {
-                1 => a,
-                0 => b,
-                _ => anyhow::bail!("preamp source selection is unavailable"),
-            };
-            anyhow::ensure!(
-                (1000..=1031).contains(&source),
-                "preamp unavailable for selected input source"
-            );
-            source - 999
-        } else {
-            channel
+        let physical = match route {
+            Some(route) => routed_preamp(route)?,
+            None => channel,
         };
-        let addr = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().address(physical, key)?
-        } else {
-            table.address(physical, key)?
-        };
+        let addr = field_table(table, key).address(physical, key)?;
 
         match out {
             Out::Int(v) => session.write_int(addr, v, VALUE_TYPE_PARAM).await,
@@ -234,24 +219,18 @@ impl Dl32sDriver {
         let output_key = self.resolve_output_send_key(key)?;
         let key = output_key.as_str();
         let (table, channel) = crate::strips::resolve(strip)?;
-        let field = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().field(key)?
-        } else {
-            table.field(key)?
-        };
+        let field = field_table(table, key).field(key)?;
         anyhow::ensure!(
             crate::strips::supports(table, key),
             "Control unavailable for this strip family"
         );
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         if let Some((number, leaf @ ("pan" | "mute"))) =
             key.strip_prefix("aux").and_then(|s| s.split_once('_'))
         {
             let target = format!("bus/{:02}", number.parse::<u32>()?);
-            let pair = crate::output_links::pairs()
-                .iter()
-                .find(|p| p.members.contains(&target))
+            let pair = crate::output_links::pair_for(&target)
                 .ok_or_else(|| anyhow::anyhow!("Send pan destination unavailable"))?;
             let member = pair
                 .members
@@ -265,35 +244,25 @@ impl Dl32sDriver {
             );
         }
         let physical = if key == "stereo_link" {
-            if !channel.is_multiple_of(2) {
-                channel
-            } else {
-                channel - 1
-            }
+            channel - (channel - 1) % 2
         } else if matches!(key, "gain" | "phantom") {
             selected_preamp_strip(session, strip)?
         } else {
             channel
         };
-        let addr = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().address(physical, key)?
-        } else {
-            table.address(physical, key)?
-        };
-        let raw = if verified {
-            session.cached_verified(addr)
-        } else {
-            session.cached(addr)
-        }
-        .ok_or_else(|| anyhow::anyhow!("{key}: no desk-confirmed value yet"))?;
-        if key == "stereo_link" {
-            let peer = table.address(physical + 1, key)?;
-            let other = if verified {
-                session.cached_verified(peer)
+        let read = |address| {
+            if verified {
+                session.cached_verified(address)
             } else {
-                session.cached(peer)
+                session.cached(address)
             }
-            .ok_or_else(|| anyhow::anyhow!("link: no confirmed partner state"))?;
+        };
+        let addr = field_table(table, key).address(physical, key)?;
+        let raw =
+            read(addr).ok_or_else(|| anyhow::anyhow!("{key}: no desk-confirmed value yet"))?;
+        if key == "stereo_link" {
+            let other = read(table.address(physical + 1, key)?)
+                .ok_or_else(|| anyhow::anyhow!("link: no confirmed partner state"))?;
             anyhow::ensure!(raw <= 1 && other <= 1, "Unknown stereo link state");
             Ok(ParamValue::Bool(raw != 0 || other != 0))
         } else if key == "colour" {
@@ -311,10 +280,9 @@ impl Dl32sDriver {
     /// words. Display/health paths use the inclusive
     /// [`MixerDriver::get_fader`] instead (continuity, no proof claimed).
     pub(super) async fn verified_fader(&self, addr: u32) -> anyhow::Result<f32> {
-        let guard = self.session().await?;
-        let raw = guard
-            .as_ref()
-            .expect("checked above")
+        let raw = self
+            .session()
+            .await?
             .cached_verified(addr)
             .ok_or_else(|| anyhow::anyhow!("fader: no desk-confirmed value yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -322,10 +290,8 @@ impl Dl32sDriver {
 
     /// Desk-proven mute read (verification path — see [`verified_fader`](Self::verified_fader)).
     pub(super) async fn verified_mute(&self, addr: u32) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
+        self.session()
+            .await?
             .cached_verified(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("mute: no desk-confirmed value yet"))
@@ -333,10 +299,8 @@ impl Dl32sDriver {
 
     /// Desk-proven name read (verification path — see [`verified_fader`](Self::verified_fader)).
     pub(super) async fn verified_name(&self, ch: u32) -> anyhow::Result<String> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
+        self.session()
+            .await?
             .name_slot_verified(ch)
             .ok_or_else(|| anyhow::anyhow!("name: no desk-confirmed value yet"))
     }
@@ -344,7 +308,7 @@ impl Dl32sDriver {
     /// Desk-proven raw u32 read (verification path for assign membership).
     /// Display paths use [`request_value_u32`](Self::request_value_u32).
     pub(super) async fn verified_value_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
-        self.request_value_verified_u32(address).await
+        Ok(self.session().await?.cached_verified(address))
     }
 
     /// Display/snapshot continuity for routing. Includes an acknowledged
@@ -355,25 +319,14 @@ impl Dl32sDriver {
             "b" => "source_b",
             _ => anyhow::bail!("dl32s: choose routing target A or B"),
         };
-        let (table, n) = crate::strips::resolve(strip)?;
-        let address = table.address(n, leaf)?;
+        let address = crate::strips::address(strip, leaf)?;
         self.request_value_u32(address)
             .await?
             .ok_or_else(|| anyhow::anyhow!("dl32s: source unavailable"))
     }
 
     pub async fn request_value_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
-        let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
-        Ok(session.cached(address))
-    }
-
-    /// Desk-proven variant of [`request_value_u32`](Self::request_value_u32):
-    /// withholds own-write-pending words (no desk proof).
-    pub async fn request_value_verified_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
-        let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
-        Ok(session.cached_verified(address))
+        Ok(self.session().await?.cached(address))
     }
 }
 impl Dl32sDriver {
@@ -424,12 +377,11 @@ impl Dl32sDriver {
             // across 32 channels): modern=0/vintage=1 per Mackie convention
             // (polarity assumed — the desk accepts both, labels may swap).
             // Anything else is rejected before it reaches the wire.
-            ("comp_mode", ParamValue::Float(v)) => {
+            (key @ ("comp_mode" | "gate_mode" | "eq_mode"), ParamValue::Float(v)) => {
                 if v != 0.0 && v != 1.0 {
-                    anyhow::bail!("dl32s: comp_mode must be 0 or 1, got {v}");
+                    anyhow::bail!("dl32s: {key} must be 0 or 1, got {v}");
                 }
-                self.set_field(strip, "comp_mode", ParamValue::Float(v))
-                    .await
+                self.set_field(strip, key, ParamValue::Float(v)).await
             }
             ("comp_knee", ParamValue::Float(v)) => {
                 if v != 0.0 && v != 1.0 {
@@ -438,58 +390,17 @@ impl Dl32sDriver {
                 self.set_field(strip, "comp_knee", ParamValue::Float(v))
                     .await
             }
-            // Gate attack uses the canonical alias path below (gate_attack
-            // in the native table); modes retain their explicit domain guards.
-            ("gate_mode", ParamValue::Float(v)) => {
-                if v != 0.0 && v != 1.0 {
-                    anyhow::bail!("dl32s: gate_mode must be 0 or 1, got {v}");
-                }
-                self.set_field(strip, "gate_mode", ParamValue::Float(v))
-                    .await
-            }
-            ("eq_mode", ParamValue::Float(v)) => {
-                if v != 0.0 && v != 1.0 {
-                    anyhow::bail!("dl32s: eq_mode must be 0 or 1, got {v}");
-                }
-                self.set_field(strip, "eq_mode", ParamValue::Float(v)).await
-            }
             ("eq1_type" | "eq2_type" | "eq3_type" | "eq4_type", ParamValue::Float(v)) => {
                 if !(0.0..=5.0).contains(&v) {
                     anyhow::bail!("dl32s: {param} must be 0..=5, got {v}");
                 }
                 self.set_field(strip, param, ParamValue::Float(v)).await
             }
-            (key, ParamValue::Float(v)) => {
-                if let Some(alias) = alias_target(key) {
-                    return self.set_field(strip, alias, ParamValue::Float(v)).await;
-                }
-                // Generic send slots ride the aux/FX leaves; send pans are
-                // canonical -100..+100 vs wire -1.0..+1.0.
-                if let Some(mapped) = send_table_key(key) {
-                    let w = if mapped.ends_with("_pan") {
-                        v / 100.0
-                    } else {
-                        v
-                    };
-                    return self.set_field(strip, &mapped, ParamValue::Float(w)).await;
-                }
-                self.set_field(strip, key, ParamValue::Float(v)).await
-            }
+            // Renames (e.g. gate_att -> gate_attack), else the raw table key
+            // (experts only). Send slots took the guarded lane above.
             (key, v) => {
-                if let Some(alias) = alias_target(key) {
-                    return self.set_field(strip, alias, v).await;
-                }
-                // Generic send slots ride the aux/FX leaves; anything else
-                // falls through to the raw table key (experts only).
-                let owned;
-                let table_key = match send_table_key(key) {
-                    Some(mapped) => {
-                        owned = mapped;
-                        &owned
-                    }
-                    None => key,
-                };
-                self.set_field(strip, table_key, v).await
+                self.set_field(strip, alias_target(key).unwrap_or(key), v)
+                    .await
             }
         }
     }
@@ -505,13 +416,11 @@ impl Dl32sDriver {
     ) -> anyhow::Result<ParamValue> {
         match param {
             "fader" => {
-                let (table, ch) = crate::strips::resolve(strip)?;
-                let addr = table.address(ch, "fader")?;
+                let addr = crate::strips::address(strip, "fader")?;
                 self.verified_fader(addr).await.map(ParamValue::Float)
             }
             "mute" => {
-                let (table, ch) = crate::strips::resolve(strip)?;
-                let addr = table.address(ch, "mute")?;
+                let addr = crate::strips::address(strip, "mute")?;
                 self.verified_mute(addr).await.map(ParamValue::Bool)
             }
             "name" => {
@@ -519,24 +428,19 @@ impl Dl32sDriver {
                 self.verified_name(ch).await.map(ParamValue::Text)
             }
             // Wire pan -1.0..+1.0 back out to canonical -100..+100.
-            "pan" => match self.get_field(strip, "pan").await? {
-                ParamValue::Float(v) => Ok(ParamValue::Float(v * 100.0)),
-                other => Ok(other),
-            },
+            "pan" => self.get_field(strip, "pan").await.map(pan_out),
             key => {
                 // Renames, then send slots, then the raw table key.
                 if let Some(alias) = alias_target(key) {
                     return self.get_field(strip, alias).await;
                 }
                 if let Some(mapped) = send_table_key(key) {
-                    let pv = self.get_field(strip, &mapped).await?;
-                    if mapped.ends_with("_pan") {
-                        return match pv {
-                            ParamValue::Float(v) => Ok(ParamValue::Float(v * 100.0)),
-                            other => Ok(other),
-                        };
-                    }
-                    return Ok(pv);
+                    let value = self.get_field(strip, &mapped).await;
+                    return if mapped.ends_with("_pan") {
+                        value.map(pan_out)
+                    } else {
+                        value
+                    };
                 }
                 self.get_field(strip, key).await
             }
@@ -578,7 +482,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked session");
+        let session = &*guard;
         let (table, channel) = crate::strips::resolve(strip)?;
         let mut addresses = Vec::new();
         let mut members = vec![strip];
@@ -604,14 +508,11 @@ impl Dl32sDriver {
             }
         }
         let (relationship, native_key) = if let Some((target, role)) = &destination {
-            let native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Send connection changed"
-            );
+            let native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Send connection changed",
+            )?;
             let relationship = native
                 .output_links
                 .for_target(target, generation)
@@ -632,9 +533,7 @@ impl Dl32sDriver {
                     mapped.split_once('_').expect("native send").1
                 )
             };
-            let pair = crate::output_links::pairs()
-                .iter()
-                .find(|p| p.members.iter().any(|m| m == target))
+            let pair = crate::output_links::pair_for(target)
                 .ok_or_else(|| anyhow::anyhow!("Send pair unavailable"))?;
             addresses.extend(pair.relationship_addresses());
             if *role == "send" && (native_key.ends_with("_pan") || native_key.ends_with("_mute")) {
@@ -681,19 +580,19 @@ impl Dl32sDriver {
         let observed = session
             .verified_value_snapshot(&addresses)
             .ok_or_else(|| anyhow::anyhow!("Send link state unavailable"))?;
+        let same_relationship = || {
+            self.native_holds(generation, |n| {
+                destination.as_ref().is_none_or(|(target, _)| {
+                    n.output_links.for_target(target, generation).as_ref() == relationship.as_ref()
+                })
+            })
+        };
         let valid = || {
             session.is_alive()
                 && self.generation.load(Ordering::Acquire) == generation
                 && check(&members).is_ok()
                 && session.verified_value_snapshot(&addresses).as_ref() == Some(&observed)
-                && self.native.lock().is_ok_and(|n| {
-                    n.generation == generation
-                        && n.view.connected
-                        && destination.as_ref().is_none_or(|(target, _)| {
-                            n.output_links.for_target(target, generation).as_ref()
-                                == relationship.as_ref()
-                        })
-                })
+                && same_relationship()
         };
         anyhow::ensure!(valid(), "Send scope, relationship or policy changed");
         session
@@ -714,13 +613,7 @@ impl Dl32sDriver {
                         .iter()
                         .zip(&observed)
                         .all(|(now, old)| now.0 == old.0 && now.1 == old.1))
-                && self.native.lock().is_ok_and(|n| n.generation == generation
-                    && n.view.connected
-                    && destination.as_ref().is_none_or(|(target, _)| n
-                        .output_links
-                        .for_target(target, generation)
-                        .as_ref()
-                        == relationship.as_ref())),
+                && same_relationship(),
             "Send accepted; context changed, result uncertain"
         );
         Ok(())

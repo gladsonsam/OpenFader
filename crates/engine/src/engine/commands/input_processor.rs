@@ -187,8 +187,7 @@ impl Engine {
                     key: self.active_strip_key(ch),
                     authority: Some("verified".into()),
                 });
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
             }
             Ok(snapshot)
         }

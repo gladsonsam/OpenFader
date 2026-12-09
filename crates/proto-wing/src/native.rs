@@ -14,6 +14,12 @@ pub struct Definition {
     pub read_only: bool,
     pub kind: Kind,
 }
+/// The definition addressed by OSC child `name`, if any.
+pub(crate) fn child<'a>(defs: &'a [Definition], name: &str) -> Option<&'a Definition> {
+    defs.iter()
+        .find(|def| def.address_name().is_ok_and(|child| child == name))
+}
+
 impl Definition {
     /// OSC child address: named leaves use their native name; indexed nodes
     /// use the documented 1-based index, never the display label.

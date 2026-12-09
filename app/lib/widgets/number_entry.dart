@@ -7,15 +7,13 @@ import '../ui/console.dart';
 
 /// Show a numeric entry dialog for [title]. Returns the accepted value or
 /// null when cancelled/invalid. [initial] is the live value text, [min]/[max]
-/// clamp the accepted range. [allowNegInf] accepts "-inf" as [negInfValue].
+/// clamp the accepted range.
 Future<double?> showNumberEntry({
   required BuildContext context,
   required String title,
   required String initial,
   required double min,
   required double max,
-  bool allowNegInf = false,
-  double negInfValue = 0,
 }) {
   final ctl = TextEditingController(text: initial);
   String? error;
@@ -62,8 +60,8 @@ Future<double?> showNumberEntry({
                   contentPadding:
                       const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                 ),
-                onSubmitted: (_) => _submit(context, ctl, setState, min, max,
-                    allowNegInf, negInfValue, (e) => error = e),
+                onSubmitted: (_) => _submit(
+                    context, ctl, setState, min, max, (e) => error = e),
               ),
               const SizedBox(height: 6),
               Text(
@@ -84,8 +82,8 @@ Future<double?> showNumberEntry({
             label: 'Set',
             variant: ConsoleButtonVariant.primary,
             size: ConsoleButtonSize.regular,
-            onPressed: () => _submit(context, ctl, setState, min, max,
-                allowNegInf, negInfValue, (e) => error = e),
+            onPressed: () => _submit(
+                context, ctl, setState, min, max, (e) => error = e),
           ),
         ],
       ),
@@ -99,14 +97,8 @@ void _submit(
     StateSetter setState,
     double min,
     double max,
-    bool allowNegInf,
-    double negInfValue,
     void Function(String? e) setError) {
   final raw = ctl.text.trim().toLowerCase().replaceAll(',', '.');
-  if (allowNegInf && (raw == '-inf' || raw == '-∞' || raw == '−∞')) {
-    Navigator.pop(context, negInfValue);
-    return;
-  }
   final v = double.tryParse(raw.replaceAll('−', '-'));
   if (v == null || !v.isFinite) {
     setState(() => setError('Enter a number.'));

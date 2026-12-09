@@ -10,9 +10,7 @@ use openfader_core::{StripFamily, StripId, StripKind};
 
 /// OSC control port for the whole X32/M32 family.
 pub const PORT: u16 = 10023;
-pub const XREMOTE: &str = "/xremote";
 pub const INFO: &str = "/info";
-pub const STATUS: &str = "/status";
 /// Fire-and-forget clear-solo (`1` = clear, like pressing CLEAR SOLO).
 pub const CLEAR_SOLO: &str = "/-action/clearsolo";
 
@@ -245,9 +243,6 @@ pub const OUTPUT_PLANES: &[(&str, &str, u16, bool)] = &[
     ("rec", "Recorder outputs", 2, false),
 ];
 
-/// Output-patch source count: wire int `0..76`.
-pub const OUTPUT_SRC_COUNT: i32 = 77;
-
 /// FX insert-source selector: slots 1..4 only, sides L/R, wire int
 /// `0..17` (`INS`, `MIX1..16`, `M/C`; protocol reference v4.09-02 p.40). The
 /// routing-plane canonical identity is 1-based `{Source} {index}`
@@ -255,11 +250,6 @@ pub const OUTPUT_SRC_COUNT: i32 = 77;
 /// correctly and never collides with the cleared input-source `0`.
 pub const FX_SOURCE_SLOTS: u8 = 4;
 pub const FX_SOURCE_COUNT: i32 = 18;
-
-/// Output phase-invert leaf: documented on `main`, `aux`, `p16`,
-/// `aes` (the document lists no `rec` invert leaf, so `rec` invert
-/// reads may honestly report unavailable).
-pub const OUTPUT_INVERT_LEAF: &str = "invert";
 
 /// Per-physical-output delay leaves: `main` outputs only
 /// (protocol reference v4.09-02 p.40: `/outputs/main/NN/delay/on|time`).
@@ -303,18 +293,8 @@ pub fn fx_source_index(source: &str) -> anyhow::Result<i32> {
 /// OFF, Main L/R/M-C, MixBus 01..16, Matrix 1..6, direct outs, Monitor,
 /// Talkback).
 pub fn output_source_label(index: i32) -> anyhow::Result<String> {
-    Ok(match index {
-        0 => "Off 1".to_string(),
-        1..=3 => format!("Main {}", index),
-        4..=19 => format!("MixBus {}", index - 3),
-        20..=25 => format!("Matrix {}", index - 19),
-        26..=57 => format!("DirCh {}", index - 25),
-        58..=65 => format!("DirAux {}", index - 57),
-        66..=73 => format!("DirFx {}", index - 65),
-        74..=75 => format!("Monitor {}", index - 73),
-        76 => "Talkback 1".to_string(),
-        _ => anyhow::bail!("x32: output source {index} out of range 0..76"),
-    })
+    crate::routing::grouped_source_label(crate::routing::OUTPUT_SOURCE_GROUPS, index)
+        .ok_or_else(|| anyhow::anyhow!("x32: output source {index} out of range 0..76"))
 }
 
 /// `(group, index-in-group)` for an output-patch source label.

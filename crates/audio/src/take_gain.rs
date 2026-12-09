@@ -27,7 +27,7 @@ pub fn block(bytes: &mut [u8], gain: f64) {
         return;
     }
     for b in bytes.as_chunks_mut::<3>().0 {
-        let value = i32::from_le_bytes([b[0], b[1], b[2], if b[2] & 128 == 0 { 0 } else { 255 }]);
+        let value = crate::pcm24_sample(b);
         b.copy_from_slice(&pcm24(value, gain).to_le_bytes()[..3]);
     }
 }

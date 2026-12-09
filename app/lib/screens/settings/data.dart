@@ -3,12 +3,7 @@ part of '../settings.dart';
 class _DataDetail extends StatelessWidget {
   final SettingsStore store;
   final void Function(String) toast;
-  final Future<void> Function({
-    required String title,
-    required String body,
-    required String action,
-    required Future<void> Function() onConfirm,
-  }) confirm;
+  final _SettingsConfirm confirm;
 
   const _DataDetail({
     required this.store,
@@ -21,6 +16,27 @@ class _DataDetail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    Widget action(
+            {required String label,
+            bool danger = false,
+            required String title,
+            required String Function() body,
+            required String confirmLabel,
+            required Future<void> Function() run,
+            required String done}) =>
+        _ActionRow(
+          label: label,
+          danger: danger,
+          onTap: () => confirm(
+            title: title,
+            body: body(),
+            action: confirmLabel,
+            onConfirm: () async {
+              await run();
+              toast(done);
+            },
+          ),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -52,78 +68,53 @@ class _DataDetail extends StatelessWidget {
         _Section(
           title: 'Manage data',
           children: [
-            _ActionRow(
-              label: 'Clear cache',
-              onTap: () => confirm(
+            action(
+                label: 'Clear cache',
                 title: 'Clear cache?',
-                body:
+                body: () =>
                     'Temporary app files will be removed. Local mixes, scenes/shows, saved mixers and preferences will stay.',
-                action: 'Clear cache',
-                onConfirm: () async {
-                  await store.clearCache();
-                  toast('Cache cleared');
-                },
-              ),
-            ),
-            _ActionRow(
-              label: 'Forget saved mixers',
-              onTap: () => confirm(
+                confirmLabel: 'Clear cache',
+                run: store.clearCache,
+                done: 'Cache cleared'),
+            action(
+                label: 'Forget saved mixers',
                 title: 'Forget saved mixers?',
-                body:
+                body: () =>
                     '${store.recents.items.length} saved mixer(s) will be removed from this device. Your mixes will stay.',
-                action: 'Forget mixers',
-                onConfirm: () async {
-                  await store.forgetMixers();
-                  toast('Saved mixers forgotten');
-                },
-              ),
-            ),
-            _ActionRow(
-              label: 'Reset preferences',
-              onTap: () => confirm(
+                confirmLabel: 'Forget mixers',
+                run: store.forgetMixers,
+                done: 'Saved mixers forgotten'),
+            action(
+                label: 'Reset preferences',
                 title: 'Reset preferences?',
-                body:
+                body: () =>
                     'Display, meter and connection preferences will return to their defaults. Saved mixes and mixer addresses will stay.',
-                action: 'Reset preferences',
-                onConfirm: () async {
-                  await store.resetPrefs();
-                  toast('Preferences reset');
-                },
-              ),
-            ),
+                confirmLabel: 'Reset preferences',
+                run: store.resetPrefs,
+                done: 'Preferences reset'),
           ],
         ),
         _Section(
           title: 'Reset',
           children: [
-            _ActionRow(
-              label: 'Delete local mixes',
-              danger: true,
-              onTap: () => confirm(
+            action(
+                label: 'Delete local mixes',
+                danger: true,
                 title: 'Delete local mixes?',
-                body:
+                body: () =>
                     '${store.mixes.mixes.length} local mix(es) and local backups will be removed. Scenes/shows and processor presets will stay. Export a backup first if you want to keep them.',
-                action: 'Delete mixes',
-                onConfirm: () async {
-                  await store.deleteMixes();
-                  toast('Local mixes deleted');
-                },
-              ),
-            ),
-            _ActionRow(
-              label: 'Reset all app data',
-              danger: true,
-              onTap: () => confirm(
+                confirmLabel: 'Delete mixes',
+                run: store.deleteMixes,
+                done: 'Local mixes deleted'),
+            action(
+                label: 'Reset all app data',
+                danger: true,
                 title: 'Reset all app data?',
-                body:
+                body: () =>
                     'Local scenes/shows will be reset through the engine first, then local mixes, backups, processor presets, saved mixers, cache and preferences will be removed. Access limits and their passcode will stay. Unlock access policy before continuing. A connected mixer will not be reset.',
-                action: 'Reset app data',
-                onConfirm: () async {
-                  await store.fullReset();
-                  toast('App data reset');
-                },
-              ),
-            ),
+                confirmLabel: 'Reset app data',
+                run: store.fullReset,
+                done: 'App data reset'),
           ],
         ),
       ],

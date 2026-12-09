@@ -13,14 +13,11 @@ pub(crate) struct Lease {
 impl Dl32sDriver {
     fn analyzer_rows(&self) -> anyhow::Result<Vec<DestinationControl>> {
         let generation = self.generation.load(Ordering::Acquire);
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Analyzer cache unavailable"))?;
-        anyhow::ensure!(
-            native.generation == generation && native.view.connected,
-            "Analyzer connection unavailable"
-        );
+        let native = self.native_at(
+            generation,
+            "Analyzer cache unavailable",
+            "Analyzer connection unavailable",
+        )?;
         let rows: Vec<_> = native
             .globals
             .controls(generation)
@@ -88,13 +85,7 @@ impl Dl32sDriver {
                 return Ok(());
             }
         }
-        let mut rows = match self.analyzer_rows() {
-            Ok(rows) => rows,
-            Err(error) => {
-                *lease = None;
-                return Err(error);
-            }
-        };
+        let mut rows = self.analyzer_rows().inspect_err(|_| *lease = None)?;
         // Peer/ABA changes relinquish ownership. Never restore across them.
         if lease.as_ref().is_some_and(|old| old.selected != rows) {
             *lease = None;
@@ -104,7 +95,7 @@ impl Dl32sDriver {
             Some(StripId(32..=33)) => Some(5000.0),
             _ => None,
         };
-        if selector.is_none() {
+        let Some(selector) = selector else {
             if let Some(old) = lease.take() {
                 // Restore enable first, then source, guarded at each step.
                 for id in ["enable", "source"] {
@@ -123,7 +114,7 @@ impl Dl32sDriver {
                 "Analyzer source is unavailable for this strip"
             );
             return Ok(());
-        }
+        };
         anyhow::ensure!(
             !owner.is_empty(),
             "Analyzer acquisition requires a client owner"
@@ -133,8 +124,7 @@ impl Dl32sDriver {
             .map_or_else(|| rows.clone(), |old| old.original.clone());
         *lease = None;
         // A failed/uncertain write must not grant restoration ownership.
-        self.analyzer_write(&mut rows, "source", selector.expect("checked"))
-            .await?;
+        self.analyzer_write(&mut rows, "source", selector).await?;
         self.analyzer_write(&mut rows, "enable", 1.0).await?;
         *lease = Some(Lease {
             owner: owner.into(),

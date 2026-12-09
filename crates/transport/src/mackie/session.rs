@@ -92,8 +92,38 @@ struct ValueStore {
     pending: HashSet<u32>,
 }
 
+impl ValueStore {
+    /// Cache an acknowledged own write as accepted-but-unverified.
+    fn record_own_write(&mut self, address: u32, raw: u32) {
+        self.values.insert(address, raw);
+        self.pending.insert(address);
+    }
+
+    /// Desk-observed `(raw, revision, receipt)`, withheld while own-write pending.
+    fn verified(&self, address: &u32) -> Option<(u32, u64, u64)> {
+        if self.pending.contains(address) {
+            return None;
+        }
+        self.observed.get(address).copied()
+    }
+
+    /// Cached word, withheld while own-write pending.
+    fn verified_raw(&self, address: u32) -> Option<u32> {
+        if self.pending.contains(&address) {
+            return None;
+        }
+        self.values.get(&address).copied()
+    }
+
+    /// All-or-nothing verified capture of `addresses` under one lock.
+    fn verified_snapshot(&self, addresses: &[u32]) -> Option<Vec<(u32, u64, u64)>> {
+        addresses.iter().map(|a| self.verified(a)).collect()
+    }
+}
+
 /// Channel-name slots with own-write provenance under ONE lock (same
 /// atomicity contract as [`ValueStore`]).
+#[derive(Default)]
 struct NameStore {
     observed: HashMap<u32, (String, u64, u64)>,
     sequence: u64,
@@ -113,17 +143,12 @@ struct Caches {
     meter_blocks: StdMutex<std::collections::BTreeMap<u32, ValueBlock>>,
     info_frames: StdMutex<std::collections::BTreeMap<(u8, u8, u32), Message>>,
     snapshot_names: StdMutex<HashMap<u32, String>>,
-    current_snapshot: StdMutex<Option<u32>>,
     /// Push-only native snapshot record (verified desk evidence): written
     /// EXCLUSIVELY by the receive loop when a genuine desk snapshot push
-    /// (recall relay / rename relay) arrives. Own-write paths
-    /// (`save_show_snapshot`'s optimistic insert, `delete_snapshot`'s
-    /// removal) touch `snapshot_names` only and never these stores, so no
-    /// readback path can mistake our own optimism for desk confirmation
-    ///, no future pending-cache laundering by construction (there is no
-    /// pending mark here at all: push writes are proof, everything else
-    /// cannot write). A fresh session starts empty (a new connect means a
-    /// new `Caches`), so stale desks never survive a session change.
+    /// (recall relay / rename relay) arrives. Own writes never touch it, so
+    /// no readback path can mistake our own optimism for desk confirmation.
+    /// A fresh session starts empty (a new connect means a new `Caches`), so
+    /// stale desks never survive a session change.
     snapshot_names_pushed: StdMutex<HashMap<u32, String>>,
     current_snapshot_pushed: StdMutex<Option<u32>>,
     snapshot_history: StdMutex<openfader_core::snapshot_history::SnapshotHistory>,
@@ -173,28 +198,28 @@ impl Caches {
         let names =
             openfader_core::snapshot_history::SnapshotNames::new(history.cursor().source_id);
         Self {
-            value_admission: StdMutex::new(None),
-            values: StdMutex::new(ValueStore::default()),
-            type2_values: StdMutex::new(ValueStore::default()),
+            value_admission: StdMutex::default(),
+            values: StdMutex::default(),
+            type2_values: StdMutex::default(),
             extra_values: StdMutex::default(),
             meter_blocks: StdMutex::default(),
             info_frames: StdMutex::default(),
-            names: StdMutex::new(NameStore {
-                observed: HashMap::new(),
-                sequence: 0,
-                received: HashMap::new(),
-                names: HashMap::new(),
-                pending: HashSet::new(),
-            }),
-            snapshot_names: StdMutex::new(HashMap::new()),
-            current_snapshot: StdMutex::new(None),
-            snapshot_names_pushed: StdMutex::new(HashMap::new()),
-            current_snapshot_pushed: StdMutex::new(None),
+            names: StdMutex::default(),
+            snapshot_names: StdMutex::default(),
+            snapshot_names_pushed: StdMutex::default(),
+            current_snapshot_pushed: StdMutex::default(),
             snapshot_history: StdMutex::new(history),
             verified_snapshot_names: StdMutex::new(names),
             snapshot_history_tx: tokio::sync::watch::channel(0).0,
             push_tx,
         }
+    }
+
+    fn clear_pushed_snapshot_names(&self) {
+        self.snapshot_names_pushed
+            .lock()
+            .expect("snapshot names poisoned")
+            .clear();
     }
 }
 
@@ -246,10 +271,8 @@ impl MackieValueCache {
         let mut missing = Vec::new();
         let mut values = Vec::with_capacity(addresses.len());
         for address in addresses {
-            match store.observed.get(address) {
-                Some(value) if value.2 > barrier.sequence && !store.pending.contains(address) => {
-                    values.push(*value)
-                }
+            match store.verified(address) {
+                Some(value) if value.2 > barrier.sequence => values.push(value),
                 _ => missing.push(*address),
             }
         }
@@ -260,27 +283,15 @@ impl MackieValueCache {
         }
     }
     pub fn verified_snapshot(&self, addresses: &[u32]) -> Option<Vec<(u32, u64, u64)>> {
-        let store = self.caches.values.lock().ok()?;
-        addresses
-            .iter()
-            .map(|a| {
-                (!store.pending.contains(a))
-                    .then(|| store.observed.get(a).copied())
-                    .flatten()
-            })
-            .collect()
+        self.caches.values.lock().ok()?.verified_snapshot(addresses)
     }
     /// Same-session type-2 evidence; ACKs cannot establish verification.
     pub fn verified_type2_snapshot(&self, addresses: &[u32]) -> Option<Vec<(u32, u64, u64)>> {
-        let store = self.caches.type2_values.lock().ok()?;
-        addresses
-            .iter()
-            .map(|a| {
-                (!store.pending.contains(a))
-                    .then(|| store.observed.get(a).copied())
-                    .flatten()
-            })
-            .collect()
+        self.caches
+            .type2_values
+            .lock()
+            .ok()?
+            .verified_snapshot(addresses)
     }
 
     /// Name evidence preserves known blanks and observed ABA revisions.
@@ -323,11 +334,7 @@ impl MackieValueCache {
     /// Value, observed-change revision, receipt sequence; own ACKs are withheld.
     /// Revisions describe received transitions, not invisible/same-value peers.
     pub fn verified(&self, address: u32) -> Option<(u32, u64, u64)> {
-        let store = self.caches.values.lock().ok()?;
-        if store.pending.contains(&address) {
-            return None;
-        }
-        store.observed.get(&address).copied()
+        self.caches.values.lock().ok()?.verified(&address)
     }
 }
 
@@ -355,11 +362,6 @@ impl MackieSession {
             .await
             .map_err(|_| anyhow::anyhow!("connect to {peer} timed out after {DIAL_TIMEOUT:?}"))??;
         stream.set_nodelay(true)?;
-        Self::from_connected_stream(stream).await
-    }
-
-    /// Wrap an already-connected stream (used by tests with loopback pairs).
-    pub async fn from_connected_stream(stream: TcpStream) -> anyhow::Result<Self> {
         let (read, write) = stream.into_split();
         let pending: Arc<StdMutex<HashMap<u8, PendingRequest>>> =
             Arc::new(StdMutex::new(HashMap::new()));
@@ -423,9 +425,13 @@ impl MackieSession {
 
     /// Best-effort shutdown: stop the background tasks. Also runs on drop.
     pub fn close(&self) {
+        self.shutdown("session closed");
+    }
+
+    fn shutdown(&self, reason: &str) {
         self.rx_task.abort();
         self.keepalive_task.abort();
-        self.fail_all_pending("session closed");
+        fail_pending(&self.pending, reason);
     }
 
     /// Task-liveness probe: true while BOTH background tasks are still
@@ -444,18 +450,6 @@ impl MackieSession {
     /// arrive without a poll sweep). Lagged receivers skip, never block.
     pub fn subscribe_pushes(&self) -> broadcast::Receiver<PushEvent> {
         self.caches.push_tx.subscribe()
-    }
-
-    fn fail_all_pending(&self, reason: &str) {
-        let senders: Vec<oneshot::Sender<PendingResult>> = {
-            self.pending
-                .lock()
-                .map(|mut p| p.drain().map(|(_, request)| request.tx).collect())
-                .unwrap_or_default()
-        };
-        for tx in senders {
-            let _ = tx.send(Err(RequestFailed(reason.to_string())));
-        }
     }
 
     fn next_seq(&self) -> u8 {
@@ -520,21 +514,20 @@ impl MackieSession {
             guard.flush().await?;
             (seq, rx)
         };
+        let forget = || {
+            if let Ok(mut p) = self.pending.lock() {
+                p.remove(&seq);
+            }
+        };
         match tokio::time::timeout(timeout, rx).await {
             Ok(Ok(Ok(msg))) => Ok(msg),
             Ok(Ok(Err(e))) => {
-                self.pending
-                    .lock()
-                    .map(|mut p| p.remove(&seq))
-                    .unwrap_or(None);
+                forget();
                 Err(e.into())
             }
             Ok(Err(_)) => anyhow::bail!("request channel closed"),
             Err(_) => {
-                self.pending
-                    .lock()
-                    .map(|mut p| p.remove(&seq))
-                    .unwrap_or(None);
+                forget();
                 anyhow::bail!("{command:?} request timed out after {timeout:?}")
             }
         }
@@ -566,48 +559,36 @@ impl MackieSession {
         let _ = self
             .send_frame_no_reply(MessageType::Request, Command::KeepAlive, vec![])
             .await;
-        let _ = self
-            .send_request(Command::ChannelInfoControl, vec![0; 8], REQUEST_TIMEOUT)
-            .await;
-        let _ = self
-            .send_request(Command::ClientHandshake, vec![], REQUEST_TIMEOUT)
-            .await;
-        let _ = self
-            .send_request(
-                Command::GeneralInfo,
-                2u32.to_be_bytes().to_vec(),
-                REQUEST_TIMEOUT,
-            )
-            .await;
-        let _ = self
-            .send_request(
+        for (command, body) in [
+            (Command::ChannelInfoControl, vec![0; 8]),
+            (Command::ClientHandshake, vec![]),
+            (Command::GeneralInfo, 2u32.to_be_bytes().to_vec()),
+            (
                 Command::MeterLayout,
                 build_meter_layout(&dl32_family_meter_addresses()),
-                REQUEST_TIMEOUT,
-            )
-            .await;
-        let _ = self
-            .send_request(
-                Command::BroadcastControl,
-                BROADCAST_CONTROL_BODY.to_vec(),
-                REQUEST_TIMEOUT,
-            )
-            .await;
-        let _ = self
-            .send_request(
-                Command::ChannelInfoControl,
-                6u32.to_be_bytes().to_vec(),
-                REQUEST_TIMEOUT,
-            )
-            .await;
+            ),
+            (Command::BroadcastControl, BROADCAST_CONTROL_BODY.to_vec()),
+            (Command::ChannelInfoControl, 6u32.to_be_bytes().to_vec()),
+        ] {
+            let _ = self.send_request(command, body, REQUEST_TIMEOUT).await;
+        }
         Ok(())
     }
 }
 
 impl Drop for MackieSession {
     fn drop(&mut self) {
-        self.rx_task.abort();
-        self.keepalive_task.abort();
-        self.fail_all_pending("session dropped");
+        self.shutdown("session dropped");
+    }
+}
+
+/// Fail every outstanding request with `reason`.
+fn fail_pending(pending: &StdMutex<HashMap<u8, PendingRequest>>, reason: &str) {
+    let senders: Vec<oneshot::Sender<PendingResult>> = pending
+        .lock()
+        .map(|mut p| p.drain().map(|(_, request)| request.tx).collect())
+        .unwrap_or_default();
+    for tx in senders {
+        let _ = tx.send(Err(RequestFailed(reason.to_string())));
     }
 }

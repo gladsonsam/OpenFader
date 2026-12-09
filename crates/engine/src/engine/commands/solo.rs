@@ -173,9 +173,7 @@ impl Engine {
                     .cloned()
                     .collect();
                 let context = || {
-                    driver == self.active_driver()
-                        && epoch == self.connection_gen.load(Ordering::Acquire)
-                        && !self.reads_suspended.load(Ordering::Acquire)
+                    self.session_live(&driver, epoch)
                         && rows
                             .iter()
                             .all(|r| self.check_solo_scope(&r.members, writer).is_ok())

@@ -20,12 +20,19 @@ impl Engine {
         writer: &str,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
+            self.session_live(driver, generation),
             "snapshot recall interrupted: desk session changed; mixer may be partly changed"
         );
         self.policy_of(writer).allow_recall()
+    }
+
+    fn ensure_capture_session(&self, generation: u64) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.connection_gen.load(Ordering::Acquire) == generation
+                && !self.reads_suspended.load(Ordering::Acquire),
+            "desk changed during snapshot capture"
+        );
+        Ok(())
     }
 
     /// Pinned full-plane capture (r58 P2(2)): every driver read binds to
@@ -208,22 +215,14 @@ impl Engine {
                             })?;
                         params.insert(format!("par{:02}", index + 1), value);
                     }
-                    anyhow::ensure!(
-                        self.connection_gen.load(Ordering::Acquire) == generation
-                            && !self.reads_suspended.load(Ordering::Acquire),
-                        "desk changed during snapshot capture"
-                    );
+                    self.ensure_capture_session(generation)?;
                     let insert = if drv.fx_insert_supported() {
                         let enabled = drv.get_fx_insert(slot).await.map_err(|error| {
                             anyhow::anyhow!(
                                 "snapshot capture incomplete: FX {slot} insert: {error}"
                             )
                         })?;
-                        anyhow::ensure!(
-                            self.connection_gen.load(Ordering::Acquire) == generation
-                                && !self.reads_suspended.load(Ordering::Acquire),
-                            "desk changed during snapshot capture"
-                        );
+                        self.ensure_capture_session(generation)?;
                         Some(StoredFxInsert {
                             provider: driver.clone(),
                             enabled,
@@ -235,11 +234,7 @@ impl Engine {
                         drv.fx_type_index(slot).await == Some(effect),
                         "snapshot capture incomplete: FX {slot} type changed or became unavailable"
                     );
-                    anyhow::ensure!(
-                        self.connection_gen.load(Ordering::Acquire) == generation
-                            && !self.reads_suspended.load(Ordering::Acquire),
-                        "desk changed during snapshot capture"
-                    );
+                    self.ensure_capture_session(generation)?;
                     // Numbered racks advertise type/params, with no on/bypass controls.
                     rows.push(StoredFx {
                         slot,
@@ -255,17 +250,9 @@ impl Engine {
             _ => Vec::new(),
         };
         let output_taps = drv.read_output_taps().await?;
-        anyhow::ensure!(
-            self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "desk changed during snapshot capture"
-        );
+        self.ensure_capture_session(generation)?;
         let routing = self.capture_routing_on(&driver).await?;
-        anyhow::ensure!(
-            self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "desk changed during snapshot capture"
-        );
+        self.ensure_capture_session(generation)?;
         if let Some(values) = &output_taps {
             validate_scene_output_taps(values, values, &routing, drv.as_ref())?;
         }
@@ -283,11 +270,7 @@ impl Engine {
                         group + 1
                     )
                 })?;
-                anyhow::ensure!(
-                    self.connection_gen.load(Ordering::Acquire) == generation
-                        && !self.reads_suspended.load(Ordering::Acquire),
-                    "desk changed during snapshot capture"
-                );
+                self.ensure_capture_session(generation)?;
                 masters.push(muted);
             }
             let mut memberships = Vec::new();
@@ -300,11 +283,7 @@ impl Engine {
                     let mask = drv.snapshot_mute_group_mask(strip).await.map_err(|error| {
                         anyhow::anyhow!("snapshot capture incomplete: strip {index} mute-group membership: {error}")
                     })?;
-                    anyhow::ensure!(
-                        self.connection_gen.load(Ordering::Acquire) == generation
-                            && !self.reads_suspended.load(Ordering::Acquire),
-                        "desk changed during snapshot capture"
-                    );
+                    self.ensure_capture_session(generation)?;
                     let key =
                         openfader_core::strip_key_for_index(&topo, index).ok_or_else(|| {
                             anyhow::anyhow!(
@@ -344,11 +323,7 @@ impl Engine {
                 provider: driver.clone(),
                 values,
             });
-        anyhow::ensure!(
-            self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "desk changed during snapshot capture"
-        );
+        self.ensure_capture_session(generation)?;
         let main_fader = self.main_fader_on(&driver).await;
         anyhow::ensure!(
             main_fader.is_some()
@@ -427,13 +402,7 @@ impl Engine {
             .rta
             .as_ref()
             .filter(|r| r.provider == driver)
-            .filter(|_| {
-                scope.is_none_or(|sc| {
-                    sc.globals
-                        .as_ref()
-                        .is_some_and(|globals| globals.iter().any(|g| g == "rta"))
-                })
-            });
+            .filter(|_| scope.is_none_or(|sc| sc.names_global("rta")));
         if let Some(saved) = rta {
             check()?;
             let block = drv
@@ -447,13 +416,7 @@ impl Engine {
             .monitor
             .as_ref()
             .filter(|m| m.provider == driver)
-            .filter(|_| {
-                scope.is_none_or(|sc| {
-                    sc.globals
-                        .as_ref()
-                        .is_some_and(|globals| globals.iter().any(|g| g == "monitor"))
-                })
-            });
+            .filter(|_| scope.is_none_or(|sc| sc.names_global("monitor")));
         if let Some(saved) = monitor {
             check()?;
             let block = drv
@@ -521,11 +484,7 @@ impl Engine {
         // recalls whose linked partner lies outside the selected scope.
         let mut affected_bus = std::collections::BTreeSet::new();
         for (scene_strip, strip) in &strips {
-            let is_bus = topo.iter().any(|family| {
-                family.kind == openfader_core::StripKind::Bus
-                    && usize::from(*strip) >= family.first
-                    && usize::from(*strip) < family.first + family.count
-            });
+            let is_bus = strip_is_kind(&topo, StripKind::Bus, usize::from(*strip));
             let writes = scope.is_none_or(|sc| sc.allows_param("fader") || sc.allows_param("mute"))
                 || scene_strip
                     .params
@@ -699,7 +658,6 @@ impl Engine {
             }
         }
         for (s, r) in &strips {
-            let want_mute = scope.is_none_or(|sc| sc.allows_param("mute"));
             if want_mute && s.mute {
                 check()?;
                 fade.write(StripId(*r), "mute", ParamValue::Bool(true))
@@ -716,7 +674,7 @@ impl Engine {
                 self.reconcile_scene_write(StripId(*r), "mute", &json!(s.mute))
                     .await;
             }
-            if scope.is_none_or(|sc| sc.allows_param("fader")) {
+            if want_fader {
                 // No per-param readback on the recall path (best-effort fan
                 // out on hardware): provenance per the `proven` flag above.
                 out.push(Event::Param {
@@ -806,11 +764,7 @@ impl Engine {
                     "Guarded scene send dispatch unavailable"
                 );
                 let bus_send = !send_members.is_empty() || stable_send;
-                let bus_param = topo.iter().any(|family| {
-                    family.kind == openfader_core::StripKind::Bus
-                        && usize::from(*r) >= family.first
-                        && usize::from(*r) < family.first + family.count
-                });
+                let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
                 affected_bus.extend(send_members.into_iter().map(|m| m.0));
                 let rr = if (drv.guarded_preamp_writes()
                     && matches!(id.as_str(), "gain" | "phantom")
@@ -1031,126 +985,30 @@ impl Engine {
                 )
             })?;
         if let Some(saved) = rta {
-            for (id, desired) in [
+            let wanted = [
                 ("detector", f32::from(saved.detector)),
                 ("decay", saved.decay),
-            ] {
-                check()?;
-                let block = drv.read_rta_settings().await?.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "snapshot RTA readback unavailable; mixer may be partly changed"
-                    )
-                })?;
-                check()?;
-                validate_rta_recall(saved, &block)?;
-                let current = block
-                    .iter()
-                    .find(|c| c.id == id)
-                    .unwrap()
-                    .current
-                    .as_ref()
-                    .unwrap()
-                    .value;
-                if (current - desired).abs() <= 0.00001 {
-                    continue;
-                }
-                let receipt = drv
-                    .set_output_processor_guarded("rta", id, desired, current, &block, &|| {
-                        check().is_ok()
-                    })
-                    .await?
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "snapshot RTA recall unconfirmed; mixer may be partly changed"
-                        )
-                    })?;
-                check()?;
-                anyhow::ensure!(
-                    receipt.target == "rta"
-                        && receipt.id == id
-                        && receipt
-                            .current
-                            .as_ref()
-                            .is_some_and(|v| v.verified && (v.value - desired).abs() <= 0.00001),
-                    "snapshot RTA recall unconfirmed; mixer may be partly changed"
-                );
-            }
-            let confirmed = drv.read_rta_settings().await?.ok_or_else(|| {
-                anyhow::anyhow!(
-                    "snapshot RTA final readback unavailable; mixer may be partly changed"
-                )
-            })?;
-            check()?;
-            let confirmed = validate_rta_recall(saved, &confirmed)?;
-            anyhow::ensure!(
-                confirmed.detector == saved.detector
-                    && (confirmed.decay - saved.decay).abs() <= 0.00001,
-                "snapshot RTA final readback changed; mixer may be partly changed"
-            );
+            ];
+            recall_output_settings(drv.as_ref(), "rta", "RTA", &wanted, &check, &|block| {
+                validate_rta_recall(saved, block).map(drop)
+            })
+            .await?;
         }
         if let Some(saved) = monitor {
-            for row in &saved.values {
-                check()?;
-                let block = drv.read_monitor_settings().await?.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "snapshot monitor readback unavailable; mixer may be partly changed"
-                    )
-                })?;
-                check()?;
-                validate_monitor_recall(saved, &block)?;
-                let current = block
-                    .iter()
-                    .find(|c| c.id == row.id)
-                    .unwrap()
-                    .current
-                    .as_ref()
-                    .unwrap()
-                    .value;
-                if (current - row.value).abs() <= 0.00001 {
-                    continue;
-                }
-                let receipt = drv
-                    .set_output_processor_guarded(
-                        "monitor",
-                        &row.id,
-                        row.value,
-                        current,
-                        &block,
-                        &|| check().is_ok(),
-                    )
-                    .await?
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "snapshot monitor recall unconfirmed; mixer may be partly changed"
-                        )
-                    })?;
-                check()?;
-                anyhow::ensure!(
-                    receipt.id == row.id
-                        && receipt.target == "monitor"
-                        && receipt
-                            .current
-                            .as_ref()
-                            .is_some_and(|v| v.verified && (v.value - row.value).abs() <= 0.00001),
-                    "snapshot monitor recall unconfirmed; mixer may be partly changed"
-                );
-            }
-            let confirmed = drv.read_monitor_settings().await?.ok_or_else(|| {
-                anyhow::anyhow!(
-                    "snapshot monitor final readback unavailable; mixer may be partly changed"
-                )
-            })?;
-            check()?;
-            validate_monitor_recall(saved, &confirmed)?;
-            anyhow::ensure!(
-                saved.values.iter().all(|row| confirmed.iter().any(|c| {
-                    c.id == row.id
-                        && c.current
-                            .as_ref()
-                            .is_some_and(|v| v.verified && (v.value - row.value).abs() <= 0.00001)
-                })),
-                "snapshot monitor final readback changed; mixer may be partly changed"
-            );
+            let wanted: Vec<_> = saved
+                .values
+                .iter()
+                .map(|row| (row.id.as_str(), row.value))
+                .collect();
+            recall_output_settings(
+                drv.as_ref(),
+                "monitor",
+                "monitor",
+                &wanted,
+                &check,
+                &|block| validate_monitor_recall(saved, block),
+            )
+            .await?;
         }
         if let Some(groups) = scene
             .mute_groups
@@ -1240,34 +1098,14 @@ impl Engine {
         if scope.is_some_and(|sc| !sc.allows_global("mute_groups") && !sc.allows_group("config")) {
             return Ok(());
         }
+        // Validation covers the count, masks, keys and per-family support.
         validate_mute_group_snapshot(groups, topo, drv)?;
         let count = usize::from(drv.mute_group_count());
-        anyhow::ensure!(
-            drv.mute_group_snapshot_supported() && count <= 32 && groups.masters.len() == count,
-            "mute-group snapshot is incompatible with this mixer"
-        );
-        let max_mask = if count == 32 {
-            u32::MAX
-        } else {
-            (1u32 << count) - 1
-        };
         let mut members = Vec::new();
         for member in &groups.memberships {
-            anyhow::ensure!(member.mask <= max_mask, "invalid mute-group snapshot mask");
             let index = resolve_mute_group_strip(topo, &member.key).ok_or_else(|| {
                 anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
             })?;
-            let family = topo
-                .iter()
-                .find(|f| index >= f.first && index < f.first + f.count)
-                .ok_or_else(|| {
-                    anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
-                })?;
-            anyhow::ensure!(
-                drv.mute_group_snapshot_applies(family.kind),
-                "mute-group membership unavailable for {}",
-                member.key
-            );
             if scope.is_none_or(|sc| {
                 let exact_key = sc
                     .strip_keys
@@ -1317,6 +1155,74 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Write each wanted RTA/monitor value through its guarded output processor,
+/// then confirm the complete final readback.
+async fn recall_output_settings(
+    drv: &dyn DynDriver,
+    target: &str,
+    label: &str,
+    wanted: &[(&str, f32)],
+    check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    validate: &(dyn Fn(&[openfader_core::destinations::DestinationControl]) -> anyhow::Result<()>
+          + Send
+          + Sync),
+) -> anyhow::Result<()> {
+    let read = || async {
+        if target == "rta" {
+            drv.read_rta_settings().await
+        } else {
+            drv.read_monitor_settings().await
+        }
+    };
+    let settled = |c: &openfader_core::destinations::DestinationControl, desired: f32| {
+        c.current
+            .as_ref()
+            .is_some_and(|v| v.verified && (v.value - desired).abs() <= 0.00001)
+    };
+    for &(id, desired) in wanted {
+        check()?;
+        let block = read().await?.ok_or_else(|| {
+            anyhow::anyhow!("snapshot {label} readback unavailable; mixer may be partly changed")
+        })?;
+        check()?;
+        validate(&block)?;
+        let current = block
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .current
+            .as_ref()
+            .unwrap()
+            .value;
+        if (current - desired).abs() <= 0.00001 {
+            continue;
+        }
+        let receipt = drv
+            .set_output_processor_guarded(target, id, desired, current, &block, &|| check().is_ok())
+            .await?
+            .ok_or_else(|| {
+                anyhow::anyhow!("snapshot {label} recall unconfirmed; mixer may be partly changed")
+            })?;
+        check()?;
+        anyhow::ensure!(
+            receipt.target == target && receipt.id == id && settled(&receipt, desired),
+            "snapshot {label} recall unconfirmed; mixer may be partly changed"
+        );
+    }
+    let confirmed = read().await?.ok_or_else(|| {
+        anyhow::anyhow!("snapshot {label} final readback unavailable; mixer may be partly changed")
+    })?;
+    check()?;
+    validate(&confirmed)?;
+    anyhow::ensure!(
+        wanted
+            .iter()
+            .all(|&(id, desired)| confirmed.iter().any(|c| c.id == id && settled(c, desired))),
+        "snapshot {label} final readback changed; mixer may be partly changed"
+    );
+    Ok(())
 }
 
 fn stored_rta_from_controls(

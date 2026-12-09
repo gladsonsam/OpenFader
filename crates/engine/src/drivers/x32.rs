@@ -150,7 +150,6 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         }).collect())
     }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
-    fn param_plane_snapshot(&self) -> bool { true }
     fn mutation_state_from_observations(&self) -> bool { true }
     fn dial_addr(&self, ip: &str) -> String {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_x32::addrs::PORT)
@@ -372,9 +371,6 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             }
         }
         merged
-    }
-    async fn recall_show(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()> {
-        scene.recall_to(self, fade_ms).await
     }
     fn routing_groups(&self) -> Vec<RoutingGroup> {
         openfader_proto_x32::routing::INPUT_SOURCE_GROUPS

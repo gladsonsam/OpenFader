@@ -80,15 +80,6 @@ impl Policy {
         }
     }
 
-    fn check_strip(&self, strip: StripId) -> anyhow::Result<()> {
-        if let Some(allowed) = &self.allowed_strips {
-            if !allowed.contains(&strip.0) {
-                anyhow::bail!("role {:?}: strip {} not allowed", self.role, strip.0);
-            }
-        }
-        Ok(())
-    }
-
     fn check_level(&self, value: f32) -> anyhow::Result<()> {
         if value > self.max_fader {
             anyhow::bail!(
@@ -106,20 +97,25 @@ impl Policy {
     /// session can host several roles; [`CheckedDriver`] uses the same paths.
     /// Reads are never blocked.
     pub fn allow_strip(&self, strip: StripId) -> anyhow::Result<()> {
-        self.check_strip(strip)
+        if let Some(allowed) = &self.allowed_strips {
+            if !allowed.contains(&strip.0) {
+                anyhow::bail!("role {:?}: strip {} not allowed", self.role, strip.0);
+            }
+        }
+        Ok(())
     }
 
     pub fn allow_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        self.check_strip(strip)?;
+        self.allow_strip(strip)?;
         self.check_level(value)
     }
 
     pub fn allow_mute(&self, strip: StripId) -> anyhow::Result<()> {
-        self.check_strip(strip)
+        self.allow_strip(strip)
     }
 
     pub fn allow_rename(&self, strip: StripId) -> anyhow::Result<()> {
-        self.check_strip(strip)?;
+        self.allow_strip(strip)?;
         if !self.allow_rename {
             anyhow::bail!("role {:?}: renaming strips not allowed", self.role);
         }
@@ -164,7 +160,7 @@ impl Policy {
     /// allowed AND the role must hold the master gate (membership changes
     /// what the shared group masters sum).
     pub fn allow_assign(&self, strip: StripId) -> anyhow::Result<()> {
-        self.check_strip(strip)?;
+        self.allow_strip(strip)?;
         self.allow_master()
     }
 

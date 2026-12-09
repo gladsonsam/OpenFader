@@ -124,12 +124,9 @@ impl GlobalControls {
     }
     pub(crate) fn ingest(&mut self, start: u32, words: &[u32]) {
         for (address, row) in specs() {
-            if let Some(word) = address
-                .checked_sub(start)
-                .and_then(|i| words.get(i as usize))
-            {
+            if let Some(word) = crate::native::pushed_word(start, words, *address) {
                 let entry = self.entries.entry(*address).or_default();
-                let current = decode(row, *word);
+                let current = decode(row, word);
                 if entry.current != current {
                     entry.revision = entry.revision.wrapping_add(1);
                     entry.current = current;
@@ -175,20 +172,17 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("session checked");
+        let session = &*guard;
         anyhow::ensure!(
             session.is_alive() && self.generation.load(Ordering::Acquire) == generation,
             "Global connection changed"
         );
         let revision = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Global cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Global connection changed"
-            );
+            let mut native = self.native_at(
+                generation,
+                "Global cache unavailable",
+                "Global connection changed",
+            )?;
             let rows = native.globals.controls(generation);
             if let Some(snapshot) = snapshot {
                 let block: Vec<_> = rows.iter().filter(|row| row.target == target).collect();
@@ -219,14 +213,13 @@ impl Dl32sDriver {
             .write_int(*address, raw(spec, value), VALUE_TYPE_MUTE_GROUP)
             .await?;
         let readback_revision = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Global cache unavailable"))?;
+            let mut native = self.native_at(
+                generation,
+                "Global cache unavailable",
+                "Global connection changed; result uncertain",
+            )?;
             anyhow::ensure!(
-                self.generation.load(Ordering::Acquire) == generation
-                    && native.generation == generation
-                    && native.view.connected,
+                self.generation.load(Ordering::Acquire) == generation,
                 "Global connection changed; result uncertain"
             );
             let entry = native
@@ -263,14 +256,11 @@ impl Dl32sDriver {
                 "Global connection changed; result uncertain"
             );
             {
-                let native = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Global cache unavailable; result uncertain"))?;
-                anyhow::ensure!(
-                    native.generation == generation && native.view.connected,
-                    "Global connection changed; result uncertain"
-                );
+                let native = self.native_at(
+                    generation,
+                    "Global cache unavailable; result uncertain",
+                    "Global connection changed; result uncertain",
+                )?;
                 let rows = native.globals.controls(generation);
                 if let Some(snapshot) = snapshot {
                     anyhow::ensure!(

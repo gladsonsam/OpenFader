@@ -1,5 +1,38 @@
 //! Provider capabilities, engineering ranges and presentation catalogue.
 use crate::Dl32sDriver;
+use openfader_core::params::{
+    ParamChoice, ParamCondition, ParamPresentation, ParamSwatch, ParamSymbol,
+};
+
+const fn symbol(value: f32, label: &'static str, symbol: &'static str) -> ParamSymbol {
+    ParamSymbol {
+        value,
+        label,
+        symbol,
+    }
+}
+
+const fn swatch(value: f32, label: &'static str, rgb: Option<u32>) -> ParamSwatch {
+    ParamSwatch { value, label, rgb }
+}
+
+const fn choice(value: f32, label: &'static str) -> ParamChoice {
+    ParamChoice { value, label }
+}
+
+const fn when_equals(id: &'static str, value: f32) -> Option<ParamCondition> {
+    Some(ParamCondition::Equals { id, value })
+}
+
+const PLAIN: ParamPresentation = ParamPresentation {
+    id: "",
+    when: None,
+    choices: &[],
+    value_labels: &[],
+    limiter_value: None,
+    hidden: false,
+    curve: None,
+};
 
 /// Wave-1+2 canonical surface: every id below names a DL32S leaf whose
 /// position was confirmed on hardware AND whose value domain was confirmed
@@ -146,271 +179,63 @@ pub const DL32S_CAPABILITIES: &[&str] = &[
 
 // Native row-major stock table. Clear is separate from the crossed-circle
 // stock icon. Endpoints, keyboard and clear verified on CH7, 2026-10-26.
-static DL32S_ICON_SYMBOLS: &[openfader_core::params::ParamSymbol] = &[
-    openfader_core::params::ParamSymbol {
-        value: 0.0,
-        label: "Clear image",
-        symbol: "none",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1000.0,
-        label: "Kick drum",
-        symbol: "kick",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1001.0,
-        label: "Snare drum",
-        symbol: "snare",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1002.0,
-        label: "Tom drum",
-        symbol: "tom",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1003.0,
-        label: "Hi-hat",
-        symbol: "hihat",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1004.0,
-        label: "Cymbals",
-        symbol: "cymbals",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1005.0,
-        label: "Drum kit",
-        symbol: "drumkit",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1006.0,
-        label: "Cowbell",
-        symbol: "cowbell",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1007.0,
-        label: "Bass guitar 1",
-        symbol: "bass1",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1008.0,
-        label: "Bass guitar 2",
-        symbol: "bass2",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1009.0,
-        label: "Guitar 1",
-        symbol: "guitar1",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1010.0,
-        label: "Guitar 2",
-        symbol: "guitar2",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1011.0,
-        label: "Guitar 3",
-        symbol: "guitar3",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1012.0,
-        label: "Acoustic guitar 1",
-        symbol: "acoustic1",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1013.0,
-        label: "Acoustic guitar 2",
-        symbol: "acoustic2",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1014.0,
-        label: "Bowed strings 1",
-        symbol: "strings1",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1015.0,
-        label: "Bowed strings 2",
-        symbol: "strings2",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1016.0,
-        label: "Trumpet",
-        symbol: "trumpet",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1017.0,
-        label: "Grand piano",
-        symbol: "piano",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1018.0,
-        label: "Keyboards",
-        symbol: "keyboards",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1019.0,
-        label: "Synthesizer",
-        symbol: "synth",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1020.0,
-        label: "Amplifier",
-        symbol: "amp",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1021.0,
-        label: "Vocalist 1",
-        symbol: "vocal1",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1022.0,
-        label: "Vocalist 2",
-        symbol: "vocal2",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1023.0,
-        label: "Vocal group",
-        symbol: "group",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1024.0,
-        label: "Phone",
-        symbol: "phone",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1025.0,
-        label: "Wedge monitor 1",
-        symbol: "wedge",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1026.0,
-        label: "Wedge monitor 2",
-        symbol: "wedges",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1027.0,
-        label: "Mixer",
-        symbol: "mixer",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1028.0,
-        label: "Arches",
-        symbol: "arches",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1029.0,
-        label: "Clock",
-        symbol: "clock",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1030.0,
-        label: "PA speakers",
-        symbol: "pa",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1031.0,
-        label: "Speaker",
-        symbol: "speaker",
-    },
-    openfader_core::params::ParamSymbol {
-        value: 1032.0,
-        label: "Crossed circle",
-        symbol: "prohibited",
-    },
+static DL32S_ICON_SYMBOLS: &[ParamSymbol] = &[
+    symbol(0.0, "Clear image", "none"),
+    symbol(1000.0, "Kick drum", "kick"),
+    symbol(1001.0, "Snare drum", "snare"),
+    symbol(1002.0, "Tom drum", "tom"),
+    symbol(1003.0, "Hi-hat", "hihat"),
+    symbol(1004.0, "Cymbals", "cymbals"),
+    symbol(1005.0, "Drum kit", "drumkit"),
+    symbol(1006.0, "Cowbell", "cowbell"),
+    symbol(1007.0, "Bass guitar 1", "bass1"),
+    symbol(1008.0, "Bass guitar 2", "bass2"),
+    symbol(1009.0, "Guitar 1", "guitar1"),
+    symbol(1010.0, "Guitar 2", "guitar2"),
+    symbol(1011.0, "Guitar 3", "guitar3"),
+    symbol(1012.0, "Acoustic guitar 1", "acoustic1"),
+    symbol(1013.0, "Acoustic guitar 2", "acoustic2"),
+    symbol(1014.0, "Bowed strings 1", "strings1"),
+    symbol(1015.0, "Bowed strings 2", "strings2"),
+    symbol(1016.0, "Trumpet", "trumpet"),
+    symbol(1017.0, "Grand piano", "piano"),
+    symbol(1018.0, "Keyboards", "keyboards"),
+    symbol(1019.0, "Synthesizer", "synth"),
+    symbol(1020.0, "Amplifier", "amp"),
+    symbol(1021.0, "Vocalist 1", "vocal1"),
+    symbol(1022.0, "Vocalist 2", "vocal2"),
+    symbol(1023.0, "Vocal group", "group"),
+    symbol(1024.0, "Phone", "phone"),
+    symbol(1025.0, "Wedge monitor 1", "wedge"),
+    symbol(1026.0, "Wedge monitor 2", "wedges"),
+    symbol(1027.0, "Mixer", "mixer"),
+    symbol(1028.0, "Arches", "arches"),
+    symbol(1029.0, "Clock", "clock"),
+    symbol(1030.0, "PA speakers", "pa"),
+    symbol(1031.0, "Speaker", "speaker"),
+    symbol(1032.0, "Crossed circle", "prohibited"),
 ];
 
 // Native input palette order; CH7 endpoints and None verified 2026-10-26.
-static DL32S_COLOR_SWATCHES: &[openfader_core::params::ParamSwatch] = &[
-    openfader_core::params::ParamSwatch {
-        value: -1.0,
-        label: "None",
-        rgb: None,
-    },
-    openfader_core::params::ParamSwatch {
-        value: 0.0,
-        label: "Pink",
-        rgb: Some(0xed1176),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 1.0,
-        label: "Coral",
-        rgb: Some(0xf16464),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 2.0,
-        label: "Red",
-        rgb: Some(0xee3b25),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 3.0,
-        label: "Orange",
-        rgb: Some(0xf56522),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 4.0,
-        label: "Amber",
-        rgb: Some(0xffb52d),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 5.0,
-        label: "Gold",
-        rgb: Some(0xffd100),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 6.0,
-        label: "Yellow",
-        rgb: Some(0xf9ef42),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 7.0,
-        label: "Lime",
-        rgb: Some(0xa8d25d),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 8.0,
-        label: "Green",
-        rgb: Some(0x54bf79),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 9.0,
-        label: "Mint",
-        rgb: Some(0x8fd3b2),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 10.0,
-        label: "Teal",
-        rgb: Some(0x22bcb5),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 11.0,
-        label: "Cyan",
-        rgb: Some(0x65cee3),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 12.0,
-        label: "Sky blue",
-        rgb: Some(0x1baed1),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 13.0,
-        label: "Blue",
-        rgb: Some(0x357dbe),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 14.0,
-        label: "Lavender",
-        rgb: Some(0xa782ba),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 15.0,
-        label: "Purple",
-        rgb: Some(0x9156a5),
-    },
-    openfader_core::params::ParamSwatch {
-        value: 16.0,
-        label: "White",
-        rgb: Some(0xffffff),
-    },
+static DL32S_COLOR_SWATCHES: &[ParamSwatch] = &[
+    swatch(-1.0, "None", None),
+    swatch(0.0, "Pink", Some(0xed1176)),
+    swatch(1.0, "Coral", Some(0xf16464)),
+    swatch(2.0, "Red", Some(0xee3b25)),
+    swatch(3.0, "Orange", Some(0xf56522)),
+    swatch(4.0, "Amber", Some(0xffb52d)),
+    swatch(5.0, "Gold", Some(0xffd100)),
+    swatch(6.0, "Yellow", Some(0xf9ef42)),
+    swatch(7.0, "Lime", Some(0xa8d25d)),
+    swatch(8.0, "Green", Some(0x54bf79)),
+    swatch(9.0, "Mint", Some(0x8fd3b2)),
+    swatch(10.0, "Teal", Some(0x22bcb5)),
+    swatch(11.0, "Cyan", Some(0x65cee3)),
+    swatch(12.0, "Sky blue", Some(0x1baed1)),
+    swatch(13.0, "Blue", Some(0x357dbe)),
+    swatch(14.0, "Lavender", Some(0xa782ba)),
+    swatch(15.0, "Purple", Some(0x9156a5)),
+    swatch(16.0, "White", Some(0xffffff)),
 ];
 
 /// Canonical id -> documented modern-DL32S `(min, max)`, served through
@@ -460,18 +285,15 @@ static DL32S_RANGE_OVERRIDES: &[(&str, f32, f32)] = &[
 macro_rules! input_source_labels {
     ($($index:literal => $number:literal),+ $(,)?) => {
         &[
-            openfader_core::params::ParamChoice { value: 0.0, label: "None" },
-            openfader_core::params::ParamChoice { value: 17000.0, label: "Oscillator" },
-            $(openfader_core::params::ParamChoice {
-                value: (1000 + $index) as f32, label: concat!("Mic Pre ", $number),
-            }, openfader_core::params::ParamChoice {
-                value: (2000 + $index) as f32, label: concat!("USB ", $number),
-            },)+
+            choice(0.0, "None"),
+            choice(17000.0, "Oscillator"),
+            $(choice((1000 + $index) as f32, concat!("Mic Pre ", $number)),
+            choice((2000 + $index) as f32, concat!("USB ", $number)),)+
         ]
     };
 }
 
-static DL32S_SOURCE_LABELS: &[openfader_core::params::ParamChoice] = input_source_labels!(
+static DL32S_SOURCE_LABELS: &[ParamChoice] = input_source_labels!(
     0 => 1, 1 => 2, 2 => 3, 3 => 4, 4 => 5, 5 => 6, 6 => 7, 7 => 8,
     8 => 9, 9 => 10, 10 => 11, 11 => 12, 12 => 13, 13 => 14, 14 => 15, 15 => 16,
     16 => 17, 17 => 18, 18 => 19, 19 => 20, 20 => 21, 21 => 22, 22 => 23, 23 => 24,
@@ -480,8 +302,8 @@ static DL32S_SOURCE_LABELS: &[openfader_core::params::ParamChoice] = input_sourc
 
 // A/B slots can each be patched to a preamp or a digital source. Only
 // a selected physical preamp exposes gain/phantom, irrespective of slot.
-const DL32S_SELECTED_PREAMP: openfader_core::params::ParamCondition = {
-    use openfader_core::params::ParamCondition::*;
+const DL32S_SELECTED_PREAMP: ParamCondition = {
+    use ParamCondition::*;
     Any {
         any: &[
             All {
@@ -517,328 +339,136 @@ const DL32S_SELECTED_PREAMP: openfader_core::params::ParamCondition = {
 // Native CH7 selections, independently read and restored 2026-10-25.
 // Unmatched timings retain their exact value; clients must not snap them
 // to a named selection merely by displaying this metadata.
-static DL32S_PARAM_PRESENTATIONS: &[openfader_core::params::ParamPresentation] = &[
-    openfader_core::params::ParamPresentation {
+static DL32S_PARAM_PRESENTATIONS: &[ParamPresentation] = &[
+    ParamPresentation {
         id: "gain",
-        when: None,
         hidden: true,
-        curve: None,
-        limiter_value: None,
-        choices: &[],
-        value_labels: &[],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
+    ParamPresentation {
         id: "gain",
         when: Some(DL32S_SELECTED_PREAMP),
-        hidden: false,
-        curve: None,
-        limiter_value: None,
-        choices: &[],
-        value_labels: &[],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
+    ParamPresentation {
         id: "phantom",
-        when: None,
         hidden: true,
-        curve: None,
-        limiter_value: None,
-        choices: &[],
-        value_labels: &[],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
+    ParamPresentation {
         id: "phantom",
         when: Some(DL32S_SELECTED_PREAMP),
-        hidden: false,
-        curve: None,
-        limiter_value: None,
-        choices: &[],
-        value_labels: &[],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
+    ParamPresentation {
         id: "source_a",
-        when: None,
-        hidden: false,
-        curve: None,
-        limiter_value: None,
-        choices: &[],
         value_labels: DL32S_SOURCE_LABELS,
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
+    ParamPresentation {
         id: "source_b",
-        when: None,
-        hidden: false,
-        curve: None,
-        limiter_value: None,
-        choices: &[],
         value_labels: DL32S_SOURCE_LABELS,
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_mode",
-        when: None,
-        hidden: false,
-        curve: None,
-        value_labels: &[],
-        choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.0,
-                label: "Modern",
-            },
-            openfader_core::params::ParamChoice {
-                value: 1.0,
-                label: "Vintage",
-            },
-        ],
+        choices: &[choice(0.0, "Modern"), choice(1.0, "Vintage")],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_knee",
-        when: None,
-        hidden: false,
-        curve: None,
-        value_labels: &[],
-        choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.0,
-                label: "Soft Knee",
-            },
-            openfader_core::params::ParamChoice {
-                value: 1.0,
-                label: "Hard Knee",
-            },
-        ],
+        choices: &[choice(0.0, "Soft Knee"), choice(1.0, "Hard Knee")],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_att",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "comp_mode",
-            value: 1.0,
-        }),
-        hidden: false,
-        curve: None,
-        value_labels: &[],
+        when: when_equals("comp_mode", 1.0),
         choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.1,
-                label: "Fast",
-            },
-            openfader_core::params::ParamChoice {
-                value: 50.0,
-                label: "Medium",
-            },
-            openfader_core::params::ParamChoice {
-                value: 300.0,
-                label: "Slow",
-            },
+            choice(0.1, "Fast"),
+            choice(50.0, "Medium"),
+            choice(300.0, "Slow"),
         ],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_rel",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "comp_mode",
-            value: 1.0,
-        }),
-        hidden: false,
-        curve: None,
-        value_labels: &[],
+        when: when_equals("comp_mode", 1.0),
         choices: &[
-            openfader_core::params::ParamChoice {
-                value: 50.0,
-                label: "Fast",
-            },
-            openfader_core::params::ParamChoice {
-                value: 500.0,
-                label: "Medium",
-            },
-            openfader_core::params::ParamChoice {
-                value: 3000.0,
-                label: "Slow",
-            },
+            choice(50.0, "Fast"),
+            choice(500.0, "Medium"),
+            choice(3000.0, "Slow"),
         ],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_ratio",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "comp_mode",
-            value: 1.0,
-        }),
-        hidden: false,
-        curve: None,
-        value_labels: &[],
+        when: when_equals("comp_mode", 1.0),
         choices: &[
-            openfader_core::params::ParamChoice {
-                value: 2.0,
-                label: "2:1",
-            },
-            openfader_core::params::ParamChoice {
-                value: 4.0,
-                label: "4:1",
-            },
-            openfader_core::params::ParamChoice {
-                value: 8.0,
-                label: "8:1",
-            },
-            openfader_core::params::ParamChoice {
-                value: 12.0,
-                label: "12:1",
-            },
-            openfader_core::params::ParamChoice {
-                value: 20.0,
-                label: "20:1",
-            },
+            choice(2.0, "2:1"),
+            choice(4.0, "4:1"),
+            choice(8.0, "8:1"),
+            choice(12.0, "12:1"),
+            choice(20.0, "20:1"),
         ],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_knee",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "comp_knee",
-            value: 1.0,
-        }),
-        hidden: false,
+        when: when_equals("comp_knee", 1.0),
         curve: Some("hard_knee"),
-        value_labels: &[],
-        choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.0,
-                label: "Soft Knee",
-            },
-            openfader_core::params::ParamChoice {
-                value: 1.0,
-                label: "Hard Knee",
-            },
-        ],
+        choices: &[choice(0.0, "Soft Knee"), choice(1.0, "Hard Knee")],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
+    ParamPresentation {
         id: "comp_knee",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "comp_mode",
-            value: 1.0,
-        }),
+        when: when_equals("comp_mode", 1.0),
         hidden: true,
-        curve: None,
-        value_labels: &[],
-        choices: &[],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: Some(101.0),
+    ParamPresentation {
         id: "comp_ratio",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "comp_mode",
-            value: 0.0,
-        }),
-        hidden: false,
-        curve: None,
-        choices: &[],
-        value_labels: &[openfader_core::params::ParamChoice {
-            value: 101.0,
-            label: "∞:1",
-        }],
+        when: when_equals("comp_mode", 0.0),
+        limiter_value: Some(101.0),
+        value_labels: &[choice(101.0, "∞:1")],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
-        value_labels: &[],
+    ParamPresentation {
         id: "gate_mode",
-        when: None,
-        hidden: false,
-        curve: None,
-        choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.0,
-                label: "Modern",
-            },
-            openfader_core::params::ParamChoice {
-                value: 1.0,
-                label: "Vintage",
-            },
-        ],
+        choices: &[choice(0.0, "Modern"), choice(1.0, "Vintage")],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
-        value_labels: &[],
+    ParamPresentation {
         id: "gate_mode",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "gate_mode",
-            value: 0.0,
-        }),
-        hidden: false,
+        when: when_equals("gate_mode", 0.0),
         curve: Some("gate_attenuation"),
-        choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.0,
-                label: "Modern",
-            },
-            openfader_core::params::ParamChoice {
-                value: 1.0,
-                label: "Vintage",
-            },
-        ],
+        choices: &[choice(0.0, "Modern"), choice(1.0, "Vintage")],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
-        value_labels: &[],
+    ParamPresentation {
         id: "gate_att",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "gate_mode",
-            value: 1.0,
-        }),
-        hidden: false,
-        curve: None,
+        when: when_equals("gate_mode", 1.0),
         choices: &[
-            openfader_core::params::ParamChoice {
-                value: 0.1,
-                label: "Fast",
-            },
-            openfader_core::params::ParamChoice {
-                value: 50.0,
-                label: "Medium",
-            },
-            openfader_core::params::ParamChoice {
-                value: 300.0,
-                label: "Slow",
-            },
+            choice(0.1, "Fast"),
+            choice(50.0, "Medium"),
+            choice(300.0, "Slow"),
         ],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
-        value_labels: &[],
+    ParamPresentation {
         id: "gate_rel",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "gate_mode",
-            value: 1.0,
-        }),
-        hidden: false,
-        curve: None,
+        when: when_equals("gate_mode", 1.0),
         choices: &[
-            openfader_core::params::ParamChoice {
-                value: 50.0,
-                label: "Fast",
-            },
-            openfader_core::params::ParamChoice {
-                value: 500.0,
-                label: "Medium",
-            },
-            openfader_core::params::ParamChoice {
-                value: 3000.0,
-                label: "Slow",
-            },
+            choice(50.0, "Fast"),
+            choice(500.0, "Medium"),
+            choice(3000.0, "Slow"),
         ],
+        ..PLAIN
     },
-    openfader_core::params::ParamPresentation {
-        limiter_value: None,
-        value_labels: &[],
+    ParamPresentation {
         id: "gate_range",
-        when: Some(openfader_core::params::ParamCondition::Equals {
-            id: "gate_mode",
-            value: 1.0,
-        }),
+        when: when_equals("gate_mode", 1.0),
         hidden: true,
-        choices: &[],
-        curve: None,
+        ..PLAIN
     },
 ];
 
@@ -931,10 +561,7 @@ impl Dl32sDriver {
         DL32S_RANGE_OVERRIDES
     }
 
-    pub(super) fn metadata_param_symbols(
-        &self,
-        param: &str,
-    ) -> &'static [openfader_core::params::ParamSymbol] {
+    pub(super) fn metadata_param_symbols(&self, param: &str) -> &'static [ParamSymbol] {
         if param == "icon" {
             DL32S_ICON_SYMBOLS
         } else {
@@ -953,10 +580,7 @@ impl Dl32sDriver {
         })
     }
 
-    pub(super) fn metadata_param_swatches(
-        &self,
-        param: &str,
-    ) -> &'static [openfader_core::params::ParamSwatch] {
+    pub(super) fn metadata_param_swatches(&self, param: &str) -> &'static [ParamSwatch] {
         if param == "color" {
             DL32S_COLOR_SWATCHES
         } else {
@@ -964,20 +588,14 @@ impl Dl32sDriver {
         }
     }
 
-    pub(super) fn metadata_param_presentations(
-        &self,
-    ) -> &'static [openfader_core::params::ParamPresentation] {
-        use openfader_core::params::{ParamChoice, ParamPresentation};
+    pub(super) fn metadata_param_presentations(&self) -> &'static [ParamPresentation] {
         static PRESENTATIONS: std::sync::OnceLock<Vec<ParamPresentation>> =
             std::sync::OnceLock::new();
         PRESENTATIONS.get_or_init(|| {
             let mut rows = DL32S_PARAM_PRESENTATIONS.to_vec();
             // The same explicit source domain used by input routing. A/B values
             // are native source identifiers, never channel-index defaults.
-            let mut choices = vec![ParamChoice {
-                value: 0.0,
-                label: "None",
-            }];
+            let mut choices = vec![choice(0.0, "None")];
             for (base, label, count) in [
                 (1000, "Mic Pre", crate::addrs::INPUT_COUNT),
                 (
@@ -991,20 +609,13 @@ impl Dl32sDriver {
                     label: Box::leak(format!("{label} {}", index + 1).into_boxed_str()),
                 }));
             }
-            choices.push(ParamChoice {
-                value: 17000.0,
-                label: "Oscillator",
-            });
+            choices.push(choice(17000.0, "Oscillator"));
             let choices = Box::leak(choices.into_boxed_slice());
             for id in ["source_a", "source_b"] {
                 rows.push(ParamPresentation {
                     id,
-                    when: None,
                     choices,
-                    value_labels: &[],
-                    limiter_value: None,
-                    hidden: false,
-                    curve: None,
+                    ..PLAIN
                 });
             }
             rows

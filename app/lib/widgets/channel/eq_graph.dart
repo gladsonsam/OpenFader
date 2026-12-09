@@ -176,49 +176,53 @@ class EqCurvePainter extends CustomPainter {
     // frequency movement belongs in the painter.
     final frame = audioSpectrum;
     final bins = rtaBins;
+    void rtaBlock(RRect rect) {
+      canvas.drawRRect(
+          rect, Paint()..color = palette.eqPreviewFill.withValues(alpha: .2));
+      canvas.drawRRect(
+          rect,
+          Paint()
+            ..color = palette.rtaOutline.withValues(alpha: .5)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = .7);
+    }
+
     if (rtaActive && frame != null && rtaCeilingDb > rtaFloorDb) {
       // One block per measured band, clipped to the graph's 20 Hz–20 kHz
       // log-frequency axis. The analyser's dB scale is independent of EQ gain.
-      for (var i = 0; i < frame.binsDb.length; i++) {
+      // Returns the band's left/right edges and inner gap, or null when the
+      // band falls outside the axis.
+      (double, double, double)? span(int i) {
         final low = frame.bandEdgesHz[i].clamp(20.0, 20000.0);
         final high = frame.bandEdgesHz[i + 1].clamp(20.0, 20000.0);
-        if (high <= low) continue;
+        if (high <= low) return null;
         final left = EqGraphGeom.xOf(low) * sx;
         final right = EqGraphGeom.xOf(high) * sx;
-        final height =
-            ((frame.binsDb[i] - rtaFloorDb) / (rtaCeilingDb - rtaFloorDb))
-                    .clamp(0.0, 1.0) *
-                size.height;
-        final gap = math.min(1.0, (right - left) / 2);
-        final rect = RRect.fromRectAndRadius(
+        return (left, right, math.min(1.0, (right - left) / 2));
+      }
+
+      double heightOf(double db) =>
+          ((db - rtaFloorDb) / (rtaCeilingDb - rtaFloorDb)).clamp(0.0, 1.0) *
+          size.height;
+      for (var i = 0; i < frame.binsDb.length; i++) {
+        final band = span(i);
+        if (band == null) continue;
+        final (left, right, gap) = band;
+        final height = heightOf(frame.binsDb[i]);
+        rtaBlock(RRect.fromRectAndRadius(
             Rect.fromLTWH(left + gap / 2, size.height - height,
                 right - left - gap, height),
-            const Radius.circular(.7));
-        canvas.drawRRect(rect,
-            Paint()..color = palette.eqPreviewFill.withValues(alpha: .2));
-        canvas.drawRRect(
-            rect,
-            Paint()
-              ..color = palette.rtaOutline.withValues(alpha: .5)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = .7);
+            const Radius.circular(.7)));
       }
       if (audioSpectrumPeaks.matches(frame)) {
         final marker = Paint()
           ..color = palette.text
           ..strokeWidth = 1;
         for (var i = 0; i < audioSpectrumPeaks.binsDb.length; i++) {
-          final low = frame.bandEdgesHz[i].clamp(20.0, 20000.0);
-          final high = frame.bandEdgesHz[i + 1].clamp(20.0, 20000.0);
-          if (high <= low) continue;
-          final left = EqGraphGeom.xOf(low) * sx;
-          final right = EqGraphGeom.xOf(high) * sx;
-          final gap = math.min(1.0, (right - left) / 2);
-          final height = ((audioSpectrumPeaks.binsDb[i] - rtaFloorDb) /
-                      (rtaCeilingDb - rtaFloorDb))
-                  .clamp(0.0, 1.0) *
-              size.height;
-          final y = size.height - height;
+          final band = span(i);
+          if (band == null) continue;
+          final (left, right, gap) = band;
+          final y = size.height - heightOf(audioSpectrumPeaks.binsDb[i]);
           canvas.drawLine(
               Offset(left + gap / 2, y), Offset(right - gap / 2, y), marker);
         }
@@ -235,18 +239,10 @@ class EqCurvePainter extends CustomPainter {
         }
         final height = peak * size.height * .63;
         if (height <= 0) continue;
-        final rect = RRect.fromRectAndRadius(
+        rtaBlock(RRect.fromRectAndRadius(
             Rect.fromLTWH(
                 bar * width + .5, size.height - height, width - 1, height),
-            const Radius.circular(.7));
-        canvas.drawRRect(rect,
-            Paint()..color = palette.eqPreviewFill.withValues(alpha: .2));
-        canvas.drawRRect(
-            rect,
-            Paint()
-              ..color = palette.rtaOutline.withValues(alpha: .5)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = .7);
+            const Radius.circular(.7)));
       }
     }
     // Summed curve.
@@ -367,17 +363,6 @@ class _U4EqGraphState extends State<U4EqGraph> {
       _padT = U4EqGraph._padT,
       _padB = U4EqGraph._padB;
 
-  ChannelEqVm get eq => widget.eq;
-  List<double> get responseDb => widget.responseDb;
-  List<double>? get rtaBins => widget.rtaBins;
-  bool get rtaActive => widget.rtaActive;
-  AudioSpectrumFrame? get audioSpectrum => widget.audioSpectrum;
-  AudioSpectrumPeaks get audioSpectrumPeaks => widget.audioSpectrumPeaks;
-  double get rtaFloorDb => widget.rtaFloorDb;
-  double get rtaCeilingDb => widget.rtaCeilingDb;
-  double get height => widget.height;
-  bool get framed => widget.framed;
-
   @override
   void dispose() {
     _held.dispose();
@@ -392,7 +377,7 @@ class _U4EqGraphState extends State<U4EqGraph> {
             constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
         final w = outerWidth - (_padL + _padR);
         final graphHeight =
-            constraints.hasBoundedHeight ? constraints.maxHeight : height;
+            constraints.hasBoundedHeight ? constraints.maxHeight : widget.height;
         final h = graphHeight - (_padT + _padB);
         return Semantics(
             container: true,
@@ -400,9 +385,9 @@ class _U4EqGraphState extends State<U4EqGraph> {
             hint:
                 'Drag a band to change frequency and gain. Pinch to change bandwidth.',
             child: Container(
-                height: framed ? height : null,
+                height: widget.framed ? widget.height : null,
                 padding: const EdgeInsets.fromLTRB(_padL, _padT, _padR, _padB),
-                decoration: framed
+                decoration: widget.framed
                     ? BoxDecoration(
                         color: ConsolePalette.of(context).panel,
                         borderRadius: AppDesign.radius,
@@ -412,8 +397,8 @@ class _U4EqGraphState extends State<U4EqGraph> {
                 child: _EqGraphGesture(
                   width: w,
                   height: h,
-                  eq: eq,
-                  responseDb: responseDb,
+                  eq: widget.eq,
+                  responseDb: widget.responseDb,
                   held: _held,
                   onResetGain: widget.onResetGain,
                   onSelectBand: widget.onSelectBand,
@@ -424,14 +409,14 @@ class _U4EqGraphState extends State<U4EqGraph> {
                     painter: EqCurvePainter(
                       palette: ConsolePalette.of(context),
                       held: _held,
-                      responseDb: responseDb,
-                      eq: eq,
-                      rtaBins: rtaBins,
-                      audioSpectrum: audioSpectrum,
-                      audioSpectrumPeaks: audioSpectrumPeaks,
-                      rtaFloorDb: rtaFloorDb,
-                      rtaCeilingDb: rtaCeilingDb,
-                      rtaActive: rtaActive,
+                      responseDb: widget.responseDb,
+                      eq: widget.eq,
+                      rtaBins: widget.rtaBins,
+                      audioSpectrum: widget.audioSpectrum,
+                      audioSpectrumPeaks: widget.audioSpectrumPeaks,
+                      rtaFloorDb: widget.rtaFloorDb,
+                      rtaCeilingDb: widget.rtaCeilingDb,
+                      rtaActive: widget.rtaActive,
                     ),
                   ),
                 )));

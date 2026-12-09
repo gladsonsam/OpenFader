@@ -42,8 +42,7 @@ impl XAirDriver {
     pub async fn set_fx_type(&self, slot: u8, effect: u8) -> anyhow::Result<()> {
         let addr = fx::fx_type(slot)?;
         let arg = fx::fx_type_to_arg(effect)?;
-        let guard = self.session().await?;
-        guard.as_ref().unwrap().send(&addr, vec![arg]).await
+        self.send_one(&addr, arg).await
     }
 
     /// FX slot insert switch (`/fx/N/insert`, int `1` = inserted).
@@ -61,12 +60,7 @@ impl XAirDriver {
     /// [`Self::get_fx_insert`]; out-of-range slots bail locally.
     pub async fn set_fx_insert(&self, slot: u8, inserted: bool) -> anyhow::Result<()> {
         let addr = fx::fx_insert(slot)?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![codec::bool_arg(inserted)])
-            .await
+        self.send_one(&addr, codec::bool_arg(inserted)).await
     }
 
     pub(super) async fn driver_set_fx_param(
