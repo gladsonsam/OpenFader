@@ -47,9 +47,6 @@ pub const GATE_MODE_MAX: i32 = 4;
 /// Gate key-source bounds (firmware map `0..22 // SELF, Ch01..16, Bus1..6`).
 pub const GATE_KEY_SRC_MIN: i32 = 0;
 pub const GATE_KEY_SRC_MAX: i32 = 22;
-/// Gate key-filter on/off (firmware `filter/on [0,1]`).
-pub const GATE_FILTER_ON_MIN: i32 = 0;
-pub const GATE_FILTER_ON_MAX: i32 = 1;
 /// Gate key-filter type bounds (firmware `filter/type [0,8] //
 /// LC6, LC12, HC6, HC12, 1.0, 2.0, 3.0, 5.0, 10.0`).
 pub const GATE_FILTER_TYPE_MIN: i32 = 0;

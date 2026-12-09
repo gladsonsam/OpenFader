@@ -12,8 +12,10 @@ use tokio::sync::{broadcast, Mutex};
 
 pub mod automix;
 mod automix_settings;
+mod cell_blocks;
 pub mod codec;
 pub mod comp;
+mod desk_settings;
 pub mod dyn_gr;
 pub mod eq;
 pub mod fx;
@@ -30,9 +32,9 @@ mod output_geq;
 mod output_misc;
 pub mod output_routing;
 mod preamp;
+mod prefs;
 mod presentations;
 pub mod rta;
-mod rta_settings;
 pub mod solo;
 pub mod soundcheck_profile;
 pub mod soundcheck_readback;
@@ -52,15 +54,12 @@ mod mapping;
 mod metadata;
 mod midi_setup;
 mod monitor;
-mod monitor_settings;
 mod mute_behavior;
 mod param_read;
 mod param_write;
-mod safe_levels;
 mod surface;
 mod target_solo;
 mod telemetry;
-mod usb_interface;
 
 use discovery::*;
 pub use inbound::parse_inbound;
@@ -82,16 +81,16 @@ pub struct XAirDriver {
     connected: std::sync::atomic::AtomicBool,
     lan_operations: tokio::sync::Mutex<()>,
     link_cache: LinkCache,
-    safe_levels: std::sync::Arc<std::sync::Mutex<safe_levels::Cache>>,
+    safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     safe_levels_write: tokio::sync::Mutex<()>,
-    usb_interface: std::sync::Arc<std::sync::Mutex<usb_interface::Cache>>,
-    clock_rate: std::sync::Arc<std::sync::Mutex<clock_rate::Cache>>,
+    usb_interface: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
+    clock_rate: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate_write: tokio::sync::Mutex<()>,
     main_mute_write: tokio::sync::Mutex<()>,
     usb_interface_write: tokio::sync::Mutex<()>,
     target_solo: std::sync::Arc<std::sync::Mutex<target_solo::Cache>>,
     target_solo_write: tokio::sync::Mutex<()>,
-    midi_setup: std::sync::Arc<std::sync::Mutex<midi_setup::Cache>>,
+    midi_setup: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     midi_setup_write: tokio::sync::Mutex<()>,
     mute_behavior: std::sync::Arc<std::sync::Mutex<mute_behavior::Cache>>,
     mute_behavior_write: tokio::sync::Mutex<()>,
@@ -107,15 +106,15 @@ pub struct XAirDriver {
     preamp_write: tokio::sync::Mutex<()>,
     output_routes: std::sync::Arc<std::sync::Mutex<output_routing::Cache>>,
     output_route_write: tokio::sync::Mutex<()>,
-    output_geq: std::sync::Arc<std::sync::Mutex<output_geq::Cache>>,
+    output_geq: cell_blocks::Shared,
     output_geq_write: tokio::sync::Mutex<()>,
-    automix_settings: std::sync::Arc<std::sync::Mutex<automix_settings::Cache>>,
+    automix_settings: cell_blocks::Shared,
     automix_settings_write: tokio::sync::Mutex<()>,
-    output_misc: std::sync::Arc<std::sync::Mutex<output_misc::Cache>>,
+    output_misc: cell_blocks::Shared,
     output_misc_write: tokio::sync::Mutex<()>,
-    monitor_settings: std::sync::Arc<std::sync::Mutex<monitor_settings::Cache>>,
+    monitor_settings: std::sync::Arc<std::sync::Mutex<desk_settings::Cache>>,
     monitor_settings_write: tokio::sync::Mutex<()>,
-    rta_settings: std::sync::Arc<std::sync::Mutex<rta_settings::Cache>>,
+    rta_settings: std::sync::Arc<std::sync::Mutex<desk_settings::Cache>>,
     rta_settings_write: tokio::sync::Mutex<()>,
     rta: std::sync::Mutex<Option<std::sync::Arc<rta::RtaStream>>>,
     native: std::sync::Mutex<native_library::Inventory>,
@@ -170,18 +169,16 @@ impl XAirDriver {
             lan_operations: Default::default(),
             link_cache: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             link_writes: std::sync::Mutex::new([None; 8]),
-            safe_levels: std::sync::Arc::new(std::sync::Mutex::new(safe_levels::Cache::default())),
+            safe_levels: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
-            usb_interface: std::sync::Arc::new(std::sync::Mutex::new(
-                usb_interface::Cache::default(),
-            )),
+            usb_interface: Default::default(),
             target_solo: Default::default(),
             target_solo_write: Default::default(),
             clock_rate: Default::default(),
             clock_rate_write: Default::default(),
             main_mute_write: Default::default(),
             usb_interface_write: tokio::sync::Mutex::new(()),
-            midi_setup: std::sync::Arc::new(std::sync::Mutex::new(midi_setup::Cache::default())),
+            midi_setup: Default::default(),
             midi_setup_write: tokio::sync::Mutex::new(()),
             mute_behavior: std::sync::Arc::new(std::sync::Mutex::new(
                 mute_behavior::Cache::default(),
@@ -200,21 +197,19 @@ impl XAirDriver {
                 output_routing::Cache::default(),
             )),
             output_route_write: tokio::sync::Mutex::new(()),
-            output_geq: std::sync::Arc::new(std::sync::Mutex::new(output_geq::Cache::default())),
+            output_geq: Default::default(),
             monitor_settings: std::sync::Arc::new(std::sync::Mutex::new(
-                monitor_settings::Cache::default(),
+                desk_settings::Cache::new(&desk_settings::MONITOR),
             )),
             monitor_settings_write: tokio::sync::Mutex::new(()),
-            rta_settings: std::sync::Arc::new(
-                std::sync::Mutex::new(rta_settings::Cache::default()),
-            ),
+            rta_settings: std::sync::Arc::new(std::sync::Mutex::new(desk_settings::Cache::new(
+                &desk_settings::RTA,
+            ))),
             rta_settings_write: tokio::sync::Mutex::new(()),
             output_geq_write: tokio::sync::Mutex::new(()),
-            automix_settings: std::sync::Arc::new(std::sync::Mutex::new(
-                automix_settings::Cache::default(),
-            )),
+            automix_settings: Default::default(),
             automix_settings_write: tokio::sync::Mutex::new(()),
-            output_misc: std::sync::Arc::new(std::sync::Mutex::new(output_misc::Cache::default())),
+            output_misc: Default::default(),
             output_misc_write: tokio::sync::Mutex::new(()),
             rta: std::sync::Mutex::new(None),
             native: std::sync::Mutex::new(native_library::Inventory::default()),
@@ -265,6 +260,12 @@ impl XAirDriver {
         }
         Ok(guard)
     }
+
+    /// One-argument write on the live session.
+    async fn send_one(&self, addr: &str, arg: OscType) -> anyhow::Result<()> {
+        let guard = self.session().await?;
+        guard.as_ref().unwrap().send(addr, vec![arg]).await
+    }
 }
 
 impl MixerDriver for XAirDriver {
@@ -280,15 +281,15 @@ impl MixerDriver for XAirDriver {
 
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         let mut controls = self.routing_controls();
-        controls.extend(self.geq_controls());
-        controls.extend(self.automix_setting_controls());
-        controls.extend(self.rta_setting_controls());
-        controls.extend(self.monitor_setting_controls());
-        controls.extend(self.misc_controls());
+        controls.extend(self.block_controls(&output_geq::SPEC, &self.output_geq));
+        controls.extend(self.block_controls(&automix_settings::SPEC, &self.automix_settings));
+        controls.extend(self.setting_controls(&desk_settings::RTA));
+        controls.extend(self.setting_controls(&desk_settings::MONITOR));
+        controls.extend(self.block_controls(&output_misc::SPEC, &self.output_misc));
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
-        controls.extend(self.usb_interface_controls());
-        controls.extend(self.safe_levels_controls());
+        controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
+        controls.extend(self.toggle_controls(&prefs::SAFE_LEVELS, &self.safe_levels));
         controls.extend(self.clock_rate_controls());
         controls.extend(self.midi_setup_controls());
         controls.extend(self.mute_behavior_controls());
@@ -347,7 +348,9 @@ impl MixerDriver for XAirDriver {
         if self.model != addrs::XAirModel::Xr18 {
             return Ok(None);
         }
-        self.read_monitor_snapshot().await.map(Some)
+        self.read_settings_snapshot(&desk_settings::MONITOR)
+            .await
+            .map(Some)
     }
 
     async fn read_rta_settings(
@@ -356,7 +359,9 @@ impl MixerDriver for XAirDriver {
         if self.model != addrs::XAirModel::Xr18 {
             return Ok(None);
         }
-        self.read_rta_snapshot().await.map(Some)
+        self.read_settings_snapshot(&desk_settings::RTA)
+            .await
+            .map(Some)
     }
 
     async fn set_output_processor_guarded(
@@ -377,17 +382,35 @@ impl MixerDriver for XAirDriver {
                 .await
                 .map(Some)
         } else if target == "device_setup" && control == "ponmute" {
-            self.set_safe_levels_checked(control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_toggle_checked(
+                &prefs::SAFE_LEVELS,
+                &self.safe_levels,
+                &self.safe_levels_write,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "device_setup" && control == "clockrate" {
             self.set_clock_rate_checked(control, value, expected, snapshot, context)
                 .await
                 .map(Some)
         } else if target == "device_setup" {
-            self.set_usb_interface_checked(control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_toggle_checked(
+                &prefs::USB_INTERFACE,
+                &self.usb_interface,
+                &self.usb_interface_write,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "link_policies" {
             self.set_link_policy_checked(control, value, expected, snapshot, context)
                 .await
@@ -397,28 +420,74 @@ impl MixerDriver for XAirDriver {
                 .await
                 .map(Some)
         } else if target == "automix" {
-            self.set_automix_setting(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_block_control(
+                &automix_settings::SPEC,
+                &self.automix_settings,
+                &self.automix_settings_write,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "monitor" {
-            self.set_monitor_setting(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_setting(
+                &desk_settings::MONITOR,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "rta" {
-            self.set_rta_setting(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_setting(
+                &desk_settings::RTA,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if snapshot
             .first()
             .is_some_and(|row| matches!(row.surface.as_str(), "output_controls" | "input_insert"))
         {
-            self.set_misc_control(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_block_control(
+                &output_misc::SPEC,
+                &self.output_misc,
+                &self.output_misc_write,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else {
-            self.set_geq_control(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_block_control(
+                &output_geq::SPEC,
+                &self.output_geq,
+                &self.output_geq_write,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         }
     }
 

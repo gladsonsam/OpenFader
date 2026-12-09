@@ -165,10 +165,28 @@ impl XAirDriver {
                             break;
                         }
                         super::target_solo::record(&target_solo, &msg, received_at, connection);
-                        super::usb_interface::record(&usb_interface, &msg, received_at, connection);
-                        super::safe_levels::record(&safe_levels, &msg, received_at, connection);
-                        super::clock_rate::record(&clock_rate, &msg, received_at, connection);
-                        super::midi_setup::record(&midi_setup, &msg, received_at, connection);
+                        for (cache, spec) in [
+                            (&usb_interface, &super::prefs::USB_INTERFACE),
+                            (&safe_levels, &super::prefs::SAFE_LEVELS),
+                            (&clock_rate, &super::prefs::CLOCK_RATE),
+                        ] {
+                            super::prefs::record(
+                                cache,
+                                &msg,
+                                received_at,
+                                connection,
+                                spec.address,
+                                1,
+                            );
+                        }
+                        super::prefs::record(
+                            &midi_setup,
+                            &msg,
+                            received_at,
+                            connection,
+                            super::midi_setup::ADDRESS,
+                            super::midi_setup::MAX,
+                        );
                         super::mute_behavior::record(&mute_behavior, &msg, received_at, connection);
                         if msg.addr == "/config/linkcfg" || msg.addr.starts_with("/config/linkcfg/")
                         {
@@ -389,12 +407,11 @@ impl XAirDriver {
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
-                        super::target_solo::invalidate(&target_solo, connection);
-                        super::usb_interface::invalidate(&usb_interface, connection);
-                        super::safe_levels::invalidate(&safe_levels, connection);
-                        super::clock_rate::invalidate(&clock_rate, connection);
-                        super::midi_setup::invalidate(&midi_setup, connection);
-                        super::mute_behavior::invalidate(&mute_behavior, connection);
+                        super::prefs::invalidate_rows(&target_solo, connection);
+                        for cache in [&usb_interface, &safe_levels, &clock_rate, &midi_setup] {
+                            super::prefs::invalidate(cache, connection);
+                        }
+                        super::prefs::invalidate_rows(&mute_behavior, connection);
                         eprintln!(
                             "xair: control receive lagged {n}; requesting bounded reconciliation"
                         );
@@ -473,18 +490,33 @@ impl XAirDriver {
         *self.rta.lock().unwrap() = Some(stream);
         self.refresh_bus_links(session.clone(), connection);
         self.refresh_link_policies(session.clone(), connection);
-        self.refresh_usb_interface(session.clone());
-        self.refresh_safe_levels(session.clone());
+        self.refresh_pref(session.clone(), super::prefs::USB_INTERFACE.address);
+        self.refresh_pref(session.clone(), super::prefs::SAFE_LEVELS.address);
         self.refresh_target_solo(session.clone());
-        self.refresh_clock_rate(session.clone());
-        self.refresh_midi_setup(session.clone());
+        self.refresh_pref(session.clone(), super::prefs::CLOCK_RATE.address);
+        self.refresh_pref(session.clone(), super::midi_setup::ADDRESS);
         self.refresh_mute_behavior(session.clone());
         self.start_output_routing(session.clone(), connection);
-        self.start_output_geq(session.clone(), connection);
-        self.start_automix_settings(session.clone(), connection);
-        self.start_rta_settings(session.clone(), connection);
-        self.start_monitor_settings(session.clone(), connection);
-        self.start_output_misc(session.clone(), connection);
+        self.start_blocks(
+            &super::output_geq::SPEC,
+            &self.output_geq,
+            session.clone(),
+            connection,
+        );
+        self.start_blocks(
+            &super::automix_settings::SPEC,
+            &self.automix_settings,
+            session.clone(),
+            connection,
+        );
+        self.start_settings(&super::desk_settings::RTA, session.clone(), connection);
+        self.start_settings(&super::desk_settings::MONITOR, session.clone(), connection);
+        self.start_blocks(
+            &super::output_misc::SPEC,
+            &self.output_misc,
+            session.clone(),
+            connection,
+        );
         *self.session.lock().await = Some(session);
         *self.peer.lock().await = peer.to_string();
         self.connected
