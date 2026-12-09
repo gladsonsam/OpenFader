@@ -388,13 +388,16 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                       _CornerIcon(
                         tooltip: 'Connection help',
                         onTap: widget.onHelp,
-                        child: const _HelpGlyph(),
+                        child: const DesignIcon(DesignSymbol.help, size: 28),
                       ),
                       SizedBox(width: wide ? 12 : 6),
                       _CornerIcon(
                         tooltip: 'Settings',
                         onTap: widget.onSettings,
-                        child: const _GearGlyph(),
+                        child: const DesignIcon(
+                          DesignSymbol.settings,
+                          size: 28,
+                        ),
                       ),
                     ],
                   ),
@@ -736,7 +739,7 @@ class _BoxActions extends StatelessWidget {
               variant: ConsoleButtonVariant.secondary,
               size: size,
               padding: ConsoleButtonPadding.tight,
-              leading: const _ScanGlyph(),
+              leading: const DesignIcon(DesignSymbol.discover, size: 24),
               onPressed: onDiscover,
             ),
           ),
@@ -747,7 +750,7 @@ class _BoxActions extends StatelessWidget {
               variant: ConsoleButtonVariant.secondary,
               size: size,
               padding: ConsoleButtonPadding.tight,
-              leading: const _PlusGlyph(),
+              leading: const DesignIcon(DesignSymbol.add, size: 24),
               onPressed: onAdd,
             ),
           ),
@@ -772,34 +775,6 @@ class _WorkOffline extends StatelessWidget {
     trailing: const _ChevronGlyph(),
     onPressed: onTap,
   );
-}
-
-class _HelpGlyph extends StatelessWidget {
-  const _HelpGlyph();
-  @override
-  Widget build(BuildContext context) =>
-      const DesignIcon(DesignSymbol.help, size: 28);
-}
-
-class _GearGlyph extends StatelessWidget {
-  const _GearGlyph();
-  @override
-  Widget build(BuildContext context) =>
-      const DesignIcon(DesignSymbol.settings, size: 28);
-}
-
-class _ScanGlyph extends StatelessWidget {
-  const _ScanGlyph();
-  @override
-  Widget build(BuildContext context) =>
-      const DesignIcon(DesignSymbol.discover, size: 24);
-}
-
-class _PlusGlyph extends StatelessWidget {
-  const _PlusGlyph();
-  @override
-  Widget build(BuildContext context) =>
-      const DesignIcon(DesignSymbol.add, size: 24);
 }
 
 class _ChevronGlyph extends StatelessWidget {
@@ -852,30 +827,28 @@ class _IconButton extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    button: true,
-    label: tooltip,
-    child: Tooltip(
-      message: tooltip,
-      child: SizedBox(
-        width:
-            MediaQuery.sizeOf(context).width >
-                AppDesign.settingsSidebarBreakpoint
-            ? 50
-            : 44,
-        height:
-            MediaQuery.sizeOf(context).width >
-                AppDesign.settingsSidebarBreakpoint
-            ? 50
-            : 44,
-        child: InkWell(
-          borderRadius: BorderRadius.circular(8),
-          onTap: onTap,
-          child: Center(child: child),
+  Widget build(BuildContext context) {
+    final side =
+        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint
+        ? 50.0
+        : 44.0;
+    return Semantics(
+      button: true,
+      label: tooltip,
+      child: Tooltip(
+        message: tooltip,
+        child: SizedBox(
+          width: side,
+          height: side,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onTap,
+            child: Center(child: child),
+          ),
         ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _Dialog extends StatelessWidget {
@@ -987,6 +960,22 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    final border = OutlineInputBorder(
+      borderRadius: AppDesign.actionCorners,
+      borderSide: BorderSide(color: palette.lineCtl),
+    );
+    final decoration = InputDecoration(
+      constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+      filled: true,
+      fillColor: palette.well,
+      border: border,
+      enabledBorder: border,
+      focusedBorder: OutlineInputBorder(
+        borderRadius: AppDesign.actionCorners,
+        borderSide: BorderSide(color: palette.accent),
+      ),
+      contentPadding: AppDesign.fieldPadding,
+    );
     return _Dialog(
       title: 'Add mixer manually',
       child: Column(
@@ -1011,26 +1000,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
             keyboardType: TextInputType.url,
             autocorrect: false,
             style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
-            decoration: InputDecoration(
-              constraints: const BoxConstraints(
-                minHeight: AppDesign.touchTarget,
-              ),
-              filled: true,
-              fillColor: palette.well,
-              border: OutlineInputBorder(
-                borderRadius: AppDesign.actionCorners,
-                borderSide: BorderSide(color: palette.lineCtl),
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: AppDesign.actionCorners,
-                borderSide: BorderSide(color: palette.lineCtl),
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: AppDesign.actionCorners,
-                borderSide: BorderSide(color: palette.accent),
-              ),
-              contentPadding: AppDesign.fieldPadding,
-            ),
+            decoration: decoration,
             onSubmitted: (_) => _submit(),
           ),
           const SizedBox(height: AppDesign.spaceMd),
@@ -1044,26 +1014,7 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
             TextField(
               controller: _name,
               style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
-              decoration: InputDecoration(
-                constraints: const BoxConstraints(
-                  minHeight: AppDesign.touchTarget,
-                ),
-                filled: true,
-                fillColor: palette.well,
-                border: OutlineInputBorder(
-                  borderRadius: AppDesign.actionCorners,
-                  borderSide: BorderSide(color: palette.lineCtl),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: AppDesign.actionCorners,
-                  borderSide: BorderSide(color: palette.lineCtl),
-                ),
-                focusedBorder: OutlineInputBorder(
-                  borderRadius: AppDesign.actionCorners,
-                  borderSide: BorderSide(color: palette.accent),
-                ),
-                contentPadding: AppDesign.fieldPadding,
-              ),
+              decoration: decoration,
               onSubmitted: (_) => _submit(),
             ),
           ],
