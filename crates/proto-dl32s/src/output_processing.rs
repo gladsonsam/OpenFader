@@ -202,29 +202,6 @@ impl OutputProcessingCache {
 }
 
 impl Dl32sDriver {
-    pub(crate) async fn write_output_processing(
-        &self,
-        target: &str,
-        control: &str,
-        value: f32,
-        expected: f32,
-    ) -> anyhow::Result<bool> {
-        self.write_output_processing_guarded(target, control, value, expected, None)
-            .await
-    }
-
-    pub(crate) async fn write_output_processing_guarded(
-        &self,
-        target: &str,
-        control: &str,
-        value: f32,
-        expected: f32,
-        snapshot: Option<&[DestinationControl]>,
-    ) -> anyhow::Result<bool> {
-        self.write_output_processing_checked(target, control, value, expected, snapshot, &|| true)
-            .await
-    }
-
     pub(crate) async fn write_output_processing_checked(
         &self,
         target: &str,
