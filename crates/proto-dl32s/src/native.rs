@@ -166,7 +166,6 @@ pub(super) fn ingest_native(
             raws,
         } => {
             if *value_type == VALUE_TYPE_PARAM {
-                v.destinations.ingest(*start, raws);
                 v.output_routes.ingest(*start, raws);
                 v.fx.ingest(*start, raws);
             }

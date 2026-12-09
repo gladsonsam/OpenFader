@@ -19,6 +19,8 @@ fn aux_tap_value(raw: u32) -> Option<DestinationValue> {
 #[derive(Debug, Default)]
 pub(super) struct DestinationState {
     names: std::collections::BTreeMap<u16, String>,
+    /// Reads use the session-bound receive cache (pending provenance and
+    /// observed-change revisions), never a delayed presentation copy.
     values: Option<MackieValueCache>,
     links: crate::output_links::OutputLinks,
 }
@@ -35,10 +37,6 @@ impl DestinationState {
     }
     pub(super) fn set_relationships(&mut self, links: crate::output_links::OutputLinks) {
         self.links = links;
-    }
-    pub(super) fn ingest(&mut self, _start: u32, _raws: &[u32]) {
-        // Reads use the session-bound receive cache, including pending provenance
-        // and observed-change revisions, rather than a delayed presentation copy.
     }
     pub(super) fn name(&mut self, slot: u32, name: &str) {
         if (50..=57).contains(&slot) {
@@ -71,13 +69,10 @@ impl DestinationState {
 
 impl Dl32sDriver {
     pub(super) fn collect_destination_controls(&self) -> Vec<DestinationControl> {
-        let generation = self.generation.load(Ordering::Acquire);
-        let Ok(native) = self.native.lock() else {
+        let Some(native) = self.native_current() else {
             return Vec::new();
         };
-        if native.generation != generation || !native.view.connected {
-            return Vec::new();
-        }
+        let generation = native.generation;
         let mut controls = native.destinations.controls(generation);
         native.fx.controls(&mut controls, generation);
         controls
