@@ -1167,12 +1167,7 @@ fn check_primitive_params(
     params: &BTreeMap<String, Value>,
     what: &str,
 ) -> Result<HashMap<String, Value>, String> {
-    if params.len() > MAX_PARAMS_PER_STRIP {
-        return Err(format!(
-            "{what}: too many params ({} > {MAX_PARAMS_PER_STRIP})",
-            params.len()
-        ));
-    }
+    check_param_count(params.len(), what)?;
     let mut out = HashMap::with_capacity(params.len());
     for (id, v) in params {
         check_param_id(id, what)?;
@@ -1180,6 +1175,15 @@ fn check_primitive_params(
         out.insert(id.clone(), v.clone());
     }
     Ok(out)
+}
+
+fn check_param_count(count: usize, what: &str) -> Result<(), String> {
+    if count > MAX_PARAMS_PER_STRIP {
+        return Err(format!(
+            "{what}: too many params ({count} > {MAX_PARAMS_PER_STRIP})"
+        ));
+    }
+    Ok(())
 }
 
 fn check_primitive_value(v: &Value, what: &str) -> Result<(), String> {
@@ -1212,34 +1216,23 @@ fn check_named_params(
     params: &BTreeMap<String, Value>,
     what: &str,
 ) -> Result<HashMap<String, ParamValue>, String> {
-    if params.len() > MAX_PARAMS_PER_STRIP {
-        return Err(format!(
-            "{what}: too many params ({} > {MAX_PARAMS_PER_STRIP})",
-            params.len()
-        ));
-    }
+    check_param_count(params.len(), what)?;
     let mut out = HashMap::with_capacity(params.len());
     for (id, v) in params {
         check_param_id(id, what)?;
+        let field = format!("{what}[{id:?}]");
+        check_primitive_value(v, &field)?;
         let pv = match v {
             Value::Number(n) => {
                 let f = n.as_f64().unwrap_or(f64::NAN) as f32;
                 if !f.is_finite() {
-                    return Err(format!("{what}[{id:?}] must be a finite number"));
+                    return Err(format!("{field} must be a finite number"));
                 }
                 ParamValue::Float(f)
             }
             Value::Bool(b) => ParamValue::Bool(*b),
-            Value::String(s) => {
-                if s.len() > MAX_PARAM_STRING_LEN {
-                    return Err(format!(
-                        "{what}[{id:?}] too long ({} > {MAX_PARAM_STRING_LEN})",
-                        s.len()
-                    ));
-                }
-                ParamValue::Text(s.clone())
-            }
-            _ => return Err(format!("{what}[{id:?}] must be number|bool|string")),
+            Value::String(s) => ParamValue::Text(s.clone()),
+            _ => unreachable!("checked primitive"),
         };
         out.insert(id.clone(), pv);
     }
