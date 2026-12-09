@@ -141,37 +141,30 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                                       color: ConsolePalette.of(context).mutedText,
                                       weight: FontWeight.w700)))))
                       : LayoutBuilder(
+                      // Only built for an editable input gain.
                       builder: (context, gainBox) => Semantics(
                           container: true,
                           label: '${widget.channel.name} gain',
-                          slider: !widget.channel.master &&
-                              widget.gainRange != null,
-                          enabled:
-                              widget.channel.master || widget.gainRange != null,
+                          slider: true,
+                          enabled: true,
                           child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
-                              onHorizontalDragStart: widget.channel.master ||
-                                      widget.gainRange == null
-                                  ? null
-                                  : (_) => _gainDrag =
-                                      (widget.channel.params['gain'] as num?)
-                                              ?.toDouble() ??
-                                          0,
-                              onHorizontalDragUpdate: widget.channel.master ||
-                                      widget.gainRange == null
-                                  ? null
-                                  : (d) {
-                                      final current = _gainDrag;
-                                      if (current == null) return;
-                                      final range = widget.gainRange!;
-                                      final next = (current +
-                                              d.delta.dx /
-                                                  gainBox.maxWidth *
-                                                  (range.last - range.first))
-                                          .clamp(range.first, range.last);
-                                      _gainDrag = next;
-                                      widget.onGain(next);
-                                    },
+                              onHorizontalDragStart: (_) => _gainDrag =
+                                  (widget.channel.params['gain'] as num?)
+                                          ?.toDouble() ??
+                                      0,
+                              onHorizontalDragUpdate: (d) {
+                                final current = _gainDrag;
+                                if (current == null) return;
+                                final range = widget.gainRange!;
+                                final next = (current +
+                                        d.delta.dx /
+                                            gainBox.maxWidth *
+                                            (range.last - range.first))
+                                    .clamp(range.first, range.last);
+                                _gainDrag = next;
+                                widget.onGain(next);
+                              },
                               onHorizontalDragEnd: (_) => _gainDrag = null,
                               onHorizontalDragCancel: () => _gainDrag = null,
                               child: CustomPaint(
