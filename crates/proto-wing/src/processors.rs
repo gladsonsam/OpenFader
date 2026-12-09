@@ -3,7 +3,7 @@
 use crate::{
     console_metadata::{encode, readback_agrees, value_of},
     mapping::{root, TOPOLOGY},
-    native::{Definition, Kind},
+    native::{self, Definition, Kind},
     WingDriver, QUERY_TIMEOUT,
 };
 use anyhow::{ensure, Context};
@@ -280,10 +280,7 @@ impl WingDriver {
             // 3.1 distinguishes the processor's position-5 MIX from the
             // global mix. Only accept the independently corroborated native
             // identity and its documented domain; never alias by name alone.
-            let mix = defs
-                .iter()
-                .find(|def| def.address_name().is_ok_and(|name| name == "wmix"))
-                .context("WARM native mix unavailable")?;
+            let mix = native::child(&defs, "wmix").context("WARM native mix unavailable")?;
             ensure!(
                 mix.index == 5
                     && mix.label == "MIX"
@@ -317,10 +314,7 @@ impl WingDriver {
             .filter(|row| row.get("float_items").is_some())
         {
             let name = row["name"].as_str().context("invalid registered choice")?;
-            let def = defs
-                .iter()
-                .find(|def| def.address_name().is_ok_and(|child| child == name))
-                .context("missing live choice")?;
+            let def = native::child(&defs, &name).context("missing live choice")?;
             let compatible = match &def.kind {
                 Kind::FloatEnum(live) => {
                     let options = row["float_items"]
@@ -445,16 +439,20 @@ impl WingDriver {
         validate_complete_native_processor_snapshot(&snapshot)?;
         Ok(snapshot)
     }
-    pub(crate) async fn revalidate_processors(
-        &self,
-        snapshot: &Snapshot,
-        check: Check<'_>,
-    ) -> anyhow::Result<()> {
+    fn check_schema(&self, snapshot: &Snapshot) -> anyhow::Result<()> {
         validate_native_processor_snapshot(snapshot)?;
         ensure!(
             self.processor_schema_version()? == snapshot.version,
             "WING processor schema version differs from connected firmware"
         );
+        Ok(())
+    }
+    pub(crate) async fn revalidate_processors(
+        &self,
+        snapshot: &Snapshot,
+        check: Check<'_>,
+    ) -> anyhow::Result<()> {
+        self.check_schema(snapshot)?;
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         let rev = self.native_revision.load(Ordering::Acquire);
@@ -486,11 +484,7 @@ impl WingDriver {
         snapshot: &Snapshot,
         check: Check<'_>,
     ) -> anyhow::Result<()> {
-        validate_native_processor_snapshot(snapshot)?;
-        ensure!(
-            self.processor_schema_version()? == snapshot.version,
-            "WING processor schema version differs from connected firmware"
-        );
+        self.check_schema(snapshot)?;
         let session = self.session()?;
         let generation = self.generation.load(Ordering::Acquire);
         for b in &snapshot.blocks {
@@ -501,10 +495,7 @@ impl WingDriver {
             // Selector DD proves the target model is offered, even when its
             // model-specific definitions are not exposed until after selection.
             let defs = self.native_defs(&session, &base).await?;
-            let sel = defs
-                .iter()
-                .find(|d| d.address_name().is_ok_and(|child| child == "mdl"))
-                .context("processor selector unavailable")?;
+            let sel = native::child(&defs, "mdl").context("processor selector unavailable")?;
             ensure!(
                 !sel.read_only
                     && matches!(&sel.kind,Kind::Enum(options) if options.iter().any(|(v,_)|v==&b.model)),
@@ -515,10 +506,8 @@ impl WingDriver {
                     .defs_for(&session, &base, snapshot.version, fam, b.domain, &model)
                     .await?;
                 for leaf in &b.leaves {
-                    let def = defs
-                        .iter()
-                        .find(|d| d.address_name().is_ok_and(|child| child == leaf.id))
-                        .context("missing live processor leaf")?;
+                    let def =
+                        native::child(&defs, &leaf.id).context("missing live processor leaf")?;
                     encode(def, &scalar(&leaf.value))?;
                 }
             }
@@ -551,9 +540,7 @@ impl WingDriver {
                 let base = format!("{}/{}", root(id)?.0, domain_name(b.domain));
                 if self.model_on(&session, &base).await? != b.model {
                     if !attempted {
-                        let mut cache = self.color_domains.lock().unwrap();
-                        self.native_revision.fetch_add(1, Ordering::AcqRel);
-                        cache.clear();
+                        self.invalidate_native();
                     }
                     ensure!(
                         check() && self.generation.load(Ordering::Acquire) == generation,
@@ -579,10 +566,8 @@ impl WingDriver {
                 // sending any of this block's parameter writes.
                 let mut writes = Vec::new();
                 for leaf in &b.leaves {
-                    let def = defs
-                        .iter()
-                        .find(|d| d.address_name().is_ok_and(|child| child == leaf.id))
-                        .context("missing live processor leaf")?;
+                    let def =
+                        native::child(&defs, &leaf.id).context("missing live processor leaf")?;
                     writes.push((def, encode(def, &scalar(&leaf.value))?, scalar(&leaf.value)));
                 }
                 for (def, arg, expected) in writes {
@@ -595,9 +580,7 @@ impl WingDriver {
                         "processor model changed"
                     );
                     if !attempted {
-                        let mut cache = self.color_domains.lock().unwrap();
-                        self.native_revision.fetch_add(1, Ordering::AcqRel);
-                        cache.clear();
+                        self.invalidate_native();
                     }
                     let path = format!("{base}/{}", def.address_name()?);
                     ensure!(
@@ -625,9 +608,7 @@ impl WingDriver {
         }
         .await;
         if attempted {
-            let mut cache = self.color_domains.lock().unwrap();
-            self.native_revision.fetch_add(1, Ordering::AcqRel);
-            cache.clear();
+            self.invalidate_native();
         }
         result.map_err(|e| {
             if attempted {

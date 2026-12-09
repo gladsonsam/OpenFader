@@ -77,6 +77,13 @@ impl WingDriver {
             .strip_prefix("3.0")
             .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-', '+', ' ']))
     }
+    /// Advance the native barrier under the cache lock and drop cached proof.
+    pub(crate) fn invalidate_native(&self) {
+        let mut cache = self.color_domains.lock().unwrap();
+        self.native_revision
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        cache.clear();
+    }
     pub fn param_scopes() -> Vec<(&'static str, &'static [openfader_core::StripKind])> {
         presentation::scopes()
     }
