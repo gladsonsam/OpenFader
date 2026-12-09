@@ -202,8 +202,15 @@ impl MixerDriver for Dl32sDriver {
             return Ok(Some(receipt));
         }
         anyhow::ensure!(
-            self.write_output_processing_guarded(target, control, value, expected, Some(snapshot))
-                .await?,
+            self.write_output_processing_checked(
+                target,
+                control,
+                value,
+                expected,
+                Some(snapshot),
+                &|| true
+            )
+            .await?,
             "Output processor unavailable"
         );
         Ok(None)
@@ -225,7 +232,7 @@ impl MixerDriver for Dl32sDriver {
             return Ok(());
         }
         if self
-            .write_output_processing(target, control, value, expected)
+            .write_output_processing_checked(target, control, value, expected, None, &|| true)
             .await?
         {
             return Ok(());
