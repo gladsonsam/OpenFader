@@ -65,7 +65,6 @@ class NativeSnapshotsVm {
       slots = const [],
       current = null;
 
-
   NativeSnapshotsVm._({
     required this.driver,
     this.epoch,
@@ -659,7 +658,6 @@ class EngineState {
   List<ServerEntry> servers = [];
   String? serverDiscoveryRequest;
   String? serverDiscoveryError;
-
   String linkState = '';
   String linkName = '';
   String error = '';
@@ -727,7 +725,6 @@ class EngineState {
     outputRelationshipsValid = true;
     factoryFxPresets = const [];
     fxResetTargets = const {};
-
     strips = [];
     topology = [];
     stereoPairs = const [];
@@ -1053,7 +1050,6 @@ class EngineState {
         dynamicsMeterChannels = dynamicsChannels is List
             ? dynamicsChannels.whereType<int>().where((ch) => ch >= 0).toSet()
             : null;
-
         final groups = e['groups'];
         clearSoloScope = groups is Map && groups['clear_solo_scope'] is String
             ? groups['clear_solo_scope'] as String
@@ -1491,7 +1487,6 @@ class EngineState {
         return true;
       case 'error':
         error = (e['message'] as String?) ?? error;
-
         return true;
       default:
         return false;
@@ -1501,7 +1496,6 @@ class EngineState {
   /// Apply one decoded BINARY frame (meters/GR/taps). Never rebuilds.
   void applyBinary(BinaryFrame f) {
     if (!connected && (f.kind == 'gr' || f.levels.isNotEmpty)) return;
-
     switch (f.kind) {
       case 'meters':
         meters = List.of(f.levels);
