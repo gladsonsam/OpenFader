@@ -7,6 +7,15 @@ struct ProcessorAttempt<'a> {
     driver: &'a str,
     generation: u64,
 }
+/// The selector control that owns a processor domain.
+fn mode_field(domain: NativeProcessorDomain) -> &'static str {
+    match domain {
+        NativeProcessorDomain::Gate => "gate_mode",
+        NativeProcessorDomain::Dynamics => "comp_mode",
+        NativeProcessorDomain::Eq => "eq_mode",
+    }
+}
+
 /// Existing native callbacks are synchronous and cannot prove an
 /// asynchronously changing linked-member set on every leaf write. Reject
 /// linked or linkable targets until a provider supplies a guarded
@@ -16,11 +25,7 @@ async fn ensure_unlinked_processor_target(
     index: u16,
     domain: NativeProcessorDomain,
 ) -> anyhow::Result<()> {
-    let field = match domain {
-        NativeProcessorDomain::Gate => "gate_mode",
-        NativeProcessorDomain::Dynamics => "comp_mode",
-        NativeProcessorDomain::Eq => "eq_mode",
-    };
+    let field = mode_field(domain);
     anyhow::ensure!(
         !drv.stereo_pairs().iter().any(|pair| pair.contains(&index)),
         "native processor recall unavailable for linkable targets"
@@ -72,17 +77,19 @@ pub(in crate::engine) fn covers(
 }
 
 impl Engine {
+    fn native_capture_live(&self, driver: &str, generation: u64, native_generation: u64) -> bool {
+        self.session_live(driver, generation)
+            && !self.native_control_in_flight.load(Ordering::Acquire)
+            && self.native_control_generation.load(Ordering::Acquire) == native_generation
+    }
+
     pub(in crate::engine) async fn capture_scene_native_processors(
         &self,
         driver: &str,
         generation: u64,
     ) -> anyhow::Result<Option<NativeProcessorSnapshot>> {
         let native_generation = self.native_control_generation.load(Ordering::Acquire);
-        let check = || {
-            self.session_live(driver, generation)
-                && !self.native_control_in_flight.load(Ordering::Acquire)
-                && self.native_control_generation.load(Ordering::Acquire) == native_generation
-        };
+        let check = || self.native_capture_live(driver, generation, native_generation);
         anyhow::ensure!(check(), "native processor capture context changed");
         let snapshot = self.drv(driver).capture_native_processors(&check).await?;
         if let Some(snapshot) = &snapshot {
@@ -104,11 +111,7 @@ impl Engine {
         native_generation: u64,
         snapshot: &NativeProcessorSnapshot,
     ) -> anyhow::Result<()> {
-        let check = || {
-            self.session_live(driver, generation)
-                && !self.native_control_in_flight.load(Ordering::Acquire)
-                && self.native_control_generation.load(Ordering::Acquire) == native_generation
-        };
+        let check = || self.native_capture_live(driver, generation, native_generation);
         anyhow::ensure!(check(), "native processor capture context changed");
         self.drv(driver)
             .revalidate_captured_native_processors(snapshot, &check)
@@ -131,12 +134,7 @@ impl Engine {
         let drv = self.drv(driver);
         let snapshot = scene.native_processors.as_ref().filter(|snapshot| {
             snapshot.blocks.iter().any(|block| {
-                let field = match block.domain {
-                    NativeProcessorDomain::Gate => "gate_mode",
-                    NativeProcessorDomain::Dynamics => "comp_mode",
-                    NativeProcessorDomain::Eq => "eq_mode",
-                };
-                scope.is_none_or(|s| s.allows_param_for(drv.as_ref(), field))
+                scope.is_none_or(|s| s.allows_param_for(drv.as_ref(), mode_field(block.domain)))
             })
         });
         if let Some(snapshot) = snapshot {
@@ -197,13 +195,9 @@ impl Engine {
         let mut selected = snapshot.clone();
         selected.blocks.retain(|block| {
             let index = openfader_core::strip_index_for_key(topology, &block.strip_key).unwrap();
-            let field = match block.domain {
-                NativeProcessorDomain::Gate => "gate_mode",
-                NativeProcessorDomain::Dynamics => "comp_mode",
-                NativeProcessorDomain::Eq => "eq_mode",
-            };
             scope.is_none_or(|s| {
-                s.matches_strip(index as u16, topology) && s.allows_param_for(drv.as_ref(), field)
+                s.matches_strip(index as u16, topology)
+                    && s.allows_param_for(drv.as_ref(), mode_field(block.domain))
             })
         });
         if selected.blocks.is_empty() {
