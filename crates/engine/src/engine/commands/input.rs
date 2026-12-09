@@ -11,6 +11,31 @@ fn send_slot(field: &str) -> Option<(u16, &str)> {
     Some((slot.parse().ok()?, leaf))
 }
 
+/// Assignment-class fields gated by the assign grant.
+fn is_assign_field(field: &str) -> bool {
+    field == "lr_assign"
+        || field.starts_with("dca")
+        || field
+            .strip_prefix("sub")
+            .is_some_and(|n| n.parse::<u16>().is_ok())
+}
+
+/// Policy gate for one strip affected by a `field` write.
+fn allow_member_write(
+    policy: &Policy,
+    member: StripId,
+    field: &str,
+    pv: &ParamValue,
+) -> anyhow::Result<()> {
+    match (field, pv) {
+        ("fader", ParamValue::Float(v)) => policy.allow_fader(member, *v),
+        ("mute", _) => policy.allow_mute(member),
+        ("name", _) => policy.allow_rename(member),
+        (field, _) if is_assign_field(field) => policy.allow_assign(member),
+        _ => policy.allow_strip(member),
+    }
+}
+
 impl Engine {
     async fn checked_bus_strip_write(
         &self,
@@ -471,13 +496,7 @@ impl Engine {
                     ("name", _) => {
                         policy.allow_rename(StripId(ch))?;
                     }
-                    (field, _)
-                        if field == "lr_assign"
-                            || field.starts_with("dca")
-                            || field
-                                .strip_prefix("sub")
-                                .is_some_and(|n| n.parse::<u16>().is_ok()) =>
-                    {
+                    (field, _) if is_assign_field(field) => {
                         policy.allow_assign(StripId(ch))?;
                     }
                     _ => {
@@ -593,21 +612,7 @@ impl Engine {
                     .control_members(StripId(ch), &field)
                     .await?
                 {
-                    match (field.as_str(), &pv) {
-                        ("fader", ParamValue::Float(v)) => policy.allow_fader(member, *v)?,
-                        ("mute", _) => policy.allow_mute(member)?,
-                        ("name", _) => policy.allow_rename(member)?,
-                        (field, _)
-                            if field == "lr_assign"
-                                || field.starts_with("dca")
-                                || field
-                                    .strip_prefix("sub")
-                                    .is_some_and(|n| n.parse::<u16>().is_ok()) =>
-                        {
-                            policy.allow_assign(member)?
-                        }
-                        _ => policy.allow_strip(member)?,
-                    }
+                    allow_member_write(policy, member, &field, &pv)?;
                     if let Some(locked) = self.foreign_lock(member.0, writer) {
                         return Ok(Some(locked));
                     }
@@ -654,23 +659,7 @@ impl Engine {
                         // Always protect the source, including providers whose callback
                         // reports only additional linked members.
                         for member in members.iter().chain(std::iter::once(&StripId(ch))) {
-                            match (field.as_str(), &pv) {
-                                ("fader", ParamValue::Float(v)) => {
-                                    current_policy.allow_fader(*member, *v)?
-                                }
-                                ("mute", _) => current_policy.allow_mute(*member)?,
-                                ("name", _) => current_policy.allow_rename(*member)?,
-                                (field, _)
-                                    if field == "lr_assign"
-                                        || field.starts_with("dca")
-                                        || field
-                                            .strip_prefix("sub")
-                                            .is_some_and(|n| n.parse::<u16>().is_ok()) =>
-                                {
-                                    current_policy.allow_assign(*member)?
-                                }
-                                _ => current_policy.allow_strip(*member)?,
-                            }
+                            allow_member_write(&current_policy, *member, &field, &pv)?;
                             self.ensure_unlocked(member.0, writer)?;
                         }
                         Ok(())
