@@ -161,6 +161,22 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
           builder: (context, _) {
             final store = widget.store;
             final palette = ConsolePalette.of(context);
+            Widget heading(String text) => Text(
+              text,
+              style: TextStyle(
+                fontSize: AppDesign.caption,
+                fontWeight: FontWeight.w700,
+                color: palette.textSecondary,
+              ),
+            );
+            void probe(String text) {
+              final a = text.trim();
+              if (a.isNotEmpty) {
+                FocusScope.of(context).unfocus();
+                store.probe(a, mixerType: _mixerType);
+              }
+            }
+
             return SingleChildScrollView(
               padding: AppDesign.pagePadding,
               child: Column(
@@ -168,14 +184,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                 children: [
                   _StatusCard(store: store),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text(
-                    'CONNECT A MIXER',
-                    style: TextStyle(
-                      fontSize: AppDesign.caption,
-                      fontWeight: FontWeight.w700,
-                      color: palette.textSecondary,
-                    ),
-                  ),
+                  heading('CONNECT A MIXER'),
                   const SizedBox(height: AppDesign.spaceXs),
                   Text(
                     store.isOffline
@@ -220,14 +229,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   ),
                   ConsoleFeedback(message: store.scanError),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text(
-                    'AVAILABLE MIXERS',
-                    style: TextStyle(
-                      fontSize: AppDesign.caption,
-                      fontWeight: FontWeight.w700,
-                      color: palette.textSecondary,
-                    ),
-                  ),
+                  heading('AVAILABLE MIXERS'),
                   const SizedBox(height: 6),
                   if (store.devices.isEmpty)
                     Text(
@@ -263,14 +265,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                             : null,
                       ),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text(
-                    'CONNECT MANUALLY',
-                    style: TextStyle(
-                      fontSize: AppDesign.caption,
-                      fontWeight: FontWeight.w700,
-                      color: palette.textSecondary,
-                    ),
-                  ),
+                  heading('CONNECT MANUALLY'),
                   const SizedBox(height: 6),
                   MixerTypeField(
                     value: _mixerType,
@@ -311,13 +306,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                               hintText: '192.168.1.120',
                               hintStyle: TextStyle(color: palette.textSubtle),
                             ),
-                            onSubmitted: (v) {
-                              final a = v.trim();
-                              if (a.isNotEmpty) {
-                                FocusScope.of(context).unfocus();
-                                store.probe(a, mixerType: _mixerType);
-                              }
-                            },
+                            onSubmitted: probe,
                           ),
                         ),
                       ),
@@ -325,13 +314,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                       _Btn(
                         label: store.probing ? 'Connecting…' : 'Connect',
                         enabled: !store.probing,
-                        onTap: () {
-                          final a = _ipCtl.text.trim();
-                          if (a.isNotEmpty) {
-                            FocusScope.of(context).unfocus();
-                            store.probe(a, mixerType: _mixerType);
-                          }
-                        },
+                        onTap: () => probe(_ipCtl.text),
                       ),
                     ],
                   ),
@@ -517,6 +500,17 @@ class _InfoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    Widget action(String label, VoidCallback? onTap) => GestureDetector(
+      onTap: onTap,
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: AppDesign.minorText,
+          fontWeight: FontWeight.w700,
+          color: palette.accent,
+        ),
+      ),
+    );
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
@@ -535,30 +529,10 @@ class _InfoCard extends StatelessWidget {
             '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}',
           ),
           const SizedBox(height: 6),
-          GestureDetector(
-            onTap: store.requestInfo,
-            child: Text(
-              'REFRESH DESK INFO',
-              style: TextStyle(
-                fontSize: AppDesign.minorText,
-                fontWeight: FontWeight.w700,
-                color: palette.accent,
-              ),
-            ),
-          ),
+          action('REFRESH DESK INFO', store.requestInfo),
           if (onOpenDebug != null) ...[
             const SizedBox(height: AppDesign.spaceXs),
-            GestureDetector(
-              onTap: onOpenDebug,
-              child: Text(
-                'OPEN DEBUG LOG',
-                style: TextStyle(
-                  fontSize: AppDesign.minorText,
-                  fontWeight: FontWeight.w700,
-                  color: palette.accent,
-                ),
-              ),
-            ),
+            action('OPEN DEBUG LOG', onOpenDebug),
           ],
         ],
       ),
