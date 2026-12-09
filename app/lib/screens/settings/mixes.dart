@@ -24,6 +24,14 @@ class _MixesDetail extends StatelessWidget {
       ]);
     }
     final mixes = store.mixes.mixes;
+    Widget actions(List<Widget> children) => Padding(
+          padding: EdgeInsets.only(top: wide ? 20 : 16),
+          child: ConsoleActionGroup(
+            spacing: wide ? 14 : 10,
+            runSpacing: wide ? 14 : 10,
+            children: children,
+          ),
+        );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -74,32 +82,25 @@ class _MixesDetail extends StatelessWidget {
                 ),
           ],
         ),
-        Padding(
-          padding: EdgeInsets.only(top: wide ? 20 : 16),
-          child: ConsoleActionGroup(
-            spacing: wide ? 14 : 10,
-            runSpacing: wide ? 14 : 10,
-            children: [
-              _PrimaryButton(
-                label: 'Import mix',
-                icon: Icons.upload_outlined,
-                onTap: () async {
-                  try {
-                    final err = await store.importMix();
-                    if (err == null) {
-                      toast('Mix imported');
-                    } else if (err != 'cancelled') {
-                      toast(err);
-                    }
-                  } catch (error) {
-                    toast('$error');
-                  }
-                },
-              ),
-              _PlainButton(label: 'Open offline mixer', onTap: onOpenMixer),
-            ],
+        actions([
+          _PrimaryButton(
+            label: 'Import mix',
+            icon: Icons.upload_outlined,
+            onTap: () async {
+              try {
+                final err = await store.importMix();
+                if (err == null) {
+                  toast('Mix imported');
+                } else if (err != 'cancelled') {
+                  toast(err);
+                }
+              } catch (error) {
+                toast('$error');
+              }
+            },
           ),
-        ),
+          _PlainButton(label: 'Open offline mixer', onTap: onOpenMixer),
+        ]),
         _Section(
           title: 'Backups',
           children: [
@@ -129,39 +130,32 @@ class _MixesDetail extends StatelessWidget {
             ),
           ],
         ),
-        Padding(
-          padding: EdgeInsets.only(top: wide ? 20 : 16),
-          child: ConsoleActionGroup(
-            spacing: wide ? 14 : 10,
-            runSpacing: wide ? 14 : 10,
-            children: [
-              _PlainButton(
-                label: 'Export backup',
-                icon: Icons.download_outlined,
-                onTap: () async {
-                  await store.exportBackup();
-                  toast('Backup exported');
-                },
-              ),
-              _PlainButton(
-                label: 'Import backup',
-                icon: Icons.upload_outlined,
-                onTap: () async {
-                  final res = await store.importBackup();
-                  if (res == 'cancelled') return;
-                  final n = int.tryParse(res);
-                  if (n == null) {
-                    toast(res);
-                  } else if (n == 0) {
-                    toast('Nothing valid to import');
-                  } else {
-                    toast('$n mix${n == 1 ? '' : 'es'} imported');
-                  }
-                },
-              ),
-            ],
+        actions([
+          _PlainButton(
+            label: 'Export backup',
+            icon: Icons.download_outlined,
+            onTap: () async {
+              await store.exportBackup();
+              toast('Backup exported');
+            },
           ),
-        ),
+          _PlainButton(
+            label: 'Import backup',
+            icon: Icons.upload_outlined,
+            onTap: () async {
+              final res = await store.importBackup();
+              if (res == 'cancelled') return;
+              final n = int.tryParse(res);
+              if (n == null) {
+                toast(res);
+              } else if (n == 0) {
+                toast('Nothing valid to import');
+              } else {
+                toast('$n mix${n == 1 ? '' : 'es'} imported');
+              }
+            },
+          ),
+        ]),
         const _Note(
           'Backups exclude processor presets and scenes/shows.',
         ),
