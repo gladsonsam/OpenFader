@@ -145,88 +145,73 @@ pub(super) fn ingest_native(
     generation: u64,
     push: &PushEvent,
 ) -> bool {
+    if matches!(push, PushEvent::Values { value_type, .. }
+        if !matches!(*value_type, VALUE_TYPE_PARAM | VALUE_TYPE_MUTE_GROUP))
+    {
+        return true;
+    }
+    let Ok(mut v) = native.lock() else {
+        return true;
+    };
+    if v.generation != generation {
+        return false;
+    }
+    if !v.view.connected {
+        return true;
+    }
     match push {
         PushEvent::Values {
             value_type,
             start,
             raws,
-        } if matches!(*value_type, VALUE_TYPE_PARAM | VALUE_TYPE_MUTE_GROUP) => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    if *value_type == VALUE_TYPE_PARAM {
-                        v.destinations.ingest(*start, raws);
-                        v.output_routes.ingest(*start, raws);
-                        v.fx.ingest(*start, raws);
-                    }
-                    if *value_type == VALUE_TYPE_MUTE_GROUP {
-                        v.globals.ingest(*start, raws);
-                    }
-                    v.solos.ingest(*value_type, *start, raws);
-                    v.output_processing.ingest(*value_type, *start, raws);
-                }
+        } => {
+            if *value_type == VALUE_TYPE_PARAM {
+                v.destinations.ingest(*start, raws);
+                v.output_routes.ingest(*start, raws);
+                v.fx.ingest(*start, raws);
             }
+            if *value_type == VALUE_TYPE_MUTE_GROUP {
+                v.globals.ingest(*start, raws);
+            }
+            v.solos.ingest(*value_type, *start, raws);
+            v.output_processing.ingest(*value_type, *start, raws);
         }
-        openfader_transport::mackie::PushEvent::Names { pairs } => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    for (slot, name) in pairs {
-                        v.destinations.name(*slot, name);
-                        v.output_processing.rename(*slot, name);
-                        if let Some(id) = assignment_name_parameter(*slot) {
-                            if let Some(label) = assignment_name_label(*slot, name) {
-                                v.parameter_labels.insert(id, label);
-                            } else {
-                                v.parameter_labels.remove(id);
-                            }
-                        }
+        PushEvent::Names { pairs } => {
+            for (slot, name) in pairs {
+                v.destinations.name(*slot, name);
+                v.output_processing.rename(*slot, name);
+                if let Some(id) = assignment_name_parameter(*slot) {
+                    if let Some(label) = assignment_name_label(*slot, name) {
+                        v.parameter_labels.insert(id, label);
+                    } else {
+                        v.parameter_labels.remove(id);
                     }
                 }
             }
         }
-        openfader_transport::mackie::PushEvent::SnapshotRecall(n) => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    v.library_revision += 1;
-                    v.view.current = v
-                        .snapshot_ingress
-                        .as_ref()
-                        .map(|ingress| ingress.current_snapshot_pushed())
-                        .unwrap_or(Some(*n));
-                    v.view.received = true;
-                }
-            }
+        PushEvent::SnapshotRecall(n) => {
+            v.library_revision += 1;
+            v.view.current = v
+                .snapshot_ingress
+                .as_ref()
+                .map(|ingress| ingress.current_snapshot_pushed())
+                .unwrap_or(Some(*n));
+            v.view.received = true;
         }
-        openfader_transport::mackie::PushEvent::SnapshotRename { slot, name } => {
-            if let Ok(mut v) = native.lock() {
-                if v.generation != generation {
-                    return false;
-                }
-                if v.view.connected {
-                    v.library_revision += 1;
-                    v.library_index = None;
-                    v.view.complete = false;
-                    match v.view.slots.iter_mut().find(|s| s.slot == *slot) {
-                        Some(row) => row.name = name.clone(),
-                        None => v.view.slots.push(openfader_core::NativeSnapshotSlot {
-                            slot: *slot,
-                            name: name.clone(),
-                        }),
-                    }
-                    v.view.slots.sort_by_key(|s| s.slot);
-                    v.view.received = true;
-                }
+        PushEvent::SnapshotRename { slot, name } => {
+            v.library_revision += 1;
+            v.library_index = None;
+            v.view.complete = false;
+            match v.view.slots.iter_mut().find(|s| s.slot == *slot) {
+                Some(row) => row.name = name.clone(),
+                None => v.view.slots.push(openfader_core::NativeSnapshotSlot {
+                    slot: *slot,
+                    name: name.clone(),
+                }),
             }
+            v.view.slots.sort_by_key(|s| s.slot);
+            v.view.received = true;
         }
-        _ => {}
     }
     true
 }
