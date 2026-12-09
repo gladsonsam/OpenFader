@@ -2,6 +2,15 @@
 
 use super::*;
 
+/// Send leaves that resolve through a provider send destination.
+const SEND_LEAVES: [&str; 5] = ["level", "mute", "tap", "pan", "grpon"];
+
+/// `send{slot}_{leaf}` with a numeric slot.
+fn send_slot(field: &str) -> Option<(u16, &str)> {
+    let (slot, leaf) = field.strip_prefix("send")?.split_once('_')?;
+    Some((slot.parse().ok()?, leaf))
+}
+
 impl Engine {
     async fn checked_bus_strip_write(
         &self,
@@ -52,16 +61,8 @@ impl Engine {
         field: &str,
     ) -> anyhow::Result<Vec<StripId>> {
         let field = self.drv(driver).canonical_send_field(field);
-        let Some(rest) = field.strip_prefix("send") else {
-            return Ok(Vec::new());
-        };
-        let Some((slot, suffix)) = rest.split_once('_') else {
-            return Ok(Vec::new());
-        };
-        if !matches!(suffix, "level" | "mute" | "tap" | "pan" | "grpon") {
-            return Ok(Vec::new());
-        }
-        let Ok(slot) = slot.parse::<u16>() else {
+        let Some((slot, _)) = send_slot(&field).filter(|(_, leaf)| SEND_LEAVES.contains(leaf))
+        else {
             return Ok(Vec::new());
         };
         let drv = self.drv(driver);
@@ -106,23 +107,13 @@ impl Engine {
             return Ok(Some((target, relationship, "assignment".into())));
         }
         let canonical = drv.canonical_send_field(field);
-        let field = if field
-            .strip_prefix("send")
-            .and_then(|s| s.split_once('_'))
-            .is_some_and(|(slot, _)| slot.parse::<u16>().is_ok())
-        {
+        let field = if send_slot(field).is_some() {
             field
         } else {
             &canonical
         };
-        let Some((slot, suffix)) = field.strip_prefix("send").and_then(|s| s.split_once('_'))
+        let Some((slot, suffix)) = send_slot(field).filter(|(_, leaf)| SEND_LEAVES.contains(leaf))
         else {
-            return Ok(None);
-        };
-        if !matches!(suffix, "level" | "mute" | "tap" | "pan" | "grpon") {
-            return Ok(None);
-        }
-        let Ok(slot) = slot.parse::<u16>() else {
             return Ok(None);
         };
         let Some(destination) = drv.send_destination(slot) else {
