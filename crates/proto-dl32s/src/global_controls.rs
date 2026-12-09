@@ -124,12 +124,9 @@ impl GlobalControls {
     }
     pub(crate) fn ingest(&mut self, start: u32, words: &[u32]) {
         for (address, row) in specs() {
-            if let Some(word) = address
-                .checked_sub(start)
-                .and_then(|i| words.get(i as usize))
-            {
+            if let Some(word) = crate::native::pushed_word(start, words, *address) {
                 let entry = self.entries.entry(*address).or_default();
-                let current = decode(row, *word);
+                let current = decode(row, word);
                 if entry.current != current {
                     entry.revision = entry.revision.wrapping_add(1);
                     entry.current = current;

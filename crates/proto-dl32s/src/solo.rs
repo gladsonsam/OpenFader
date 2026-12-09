@@ -66,12 +66,9 @@ impl SoloState {
         self.observations.resize(62, 0);
         if typ == VALUE_TYPE_MUTE_GROUP {
             for i in 0..2 {
-                if let Some(word) = (i as u32 + 1)
-                    .checked_sub(start)
-                    .and_then(|n| words.get(n as usize))
-                {
-                    if self.configuration[i] != Some(*word) {
-                        self.configuration[i] = Some(*word);
+                if let Some(word) = crate::native::pushed_word(start, words, i as u32 + 1) {
+                    if self.configuration[i] != Some(word) {
+                        self.configuration[i] = Some(word);
                         for revision in &mut self.revisions {
                             *revision = revision.wrapping_add(1);
                         }
@@ -79,12 +76,9 @@ impl SoloState {
                 }
             }
             for i in 0..62 {
-                if let Some(word) = (23 + i as u32)
-                    .checked_sub(start)
-                    .and_then(|n| words.get(n as usize))
-                {
+                if let Some(word) = crate::native::pushed_word(start, words, 23 + i as u32) {
                     self.observations[i] = self.observations[i].wrapping_add(1);
-                    let value = (*word <= 1).then_some(*word);
+                    let value = (word <= 1).then_some(word);
                     if self.values[i] != value {
                         self.values[i] = value;
                         self.revisions[i] = self.revisions[i].wrapping_add(1);
@@ -97,11 +91,8 @@ impl SoloState {
             }
         } else if typ == VALUE_TYPE_PARAM {
             for (&address, old) in &mut self.links {
-                if let Some(word) = address
-                    .checked_sub(start)
-                    .and_then(|n| words.get(n as usize))
-                {
-                    let value = (*word <= 1).then_some(*word);
+                if let Some(word) = crate::native::pushed_word(start, words, address) {
+                    let value = (word <= 1).then_some(word);
                     if *old != value {
                         *old = value;
                         let revision = self.link_revisions.entry(address).or_default();

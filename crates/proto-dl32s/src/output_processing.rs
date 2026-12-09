@@ -62,11 +62,7 @@ impl OutputProcessingCache {
     }
 
     pub(crate) fn ingest(&mut self, value_type: u8, start: u32, raws: &[u32]) {
-        let raw_at = |a: u32| {
-            a.checked_sub(start)
-                .and_then(|i| raws.get(i as usize))
-                .copied()
-        };
+        let raw_at = |a: u32| crate::native::pushed_word(start, raws, a);
         let mut changed = std::collections::BTreeSet::new();
         for address in specs()
             .iter()
