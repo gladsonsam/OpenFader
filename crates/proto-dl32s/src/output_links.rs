@@ -300,7 +300,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked session");
+        let session = &*guard;
         let links = self
             .native
             .lock()

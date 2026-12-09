@@ -310,11 +310,7 @@ impl MixerDriver for Dl32sDriver {
         let addr = table.address(ch, "fader")?;
         let db = addrs::DL32S_FADER_SCALE.forward(level);
         let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .write_float(addr, db)
-            .await
+        guard.write_float(addr, db).await
     }
 
     /// DISPLAY continuity read (attach/snapshot/health/state): inclusive —
@@ -325,8 +321,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = table.address(ch, "fader")?;
         let guard = self.session().await?;
         let raw = guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .ok_or_else(|| anyhow::anyhow!("fader: no value pushed yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -336,8 +330,6 @@ impl MixerDriver for Dl32sDriver {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .write_int(address, u32::from(soloed), VALUE_TYPE_MUTE_GROUP)
             .await
     }
@@ -347,8 +339,6 @@ impl MixerDriver for Dl32sDriver {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached_type2(address)
             .filter(|raw| *raw <= 1)
             .map(|raw| raw != 0)
@@ -360,8 +350,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = table.address(ch, "mute")?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
             .await
     }
@@ -374,8 +362,6 @@ impl MixerDriver for Dl32sDriver {
         let ch = crate::strips::name_slot(strip)?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .name_slot(ch)
             .ok_or_else(|| anyhow::anyhow!("name: no value pushed yet"))
     }
@@ -388,8 +374,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = addrs::dl32s_main().address(1, "fader")?;
         let guard = self.session().await?;
         let raw = guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .ok_or_else(|| anyhow::anyhow!("main fader: no value pushed yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -406,8 +390,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = addrs::dl32s_main().address(1, "mute")?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("main mute: no value pushed yet"))
@@ -419,8 +401,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = table.address(ch, "mute")?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("mute: no value pushed yet"))
@@ -446,8 +426,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = addrs::dl32s_auxmasters().address(aux, "fader")?;
         let guard = self.session().await?;
         let raw = guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .ok_or_else(|| anyhow::anyhow!("bus fader: no value pushed yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -463,8 +441,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = addrs::dl32s_auxmasters().address(aux, "mute")?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("bus mute: no value pushed yet"))
@@ -487,8 +463,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = addrs::dl32s_subgroups().address(g, "fader")?;
         let guard = self.session().await?;
         let raw = guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .ok_or_else(|| anyhow::anyhow!("subgroup fader: no value pushed yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -505,8 +479,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = addrs::dl32s_subgroups().address(g, "mute")?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("subgroup mute: no value pushed yet"))
@@ -573,8 +545,6 @@ impl MixerDriver for Dl32sDriver {
         let addr = table.address(ch1, &format!("mutegroup{g}"))?;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .write_int(addr, u32::from(member), VALUE_TYPE_PARAM)
             .await
     }
@@ -644,7 +614,7 @@ impl MixerDriver for Dl32sDriver {
 
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let mut strips = Vec::with_capacity(crate::strips::STRIP_COUNT);
         for i in 0..crate::strips::STRIP_COUNT {
             let (table, ch) = crate::strips::resolve(StripId(i as u16))?;

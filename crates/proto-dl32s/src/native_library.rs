@@ -50,7 +50,7 @@ impl Dl32sDriver {
         // transaction. Session lock also pins the actual socket across dispatch.
         let _lane = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked");
+        let session = &*guard;
         let valid = || check() && self.library_inventory().as_ref() == Some(expected);
         anyhow::ensure!(
             valid(),

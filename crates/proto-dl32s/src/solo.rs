@@ -163,7 +163,7 @@ impl Dl32sDriver {
         let _write = self.output_write.lock().await;
         let generation = self.generation.load(Ordering::Acquire);
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked");
+        let session = &*guard;
         let validate = |invalidate: bool| {
             if !context()
                 || self.generation.load(Ordering::Acquire) != generation

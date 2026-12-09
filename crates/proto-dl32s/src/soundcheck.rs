@@ -100,7 +100,7 @@ impl crate::Dl32sDriver {
         use openfader_transport::mackie::REQUEST_TIMEOUT;
         use std::sync::atomic::Ordering;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("session checked");
+        let session = &*guard;
         let generation = self.generation.load(Ordering::Acquire);
         let check = || -> anyhow::Result<()> {
             anyhow::ensure!(
@@ -335,7 +335,7 @@ impl crate::Dl32sDriver {
             .collect();
         check(&members)?;
         let session_guard = self.session().await?;
-        let session = session_guard.as_ref().expect("session checked");
+        let session = &*session_guard;
         let generation = self.generation.load(Ordering::Acquire);
         guard(session, state, generation)?;
         check(&members)?;
@@ -392,7 +392,7 @@ impl crate::Dl32sDriver {
             .map(|ch| StripId(ch as u16))
             .collect();
         let session_guard = self.session().await?;
-        let session = session_guard.as_ref().expect("session checked");
+        let session = &*session_guard;
         let generation = self.generation.load(Ordering::Acquire);
         check(&members)?;
         guard(session, state, generation)?;

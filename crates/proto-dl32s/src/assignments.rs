@@ -61,8 +61,6 @@ impl Dl32sDriver {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached_type2_verified(address)
             .filter(|raw| *raw <= 1)
             .map(|raw| raw != 0)
@@ -72,11 +70,7 @@ impl Dl32sDriver {
     /// Mute/unmute a mute group master (fixed protocol address, no table needed).
     pub async fn set_mute_group(&self, group_1_based: u32, muted: bool) -> anyhow::Result<()> {
         let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .set_mute_group(group_1_based, muted)
-            .await
+        guard.set_mute_group(group_1_based, muted).await
     }
 
     /// Mute-group master state for DISPLAY continuity (attach/snapshot/health):
@@ -85,8 +79,6 @@ impl Dl32sDriver {
     pub async fn get_mute_group(&self, group_1_based: u32) -> anyhow::Result<bool> {
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached_mute_group(group_1_based)
             .ok_or_else(|| anyhow::anyhow!("mute group {group_1_based}: no value pushed yet"))
     }
@@ -96,8 +88,6 @@ impl Dl32sDriver {
     pub async fn get_mute_group_verified(&self, group_1_based: u32) -> anyhow::Result<bool> {
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached_mute_group_verified(group_1_based)
             .ok_or_else(|| {
                 anyhow::anyhow!("mute group {group_1_based}: no desk-confirmed value yet")
@@ -169,7 +159,7 @@ impl Dl32sDriver {
             channel
         };
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let address = table.address(left, "stereo_link")?;
         let raw = session.cached(address).ok_or_else(|| {
             anyhow::anyhow!("Stereo link state is not confirmed; reopen the control.")
@@ -215,7 +205,7 @@ impl Dl32sDriver {
         let peer = if channel == left { right } else { left };
 
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let left_link = table.address(left, "stereo_link")?;
         let right_link = table.address(right, "stereo_link")?;
         // Use the inclusive snapshot so recent accepted edits can be
