@@ -8,29 +8,37 @@ List<double>? _controlRange(ChannelStore store, String leaf) {
   return parameterRange(store.paramMetadata(leaf));
 }
 
-ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
-    String label, String Function() text, ValueChanged<double> update) {
+/// Captures the strip, connection and access limits; the returned check stays
+/// true only while all three are unchanged.
+bool Function() _sameStrip(ChannelStore store) {
   final epoch = store.connectionEpoch;
   final accessEpoch = store.controlAccessEpoch;
   final key = store.stripKey;
-  Object sourceContext() {
-    final source = store.source;
-    return (
-      source.sourceA,
-      source.sourceB,
-      source.selected,
-      source.usbReturn,
-      source.srcName,
-      source.srcGroup
-    );
-  }
-
-  final target = leaf == 'gain' || leaf == 'phantom' ? sourceContext() : null;
-  bool current() =>
+  return () =>
       store.connectionEpoch == epoch &&
       store.controlAccessEpoch == accessEpoch &&
-      store.stripKey == key &&
-      (target == null || sourceContext() == target);
+      store.stripKey == key;
+}
+
+Object _sourceContext(ChannelStore store) {
+  final source = store.source;
+  return (
+    source.sourceA,
+    source.sourceB,
+    source.selected,
+    source.usbReturn,
+    source.srcName,
+    source.srcGroup
+  );
+}
+
+ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
+    String label, String Function() text, ValueChanged<double> update) {
+  final sameStrip = _sameStrip(store);
+  final target =
+      leaf == 'gain' || leaf == 'phantom' ? _sourceContext(store) : null;
+  bool current() =>
+      sameStrip() && (target == null || _sourceContext(store) == target);
   List<double>? range() => current() ? _controlRange(store, leaf) : null;
 
   return ChannelFocus(
@@ -82,37 +90,28 @@ ChannelFocus _eqQFocus(ChannelStore store, int band) => _parameterFocus(
     (v) => store.setEqParam(band, 'q', v));
 
 String _dynLiveText(ChannelStore store, DynKind kind, String prop) {
-  final value = store.paramNum('${kind.name}_$prop');
-  final label =
-      parameterValueLabel(store.paramMetadata('${kind.name}_$prop'), value);
+  final leaf = '${kind.name}_$prop';
+  final value = store.paramNum(leaf);
+  final metadata = store.paramMetadata(leaf);
+  final label = parameterValueLabel(metadata, value);
   if (label != null) return label;
-  for (final choice
-      in parameterChoices(store.paramMetadata('${kind.name}_$prop'))) {
+  for (final choice in parameterChoices(metadata)) {
     if (value != null && (choice.value - value).abs() < .0001) {
       return choice.label;
     }
   }
   final d = kind == DynKind.gate ? store.gate : store.comp;
-  switch (prop) {
-    case 'thr':
-      return '${d.thr.toStringAsFixed(1)} dB';
-    case 'range':
-      return '${d.range.toStringAsFixed(0)} dB';
-    case 'att':
-      return '${d.att.toStringAsFixed(1)} ms';
-    case 'hold':
-      return '${d.hold.toStringAsFixed(0)} ms';
-    case 'rel':
-      return '${d.rel.toStringAsFixed(0)} ms';
-    case 'ratio':
-      return '${d.ratio.toStringAsFixed(1)}:1';
-    case 'knee':
-      return '${d.knee.toStringAsFixed(1)} dB';
-    case 'makeup':
-      return '${d.makeup.toStringAsFixed(1)} dB';
-    default:
-      return '';
-  }
+  return switch (prop) {
+    'thr' => '${d.thr.toStringAsFixed(1)} dB',
+    'range' => '${d.range.toStringAsFixed(0)} dB',
+    'att' => '${d.att.toStringAsFixed(1)} ms',
+    'hold' => '${d.hold.toStringAsFixed(0)} ms',
+    'rel' => '${d.rel.toStringAsFixed(0)} ms',
+    'ratio' => '${d.ratio.toStringAsFixed(1)}:1',
+    'knee' => '${d.knee.toStringAsFixed(1)} dB',
+    'makeup' => '${d.makeup.toStringAsFixed(1)} dB',
+    _ => '',
+  };
 }
 
 class _KnobDef {
@@ -133,21 +132,19 @@ List<_KnobDef> _dynKnobs(DynKind kind, ChannelDynVm d) {
         label, prop, value, range?.first ?? 0, range?.last ?? 1, text);
   }
 
-  if (kind == DynKind.gate) {
-    return [
-      knob('Threshold', 'thr', d.thr, '${d.thr.toStringAsFixed(1)} dB'),
-      knob('Range', 'range', d.range, '${d.range.toStringAsFixed(0)} dB'),
-      knob('Attack', 'att', d.att, '${d.att.toStringAsFixed(1)} ms'),
-      knob('Hold', 'hold', d.hold, '${d.hold.toStringAsFixed(0)} ms'),
-      knob('Release', 'rel', d.rel, '${d.rel.toStringAsFixed(0)} ms'),
-    ];
-  }
+  final gate = kind == DynKind.gate;
   return [
     knob('Threshold', 'thr', d.thr, '${d.thr.toStringAsFixed(1)} dB'),
-    knob('Ratio', 'ratio', d.ratio, '${d.ratio.toStringAsFixed(1)}:1'),
+    if (gate)
+      knob('Range', 'range', d.range, '${d.range.toStringAsFixed(0)} dB')
+    else
+      knob('Ratio', 'ratio', d.ratio, '${d.ratio.toStringAsFixed(1)}:1'),
     knob('Attack', 'att', d.att, '${d.att.toStringAsFixed(1)} ms'),
-    // Match Gate's Hold slot, leaving Release in the same final position.
-    knob('Gain', 'makeup', d.makeup, '${d.makeup.toStringAsFixed(1)} dB'),
+    // Comp's Gain takes Gate's Hold slot, keeping Release last.
+    if (gate)
+      knob('Hold', 'hold', d.hold, '${d.hold.toStringAsFixed(0)} ms')
+    else
+      knob('Gain', 'makeup', d.makeup, '${d.makeup.toStringAsFixed(1)} dB'),
     knob('Release', 'rel', d.rel, '${d.rel.toStringAsFixed(0)} ms'),
   ];
 }

@@ -221,14 +221,8 @@ class _AutomixWeight extends StatelessWidget {
         ParameterNumericDisplay.fromMetadata(store.paramMetadata(leaf));
     final value = store.paramNum(leaf);
     final bounds = _controlRange(store, leaf);
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final key = store.stripKey;
-    bool current() =>
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == accessEpoch &&
-        store.stripKey == key &&
-        store.localAccessMessage(leaf) == null;
+    final sameStrip = _sameStrip(store);
+    bool current() => sameStrip() && store.localAccessMessage(leaf) == null;
     List<double>? range() {
       final native = current() ? _controlRange(store, leaf) : null;
       return native == null
@@ -315,13 +309,7 @@ class _ProcessingSend extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final stripKey = store.stripKey;
-    bool current() =>
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == accessEpoch &&
-        store.stripKey == stripKey;
+    final current = _sameStrip(store);
     String levelText(double value, double floor) => value <= floor
         ? '-∞ dB'
         : '${value > 0 ? '+' : ''}${value.toStringAsFixed(1)} dB';
@@ -563,9 +551,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
   Widget build(BuildContext context) {
     final store = widget.store;
     final control = widget.control;
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final stripKey = store.stripKey;
+    final sameStrip = _sameStrip(store);
     final editable = store.destinationControlIsCurrent(control);
     final valueLabel = control.valueLabel ?? 'Unavailable';
     final status = _sending
@@ -594,9 +580,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
             onChanged: !editable || _sending
                 ? null
                 : (value) async {
-                    if (store.connectionEpoch != epoch ||
-                        store.controlAccessEpoch != accessEpoch ||
-                        store.stripKey != stripKey ||
+                    if (!sameStrip() ||
                         !store.destinationControlIsCurrent(control)) {
                       if (mounted) {
                         setState(() => _error = 'Setting changed. Reopen the menu.');
