@@ -132,12 +132,7 @@ impl Dl32sDriver {
             expected.is_some() && writable(processor, id) && DL32S_CAPABILITIES.contains(&id),
             "Input setting cannot be recalled"
         );
-        let mut registry = openfader_core::params::ParamRegistry::canonical();
-        registry.register(<Self as openfader_core::MixerDriver>::param_defs(self));
-        for (id, min, max) in <Self as openfader_core::MixerDriver>::param_range_overrides(self) {
-            registry.override_range(id, *min, *max);
-        }
-        registry.validate(id, &pv)?;
+        self.param_registry().validate(id, &pv)?;
         let native = alias_target(id).unwrap_or(id);
         let field = table.field(native)?;
         if matches!(id, "eq_mode" | "gate_mode" | "comp_mode" | "comp_knee") {
