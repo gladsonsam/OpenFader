@@ -142,49 +142,6 @@ impl crate::engine::selector_session::SelectorSession {
         Ok(serde_json::from_value(value)?)
     }
 
-    /// Read a pair and its link state using the pinned driver and routing guard.
-    pub async fn read_link_pair(
-        &self,
-        left: u16,
-    ) -> anyhow::Result<([InputRouteSelectors; 2], bool)> {
-        anyhow::ensure!(self.driver.selector_pair_valid(left), "invalid input pair");
-        self.check()?;
-        let link = self
-            .driver
-            .input_pair_link(StripId(left))
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("input link unsupported"))?;
-        let routes = [
-            self.read_input_route(left).await?,
-            self.read_input_route(left + 1).await?,
-        ];
-        self.check()?;
-        Ok((routes, link))
-    }
-
-    /// Switch a linked pair only if both captured routes and link still match.
-    pub async fn guarded_pair_bank(
-        &self,
-        left: u16,
-        expected: [InputRouteSelectors; 2],
-        bank: i32,
-    ) -> anyhow::Result<()> {
-        self.check()?;
-        let check = |_: &[StripId]| self.check();
-        self.driver
-            .linked_input_bank_guarded(
-                StripId(left),
-                [
-                    serde_json::to_value(expected[0])?,
-                    serde_json::to_value(expected[1])?,
-                ],
-                bank,
-                &check,
-            )
-            .await?;
-        self.check()
-    }
-
     pub async fn guarded_single_selector_write(
         &self,
         channel: u16,

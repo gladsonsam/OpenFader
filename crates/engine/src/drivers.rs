@@ -947,20 +947,6 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<Option<serde_json::Value>> {
         Ok(None)
     }
-    /// Fresh link state for an even, zero-based input pair; None means unsupported.
-    async fn input_pair_link(&self, _left: StripId) -> anyhow::Result<Option<bool>> {
-        Ok(None)
-    }
-    /// Guarded pair-bank write; expected contains both complete route JSON objects.
-    async fn linked_input_bank_guarded(
-        &self,
-        _left: StripId,
-        _expected: [serde_json::Value; 2],
-        _bank: i32,
-        _check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("linked input bank unsupported")
-    }
     async fn input_routes_bulk(
         &self,
     ) -> Option<std::collections::HashMap<(u16, String), (String, serde_json::Value)>> {
@@ -1513,7 +1499,6 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         Ok(Some(profile))
     }
 
-    async fn input_pair_link(&self, _left: StripId) -> anyhow::Result<Option<bool>> { Ok(Some(false)) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
         Ok(Some(route_json(self.selector_read(strip.0)?)))
     }
@@ -1861,13 +1846,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             out.insert((i as u16, "bank".into()), (format!("Bank {}", route.bank + 1), guard));
         }
         Some(out)
-    }
-    async fn input_pair_link(&self, left: StripId) -> anyhow::Result<Option<bool>> {
-        match MixerDriver::get_param(self, left, "link").await? { ParamValue::Bool(value) => Ok(Some(value)), _ => anyhow::bail!("invalid link state") }
-    }
-    async fn linked_input_bank_guarded(&self, left: StripId, expected: [serde_json::Value; 2], bank: i32, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
-        let expected = [xair_route_from_json(&expected[0], "invalid route")?, xair_route_from_json(&expected[1], "invalid route")?];
-        self.set_linked_input_bank_guarded(left, expected, bank, check).await
     }
     async fn soundcheck_readback(&self) -> anyhow::Result<Option<serde_json::Value>> { Ok(Some(openfader_proto_xair::XAirDriver::soundcheck_readback(self).await?)) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
