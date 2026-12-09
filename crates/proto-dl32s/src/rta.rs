@@ -85,13 +85,7 @@ impl Dl32sDriver {
                 return Ok(());
             }
         }
-        let mut rows = match self.analyzer_rows() {
-            Ok(rows) => rows,
-            Err(error) => {
-                *lease = None;
-                return Err(error);
-            }
-        };
+        let mut rows = self.analyzer_rows().inspect_err(|_| *lease = None)?;
         // Peer/ABA changes relinquish ownership. Never restore across them.
         if lease.as_ref().is_some_and(|old| old.selected != rows) {
             *lease = None;
