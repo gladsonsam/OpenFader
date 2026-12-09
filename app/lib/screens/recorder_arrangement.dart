@@ -372,6 +372,14 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     });
   }
 
+  double get _waveformGain =>
+      widget.enlargeWaveforms ? math.pow(10, 24 / 20).toDouble() : 1;
+
+  void _retryWaveform() => setState(() {
+    _requestKey = null;
+    _peakError = null;
+  });
+
   Color _channelColor(ConsolePalette p, int i) {
     final colors = [
       p.arrangementGold,
@@ -524,6 +532,9 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               _touchNavigation && _touches.isNotEmpty
                           ? const NeverScrollableScrollPhysics()
                           : null;
+                      final scrollOffset = _horizontal.hasClients
+                          ? _horizontal.offset
+                          : 0.0;
                       _requestVisible(
                         recording
                             ? s['selected_take_id'] as String?
@@ -716,26 +727,15 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                               CustomPaint(
                                                 painter: _TimelinePainter(
                                                   palette: p,
-                                                  waveformGain:
-                                                      widget.enlargeWaveforms
-                                                      ? math
-                                                            .pow(10, 24 / 20)
-                                                            .toDouble()
-                                                      : 1,
+                                                  waveformGain: _waveformGain,
                                                   laneHeight: laneHeight,
                                                   frames: frames,
                                                   rate: rate,
                                                   position: current,
                                                   visibleStart:
-                                                      (_horizontal.hasClients
-                                                          ? _horizontal.offset
-                                                          : 0) /
-                                                      width,
+                                                      scrollOffset / width,
                                                   visibleEnd:
-                                                      ((_horizontal.hasClients
-                                                              ? _horizontal
-                                                                    .offset
-                                                              : 0) +
+                                                      (scrollOffset +
                                                           viewport) /
                                                       width,
                                                   clipFrames: recording
@@ -800,10 +800,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                 child: ConsoleButton(
                                   label: 'Retry waveform',
                                   icon: Icons.refresh,
-                                  onPressed: () => setState(() {
-                                    _requestKey = null;
-                                    _peakError = null;
-                                  }),
+                                  onPressed: _retryWaveform,
                                 ),
                               ),
                             ),
@@ -861,9 +858,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                     rate,
                                     current,
                                     width,
-                                    _horizontal.hasClients
-                                        ? _horizontal.offset
-                                        : 0,
+                                    scrollOffset,
                                   ),
                                 ),
                               ),
@@ -912,10 +907,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             ),
                             ConsoleButton(
                               variant: ConsoleButtonVariant.quiet,
-                              onPressed: () => setState(() {
-                                _requestKey = null;
-                                _peakError = null;
-                              }),
+                              onPressed: _retryWaveform,
                               label: 'Retry waveform',
                             ),
                             const SizedBox(width: AppDesign.spaceMd),
@@ -947,9 +939,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                   (view / total).clamp(0, 1),
                                   current / frames,
                                   laneCount,
-                                  widget.enlargeWaveforms
-                                      ? math.pow(10, 24 / 20).toDouble()
-                                      : 1,
+                                  _waveformGain,
                                 ),
                               ),
                             ),
