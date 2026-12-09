@@ -400,10 +400,7 @@ pub(super) async fn disable(app: &AppState, native_enabled: bool) {
     for id in clients {
         app.remote.access.revoke(&id);
     }
-    if let Some((_, stop, task)) = app.remote.web_listener.lock().await.take() {
-        let _ = stop.send(());
-        let _ = task.await;
-    }
+    stop_listener(app.remote.web_listener.lock().await.take()).await;
     if !native_enabled {
         app.remote.access.set_enabled(false);
     }

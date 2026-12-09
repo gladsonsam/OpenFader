@@ -125,13 +125,9 @@ async fn ws_handler(
     headers: axum::http::HeaderMap,
 ) -> axum::response::Response {
     let active = if app.remote_audience {
-        (if app.web_audience {
-            web_host::authorized_token(&app, &headers)
-        } else {
-            bearer(&headers)
-        })
-        .and_then(|t| app.remote.access.authenticate_connection(t))
-        .map(|(_, rx)| rx)
+        remote_token(&app, &headers)
+            .and_then(|t| app.remote.access.authenticate_connection(t))
+            .map(|(_, rx)| rx)
     } else {
         None
     };
@@ -613,24 +609,22 @@ fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
         .ok()?
         .strip_prefix("Bearer ")
 }
+/// The remote client token: the browser session cookie on the web host, the
+/// bearer header on the native listener.
+fn remote_token<'a>(app: &AppState, headers: &'a axum::http::HeaderMap) -> Option<&'a str> {
+    if app.web_audience {
+        web_host::authorized_token(app, headers)
+    } else {
+        bearer(headers)
+    }
+}
 fn recorder_authorized(app: &AppState, headers: &axum::http::HeaderMap) -> bool {
     if app.remote_audience {
-        return (if app.web_audience {
-            web_host::authorized_token(app, headers)
-        } else {
-            bearer(headers)
-        })
-        .and_then(|t| app.remote.access.authenticate(t))
-        .is_some();
+        return remote_token(app, headers)
+            .and_then(|t| app.remote.access.authenticate(t))
+            .is_some();
     }
-    let Some(expected) = app.recorder_token.as_deref() else {
-        return false;
-    };
-    let Some(actual) = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.strip_prefix("Bearer "))
-    else {
+    let (Some(expected), Some(actual)) = (app.recorder_token.as_deref(), bearer(headers)) else {
         return false;
     };
     let a = actual.as_bytes();
@@ -806,31 +800,48 @@ async fn recorder_waveform(
     let Ok(buckets) = usize::try_from(buckets) else {
         return error_reply(StatusCode::BAD_REQUEST, "invalid waveform resolution");
     };
-    static LIMIT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    let Ok(permit) = LIMIT
-        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
-        .clone()
-        .try_acquire_owned()
-    else {
-        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "waveform workers busy");
-    };
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let id = id.to_owned();
     let worker_id = id.clone();
-    let result = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    match take_worker(&LIMIT, "waveform", move || {
         openfader_audio::waveform_preview(&root, &worker_id, start, end, buckets)
     })
-    .await;
-    match result {
-        Ok(Ok(preview)) => (
+    .await
+    {
+        Ok(preview) => (
             StatusCode::OK,
             Json(
                 serde_json::json!({"take_id":id,"start_frame":preview.start_frame,"end_frame":preview.end_frame,"buckets":preview.buckets,"complete":preview.complete,"channels":preview.channels}),
             ),
         ),
-        Ok(Err(e)) => error_reply(StatusCode::BAD_REQUEST, e.to_string()),
-        Err(_) => error_reply(StatusCode::INTERNAL_SERVER_ERROR, "waveform worker failed"),
+        Err(reply) => reply,
+    }
+}
+/// Run blocking take analysis on a bounded worker pool; `kind` names the
+/// worker in the busy and failure replies.
+async fn take_worker<T: Send + 'static, E: std::fmt::Display + Send + 'static>(
+    limit: &'static tokio::sync::Semaphore,
+    kind: &str,
+    work: impl FnOnce() -> Result<T, E> + Send + 'static,
+) -> Result<T, (StatusCode, Json<serde_json::Value>)> {
+    let Ok(permit) = limit.try_acquire() else {
+        return Err(error_reply(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("{kind} workers busy"),
+        ));
+    };
+    match tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        work()
+    })
+    .await
+    {
+        Ok(Ok(value)) => Ok(value),
+        Ok(Err(e)) => Err(error_reply(StatusCode::BAD_REQUEST, e.to_string())),
+        Err(_) => Err(error_reply(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("{kind} worker failed"),
+        )),
     }
 }
 async fn recorder_inspect(
@@ -844,28 +855,15 @@ async fn recorder_inspect(
     let (Some(root), Some(id)) = (recorder::data_dir(), request["take_id"].as_str()) else {
         return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
     };
-    static LIMIT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    let Ok(permit) = LIMIT
-        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
-        .clone()
-        .try_acquire_owned()
-    else {
-        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "inspection workers busy");
-    };
+    static LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let id = id.to_owned();
-    match tokio::task::spawn_blocking(move || {
-        let _permit = permit;
+    match take_worker(&LIMIT, "inspection", move || {
         openfader_audio::inspect_take(&root, &id)
     })
     .await
     {
-        Ok(Ok(value)) => (StatusCode::OK, Json(value)),
-        Ok(Err(e)) => error_reply(StatusCode::BAD_REQUEST, e.to_string()),
-        Err(_) => error_reply(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "inspection worker failed",
-        ),
+        Ok(value) => (StatusCode::OK, Json(value)),
+        Err(reply) => reply,
     }
 }
 async fn recorder_takes(
@@ -1007,6 +1005,13 @@ type RemoteListener = (
     tokio::sync::oneshot::Sender<()>,
     tokio::task::JoinHandle<()>,
 );
+/// Signal a listener to stop and wait for its task.
+async fn stop_listener(listener: Option<RemoteListener>) {
+    if let Some((_, stop, task)) = listener {
+        let _ = stop.send(());
+        let _ = task.await;
+    }
+}
 struct RemoteHost {
     access: remote_access::RemoteAccess,
     listener: tokio::sync::Mutex<Option<RemoteListener>>,
@@ -1159,10 +1164,7 @@ async fn remote_admin(
                     }
                 }
             }
-            if let Some((_, tx, task)) = listener.take() {
-                let _ = tx.send(());
-                let _ = task.await;
-            }
+            stop_listener(listener.take()).await;
             serde_json::json!({"enabled":false})
         }
         ("POST", "/api/remote/v1/pairing") => match (
@@ -1560,10 +1562,7 @@ pub async fn run_with_full(
     if let Some(port) = opts.web_port {
         if let Err(error) = web_host::enable(&state, opts.web_bind, port).await {
             remote.access.set_enabled(false);
-            if let Some((_, stop, task)) = remote.listener.lock().await.take() {
-                let _ = stop.send(());
-                let _ = task.await;
-            }
+            stop_listener(remote.listener.lock().await.take()).await;
             return Err(anyhow::Error::msg(error));
         }
     }
@@ -1579,10 +1578,7 @@ pub async fn run_with_full(
     let result = serve_loop(listener, app, shutdown).await;
     remote.access.set_enabled(false);
     web_host::disable(&state, false).await;
-    if let Some((_, stop, task)) = remote.listener.lock().await.take() {
-        let _ = stop.send(());
-        let _ = task.await;
-    }
+    stop_listener(remote.listener.lock().await.take()).await;
     result?;
     Ok(())
 }
