@@ -218,10 +218,4 @@ pub(super) fn is_essentials_id(id: &str) -> bool {
     matches!(id, "fader" | "mute" | "name" | "pan" | "balance" | "color")
 }
 
-pub(super) fn param_value_json(pv: &ParamValue) -> Value {
-    match pv {
-        ParamValue::Float(v) => json!(v),
-        ParamValue::Bool(b) => json!(b),
-        ParamValue::Text(s) => json!(s),
-    }
-}
+pub(super) use crate::local_library::param_value_json;
