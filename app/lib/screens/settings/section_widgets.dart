@@ -43,22 +43,19 @@ class _Section extends StatelessWidget {
           padding: EdgeInsets.zero,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: _divided(context, children),
+            children: _divided(palette.line, children),
           ),
         ),
       ],
     );
   }
 
-  static List<Widget> _divided(BuildContext context, List<Widget> children) => [
+  static List<Widget> _divided(Color line, List<Widget> children) => [
         for (var i = 0; i < children.length; i++)
           DecoratedBox(
             decoration: BoxDecoration(
               border: i < children.length - 1
-                  ? Border(
-                      bottom:
-                          BorderSide(color: ConsolePalette.of(context).line),
-                    )
+                  ? Border(bottom: BorderSide(color: line))
                   : null,
             ),
             child: children[i],
