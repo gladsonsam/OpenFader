@@ -986,126 +986,30 @@ impl Engine {
                 )
             })?;
         if let Some(saved) = rta {
-            for (id, desired) in [
+            let wanted = [
                 ("detector", f32::from(saved.detector)),
                 ("decay", saved.decay),
-            ] {
-                check()?;
-                let block = drv.read_rta_settings().await?.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "snapshot RTA readback unavailable; mixer may be partly changed"
-                    )
-                })?;
-                check()?;
-                validate_rta_recall(saved, &block)?;
-                let current = block
-                    .iter()
-                    .find(|c| c.id == id)
-                    .unwrap()
-                    .current
-                    .as_ref()
-                    .unwrap()
-                    .value;
-                if (current - desired).abs() <= 0.00001 {
-                    continue;
-                }
-                let receipt = drv
-                    .set_output_processor_guarded("rta", id, desired, current, &block, &|| {
-                        check().is_ok()
-                    })
-                    .await?
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "snapshot RTA recall unconfirmed; mixer may be partly changed"
-                        )
-                    })?;
-                check()?;
-                anyhow::ensure!(
-                    receipt.target == "rta"
-                        && receipt.id == id
-                        && receipt
-                            .current
-                            .as_ref()
-                            .is_some_and(|v| v.verified && (v.value - desired).abs() <= 0.00001),
-                    "snapshot RTA recall unconfirmed; mixer may be partly changed"
-                );
-            }
-            let confirmed = drv.read_rta_settings().await?.ok_or_else(|| {
-                anyhow::anyhow!(
-                    "snapshot RTA final readback unavailable; mixer may be partly changed"
-                )
-            })?;
-            check()?;
-            let confirmed = validate_rta_recall(saved, &confirmed)?;
-            anyhow::ensure!(
-                confirmed.detector == saved.detector
-                    && (confirmed.decay - saved.decay).abs() <= 0.00001,
-                "snapshot RTA final readback changed; mixer may be partly changed"
-            );
+            ];
+            recall_output_settings(drv.as_ref(), "rta", "RTA", &wanted, &check, &|block| {
+                validate_rta_recall(saved, block).map(drop)
+            })
+            .await?;
         }
         if let Some(saved) = monitor {
-            for row in &saved.values {
-                check()?;
-                let block = drv.read_monitor_settings().await?.ok_or_else(|| {
-                    anyhow::anyhow!(
-                        "snapshot monitor readback unavailable; mixer may be partly changed"
-                    )
-                })?;
-                check()?;
-                validate_monitor_recall(saved, &block)?;
-                let current = block
-                    .iter()
-                    .find(|c| c.id == row.id)
-                    .unwrap()
-                    .current
-                    .as_ref()
-                    .unwrap()
-                    .value;
-                if (current - row.value).abs() <= 0.00001 {
-                    continue;
-                }
-                let receipt = drv
-                    .set_output_processor_guarded(
-                        "monitor",
-                        &row.id,
-                        row.value,
-                        current,
-                        &block,
-                        &|| check().is_ok(),
-                    )
-                    .await?
-                    .ok_or_else(|| {
-                        anyhow::anyhow!(
-                            "snapshot monitor recall unconfirmed; mixer may be partly changed"
-                        )
-                    })?;
-                check()?;
-                anyhow::ensure!(
-                    receipt.id == row.id
-                        && receipt.target == "monitor"
-                        && receipt
-                            .current
-                            .as_ref()
-                            .is_some_and(|v| v.verified && (v.value - row.value).abs() <= 0.00001),
-                    "snapshot monitor recall unconfirmed; mixer may be partly changed"
-                );
-            }
-            let confirmed = drv.read_monitor_settings().await?.ok_or_else(|| {
-                anyhow::anyhow!(
-                    "snapshot monitor final readback unavailable; mixer may be partly changed"
-                )
-            })?;
-            check()?;
-            validate_monitor_recall(saved, &confirmed)?;
-            anyhow::ensure!(
-                saved.values.iter().all(|row| confirmed.iter().any(|c| {
-                    c.id == row.id
-                        && c.current
-                            .as_ref()
-                            .is_some_and(|v| v.verified && (v.value - row.value).abs() <= 0.00001)
-                })),
-                "snapshot monitor final readback changed; mixer may be partly changed"
-            );
+            let wanted: Vec<_> = saved
+                .values
+                .iter()
+                .map(|row| (row.id.as_str(), row.value))
+                .collect();
+            recall_output_settings(
+                drv.as_ref(),
+                "monitor",
+                "monitor",
+                &wanted,
+                &check,
+                &|block| validate_monitor_recall(saved, block),
+            )
+            .await?;
         }
         if let Some(groups) = scene
             .mute_groups
@@ -1272,6 +1176,74 @@ impl Engine {
         }
         Ok(())
     }
+}
+
+/// Write each wanted RTA/monitor value through its guarded output processor,
+/// then confirm the complete final readback.
+async fn recall_output_settings(
+    drv: &dyn DynDriver,
+    target: &str,
+    label: &str,
+    wanted: &[(&str, f32)],
+    check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    validate: &(dyn Fn(&[openfader_core::destinations::DestinationControl]) -> anyhow::Result<()>
+          + Send
+          + Sync),
+) -> anyhow::Result<()> {
+    let read = || async {
+        if target == "rta" {
+            drv.read_rta_settings().await
+        } else {
+            drv.read_monitor_settings().await
+        }
+    };
+    let settled = |c: &openfader_core::destinations::DestinationControl, desired: f32| {
+        c.current
+            .as_ref()
+            .is_some_and(|v| v.verified && (v.value - desired).abs() <= 0.00001)
+    };
+    for &(id, desired) in wanted {
+        check()?;
+        let block = read().await?.ok_or_else(|| {
+            anyhow::anyhow!("snapshot {label} readback unavailable; mixer may be partly changed")
+        })?;
+        check()?;
+        validate(&block)?;
+        let current = block
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .current
+            .as_ref()
+            .unwrap()
+            .value;
+        if (current - desired).abs() <= 0.00001 {
+            continue;
+        }
+        let receipt = drv
+            .set_output_processor_guarded(target, id, desired, current, &block, &|| check().is_ok())
+            .await?
+            .ok_or_else(|| {
+                anyhow::anyhow!("snapshot {label} recall unconfirmed; mixer may be partly changed")
+            })?;
+        check()?;
+        anyhow::ensure!(
+            receipt.target == target && receipt.id == id && settled(&receipt, desired),
+            "snapshot {label} recall unconfirmed; mixer may be partly changed"
+        );
+    }
+    let confirmed = read().await?.ok_or_else(|| {
+        anyhow::anyhow!("snapshot {label} final readback unavailable; mixer may be partly changed")
+    })?;
+    check()?;
+    validate(&confirmed)?;
+    anyhow::ensure!(
+        wanted
+            .iter()
+            .all(|&(id, desired)| confirmed.iter().any(|c| c.id == id && settled(c, desired))),
+        "snapshot {label} final readback changed; mixer may be partly changed"
+    );
+    Ok(())
 }
 
 fn stored_rta_from_controls(
