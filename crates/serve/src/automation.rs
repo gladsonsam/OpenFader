@@ -18,7 +18,7 @@ use openfader_engine::{ClientHandle, Engine};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Mutex};
 
-use crate::{recorder::Recorder, recorder_authorized, AppState};
+use crate::{error_reply, recorder::Recorder, recorder_authorized, AppState};
 
 const REQUEST_LIMIT: usize = 4096;
 const WAIT: Duration = Duration::from_secs(60);
@@ -316,9 +316,9 @@ pub(crate) async fn state(
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
     if !authorized(&app, &headers) {
-        return (
+        return error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"local host authorization required"})),
+            "local host authorization required",
         );
     }
     let result = tokio::time::timeout(WAIT, async {
@@ -348,10 +348,7 @@ pub(crate) async fn state(
                 "note":"Host readiness is not mixer connectivity. Retained values require link, epoch and authority checks."})),
             )
         }
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"State snapshot timed out"})),
-        ),
+        Err(_) => error_reply(StatusCode::SERVICE_UNAVAILABLE, "State snapshot timed out"),
     }
 }
 
@@ -361,17 +358,14 @@ pub(crate) async fn command(
     Json(request): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
     if !authorized(&app, &headers) {
-        return (
+        return error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"local host authorization required"})),
+            "local host authorization required",
         );
     }
     match &app.automation {
         Some(service) => (StatusCode::OK, Json(service.request(request).await)),
-        None => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"Automation unavailable"})),
-        ),
+        None => error_reply(StatusCode::SERVICE_UNAVAILABLE, "Automation unavailable"),
     }
 }
 
@@ -381,20 +375,15 @@ pub(crate) async fn snapshot_history(
     axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
     if !authorized(&app, &headers) {
-        return (
+        return error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"local host authorization required"})),
+            "local host authorization required",
         );
     }
     let cursor = match query.get("cursor") {
         Some(raw) => match serde_json::from_str(raw) {
             Ok(cursor) => Some(cursor),
-            Err(_) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({"error":"Invalid snapshot cursor"})),
-                )
-            }
+            Err(_) => return error_reply(StatusCode::BAD_REQUEST, "Invalid snapshot cursor"),
         },
         None => None,
     };

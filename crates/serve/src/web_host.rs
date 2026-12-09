@@ -79,20 +79,16 @@ async fn origin_guard(
         axum::http::Method::GET | axum::http::Method::HEAD
     ) || request.uri().path() == "/ws";
     if needs_origin && !same_origin(request.headers()) {
-        return (
+        return error_reply(
             StatusCode::FORBIDDEN,
-            Json(serde_json::json!({"error":"same-origin browser request required"})),
+            "same-origin browser request required",
         )
-            .into_response();
+        .into_response();
     }
     if request.uri().path().starts_with("/api/")
         && authorized_token(&app, request.headers()).is_none()
     {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"Browser login required"})),
-        )
-            .into_response();
+        return error_reply(StatusCode::UNAUTHORIZED, "Browser login required").into_response();
     }
     let sensitive =
         request.uri().path().starts_with("/api/") || request.uri().path().starts_with("/web/");
@@ -134,16 +130,16 @@ async fn connect(
             )
                 .into_response()
         }
-        Ok(Err(e)) if e.to_string() == "retry later" => (
+        Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({"error":"Please wait before trying again"})),
+            "Please wait before trying again",
         )
-            .into_response(),
-        _ => (
+        .into_response(),
+        _ => error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"Invalid server password or server disabled"})),
+            "Invalid server password or server disabled",
         )
-            .into_response(),
+        .into_response(),
     }
 }
 async fn disconnect(

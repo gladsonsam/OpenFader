@@ -597,6 +597,14 @@ async fn health(AxumState(app): AxumState<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({"ok": true, "driver": app.engine.active_driver()}))
 }
 
+/// A JSON `{"error": ...}` reply with `status`.
+pub(crate) fn error_reply(
+    status: StatusCode,
+    error: impl Into<serde_json::Value>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    (status, Json(serde_json::json!({ "error": error.into() })))
+}
+
 // Recorder access is enabled only for an explicitly provisioned loopback host.
 fn bearer(headers: &axum::http::HeaderMap) -> Option<&str> {
     headers
@@ -638,16 +646,13 @@ async fn recorder_request(
     request: serde_json::Value,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if app.recorder_token.is_none() || app.recorder.is_none() {
-        return (
+        return error_reply(
             StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"recorder bootstrap unavailable"})),
+            "recorder bootstrap unavailable",
         );
     }
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     if app.remote_audience
         && request["op"] == "command"
@@ -710,20 +715,14 @@ async fn desktop_host(
     headers: axum::http::HeaderMap,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     match &app.desktop_instance {
         Some(id) => (
             StatusCode::OK,
             Json(serde_json::json!({"version":1,"instance_id":id.as_str()})),
         ),
-        None => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({"error":"desktop host unavailable"})),
-        ),
+        None => error_reply(StatusCode::NOT_FOUND, "desktop host unavailable"),
     }
 }
 async fn desktop_shutdown(
@@ -791,16 +790,10 @@ async fn recorder_waveform(
     Json(request): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let Some(root) = recorder::data_dir() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"recorder unavailable"})),
-        );
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "recorder unavailable");
     };
     let (Some(id), Some(start), Some(end), Some(buckets)) = (
         request["take_id"].as_str(),
@@ -808,16 +801,10 @@ async fn recorder_waveform(
         request["end_frame"].as_u64(),
         request["buckets"].as_u64(),
     ) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"invalid waveform request"})),
-        );
+        return error_reply(StatusCode::BAD_REQUEST, "invalid waveform request");
     };
     let Ok(buckets) = usize::try_from(buckets) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"invalid waveform resolution"})),
-        );
+        return error_reply(StatusCode::BAD_REQUEST, "invalid waveform resolution");
     };
     static LIMIT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
         std::sync::OnceLock::new();
@@ -826,10 +813,7 @@ async fn recorder_waveform(
         .clone()
         .try_acquire_owned()
     else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"waveform workers busy"})),
-        );
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "waveform workers busy");
     };
     let id = id.to_owned();
     let worker_id = id.clone();
@@ -845,14 +829,8 @@ async fn recorder_waveform(
                 serde_json::json!({"take_id":id,"start_frame":preview.start_frame,"end_frame":preview.end_frame,"buckets":preview.buckets,"complete":preview.complete,"channels":preview.channels}),
             ),
         ),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":e.to_string()})),
-        ),
-        Err(_) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error":"waveform worker failed"})),
-        ),
+        Ok(Err(e)) => error_reply(StatusCode::BAD_REQUEST, e.to_string()),
+        Err(_) => error_reply(StatusCode::INTERNAL_SERVER_ERROR, "waveform worker failed"),
     }
 }
 async fn recorder_inspect(
@@ -861,16 +839,10 @@ async fn recorder_inspect(
     Json(request): Json<serde_json::Value>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let (Some(root), Some(id)) = (recorder::data_dir(), request["take_id"].as_str()) else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":"invalid inspection request"})),
-        );
+        return error_reply(StatusCode::BAD_REQUEST, "invalid inspection request");
     };
     static LIMIT: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
         std::sync::OnceLock::new();
@@ -879,10 +851,7 @@ async fn recorder_inspect(
         .clone()
         .try_acquire_owned()
     else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"inspection workers busy"})),
-        );
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "inspection workers busy");
     };
     let id = id.to_owned();
     match tokio::task::spawn_blocking(move || {
@@ -892,13 +861,10 @@ async fn recorder_inspect(
     .await
     {
         Ok(Ok(value)) => (StatusCode::OK, Json(value)),
-        Ok(Err(e)) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({"error":e.to_string()})),
-        ),
-        Err(_) => (
+        Ok(Err(e)) => error_reply(StatusCode::BAD_REQUEST, e.to_string()),
+        Err(_) => error_reply(
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({"error":"inspection worker failed"})),
+            "inspection worker failed",
         ),
     }
 }
@@ -1090,10 +1056,7 @@ async fn remote_admin(
     body: Option<Json<serde_json::Value>>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !recorder_authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"unauthorized"})),
-        );
+        return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let mut listener = app.remote.listener.lock().await;
     let result = match (method.as_str(), uri.path()) {
@@ -1113,25 +1076,16 @@ async fn remote_admin(
                 .and_then(|v| v.0["port"].as_u64())
                 .unwrap_or(8846);
             let (Ok(ip), Ok(port)) = (ip, u16::try_from(port)) else {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({"error":"Invalid browser address or port"})),
-                );
+                return error_reply(StatusCode::BAD_REQUEST, "Invalid browser address or port");
             };
             if let Err(error) = web_host::set_enabled(&app, ip, port, listener.is_some()).await {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(serde_json::json!({"error":error})),
-                );
+                return error_reply(StatusCode::CONFLICT, error);
             }
             web_host::status(&app).await
         }
         ("POST", "/api/remote/v1/web_disable") => {
             if let Err(error) = web_host::save_preference(&app, None) {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(serde_json::json!({"error":error})),
-                );
+                return error_reply(StatusCode::CONFLICT, error);
             }
             web_host::disable(&app, listener.is_some()).await;
             *app.remote.web_startup_error.lock().unwrap() = None;
@@ -1143,10 +1097,7 @@ async fn remote_admin(
                 .and_then(|v| v.0.get("password"))
                 .and_then(|v| v.as_str())
             else {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(serde_json::json!({"error":"password must be a string"})),
-                );
+                return error_reply(StatusCode::BAD_REQUEST, "password must be a string");
             };
             let password = password.to_owned();
             let remote = app.remote.clone();
@@ -1155,9 +1106,9 @@ async fn remote_admin(
                     serde_json::json!({"password_required":app.remote.access.password_required()})
                 }
                 _ => {
-                    return (
+                    return error_reply(
                         StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(serde_json::json!({"error":"Could not save server password"})),
+                        "Could not save server password",
                     )
                 }
             }
@@ -1181,10 +1132,7 @@ async fn remote_admin(
                     .and_then(|v| v.as_str())
                     .unwrap_or("0.0.0.0");
                 let Ok(ip) = ip.parse::<std::net::IpAddr>() else {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        Json(serde_json::json!({"error":"invalid ip"})),
-                    );
+                    return error_reply(StatusCode::BAD_REQUEST, "invalid ip");
                 };
                 let port = body
                     .as_ref()
@@ -1192,16 +1140,10 @@ async fn remote_admin(
                     .and_then(|v| v.as_u64())
                     .unwrap_or(8845);
                 let Ok(port) = u16::try_from(port) else {
-                    return (
-                        StatusCode::BAD_REQUEST,
-                        Json(serde_json::json!({"error":"invalid port"})),
-                    );
+                    return error_reply(StatusCode::BAD_REQUEST, "invalid port");
                 };
                 if let Err(error) = enable_app_listener(&app, &mut listener, ip, port).await {
-                    return (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(serde_json::json!({"error":error})),
-                    );
+                    return error_reply(StatusCode::INTERNAL_SERVER_ERROR, error);
                 }
             }
             serde_json::json!({"enabled":true,"port":listener.as_ref().unwrap().0.port()})
@@ -1230,12 +1172,7 @@ async fn remote_admin(
             (Some((addr, _, _)), Ok(secret)) => {
                 serde_json::json!({"secret":secret,"expires_in":120,"fingerprint":app.remote.access.fingerprint(),"port":addr.port()})
             }
-            _ => {
-                return (
-                    StatusCode::CONFLICT,
-                    Json(serde_json::json!({"error":"remote access disabled"})),
-                )
-            }
+            _ => return error_reply(StatusCode::CONFLICT, "remote access disabled"),
         },
         ("GET", "/api/remote/v1/clients") => {
             serde_json::json!({"clients":app.remote.access.clients()})
@@ -1248,12 +1185,7 @@ async fn remote_admin(
                 .unwrap_or("");
             serde_json::json!({"revoked":app.remote.access.revoke(id)})
         }
-        _ => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({"error":"not found"})),
-            )
-        }
+        _ => return error_reply(StatusCode::NOT_FOUND, "not found"),
     };
     (StatusCode::OK, Json(result))
 }
@@ -1261,10 +1193,7 @@ async fn remote_connect_info(
     AxumState(app): AxumState<AppState>,
 ) -> (StatusCode, Json<serde_json::Value>) {
     if !app.remote.access.is_enabled() {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(serde_json::json!({"error":"remote access disabled"})),
-        );
+        return error_reply(StatusCode::SERVICE_UNAVAILABLE, "remote access disabled");
     }
     (
         StatusCode::OK,
@@ -1284,13 +1213,13 @@ async fn remote_connect(
             StatusCode::OK,
             Json(serde_json::json!({"client_id":c.client_id,"token":c.bearer_token})),
         ),
-        Ok(Err(e)) if e.to_string() == "retry later" => (
+        Ok(Err(e)) if e.to_string() == "retry later" => error_reply(
             StatusCode::TOO_MANY_REQUESTS,
-            Json(serde_json::json!({"error":"Please wait before trying again"})),
+            "Please wait before trying again",
         ),
-        _ => (
+        _ => error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"Invalid server password or server disabled"})),
+            "Invalid server password or server disabled",
         ),
     }
 }
@@ -1307,9 +1236,9 @@ async fn remote_pair(
             StatusCode::OK,
             Json(serde_json::json!({"client_id":c.client_id,"token":c.bearer_token})),
         ),
-        Err(_) => (
+        Err(_) => error_reply(
             StatusCode::UNAUTHORIZED,
-            Json(serde_json::json!({"error":"invalid or expired pairing secret"})),
+            "invalid or expired pairing secret",
         ),
     }
 }
