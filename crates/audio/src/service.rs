@@ -193,6 +193,15 @@ impl CaptureWriter {
         let mut waveform = crate::live_waveform::Writer::create(&waveform_dir, rate, channels)
             .map_err(|e| eprintln!("live waveform unavailable: {e}"))
             .ok();
+        // Mark the take failed and journal the reason with the durable count.
+        let record_failure = |reason: String| {
+            worker_failed.store(true, Ordering::Release);
+            crate::annotations::record_capture_failure(
+                &waveform_dir,
+                &reason,
+                durable_frames.load(Ordering::Acquire),
+            )
+        };
         let mut batch = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
         let mut clock_saved = false;
@@ -244,12 +253,7 @@ impl CaptureWriter {
                     slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
                 }
                 if let Err(e) = writer.append_interleaved(&batch) {
-                    worker_failed.store(true, Ordering::Release);
-                    crate::annotations::record_capture_failure(
-                        &waveform_dir,
-                        &format!("Audio writer failed: {e}"),
-                        durable_frames.load(Ordering::Acquire),
-                    )?;
+                    record_failure(format!("Audio writer failed: {e}"))?;
                     return Err(e);
                 }
                 if let Some(peaks) = &mut waveform {
@@ -264,12 +268,7 @@ impl CaptureWriter {
                 batch.clear();
                 if since_checkpoint >= rate as u64 * 5 {
                     if let Err(e) = writer.checkpoint() {
-                        worker_failed.store(true, Ordering::Release);
-                        crate::annotations::record_capture_failure(
-                            &waveform_dir,
-                            &format!("Audio checkpoint failed: {e}"),
-                            durable_frames.load(Ordering::Acquire),
-                        )?;
+                        record_failure(format!("Audio checkpoint failed: {e}"))?;
                         return Err(e);
                     }
                     durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
@@ -287,16 +286,9 @@ impl CaptureWriter {
             return Err(error("capture interrupted; recover take"));
         }
         let result = writer.finish();
-        if let Err(e) = &result {
-            worker_failed.store(true, Ordering::Release);
-            crate::annotations::record_capture_failure(
-                &waveform_dir,
-                &format!("Audio finalization failed: {e}"),
-                durable_frames.load(Ordering::Acquire),
-            )?;
-        }
-        if result.is_ok() {
-            durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
+        match &result {
+            Err(e) => record_failure(format!("Audio finalization failed: {e}"))?,
+            Ok(_) => durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release),
         }
         drop(waveform);
         if result.is_ok() {
