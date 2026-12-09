@@ -216,3 +216,11 @@ pub fn word_swap(data: &[u8]) -> Vec<u8> {
     }
     out
 }
+
+/// Zero-pad `data` to a whole number of words, then [`word_swap`] it. Pad
+/// BEFORE swapping: `word_swap` deliberately drops a trailing partial word.
+pub(crate) fn swap_padded(data: &[u8]) -> Vec<u8> {
+    let mut padded = data.to_vec();
+    padded.resize(data.len().next_multiple_of(4), 0);
+    word_swap(&padded)
+}
