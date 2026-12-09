@@ -456,6 +456,20 @@ pub(super) fn pv_bool(value: &ParamValue) -> Option<bool> {
     }
 }
 
+/// Stable event keys for 0-based bus, subgroup and mute-group masters.
+pub(super) fn bus_event_key(bus: u8) -> Option<String> {
+    Some(openfader_core::strip_key(
+        "bus",
+        bus.saturating_add(1) as u16,
+    ))
+}
+pub(super) fn subgroup_event_key(group: u8) -> Option<String> {
+    Some(format!("subgroup/{:02}", group.saturating_add(1)))
+}
+pub(super) fn mute_group_event_key(group: u8) -> Option<String> {
+    Some(format!("mgroup/{:02}", group.saturating_add(1)))
+}
+
 /// Whether `index` lies in a topology family of `kind`.
 pub(super) fn strip_is_kind(
     topo: &[openfader_core::StripFamily],

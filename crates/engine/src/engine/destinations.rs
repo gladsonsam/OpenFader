@@ -208,10 +208,7 @@ impl Engine {
             bus,
             fader,
             muted,
-            key: Some(openfader_core::strip_key(
-                "bus",
-                bus.saturating_add(1) as u16,
-            )),
+            key: bus_event_key(bus),
         })
     }
 
@@ -227,7 +224,7 @@ impl Engine {
             group,
             fader,
             muted,
-            key: Some(format!("subgroup/{:02}", group.saturating_add(1))),
+            key: subgroup_event_key(group),
         })
     }
 
@@ -277,10 +274,7 @@ impl Engine {
                     bus,
                     fader,
                     muted,
-                    key: Some(openfader_core::strip_key(
-                        "bus",
-                        bus.saturating_add(1) as u16,
-                    )),
+                    key: bus_event_key(bus),
                 }),
                 _ => None,
             };
@@ -297,7 +291,7 @@ impl Engine {
                     group,
                     fader,
                     muted,
-                    key: Some(format!("subgroup/{:02}", group.saturating_add(1))),
+                    key: subgroup_event_key(group),
                 }),
                 _ => None,
             };
@@ -314,7 +308,7 @@ impl Engine {
                 out.push(Event::MuteGroup {
                     group,
                     muted,
-                    key: Some(format!("mgroup/{:02}", group.saturating_add(1))),
+                    key: mute_group_event_key(group),
                 });
             }
         }

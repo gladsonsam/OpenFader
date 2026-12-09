@@ -275,10 +275,7 @@ impl Engine {
                 bus,
                 fader,
                 muted,
-                key: Some(openfader_core::strip_key(
-                    "bus",
-                    bus.saturating_add(1) as u16,
-                )),
+                key: bus_event_key(bus),
             };
             if !self
                 .publish_initial_master(generation, deadline, drv.as_ref(), read, event)
@@ -307,7 +304,7 @@ impl Engine {
                 group,
                 fader,
                 muted,
-                key: Some(format!("subgroup/{:02}", group.saturating_add(1))),
+                key: subgroup_event_key(group),
             };
             if !self
                 .publish_initial_master(generation, deadline, drv.as_ref(), read, event)
