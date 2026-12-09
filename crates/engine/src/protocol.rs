@@ -1665,17 +1665,6 @@ pub fn tap_id(tap: &str) -> u8 {
     }
 }
 
-/// Binary taps-frame id back to a tap name (`None` for unknown ids).
-pub fn tap_name(id: u8) -> Option<&'static str> {
-    match id {
-        0 => Some("in"),
-        1 => Some("post"),
-        2 => Some("gr_gate"),
-        3 => Some("gr_comp"),
-        _ => None,
-    }
-}
-
 /// Tap-native value → `u16` binary taps sample: `in`/`post` ride
 /// [`level_to_u16`]; GR dB values scale by [`TAPS_GR_DB_FULLSCALE`].
 pub fn taps_level_to_u16(tap: &str, v: f32) -> u16 {
