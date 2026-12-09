@@ -22,20 +22,8 @@ fn value_label(kind: u8, address: u32) -> Option<String> {
     ]
     .into_iter()
     .find_map(|block| {
-        let offset = address.checked_sub(block.base)?;
-        if offset >= block.count * block.stride {
-            return None;
-        }
-        let field = block
-            .fields
-            .iter()
-            .find(|field| field.offset == offset % block.stride)?;
-        Some(format!(
-            "{} {} · {}",
-            block.name,
-            offset / block.stride + 1,
-            field.label
-        ))
+        let (index, field) = block.locate(address)?;
+        Some(format!("{} {} · {}", block.name, index + 1, field.label))
     })
 }
 

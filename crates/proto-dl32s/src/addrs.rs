@@ -351,6 +351,18 @@ impl ChannelBlock {
         Ok(self.base + (index_1_based - 1) * self.stride + f.offset)
     }
 
+    /// The 0-based strip index and field at `address`, if this block maps it.
+    pub fn locate(&self, address: u32) -> Option<(u32, &Field)> {
+        let offset = address
+            .checked_sub(self.base)
+            .filter(|offset| *offset < self.stride * self.count)?;
+        let field = self
+            .fields
+            .iter()
+            .find(|field| field.offset == offset % self.stride)?;
+        Some((offset / self.stride, field))
+    }
+
     pub fn field(&self, key: &str) -> anyhow::Result<&Field> {
         self.fields
             .iter()
