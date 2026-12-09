@@ -363,17 +363,6 @@ class _U4EqGraphState extends State<U4EqGraph> {
       _padT = U4EqGraph._padT,
       _padB = U4EqGraph._padB;
 
-  ChannelEqVm get eq => widget.eq;
-  List<double> get responseDb => widget.responseDb;
-  List<double>? get rtaBins => widget.rtaBins;
-  bool get rtaActive => widget.rtaActive;
-  AudioSpectrumFrame? get audioSpectrum => widget.audioSpectrum;
-  AudioSpectrumPeaks get audioSpectrumPeaks => widget.audioSpectrumPeaks;
-  double get rtaFloorDb => widget.rtaFloorDb;
-  double get rtaCeilingDb => widget.rtaCeilingDb;
-  double get height => widget.height;
-  bool get framed => widget.framed;
-
   @override
   void dispose() {
     _held.dispose();
@@ -388,7 +377,7 @@ class _U4EqGraphState extends State<U4EqGraph> {
             constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
         final w = outerWidth - (_padL + _padR);
         final graphHeight =
-            constraints.hasBoundedHeight ? constraints.maxHeight : height;
+            constraints.hasBoundedHeight ? constraints.maxHeight : widget.height;
         final h = graphHeight - (_padT + _padB);
         return Semantics(
             container: true,
@@ -396,9 +385,9 @@ class _U4EqGraphState extends State<U4EqGraph> {
             hint:
                 'Drag a band to change frequency and gain. Pinch to change bandwidth.',
             child: Container(
-                height: framed ? height : null,
+                height: widget.framed ? widget.height : null,
                 padding: const EdgeInsets.fromLTRB(_padL, _padT, _padR, _padB),
-                decoration: framed
+                decoration: widget.framed
                     ? BoxDecoration(
                         color: ConsolePalette.of(context).panel,
                         borderRadius: AppDesign.radius,
@@ -408,8 +397,8 @@ class _U4EqGraphState extends State<U4EqGraph> {
                 child: _EqGraphGesture(
                   width: w,
                   height: h,
-                  eq: eq,
-                  responseDb: responseDb,
+                  eq: widget.eq,
+                  responseDb: widget.responseDb,
                   held: _held,
                   onResetGain: widget.onResetGain,
                   onSelectBand: widget.onSelectBand,
@@ -420,14 +409,14 @@ class _U4EqGraphState extends State<U4EqGraph> {
                     painter: EqCurvePainter(
                       palette: ConsolePalette.of(context),
                       held: _held,
-                      responseDb: responseDb,
-                      eq: eq,
-                      rtaBins: rtaBins,
-                      audioSpectrum: audioSpectrum,
-                      audioSpectrumPeaks: audioSpectrumPeaks,
-                      rtaFloorDb: rtaFloorDb,
-                      rtaCeilingDb: rtaCeilingDb,
-                      rtaActive: rtaActive,
+                      responseDb: widget.responseDb,
+                      eq: widget.eq,
+                      rtaBins: widget.rtaBins,
+                      audioSpectrum: widget.audioSpectrum,
+                      audioSpectrumPeaks: widget.audioSpectrumPeaks,
+                      rtaFloorDb: widget.rtaFloorDb,
+                      rtaCeilingDb: widget.rtaCeilingDb,
+                      rtaActive: widget.rtaActive,
                     ),
                   ),
                 )));
