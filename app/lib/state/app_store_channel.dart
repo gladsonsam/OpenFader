@@ -183,8 +183,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     ];
   }
 
-  @override
-  double? paramNum(String leaf) {
+  Object? _paramValue(String leaf) {
     var field = _providerLeaf(engine, leaf);
     final ch = _canonicalParamChannel(_channel, field);
     if (ch == null) return null;
@@ -194,24 +193,21 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (canonical == null) return null;
       field = canonical;
     }
-    final v = ps.optimisticValue(_maps, ch, field);
+    return ps.optimisticValue(_maps, ch, field);
+  }
+
+  @override
+  double? paramNum(String leaf) {
+    final v = _paramValue(leaf);
     return v is num ? v.toDouble() : null;
   }
 
   @override
   bool? paramBool(String leaf) {
-    var field = _providerLeaf(engine, leaf);
-    final ch = _canonicalParamChannel(_channel, field);
-    if (ch == null) return null;
-    final context = _paramOutputContext(_channel, field);
-    if (context != null) {
-      final canonical = _canonicalSendField(field, context);
-      if (canonical == null) return null;
-      field = canonical;
-    }
-    final v = ps.optimisticValue(_maps, ch, field);
+    final v = _paramValue(leaf);
     return v is bool ? v : null;
   }
+
 
   @override
   bool get capabilitiesReady => engine.capsReady;
@@ -826,10 +822,6 @@ mixin _AppStoreChannel on _AppStoreContext {
       mode: paramNum('${p}_mode')?.toInt(),
       detector: paramNum('${p}_det')?.toInt(),
       envelope: paramNum('${p}_env')?.toInt(),
-      keySource: paramNum('${p}_key_src')?.toInt(),
-      filterOn: paramBool('${p}_filter_on'),
-      filterType: paramNum('${p}_filter_type')?.toInt(),
-      filterFreq: paramNum('${p}_filter_freq'),
       mix: paramNum('${p}_mix'),
       auto: paramBool('${p}_auto'),
       softKnee: kind == DynKind.comp && paramNum('comp_knee') != null
@@ -897,8 +889,8 @@ mixin _AppStoreChannel on _AppStoreContext {
                     .map((c) => c.value.toInt())
                     .toList()
               : const [],
-          grpon: paramBool('send${slot}_grpon'),
         ),
+
     ]);
     _sendsCache = built;
     return built;

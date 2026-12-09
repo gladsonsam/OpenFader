@@ -17,12 +17,10 @@ class RouteStrip {
 
 class RouteSrcTile {
   final String label;
-  // Numbered sources reserve space for the index independently of the group.
-  // Null keeps the complete label for unnumbered sources.
-  final String? displayGroupLabel;
+
   final String group;
   final int index;
-  final String usedBy;
+
   final bool current;
   final bool mode;
   final String? operationKey;
@@ -31,8 +29,6 @@ class RouteSrcTile {
     required this.label,
     required this.group,
     required this.index,
-    this.displayGroupLabel,
-    this.usedBy = '',
     this.operationKey,
     this.current = false,
     this.mode = false,
