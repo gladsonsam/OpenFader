@@ -30,6 +30,7 @@ mod output_geq;
 mod output_misc;
 pub mod output_routing;
 mod preamp;
+mod prefs;
 mod presentations;
 pub mod rta;
 mod rta_settings;
@@ -56,11 +57,9 @@ mod monitor_settings;
 mod mute_behavior;
 mod param_read;
 mod param_write;
-mod safe_levels;
 mod surface;
 mod target_solo;
 mod telemetry;
-mod usb_interface;
 
 use discovery::*;
 pub use inbound::parse_inbound;
@@ -82,16 +81,16 @@ pub struct XAirDriver {
     connected: std::sync::atomic::AtomicBool,
     lan_operations: tokio::sync::Mutex<()>,
     link_cache: LinkCache,
-    safe_levels: std::sync::Arc<std::sync::Mutex<safe_levels::Cache>>,
+    safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     safe_levels_write: tokio::sync::Mutex<()>,
-    usb_interface: std::sync::Arc<std::sync::Mutex<usb_interface::Cache>>,
-    clock_rate: std::sync::Arc<std::sync::Mutex<clock_rate::Cache>>,
+    usb_interface: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
+    clock_rate: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate_write: tokio::sync::Mutex<()>,
     main_mute_write: tokio::sync::Mutex<()>,
     usb_interface_write: tokio::sync::Mutex<()>,
     target_solo: std::sync::Arc<std::sync::Mutex<target_solo::Cache>>,
     target_solo_write: tokio::sync::Mutex<()>,
-    midi_setup: std::sync::Arc<std::sync::Mutex<midi_setup::Cache>>,
+    midi_setup: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     midi_setup_write: tokio::sync::Mutex<()>,
     mute_behavior: std::sync::Arc<std::sync::Mutex<mute_behavior::Cache>>,
     mute_behavior_write: tokio::sync::Mutex<()>,
@@ -170,18 +169,16 @@ impl XAirDriver {
             lan_operations: Default::default(),
             link_cache: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             link_writes: std::sync::Mutex::new([None; 8]),
-            safe_levels: std::sync::Arc::new(std::sync::Mutex::new(safe_levels::Cache::default())),
+            safe_levels: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
-            usb_interface: std::sync::Arc::new(std::sync::Mutex::new(
-                usb_interface::Cache::default(),
-            )),
+            usb_interface: Default::default(),
             target_solo: Default::default(),
             target_solo_write: Default::default(),
             clock_rate: Default::default(),
             clock_rate_write: Default::default(),
             main_mute_write: Default::default(),
             usb_interface_write: tokio::sync::Mutex::new(()),
-            midi_setup: std::sync::Arc::new(std::sync::Mutex::new(midi_setup::Cache::default())),
+            midi_setup: Default::default(),
             midi_setup_write: tokio::sync::Mutex::new(()),
             mute_behavior: std::sync::Arc::new(std::sync::Mutex::new(
                 mute_behavior::Cache::default(),
@@ -287,8 +284,8 @@ impl MixerDriver for XAirDriver {
         controls.extend(self.misc_controls());
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
-        controls.extend(self.usb_interface_controls());
-        controls.extend(self.safe_levels_controls());
+        controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
+        controls.extend(self.toggle_controls(&prefs::SAFE_LEVELS, &self.safe_levels));
         controls.extend(self.clock_rate_controls());
         controls.extend(self.midi_setup_controls());
         controls.extend(self.mute_behavior_controls());
@@ -377,17 +374,35 @@ impl MixerDriver for XAirDriver {
                 .await
                 .map(Some)
         } else if target == "device_setup" && control == "ponmute" {
-            self.set_safe_levels_checked(control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_toggle_checked(
+                &prefs::SAFE_LEVELS,
+                &self.safe_levels,
+                &self.safe_levels_write,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "device_setup" && control == "clockrate" {
             self.set_clock_rate_checked(control, value, expected, snapshot, context)
                 .await
                 .map(Some)
         } else if target == "device_setup" {
-            self.set_usb_interface_checked(control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_toggle_checked(
+                &prefs::USB_INTERFACE,
+                &self.usb_interface,
+                &self.usb_interface_write,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "link_policies" {
             self.set_link_policy_checked(control, value, expected, snapshot, context)
                 .await
