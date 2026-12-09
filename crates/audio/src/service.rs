@@ -73,7 +73,7 @@ fn validate_playback_config(channels: u16, rate: u32, take_rate: u32) -> io::Res
 
 fn capture_segment_frames(rate: u32, layout: ChannelLayout) -> u64 {
     // Ten minutes where possible, always below the RIFF/WAV 32-bit size limit.
-    (u64::from(rate) * 600).min((u64::from(u32::MAX) - 36) / layout.frame_bytes())
+    (u64::from(rate) * 600).min(layout.max_segment_frames())
 }
 
 #[path = "capture_session.rs"]
@@ -515,8 +515,7 @@ fn playback_worker_inner(
             *next_frame = at + 1;
             let mut samples = [0f32; MAX_CHANNELS];
             for (sample, b) in samples.iter_mut().zip(bytes.as_chunks::<3>().0.iter()) {
-                let value =
-                    i32::from_le_bytes([b[0], b[1], b[2], if b[2] & 128 != 0 { 255 } else { 0 }]);
+                let value = crate::pcm24_sample(b);
                 *sample = (value as f32 / 8_388_608.0 * audio_gain).clamp(-1.0, 1.0);
             }
             // Fade the end of a region before wrapping, and the end of the
