@@ -321,25 +321,30 @@ class _InputTab extends StatelessWidget {
     final pre = store.preamp;
     final hasSource =
         store.inputSource != null ||
-        store.paramApplies('source') ||
-        store.paramApplies('source_a') ||
-        store.paramApplies('usbreturn') ||
-        store.paramApplies('provider:input_mode') ||
-        store.paramApplies('provider:source_auto');
-    final hasPreamp =
-        store.paramApplies('gain') ||
-        store.paramApplies('trim') ||
-        store.paramApplies('polarity') ||
-        store.paramApplies('phantom') ||
-        store.paramApplies('provider:input_balance') ||
-        store.paramApplies('provider:width');
-    final hasSignalPath =
-        store.hasDelay ||
-        store.paramApplies('delay_ms') ||
+        const [
+          'source',
+          'source_a',
+          'usbreturn',
+          'provider:input_mode',
+          'provider:source_auto',
+        ].any(store.paramApplies);
+    final hasPreamp = const [
+      'gain',
+      'trim',
+      'polarity',
+      'phantom',
+      'provider:input_balance',
+      'provider:width',
+    ].any(store.paramApplies);
+    final hasInsert =
         store.inputInserts.isNotEmpty ||
-        store.paramApplies('insert_on') ||
-        store.paramApplies('insert_sel') ||
-        store.paramApplies('provider:insert_position');
+        const [
+          'insert_on',
+          'insert_sel',
+          'provider:insert_position',
+        ].any(store.paramApplies);
+    final hasSignalPath =
+        store.hasDelay || store.paramApplies('delay_ms') || hasInsert;
     final hasAssignments =
         store.supports('automix_group') ||
         store.paramApplies('lr_assign') ||
@@ -350,6 +355,17 @@ class _InputTab extends StatelessWidget {
         store.automixSettings.isNotEmpty ||
         store.paramApplies('automix_weight') ||
         store.paramApplies('provider:automix_gain');
+
+    Widget onOffRow(String leaf, String label) {
+      final on = store.paramBool(leaf) == true;
+      return _InputToggleRow(
+        label: label,
+        value: on ? 'On' : 'Off',
+        active: on,
+        enabled: store.supports(leaf),
+        onTap: () => store.cmdParam(leaf, store.paramBool(leaf) != true),
+      );
+    }
 
     Widget sourceAssignments() => Builder(
       builder: (anchor) => ConsoleKey(
@@ -428,18 +444,7 @@ class _InputTab extends StatelessWidget {
         ],
         if (store.paramApplies('provider:source_auto')) ...[
           const SizedBox(height: 8),
-          _InputToggleRow(
-            label: 'Auto alternate source',
-            value: store.paramBool('provider:source_auto') == true
-                ? 'On'
-                : 'Off',
-            active: store.paramBool('provider:source_auto') == true,
-            enabled: store.supports('provider:source_auto'),
-            onTap: () => store.cmdParam(
-              'provider:source_auto',
-              store.paramBool('provider:source_auto') != true,
-            ),
-          ),
+          onOffRow('provider:source_auto', 'Auto alternate source'),
         ],
       ],
     );
@@ -563,11 +568,7 @@ class _InputTab extends StatelessWidget {
       children: [
         if (store.hasDelay) ...[
           _InputDelayControl(store: store, onFocus: onFocus),
-          if (store.inputInserts.isNotEmpty ||
-              store.paramApplies('insert_on') ||
-              store.paramApplies('insert_sel') ||
-              store.paramApplies('provider:insert_position'))
-            const SizedBox(height: 12),
+          if (hasInsert) const SizedBox(height: 12),
         ],
         // Native delay leaves without a structured unit codec (X32
         // `delay/time` 0.3..500 ms, protocol reference v4.09-02): generic direct
@@ -633,16 +634,7 @@ class _InputTab extends StatelessWidget {
           ],
         // Provider-labelled simple insert controls supplement the richer surface.
         if (store.inputInserts.isEmpty && store.paramApplies('insert_on')) ...[
-          _InputToggleRow(
-            label: 'Insert',
-            value: store.paramBool('insert_on') == true ? 'On' : 'Off',
-            active: store.paramBool('insert_on') == true,
-            enabled: store.supports('insert_on'),
-            onTap: () => store.cmdParam(
-              'insert_on',
-              store.paramBool('insert_on') != true,
-            ),
-          ),
+          onOffRow('insert_on', 'Insert'),
           if (store.paramApplies('insert_sel') ||
               store.paramApplies('provider:insert_position'))
             const SizedBox(height: 8),
