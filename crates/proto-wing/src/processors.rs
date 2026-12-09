@@ -314,7 +314,7 @@ impl WingDriver {
             .filter(|row| row.get("float_items").is_some())
         {
             let name = row["name"].as_str().context("invalid registered choice")?;
-            let def = native::child(&defs, &name).context("missing live choice")?;
+            let def = native::child(&defs, name).context("missing live choice")?;
             let compatible = match &def.kind {
                 Kind::FloatEnum(live) => {
                     let options = row["float_items"]
