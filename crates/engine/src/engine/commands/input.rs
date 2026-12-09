@@ -247,8 +247,7 @@ impl Engine {
         if let Some(from) = from {
             self.offline_note(ch, field, from, written.clone()).await;
         }
-        self.note_write(writer);
-        self.touch_holder_locks(writer);
+        self.note_writer_activity(writer);
         // Confirmed-value echo (same as the `param` arm): the state frame
         // alone cannot confirm the write on drivers whose snapshot is empty
         // (xair), so re-read and broadcast what the desk reports, falling
@@ -338,8 +337,7 @@ impl Engine {
                     self.offline_note(u16::MAX, "main_fader", from, json!(value))
                         .await;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 // `main` echo (R2 display continuity): the inclusive getters
                 // already carry own writes, so `state` + this frame keep a
                 // new attach continuous. No fabrication: the fader IS the
@@ -359,8 +357,7 @@ impl Engine {
             Cmd::MainMute { muted } => {
                 policy.allow_master_mute()?;
                 self.active_drv().set_main_mute(muted).await?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 // `main` echo (same display-continuity rationale as above).
                 let fader = self.active_drv().get_main_fader().await.ok();
                 out.push(Event::Main {
@@ -404,8 +401,7 @@ impl Engine {
                 };
                 drv.set_solo_checked(StripId(ch), soloed, &check).await?;
                 check(&[])?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 // Echo the commanded state (house pattern, same as mute:
                 // the re-read races the desk's apply lag, so a disagreeing
                 // read falls back to the written value instead of flashing
@@ -587,8 +583,7 @@ impl Engine {
                             .set_stereo_link(StripId(ch), linked)
                             .await?
                     };
-                    self.note_write(writer);
-                    self.touch_holder_locks(writer);
+                    self.note_writer_activity(writer);
                     for (strip, field, value) in changes {
                         // As with ordinary writes, superseded desk evidence
                         // must not overwrite the accepted value in snapshots.
@@ -685,8 +680,7 @@ impl Engine {
                 } else {
                     self.drv_set_param(StripId(ch), &field, pv).await?;
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 // Confirmed-value echo: re-read the param just written and
                 // broadcast what the driver reports (wire quantization may
                 // shift it); fall back to the written value when the

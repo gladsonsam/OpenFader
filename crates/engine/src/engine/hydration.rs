@@ -60,8 +60,7 @@ impl Engine {
         }
         // connect() already seeded FX for this session. Do not repeat its
         // type queries ahead of channel levels and bus masters.
-        self.note_write(writer);
-        self.touch_holder_locks(writer);
+        self.note_writer_activity(writer);
         // Paint-critical frames first: caps + cached link need no I/O at
         // all (the UI flips to online on caps); state + info share one
         // burst budget off the command path.

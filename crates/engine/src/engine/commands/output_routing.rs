@@ -61,8 +61,7 @@ impl Engine {
                 && *epoch == self.connection_gen.load(Ordering::Acquire),
             "Output session changed; result uncertain"
         );
-        self.note_write(writer);
-        self.touch_holder_locks(writer);
+        self.note_writer_activity(writer);
         out.push(self.routing_message().await);
         Ok(true)
     }
