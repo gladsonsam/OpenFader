@@ -339,7 +339,7 @@ impl Dl32sDriver {
     /// Desk-proven raw u32 read (verification path for assign membership).
     /// Display paths use [`request_value_u32`](Self::request_value_u32).
     pub(super) async fn verified_value_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
-        self.request_value_verified_u32(address).await
+        Ok(self.session().await?.cached_verified(address))
     }
 
     /// Display/snapshot continuity for routing. Includes an acknowledged
@@ -358,17 +358,7 @@ impl Dl32sDriver {
     }
 
     pub async fn request_value_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
-        let guard = self.session().await?;
-        let session = &*guard;
-        Ok(session.cached(address))
-    }
-
-    /// Desk-proven variant of [`request_value_u32`](Self::request_value_u32):
-    /// withholds own-write-pending words (no desk proof).
-    pub async fn request_value_verified_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
-        let guard = self.session().await?;
-        let session = &*guard;
-        Ok(session.cached_verified(address))
+        Ok(self.session().await?.cached(address))
     }
 }
 impl Dl32sDriver {
