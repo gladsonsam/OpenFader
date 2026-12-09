@@ -295,6 +295,19 @@ String _formatTime(double seconds, {int decimals = 2}) {
       '${fraction.isEmpty ? '' : '.$fraction'}';
 }
 
+Future<Object?> _readJsonPref(String key) async {
+  final prefs = await SharedPreferences.getInstance();
+  return jsonDecode(prefs.getString(key) ?? '{}');
+}
+
+/// Throws when the platform store rejects the write.
+Future<void> _writeJsonPref(String key, Object value) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (!await prefs.setString(key, jsonEncode(value))) {
+    throw StateError('Preferences write failed');
+  }
+}
+
 const _timeFormatHint = 'Use seconds or m:ss, for example 0:12.5.';
 
 class _GoToTimeDialog extends StatefulWidget {
@@ -601,8 +614,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _loadImportNames() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final value = jsonDecode(prefs.getString(_importNamesKey) ?? '{}');
+      final value = await _readJsonPref(_importNamesKey);
       if (mounted && value is Map) {
         setState(
           () => _importNames = {
@@ -630,8 +642,7 @@ class _RecorderPageState extends State<RecorderPage> {
     setState(() {
       _previewTakeId = id;
       _draftId = _draftName = _draftDeviceId = null;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
+      _forgetLoop();
       _importNames = {..._importNames, id: name};
     });
     try {
@@ -647,8 +658,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _loadSnapshotLinks() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final value = jsonDecode(prefs.getString(_snapshotKey) ?? '{}');
+      final value = await _readJsonPref(_snapshotKey);
       if (mounted && value is Map) {
         setState(() => _snapshotLinks = Map<String, dynamic>.from(value));
       }
@@ -672,16 +682,18 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  void _forgetLoop() {
+    _loopStart = _loopEnd = null;
+    _loopTake = null;
+  }
+
   bool _takeAvailable(String id) =>
       store.takes.any((t) => t['id'] == id && t['complete'] == true);
 
   Future<void> _unlinkSnapshot(String takeId) async {
     final updated = Map<String, dynamic>.from(_snapshotLinks)..remove(takeId);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_snapshotKey, jsonEncode(updated))) {
-        throw StateError('Preferences write failed');
-      }
+      await _writeJsonPref(_snapshotKey, updated);
       if (mounted) setState(() => _snapshotLinks = updated);
     } catch (e) {
       _fail('Could not remove the snapshot link: $e');
@@ -1214,7 +1226,6 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _playSelected(String? takeId) async {
     if (_startingPlay || store.pending) return;
-    void message(String text) => _fail(text);
     _problem.clear();
 
     final mode = '${store.state['input_mode']}';
@@ -1225,18 +1236,18 @@ class _RecorderPageState extends State<RecorderPage> {
       return;
     }
     if (_playbackUnavailableReason != null) {
-      message(_playbackUnavailableReason!);
+      _fail(_playbackUnavailableReason!);
       return;
     }
     if (takeId == null) {
-      message('Select a completed take to play.');
+      _fail('Select a completed take to play.');
       return;
     }
     final take = store.takes.where((t) => t['id'] == takeId).firstOrNull;
     final takeChannels = recorderChannelCount(take);
     final takeNames = recorderChannelNames(take ?? {});
     if (takeChannels < 1 || takeChannels > 64) {
-      message('This take has $takeChannels tracks. Playback supports 1 to 64.');
+      _fail('This take has $takeChannels tracks. Playback supports 1 to 64.');
       return;
     }
     setState(() => _startingPlay = true);
@@ -1256,7 +1267,7 @@ class _RecorderPageState extends State<RecorderPage> {
           )
           .toList();
       if (devices.isEmpty) {
-        message(
+        _fail(
           'No playback interface found. Connect one to the recorder computer, '
           'then press Play again.',
         );
@@ -1266,7 +1277,7 @@ class _RecorderPageState extends State<RecorderPage> {
       bool matchesRate(Map<String, dynamic> device) =>
           device['sample_rate'] == takeRate;
       if (!devices.any(matchesRate)) {
-        message(
+        _fail(
           'No interface is set to $takeRate Hz, the take’s rate. Change the '
           'interface rate in the system audio settings, then press Play again.',
         );
@@ -1298,7 +1309,7 @@ class _RecorderPageState extends State<RecorderPage> {
         }
         await store.command('select_device', {'device_id': deviceId});
         if (store.error != null) {
-          message('Could not select the interface: ${store.error}');
+          _fail('Could not select the interface: ${store.error}');
           return;
         }
       }
@@ -1308,7 +1319,7 @@ class _RecorderPageState extends State<RecorderPage> {
       await store.command('prepare_soundcheck');
       if (!mounted || store.error != null) {
         if (store.error != null) {
-          message('Playback setup failed: ${store.error}');
+          _fail('Playback setup failed: ${store.error}');
         }
         return;
       }
@@ -1331,8 +1342,7 @@ class _RecorderPageState extends State<RecorderPage> {
           'take_channels': takeChannels,
         };
         try {
-          final prefs = await SharedPreferences.getInstance();
-          final saved = jsonDecode(prefs.getString(_manualMappingKey) ?? '{}');
+          final saved = await _readJsonPref(_manualMappingKey);
           final entries = saved is Map ? saved['mapping'] : null;
           if (saved is Map &&
               mappingContext.entries.every((e) => saved[e.key] == e.value) &&
@@ -1348,7 +1358,7 @@ class _RecorderPageState extends State<RecorderPage> {
             }
           }
         } catch (_) {
-          message('The saved mapping could not be read. Check each output.');
+          _fail('The saved mapping could not be read. Check each output.');
         }
         if (!mounted) return;
         final chosen = await showConsoleDialog<List<int?>>(
@@ -1393,23 +1403,20 @@ class _RecorderPageState extends State<RecorderPage> {
         });
         if (store.error == null) {
           try {
-            final prefs = await SharedPreferences.getInstance();
-            if (!await prefs.setString(
-              _manualMappingKey,
-              jsonEncode({...mappingContext, 'mapping': chosen}),
-            )) {
-              throw StateError('Preferences write failed');
-            }
+            await _writeJsonPref(_manualMappingKey, {
+              ...mappingContext,
+              'mapping': chosen,
+            });
           } catch (_) {
-            message('Playing. This mapping could not be saved on this device.');
+            _fail('Playing. This mapping could not be saved on this device.');
           }
         }
       }
       if (store.error != null) {
-        message('Playback could not start: ${store.error}');
+        _fail('Playback could not start: ${store.error}');
       }
     } catch (error) {
-      message('Playback could not start: $error');
+      _fail('Playback could not start: $error');
     } finally {
       if (mounted) setState(() => _startingPlay = false);
     }
@@ -1418,10 +1425,8 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _returnManualLive() async {
     if (store.pending) return;
     await store.command('stop_manual_output');
-    if (store.error != null || !mounted) {
-      if (store.error != null) {
-        _fail('Could not stop playback output: ${store.error}');
-      }
+    if (store.error != null) {
+      _fail('Could not stop playback output: ${store.error}');
       return;
     }
     if (!mounted || store.pending) return;
@@ -1456,26 +1461,25 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  static int? _takeMicros(dynamic id) =>
+      int.tryParse(RegExp(r'^take-(\d+)').firstMatch('$id')?.group(1) ?? '');
+
   static String _takeDate(dynamic id) {
-    final match = RegExp(r'^take-(\d+)').firstMatch('$id');
-    final micros = int.tryParse(match?.group(1) ?? '');
+    final micros = _takeMicros(id);
     if (micros == null) return '';
     try {
       final d = DateTime.fromMicrosecondsSinceEpoch(
         micros,
         isUtc: true,
       ).toLocal();
-      return ', ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     } catch (_) {
       return '';
     }
   }
 
   static int _takeTimestamp(Map<String, dynamic> take) =>
-      int.tryParse(
-        RegExp(r'^take-(\d+)').firstMatch('${take['id']}')?.group(1) ?? '',
-      ) ??
-      0;
+      _takeMicros(take['id']) ?? 0;
 
   String _takeName(Map<String, dynamic> take) {
     final manifest = take['manifest'];
@@ -1505,8 +1509,7 @@ class _RecorderPageState extends State<RecorderPage> {
       _draftName = draft.name;
       _draftDeviceId = draft.deviceId;
       _previewTakeId = null;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
+      _forgetLoop();
     });
   }
 
@@ -1532,8 +1535,7 @@ class _RecorderPageState extends State<RecorderPage> {
       _draftId = id;
       _draftName = name;
       _draftDeviceId = deviceId;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
+      _forgetLoop();
     });
     await store.command('start_recording', {'take_id': id, 'name': name});
     if (!mounted) return;
@@ -1674,10 +1676,6 @@ class _RecorderPageState extends State<RecorderPage> {
   @override
   Widget build(BuildContext context) => _workspace(context);
 
-  /// Operation results appear above the workspace without moving transport.
-  Widget _notice(InlineFeedbackController controller, ConsoleTextTone tone) =>
-      InlineFeedbackView(controller: controller);
-
   /// Width of the Record / Stop key and of the transport keys in playback.
   static const double _recordKeyWidth = 220;
   static const double _modeKeyWidth = 120;
@@ -1732,7 +1730,7 @@ class _RecorderPageState extends State<RecorderPage> {
       store: store,
       currentId: currentId,
       nameOf: _takeName,
-      dateOf: (take) => _takeDate(take['id']).replaceFirst(', ', ''),
+      dateOf: (take) => _takeDate(take['id']),
       durationOf: (take) => _hms(take['duration_frames'], take['sample_rate']),
       reasons: RecorderTakeReasons(
         open: store.pending
@@ -1774,8 +1772,7 @@ class _RecorderPageState extends State<RecorderPage> {
           _playbackView = true;
           _previewTakeId = id;
           _draftId = _draftName = _draftDeviceId = null;
-          _loopStart = _loopEnd = null;
-          _loopTake = null;
+          _forgetLoop();
         });
       case RecorderTakeAction.importTake:
         await _transferTake(importing: true);
@@ -2200,17 +2197,18 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       );
 
+      final lead = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          home,
+          const SizedBox(width: AppDesign.spaceSm),
+          modeKeys,
+        ],
+      );
       final Widget header;
       if (!playbackView) {
         header = RecorderHeaderBar(
-          lead: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              home,
-              const SizedBox(width: AppDesign.spaceSm),
-              modeKeys,
-            ],
-          ),
+          lead: lead,
           info: RecorderTitle(title: recordTitle, detail: format),
           clock: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2300,14 +2298,7 @@ class _RecorderPageState extends State<RecorderPage> {
             ? null
             : _hms(take['duration_frames'], take['sample_rate']);
         header = RecorderHeaderBar(
-          lead: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              home,
-              const SizedBox(width: AppDesign.spaceSm),
-              modeKeys,
-            ],
-          ),
+          lead: lead,
           clock: Row(
             children: [
               ConsoleKey(
@@ -2464,8 +2455,9 @@ class _RecorderPageState extends State<RecorderPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          _notice(_problem, ConsoleTextTone.warning),
-          _notice(_feedback, ConsoleTextTone.normal),
+          // Operation results appear above the workspace without moving transport.
+          InlineFeedbackView(controller: _problem),
+          InlineFeedbackView(controller: _feedback),
           if (_transferBusy)
             Padding(
               padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -2714,11 +2706,7 @@ class _RecorderPageState extends State<RecorderPage> {
     setState(() {
       if (_previewTakeId == id) _previewTakeId = null;
       if (_capturePreviewId == id) _capturePreviewId = null;
-      if (_loopTake == id) {
-        _loopTake = null;
-        _loopStart = null;
-        _loopEnd = null;
-      }
+      if (_loopTake == id) _forgetLoop();
     });
   }
 }
