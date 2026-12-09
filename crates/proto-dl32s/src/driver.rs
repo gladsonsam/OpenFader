@@ -251,28 +251,7 @@ impl MixerDriver for Dl32sDriver {
         self.metadata_param_defs()
     }
 
-    /// Documented modern-DL32S engineering-unit ranges (control reference
-    /// guide 5.1; mixer firmware 1.6).
-    /// Applied over the canonical (X-Air-shaped) catalogue in this
-    /// provider's registry only — sim and xair keep canonical ranges.
-    /// Every entry below has known units and a direct wire encoding (dB
-    /// leaves ride `Encoding::Db`, Hz/unitless leaves ride
-    /// `Encoding::Float`); kinds, scopes, labels and defaults are
-    /// untouched. Except for the live-verified HPF endpoints and Gate controls
-    /// domain noted in `DL32S_RANGE_OVERRIDES`, bounds are documentation-
-    /// based (hardware endpoint writes pending); the desk is believed to
-    /// clamp outside its maxima.
-    /// Deliberately absent (canonical kept, with reason):
-    /// - Line-input `-20..40` effective attenuation (p90): no
-    ///   input-socket detection exists, so the single mic/balanced `0..60`
-    ///   slider is served (CH7 MicPre 0 observed on the desk, consistent); the
-    ///   existing wire bound is retained without assuming how the physical
-    ///   offset is represented.
-    ///
-    /// Compressor endpoints, model/knee enums and Vintage choices are
-    /// independently hardware-verified on CH7, 2026-10-25. Native inf:1 is
-    /// the finite wire value 101, labelled through presentation metadata.
-    /// EQ mode labels and curve semantics remain unverified.
+    /// Documented modern-DL32S ranges; see `metadata_param_range_overrides`.
     fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
         self.metadata_param_range_overrides()
     }
