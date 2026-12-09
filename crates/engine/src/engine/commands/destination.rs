@@ -136,6 +136,27 @@ impl Engine {
             .await
     }
 
+    /// Active session plus the current master relationship of `target`,
+    /// which must still match the one the client captured.
+    fn admit_master_relationship(
+        &self,
+        target: &str,
+        captured: &Option<openfader_core::output_relationships::OutputRelationship>,
+    ) -> anyhow::Result<(
+        String,
+        u64,
+        Option<openfader_core::output_relationships::OutputRelationship>,
+    )> {
+        let driver_id = self.active_driver();
+        let epoch = self.connection_gen.load(Ordering::Acquire);
+        let relationship = self.output_relationship_witness(&driver_id, target, "master")?;
+        anyhow::ensure!(
+            relationship == *captured,
+            "Output relationship guard changed or missing"
+        );
+        Ok((driver_id, epoch, relationship))
+    }
+
     pub(super) async fn dispatch_output_master(
         &self,
         target: &str,
@@ -852,15 +873,9 @@ impl Engine {
                 // `refresh_param`, a disagreeing immediate read can be the
                 // desk's pre-write value; echo the submitted value instead.
                 // This bus display frame does not establish verified proof.
-                let driver_id = self.active_driver();
-                let epoch = self.connection_gen.load(Ordering::Acquire);
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
-                let relationship =
-                    self.output_relationship_witness(&driver_id, &target, "master")?;
-                anyhow::ensure!(
-                    relationship == output_relationship,
-                    "Output relationship guard changed or missing"
-                );
+                let (driver_id, epoch, relationship) =
+                    self.admit_master_relationship(&target, &output_relationship)?;
                 let driver = self.drv(&driver_id);
                 let muted = driver.get_bus_mute(bus).await.ok();
                 if let Some(error) = self
@@ -923,15 +938,9 @@ impl Engine {
                 output_relationship,
             } => {
                 policy.allow_master_mute()?;
-                let driver_id = self.active_driver();
-                let epoch = self.connection_gen.load(Ordering::Acquire);
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
-                let relationship =
-                    self.output_relationship_witness(&driver_id, &target, "master")?;
-                anyhow::ensure!(
-                    relationship == output_relationship,
-                    "Output relationship guard changed or missing"
-                );
+                let (driver_id, epoch, relationship) =
+                    self.admit_master_relationship(&target, &output_relationship)?;
                 let driver = self.drv(&driver_id);
                 let fader = driver.get_bus_fader(bus).await.ok();
                 if let Some(error) = self
@@ -993,15 +1002,9 @@ impl Engine {
             } => {
                 let value = openfader_core::validate_fader(value)?;
                 policy.allow_master_fader(value)?;
-                let driver_id = self.active_driver();
-                let epoch = self.connection_gen.load(Ordering::Acquire);
                 let target = openfader_core::strip_key("subgroup", u16::from(group) + 1);
-                let relationship =
-                    self.output_relationship_witness(&driver_id, &target, "master")?;
-                anyhow::ensure!(
-                    relationship == output_relationship,
-                    "Output relationship guard changed or missing"
-                );
+                let (driver_id, epoch, relationship) =
+                    self.admit_master_relationship(&target, &output_relationship)?;
                 let muted = self.active_drv().get_subgroup_mute(group).await.ok();
                 if !self
                     .dispatch_output_master(
@@ -1038,15 +1041,9 @@ impl Engine {
                 output_relationship,
             } => {
                 policy.allow_master_mute()?;
-                let driver_id = self.active_driver();
-                let epoch = self.connection_gen.load(Ordering::Acquire);
                 let target = openfader_core::strip_key("subgroup", u16::from(group) + 1);
-                let relationship =
-                    self.output_relationship_witness(&driver_id, &target, "master")?;
-                anyhow::ensure!(
-                    relationship == output_relationship,
-                    "Output relationship guard changed or missing"
-                );
+                let (driver_id, epoch, relationship) =
+                    self.admit_master_relationship(&target, &output_relationship)?;
                 let fader = self.active_drv().get_subgroup_fader(group).await.ok();
                 if !self
                     .dispatch_output_master(
