@@ -230,6 +230,14 @@ impl Host {
     }
     async fn request(&self, path: &str, body: Option<Value>) -> Result<Value> {
         let mutation = body.is_some();
+        // A write whose reply is lost may still have happened.
+        let lost = move |message: &str| {
+            if mutation {
+                Failure::uncertain()
+            } else {
+                Failure::unavailable(message)
+            }
+        };
         let operation = async {
             let address = self
                 .endpoint
@@ -258,13 +266,10 @@ impl Host {
             let request = request
                 .body(Full::new(Bytes::from(bytes)))
                 .map_err(|_| Failure::usage("Invalid request."))?;
-            let response = sender.send_request(request).await.map_err(|_| {
-                if mutation {
-                    Failure::uncertain()
-                } else {
-                    Failure::unavailable("Host connection closed.")
-                }
-            })?;
+            let response = sender
+                .send_request(request)
+                .await
+                .map_err(|_| lost("Host connection closed."))?;
             let status = response.status();
             if status == StatusCode::UNAUTHORIZED {
                 return Err(Failure::usage(
@@ -286,31 +291,13 @@ impl Host {
             let bytes = Limited::new(response.into_body(), crate::input::MAX_JSON)
                 .collect()
                 .await
-                .map_err(|_| {
-                    if mutation {
-                        Failure::uncertain()
-                    } else {
-                        Failure::unavailable("Invalid or oversized host response.")
-                    }
-                })?
+                .map_err(|_| lost("Invalid or oversized host response."))?
                 .to_bytes();
-            serde_json::from_slice(&bytes).map_err(|_| {
-                if mutation {
-                    Failure::uncertain()
-                } else {
-                    Failure::unavailable("Invalid host JSON response.")
-                }
-            })
+            serde_json::from_slice(&bytes).map_err(|_| lost("Invalid host JSON response."))
         };
         tokio::time::timeout(self.timeout, operation)
             .await
-            .unwrap_or_else(|_| {
-                Err(if mutation {
-                    Failure::uncertain()
-                } else {
-                    Failure::unavailable("Host request timed out.")
-                })
-            })
+            .unwrap_or_else(|_| Err(lost("Host request timed out.")))
     }
     pub async fn api(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value> {
         validate_api(method, path)?;
