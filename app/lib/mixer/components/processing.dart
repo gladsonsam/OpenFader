@@ -171,7 +171,6 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                                   painter: _GainPainter(
                                       ConsolePalette.of(context),
                                       widget.channel.params,
-                                      widget.demo,
                                       widget.gainRange,
                                       widget.showPhantom,
                                       widget.phantomLabelSize))))),
@@ -229,7 +228,9 @@ class MixerEqPreview extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => Semantics(
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Semantics(
       button: true,
       label: '${channel.name} EQ and processing',
       child: Tooltip(
@@ -238,7 +239,7 @@ class MixerEqPreview extends StatelessWidget {
               child: Stack(fit: StackFit.expand, children: [
                 CustomPaint(
                     painter:
-                        _EqPainter(ConsolePalette.of(context),
+                        _EqPainter(palette,
                             channel.eqPreview, channel.eqBands)),
                 if (compact && showPhantom)
                   Positioned(
@@ -252,37 +253,31 @@ class MixerEqPreview extends StatelessWidget {
                                                       true ||
                                                   channel.params['phantom'] ==
                                                       1)
-                                              ? ConsolePalette.of(context)
-                                                  .phantom
-                                              : ConsolePalette.of(context)
-                                                  .mutedText,
+                                              ? palette.phantom
+                                              : palette.mutedText,
                                           weight: FontWeight.w700)
                                       .copyWith(
-                                          backgroundColor:
-                                              ConsolePalette.of(context)
-                                                  .eqBg))))),
+                                          backgroundColor: palette.eqBg))))),
                 Material(
                     color: Colors.transparent,
                     child: InkWell(
                         onTap: onOpen,
                         overlayColor: WidgetStateProperty.resolveWith(
                             (states) => states.contains(WidgetState.pressed)
-                                ? ConsolePalette.of(context)
-                                    .text
-                                    .withValues(alpha: .16)
+                                ? palette.text.withValues(alpha: .16)
                                 : null))),
               ]))));
+  }
 }
 
 class _GainPainter extends CustomPainter {
   final ConsolePalette palette;
   final Map<String, Object> params;
-  final bool demo;
   final List<double>? gainRange;
   final bool showPhantom;
   final double phantomLabelSize;
-  _GainPainter(this.palette, this.params, this.demo, this.gainRange,
-      this.showPhantom, this.phantomLabelSize);
+  _GainPainter(this.palette, this.params, this.gainRange, this.showPhantom,
+      this.phantomLabelSize);
   @override
   void paint(Canvas c, Size s) {
     mixerBox(c, Offset.zero & s, palette.panel, radius: 6);
@@ -329,7 +324,6 @@ class _GainPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GainPainter old) =>
       old.palette != palette ||
-      old.demo != demo ||
       old.showPhantom != showPhantom ||
       old.phantomLabelSize != phantomLabelSize ||
       !listEquals(old.gainRange, gainRange) ||
