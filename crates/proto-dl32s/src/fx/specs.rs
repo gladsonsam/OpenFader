@@ -147,6 +147,16 @@ pub(super) const FX_PARAMETERS: &[FxParameterSpec] = &[
 ];
 
 impl FxParameterSpec {
+    pub(super) fn range(&self) -> openfader_core::destinations::DestinationRange {
+        openfader_core::destinations::DestinationRange {
+            min: self.min,
+            max: self.max,
+            unit: self.unit.to_string(),
+            decimals: self.decimals,
+            step: None,
+        }
+    }
+
     pub(super) fn is_binary(&self) -> bool {
         matches!(self.id, "mute" | "send_mute" | "send_source")
     }
