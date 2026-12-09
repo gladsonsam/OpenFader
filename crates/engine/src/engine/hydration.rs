@@ -97,13 +97,8 @@ impl Engine {
         let pending = {
             let mut off = self.offline.write().unwrap();
             off.active = false;
-            if off.changes.is_empty() {
-                off.pending_push = false;
-                false
-            } else {
-                off.pending_push = true;
-                true
-            }
+            off.pending_push = !off.changes.is_empty();
+            off.pending_push
         };
         if pending {
             out.push(self.offline_diff_message());
@@ -276,35 +271,21 @@ impl Engine {
         }
         for bus in 0..drv.bus_count() {
             let sampled = Instant::now();
-            let read = async {
-                Ok::<_, anyhow::Error>((
-                    drv.get_bus_fader(bus).await?,
-                    drv.get_bus_mute(bus).await?,
-                ))
+            let read = async { Ok((drv.get_bus_fader(bus).await?, drv.get_bus_mute(bus).await?)) };
+            let event = |fader, muted| Event::Bus {
+                bus,
+                fader,
+                muted,
+                key: Some(openfader_core::strip_key(
+                    "bus",
+                    bus.saturating_add(1) as u16,
+                )),
             };
-            if let Ok(Ok((fader, muted))) = tokio::time::timeout(
-                deadline
-                    .saturating_duration_since(sampled)
-                    .min(drv.initial_read_timeout()),
-                read,
-            )
-            .await
+            if !self
+                .publish_initial_master(generation, deadline, drv.as_ref(), read, event)
+                .await
             {
-                if !self.publish_initial(
-                    generation,
-                    Event::Bus {
-                        bus,
-                        fader,
-                        muted,
-                        key: Some(openfader_core::strip_key(
-                            "bus",
-                            bus.saturating_add(1) as u16,
-                        )),
-                    },
-                    sampled,
-                ) {
-                    return;
-                }
+                return;
             }
             if sampled.elapsed() >= Duration::from_millis(300) {
                 eprintln!(
@@ -317,37 +298,47 @@ impl Engine {
             }
         }
         for group in 0..drv.subgroup_count() {
-            let sampled = Instant::now();
             let read = async {
-                Ok::<_, anyhow::Error>((
+                Ok((
                     drv.get_subgroup_fader(group).await?,
                     drv.get_subgroup_mute(group).await?,
                 ))
             };
-            if let Ok(Ok((fader, muted))) = tokio::time::timeout(
-                deadline
-                    .saturating_duration_since(sampled)
-                    .min(drv.initial_read_timeout()),
-                read,
-            )
-            .await
+            let event = |fader, muted| Event::Subgroup {
+                group,
+                fader,
+                muted,
+                key: Some(format!("subgroup/{:02}", group.saturating_add(1))),
+            };
+            if !self
+                .publish_initial_master(generation, deadline, drv.as_ref(), read, event)
+                .await
+                || Instant::now() >= deadline
             {
-                if !self.publish_initial(
-                    generation,
-                    Event::Subgroup {
-                        group,
-                        fader,
-                        muted,
-                        key: Some(format!("subgroup/{:02}", group.saturating_add(1))),
-                    },
-                    sampled,
-                ) {
-                    return;
-                }
-            }
-            if Instant::now() >= deadline {
                 return;
             }
+        }
+    }
+
+    /// Publish one bus/subgroup fader+mute read within the fill deadline.
+    /// False means the session changed and the master fill must stop.
+    async fn publish_initial_master(
+        &self,
+        generation: u64,
+        deadline: Instant,
+        drv: &dyn DynDriver,
+        read: impl std::future::Future<Output = anyhow::Result<(f32, bool)>>,
+        event: impl FnOnce(f32, bool) -> Event,
+    ) -> bool {
+        let sampled = Instant::now();
+        let budget = deadline
+            .saturating_duration_since(sampled)
+            .min(drv.initial_read_timeout());
+        match tokio::time::timeout(budget, read).await {
+            Ok(Ok((fader, muted))) => {
+                self.publish_initial(generation, event(fader, muted), sampled)
+            }
+            _ => true,
         }
     }
 
@@ -391,20 +382,7 @@ impl Engine {
             let mut phase_items: Vec<(u16, &'static str)> = list
                 .iter()
                 .filter(|(_, id)| initial_load_priority(id) == phase)
-                .filter(|(ch, id)| {
-                    *id != "solo"
-                        && !self
-                            .param_cache
-                            .read()
-                            .unwrap()
-                            .get(ch)
-                            .is_some_and(|values| values.contains_key(*id))
-                        && !self
-                            .param_dropped
-                            .read()
-                            .unwrap()
-                            .contains(&(driver.clone(), id.to_string()))
-                })
+                .filter(|(ch, id)| *id != "solo" && !self.fill_settled(&driver, *ch, id))
                 .map(|(ch, id)| (*ch, *id))
                 .collect();
             // The static list can hold the same (strip, id) twice (catalogue
@@ -425,18 +403,7 @@ impl Engine {
                     // Recheck at task start: desk pushes landing during the
                     // fill already hydrated this pair (the old sequential
                     // pass saw them via its inline check).
-                    let fresh = self
-                        .param_cache
-                        .read()
-                        .unwrap()
-                        .get(&ch)
-                        .is_some_and(|values| values.contains_key(id))
-                        || self
-                            .param_dropped
-                            .read()
-                            .unwrap()
-                            .contains(&(driver.clone(), id.to_string()));
-                    if fresh {
+                    if self.fill_settled(&driver, ch, id) {
                         return FillRead::Skipped;
                     }
                     let started = Instant::now();
@@ -563,6 +530,20 @@ impl Engine {
             "engine: {driver} initial fill {:?} ({reads} reads, {skipped} pushed-skipped); remainder streams via poller",
             start.elapsed()
         );
+    }
+
+    /// Whether an initial-fill leaf is already cached or dropped for `driver`.
+    fn fill_settled(&self, driver: &str, ch: u16, id: &str) -> bool {
+        self.param_cache
+            .read()
+            .unwrap()
+            .get(&ch)
+            .is_some_and(|values| values.contains_key(id))
+            || self
+                .param_dropped
+                .read()
+                .unwrap()
+                .contains(&(driver.to_string(), id.to_string()))
     }
 
     /// Wake the fill worker for one [`Engine::deferred_fill`] pass
