@@ -1823,29 +1823,25 @@ impl_dyn_driver!(openfader_sim::SimDriver {
                 let serde_json::Value::String(t) = value else {
                     anyhow::bail!("fx type push value must be a string")
                 };
-                self.set_fx_type(strip, t)?;
-                Ok(())
+                self.set_fx_type(strip, t)
             }
             "on" => {
                 let serde_json::Value::Bool(b) = value else {
                     anyhow::bail!("fx on push value must be a bool")
                 };
-                self.set_fx_on(strip, *b)?;
-                Ok(())
+                self.set_fx_on(strip, *b)
             }
             "bypass" => {
                 let serde_json::Value::Bool(b) = value else {
                     anyhow::bail!("fx bypass push value must be a bool")
                 };
-                self.set_fx_bypass(strip, *b)?;
-                Ok(())
+                self.set_fx_bypass(strip, *b)
             }
             _ => {
                 let serde_json::Value::Number(n) = value else {
                     anyhow::bail!("fx push value must be a number")
                 };
-                self.set_fx_param(strip, param, n.as_f64().unwrap_or(0.0) as f32)?;
-                Ok(())
+                self.set_fx_param(strip, param, n.as_f64().unwrap_or(0.0) as f32)
             }
         }
     }
@@ -2365,11 +2361,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                 if def.inferred && position.is_none() {
                     label.push('?');
                 }
-                let choices: Vec<_> = def.options.unwrap_or(&[]).iter().enumerate()
+                let options = def.options.unwrap_or(&[]);
+                let choices: Vec<_> = options.iter().enumerate()
                     .map(|(i, label)| crate::protocol::FxChoiceCaps {
-                        value: if def.options.unwrap_or(&[]).len() > 1 {
-                            i as f32 / (def.options.unwrap_or(&[]).len() - 1) as f32
-                        } else { 0.0 },
+                        value: if options.len() > 1 { i as f32 / (options.len() - 1) as f32 } else { 0.0 },
                         label: (*label).to_string(),
                     }).collect();
                 params.push(crate::protocol::FxParamCaps {
