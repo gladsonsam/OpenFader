@@ -20,15 +20,16 @@ pub(super) struct Pair {
 }
 
 impl Pair {
+    /// Each member's use-LR mute and pan policy words (aux pairs only).
+    fn policy_addresses(&self) -> [u32; 4] {
+        let [left, right] = self.bases;
+        [left + 1, left + 2, right + 1, right + 2]
+    }
+
     pub(super) fn relationship_addresses(&self) -> Vec<u32> {
         let mut addresses = self.flags.to_vec();
         if !self.subgroup {
-            addresses.extend([
-                self.bases[0] + 1,
-                self.bases[0] + 2,
-                self.bases[1] + 1,
-                self.bases[1] + 2,
-            ]);
+            addresses.extend(self.policy_addresses());
         }
         addresses
     }
@@ -92,14 +93,9 @@ impl OutputLinks {
         let policies = if pair.subgroup {
             Some(Vec::new())
         } else {
-            self.values.as_ref().and_then(|v| {
-                v.verified_snapshot(&[
-                    pair.bases[0] + 1,
-                    pair.bases[0] + 2,
-                    pair.bases[1] + 1,
-                    pair.bases[1] + 2,
-                ])
-            })
+            self.values
+                .as_ref()
+                .and_then(|v| v.verified_snapshot(&pair.policy_addresses()))
         };
         let policy_ready = policies
             .as_ref()
