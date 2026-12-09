@@ -3,6 +3,49 @@
 use super::*;
 
 impl Engine {
+    /// Active driver for an FX command, after the slot range check.
+    fn fx_slot_driver(&self, slot: u8) -> anyhow::Result<(String, Arc<dyn DynDriver>)> {
+        let driver = self.active_driver();
+        let drv = self.drv(&driver);
+        let max = drv.fx_slot_count();
+        if slot == 0 || (slot as usize) > max {
+            anyhow::bail!("fx slot {slot} out of range 1..={max} on {driver}");
+        }
+        Ok((driver, drv))
+    }
+
+    async fn finish_fx_write(
+        &self,
+        writer: &str,
+        out: &mut Vec<Event>,
+    ) -> anyhow::Result<Option<Event>> {
+        self.note_write(writer);
+        self.touch_holder_locks(writer);
+        out.push(self.fx_message().await);
+        Ok(None)
+    }
+
+    async fn finish_patch_write(
+        &self,
+        strip: u16,
+        target: &str,
+        from: Value,
+        to: Value,
+        writer: &str,
+        out: &mut Vec<Event>,
+    ) -> anyhow::Result<Option<Event>> {
+        let key = if target.is_empty() {
+            "patch".to_string()
+        } else {
+            format!("patch/{target}")
+        };
+        self.offline_note(strip, &key, from, to).await;
+        self.note_write(writer);
+        self.touch_holder_locks(writer);
+        out.push(self.routing_message().await);
+        Ok(None)
+    }
+
     pub(super) async fn apply_processing(
         &self,
         cmd: Cmd,
@@ -14,12 +57,7 @@ impl Engine {
         match cmd {
             Cmd::FxSetType { slot, fx_type } => {
                 policy.allow_recall()?;
-                let driver = self.active_driver();
-                let drv = self.drv(&driver);
-                let max = drv.fx_slot_count();
-                if slot == 0 || (slot as usize) > max {
-                    anyhow::bail!("fx slot {slot} out of range 1..={max} on {driver}");
-                }
+                let (driver, drv) = self.fx_slot_driver(slot)?;
                 let fx_type = fx_type.trim().to_string();
                 if drv.fx_flavor() == FxFlavor::Design {
                     openfader_core::fx::fx_type_meta(&fx_type)
@@ -43,22 +81,14 @@ impl Engine {
                 self.offline_note(slot as u16, "fx/type", json!(from), json!(fx_type.clone()))
                     .await;
                 self.refresh_fx_cache().await;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
-                out.push(self.fx_message().await);
-                Ok(None)
+                self.finish_fx_write(writer, out).await
             }
             Cmd::FxParam { slot, id, value } => {
                 policy.allow_recall()?;
                 if !value.is_finite() || !(0.0..=1.0).contains(&value) {
                     anyhow::bail!("fx param {value} out of range 0.0..=1.0");
                 }
-                let driver = self.active_driver();
-                let drv = self.drv(&driver);
-                let max = drv.fx_slot_count();
-                if slot == 0 || (slot as usize) > max {
-                    anyhow::bail!("fx slot {slot} out of range 1..={max} on {driver}");
-                }
+                let (_, drv) = self.fx_slot_driver(slot)?;
                 if drv.fx_flavor() == FxFlavor::Design {
                     let from = drv
                         .fx_get_param_by_id(slot, &id)
@@ -68,26 +98,14 @@ impl Engine {
                     self.offline_note(slot as u16, &format!("fx/{id}"), from, json!(value))
                         .await;
                     self.refresh_fx_cache().await;
-                    self.note_write(writer);
-                    self.touch_holder_locks(writer);
-                    out.push(self.fx_message().await);
-                    Ok(None)
                 } else {
                     drv.fx_set_param(slot, &id, value).await?;
-                    self.note_write(writer);
-                    self.touch_holder_locks(writer);
-                    out.push(self.fx_message().await);
-                    Ok(None)
                 }
+                self.finish_fx_write(writer, out).await
             }
             Cmd::FxBypass { slot, bypass } => {
                 policy.allow_recall()?;
-                let driver = self.active_driver();
-                let drv = self.drv(&driver);
-                let max = drv.fx_slot_count();
-                if slot == 0 || (slot as usize) > max {
-                    anyhow::bail!("fx slot {slot} out of range 1..={max} on {driver}");
-                }
+                let (driver, drv) = self.fx_slot_driver(slot)?;
                 if drv.fx_flavor() != FxFlavor::Design {
                     anyhow::bail!(
                         "{driver}: fx bypass not supported (no verified mapping; UNVERIFIED-ON-RIG)"
@@ -105,19 +123,11 @@ impl Engine {
                 self.offline_note(slot as u16, "fx/bypass", json!(from), json!(bypass))
                     .await;
                 self.refresh_fx_cache().await;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
-                out.push(self.fx_message().await);
-                Ok(None)
+                self.finish_fx_write(writer, out).await
             }
             Cmd::FxOn { slot, on } => {
                 policy.allow_recall()?;
-                let driver = self.active_driver();
-                let drv = self.drv(&driver);
-                let max = drv.fx_slot_count();
-                if slot == 0 || (slot as usize) > max {
-                    anyhow::bail!("fx slot {slot} out of range 1..={max} on {driver}");
-                }
+                let (driver, drv) = self.fx_slot_driver(slot)?;
                 if drv.fx_flavor() != FxFlavor::Design {
                     anyhow::bail!(
                         "{driver}: fx on/off not supported (no verified mapping; UNVERIFIED-ON-RIG)"
@@ -135,10 +145,7 @@ impl Engine {
                 self.offline_note(slot as u16, "fx/on", json!(from), json!(on))
                     .await;
                 self.refresh_fx_cache().await;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
-                out.push(self.fx_message().await);
-                Ok(None)
+                self.finish_fx_write(writer, out).await
             }
             Cmd::PatchSet {
                 strip,
@@ -175,21 +182,8 @@ impl Engine {
                         .await?
                 };
                 self.project_routing_patch(strip, writer, &patch, out).await;
-                self.offline_note(
-                    strip,
-                    &if target.is_empty() {
-                        "patch".to_string()
-                    } else {
-                        format!("patch/{target}")
-                    },
-                    from,
-                    json!(patch.label),
-                )
-                .await;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
-                out.push(self.routing_message().await);
-                Ok(None)
+                self.finish_patch_write(strip, &target, from, json!(patch.label), writer, out)
+                    .await
             }
             Cmd::PatchClear { strip, key, target } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
@@ -213,21 +207,8 @@ impl Engine {
                     drv.patch_target_clear(StripId(strip), &target).await?
                 };
                 self.project_routing_patch(strip, writer, &patch, out).await;
-                self.offline_note(
-                    strip,
-                    &if target.is_empty() {
-                        "patch".to_string()
-                    } else {
-                        format!("patch/{target}")
-                    },
-                    from,
-                    json!("-"),
-                )
-                .await;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
-                out.push(self.routing_message().await);
-                Ok(None)
+                self.finish_patch_write(strip, &target, from, json!("-"), writer, out)
+                    .await
             }
             // R2 desk file transfer (drivers with a file plane natively,
             // honestly unsupported elsewhere).
