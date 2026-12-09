@@ -134,7 +134,6 @@ pub struct LibraryHealth {
     pub mode: LibraryMode,
     pub state: LibraryStatus,
     pub error: Option<String>,
-    pub bytes: Option<u64>,
 }
 
 /// Synchronous read-only snapshot for the status getter (and the
@@ -156,7 +155,6 @@ pub struct LoadOutcome {
     pub numbered: HashMap<u16, StoredScene>,
     pub shows: Vec<Show>,
     pub health: LibraryHealth,
-    pub doc_version: Option<u64>,
 }
 
 /// Library file path under the data dir.
@@ -218,70 +216,51 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
             mode,
             state: LibraryStatus::Ready,
             error: None,
-            bytes: None,
         },
-        doc_version: None,
     };
     let Some(path) = library_file(data_dir) else {
         return empty(LibraryMode::Memory);
     };
-    let fail = |error: String, bytes: Option<u64>| LoadOutcome {
+    let fail = |error: String| LoadOutcome {
         numbered: HashMap::new(),
         shows: Vec::new(),
         health: LibraryHealth {
             mode: LibraryMode::Device,
             state: LibraryStatus::Error,
             error: Some(error),
-            bytes,
         },
-        doc_version: None,
     };
     let raw = match std::fs::read(&path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return empty(LibraryMode::Device),
         Err(e) => {
-            return fail(
-                format!("local library {} unreadable: {e}", path.display()),
-                None,
-            );
+            return fail(format!("local library {} unreadable: {e}", path.display()));
         }
     };
-    let len = raw.len() as u64;
     if raw.len() > MAX_FILE_BYTES {
-        return fail(
-            format!(
-                "local library {} too large ({} bytes > {MAX_FILE_BYTES})",
-                path.display(),
-                raw.len()
-            ),
-            Some(len),
-        );
+        return fail(format!(
+            "local library {} too large ({} bytes > {MAX_FILE_BYTES})",
+            path.display(),
+            raw.len()
+        ));
     }
     let doc: Value = match serde_json::from_slice(&raw) {
         Ok(doc) => doc,
         Err(e) => {
-            return fail(
-                format!("local library {} is not JSON: {e}", path.display()),
-                Some(len),
-            );
+            return fail(format!("local library {} is not JSON: {e}", path.display()));
         }
     };
     match parse_library_doc(&doc) {
-        Ok((numbered, shows, version)) => LoadOutcome {
+        Ok((numbered, shows)) => LoadOutcome {
             numbered,
             shows,
             health: LibraryHealth {
                 mode: LibraryMode::Device,
                 state: LibraryStatus::Ready,
                 error: None,
-                bytes: Some(len),
             },
-            doc_version: Some(version),
         },
-        Err(e) => fail(
-            format!("local library {} invalid: {e}", path.display()),
-            Some(len),
-        ),
+        Err(e) => fail(format!("local library {} invalid: {e}", path.display())),
     }
 }
 
@@ -486,7 +465,7 @@ fn default_true() -> bool {
     true
 }
 
-type ParsedLibrary = (HashMap<u16, StoredScene>, Vec<Show>, u64);
+type ParsedLibrary = (HashMap<u16, StoredScene>, Vec<Show>);
 
 fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
     let obj = doc
@@ -533,7 +512,7 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
             ));
         }
         let numbered = parse_numbered(scenes, version)?;
-        return Ok((numbered, Vec::new(), version));
+        return Ok((numbered, Vec::new()));
     }
     for key in obj.keys() {
         if key != "version" && key != "scenes" && key != "shows" {
@@ -561,7 +540,7 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
     }
     let numbered = parse_numbered(scenes, version)?;
     let shows = parse_shows(named, version)?;
-    Ok((numbered, shows, version))
+    Ok((numbered, shows))
 }
 
 fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredScene>, String> {
@@ -1628,8 +1607,8 @@ fn render_numbered(s: &StoredScene) -> Value {
 /// matches the disk content) yet durability is unproven, so the latch
 /// blocks further writes until reset or restart.
 pub enum CommitResult {
-    Committed { bytes: u64 },
-    Uncertain { bytes: Option<u64>, error: String },
+    Committed,
+    Uncertain { error: String },
 }
 
 /// Atomic durable commit of a validated candidate (device mode only;
@@ -1717,14 +1696,12 @@ pub fn commit_file(
     }
     if let Err(e) = sync_dir(data_dir) {
         return Ok(CommitResult::Uncertain {
-            bytes: None,
             error: format!("library dir sync {} failed: {e}", data_dir.display()),
         });
     }
-    match std::fs::metadata(&target).map(|m| m.len()) {
-        Ok(len) => Ok(CommitResult::Committed { bytes: len }),
+    match std::fs::metadata(&target) {
+        Ok(_) => Ok(CommitResult::Committed),
         Err(e) => Ok(CommitResult::Uncertain {
-            bytes: None,
             error: format!("library stat {} failed: {e}", target.display()),
         }),
     }
