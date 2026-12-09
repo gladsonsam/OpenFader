@@ -244,31 +244,25 @@ impl Dl32sDriver {
             );
         }
         let physical = if key == "stereo_link" {
-            if !channel.is_multiple_of(2) {
-                channel
-            } else {
-                channel - 1
-            }
+            channel - (channel - 1) % 2
         } else if matches!(key, "gain" | "phantom") {
             selected_preamp_strip(session, strip)?
         } else {
             channel
         };
-        let addr = field_table(table, key).address(physical, key)?;
-        let raw = if verified {
-            session.cached_verified(addr)
-        } else {
-            session.cached(addr)
-        }
-        .ok_or_else(|| anyhow::anyhow!("{key}: no desk-confirmed value yet"))?;
-        if key == "stereo_link" {
-            let peer = table.address(physical + 1, key)?;
-            let other = if verified {
-                session.cached_verified(peer)
+        let read = |address| {
+            if verified {
+                session.cached_verified(address)
             } else {
-                session.cached(peer)
+                session.cached(address)
             }
-            .ok_or_else(|| anyhow::anyhow!("link: no confirmed partner state"))?;
+        };
+        let addr = field_table(table, key).address(physical, key)?;
+        let raw =
+            read(addr).ok_or_else(|| anyhow::anyhow!("{key}: no desk-confirmed value yet"))?;
+        if key == "stereo_link" {
+            let other = read(table.address(physical + 1, key)?)
+                .ok_or_else(|| anyhow::anyhow!("link: no confirmed partner state"))?;
             anyhow::ensure!(raw <= 1 && other <= 1, "Unknown stereo link state");
             Ok(ParamValue::Bool(raw != 0 || other != 0))
         } else if key == "colour" {

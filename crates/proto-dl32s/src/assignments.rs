@@ -153,11 +153,7 @@ impl Dl32sDriver {
             return Ok(vec![strip]);
         }
         let first = strip.0 - (channel - 1) as u16;
-        let left = if channel.is_multiple_of(2) {
-            channel - 1
-        } else {
-            channel
-        };
+        let left = channel - (channel - 1) % 2;
         let guard = self.session().await?;
         let session = &*guard;
         let address = table.address(left, "stereo_link")?;
@@ -196,11 +192,7 @@ impl Dl32sDriver {
         let _write = self.output_write.lock().await;
         let (table, channel) = crate::strips::resolve(source)?;
         let first = source.0 - (channel - 1) as u16;
-        let left = if !channel.is_multiple_of(2) {
-            channel
-        } else {
-            channel - 1
-        };
+        let left = channel - (channel - 1) % 2;
         let right = left + 1;
         let peer = if channel == left { right } else { left };
         let peer_strip = StripId(first + (peer - 1) as u16);
