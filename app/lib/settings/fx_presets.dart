@@ -27,17 +27,20 @@ class FxPresetLibrary {
       }
       return FxPreset.fromJson(row);
     }).toList();
-    if (rows.length > 1000 ||
-        rows.map((r) => r.id).toSet().length != rows.length ||
-        rows
-                .map((r) => '${r.driver}\x00${r.name.trim().toLowerCase()}')
-                .toSet()
-                .length !=
-            rows.length) {
+    if (_overfull(rows)) {
       throw const FormatException('Duplicate or excessive FX presets.');
     }
     return rows;
   }
+
+  static bool _overfull(List<FxPreset> rows) =>
+      rows.length > 1000 ||
+      rows.map((r) => r.id).toSet().length != rows.length ||
+      rows
+              .map((r) => '${r.driver}\x00${r.name.trim().toLowerCase()}')
+              .toSet()
+              .length !=
+          rows.length;
 
   Future<void> mutate(void Function(List<FxPreset>) change) {
     final next = _tail.then((_) async {
@@ -46,14 +49,9 @@ class FxPresetLibrary {
       for (final row in rows) {
         FxPreset.fromJson(row.toJson());
       }
-      if (rows.length > 1000 ||
-          rows.map((r) => r.id).toSet().length != rows.length ||
-          rows
-                  .map((r) => '${r.driver}\x00${r.name.trim().toLowerCase()}')
-                  .toSet()
-                  .length !=
-              rows.length) {
+      if (_overfull(rows)) {
         throw StateError(
+
           'A preset with this name already exists or the library is full.',
         );
       }

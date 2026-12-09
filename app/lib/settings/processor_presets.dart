@@ -36,10 +36,11 @@ class ProcessorPresetLibrary {
 
   /// Loads every stored preset. Throws on persistence or corruption
   /// errors; returns `[]` only when nothing was ever stored.
-  Future<List<ProcessorPreset>> load() async {
-    final prefs = await SharedPreferences.getInstance();
-    return decodeProcessorPresets(prefs.getString(kProcessorPresetStorageKey));
-  }
+  Future<List<ProcessorPreset>> load() async =>
+      _read(await SharedPreferences.getInstance());
+
+  static List<ProcessorPreset> _read(SharedPreferences prefs) =>
+      decodeProcessorPresets(prefs.getString(kProcessorPresetStorageKey));
 
   /// Insert or replace [preset] by id. Rejects duplicate display names in
   /// the same scope with [StateError].
@@ -54,9 +55,7 @@ class ProcessorPresetLibrary {
       // never persist unknown fields or bad primitives.
       final canonical = ProcessorPreset.fromJson(preset.toJson()).copyWith();
       final prefs = await SharedPreferences.getInstance();
-      final current = decodeProcessorPresets(
-        prefs.getString(kProcessorPresetStorageKey),
-      );
+      final current = _read(prefs);
       final scope = _scopeKey(canonical);
       for (final other in current) {
         if (other.id != canonical.id &&
@@ -82,19 +81,10 @@ class ProcessorPresetLibrary {
       if (nameError != null) throw StateError(nameError);
       final trimmed = name.trim();
       final prefs = await SharedPreferences.getInstance();
-      final current = decodeProcessorPresets(
-        prefs.getString(kProcessorPresetStorageKey),
-      );
-      var found = false;
-      var scope = '';
-      for (final preset in current) {
-        if (preset.id == id) {
-          found = true;
-          scope = _scopeKey(preset);
-          break;
-        }
-      }
-      if (!found) throw StateError('Preset not found.');
+      final current = _read(prefs);
+      final target = current.where((preset) => preset.id == id).firstOrNull;
+      if (target == null) throw StateError('Preset not found.');
+      final scope = _scopeKey(target);
       for (final other in current) {
         if (other.id != id &&
             _scopeKey(other) == scope &&
@@ -117,9 +107,7 @@ class ProcessorPresetLibrary {
   Future<void> delete(String id) {
     return _serialized(() async {
       final prefs = await SharedPreferences.getInstance();
-      final current = decodeProcessorPresets(
-        prefs.getString(kProcessorPresetStorageKey),
-      );
+      final current = _read(prefs);
       if (!current.any((preset) => preset.id == id)) return;
       await _persist(
         prefs,
