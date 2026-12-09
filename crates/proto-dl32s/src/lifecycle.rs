@@ -84,8 +84,9 @@ impl Dl32sDriver {
     /// detect a silent/half-open Wi-Fi route. Uses the same captured request
     /// as identification; it never initializes or writes mixer state.
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        let reply = guard
+        let reply = self
+            .session()
+            .await?
             .request_general_info(3, openfader_transport::mackie::REQUEST_TIMEOUT)
             .await?;
         anyhow::ensure!(

@@ -309,8 +309,7 @@ impl MixerDriver for Dl32sDriver {
         let (table, ch) = crate::strips::resolve(strip)?;
         let addr = table.address(ch, "fader")?;
         let db = addrs::DL32S_FADER_SCALE.forward(level);
-        let guard = self.session().await?;
-        guard.write_float(addr, db).await
+        self.session().await?.write_float(addr, db).await
     }
 
     /// DISPLAY continuity read (attach/snapshot/health/state): inclusive —
@@ -319,17 +318,13 @@ impl MixerDriver for Dl32sDriver {
     async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
         let (table, ch) = crate::strips::resolve(strip)?;
         let addr = table.address(ch, "fader")?;
-        let guard = self.session().await?;
-        let raw = guard
-            .cached(addr)
-            .ok_or_else(|| anyhow::anyhow!("fader: no value pushed yet"))?;
-        Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
+        self.cached_fader(addr, "fader").await
     }
 
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .write_int(address, u32::from(soloed), VALUE_TYPE_MUTE_GROUP)
             .await
     }
@@ -337,8 +332,8 @@ impl MixerDriver for Dl32sDriver {
     /// Display continuity only; polling uses `get_solo_verified`.
     async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .cached_type2(address)
             .filter(|raw| *raw <= 1)
             .map(|raw| raw != 0)
@@ -348,8 +343,8 @@ impl MixerDriver for Dl32sDriver {
     async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
         let (table, ch) = crate::strips::resolve(strip)?;
         let addr = table.address(ch, "mute")?;
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
             .await
     }
@@ -360,8 +355,8 @@ impl MixerDriver for Dl32sDriver {
     /// DISPLAY continuity read (inclusive).
     async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
         let ch = crate::strips::name_slot(strip)?;
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .name_slot(ch)
             .ok_or_else(|| anyhow::anyhow!("name: no value pushed yet"))
     }
@@ -372,11 +367,7 @@ impl MixerDriver for Dl32sDriver {
     /// DISPLAY continuity read (inclusive).
     async fn get_main_fader(&self) -> anyhow::Result<f32> {
         let addr = addrs::dl32s_main().address(1, "fader")?;
-        let guard = self.session().await?;
-        let raw = guard
-            .cached(addr)
-            .ok_or_else(|| anyhow::anyhow!("main fader: no value pushed yet"))?;
-        Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
+        self.cached_fader(addr, "main fader").await
     }
 
     /// Main LR master mute: the inherent `set_main_mute` leaf exists; the
@@ -388,22 +379,14 @@ impl MixerDriver for Dl32sDriver {
     /// DISPLAY continuity read (inclusive).
     async fn get_main_mute(&self) -> anyhow::Result<bool> {
         let addr = addrs::dl32s_main().address(1, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .cached(addr)
-            .map(|v| v != 0)
-            .ok_or_else(|| anyhow::anyhow!("main mute: no value pushed yet"))
+        Ok(self.cached_word(addr, "main mute").await? != 0)
     }
 
     /// DISPLAY continuity read (inclusive).
     async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
         let (table, ch) = crate::strips::resolve(strip)?;
         let addr = table.address(ch, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .cached(addr)
-            .map(|v| v != 0)
-            .ok_or_else(|| anyhow::anyhow!("mute: no value pushed yet"))
+        Ok(self.cached_word(addr, "mute").await? != 0)
     }
 
     // ---- R2 mix-bus masters (aux masters 1..8, 0-based bus) ----
@@ -424,11 +407,7 @@ impl MixerDriver for Dl32sDriver {
     async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
         let aux = Self::dl_check_bus(bus)?;
         let addr = addrs::dl32s_auxmasters().address(aux, "fader")?;
-        let guard = self.session().await?;
-        let raw = guard
-            .cached(addr)
-            .ok_or_else(|| anyhow::anyhow!("bus fader: no value pushed yet"))?;
-        Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
+        self.cached_fader(addr, "bus fader").await
     }
 
     async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
@@ -439,11 +418,7 @@ impl MixerDriver for Dl32sDriver {
     async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
         let aux = Self::dl_check_bus(bus)?;
         let addr = addrs::dl32s_auxmasters().address(aux, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .cached(addr)
-            .map(|v| v != 0)
-            .ok_or_else(|| anyhow::anyhow!("bus mute: no value pushed yet"))
+        Ok(self.cached_word(addr, "bus mute").await? != 0)
     }
 
     // ---- R2 subgroup masters (1..6, 0-based group) + membership ----
@@ -461,11 +436,7 @@ impl MixerDriver for Dl32sDriver {
     async fn get_subgroup_fader(&self, group: u8) -> anyhow::Result<f32> {
         let g = Self::dl_check_subgroup(group)?;
         let addr = addrs::dl32s_subgroups().address(g, "fader")?;
-        let guard = self.session().await?;
-        let raw = guard
-            .cached(addr)
-            .ok_or_else(|| anyhow::anyhow!("subgroup fader: no value pushed yet"))?;
-        Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
+        self.cached_fader(addr, "subgroup fader").await
     }
 
     async fn set_subgroup_mute(&self, group: u8, muted: bool) -> anyhow::Result<()> {
@@ -477,11 +448,7 @@ impl MixerDriver for Dl32sDriver {
     async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
         let g = Self::dl_check_subgroup(group)?;
         let addr = addrs::dl32s_subgroups().address(g, "mute")?;
-        let guard = self.session().await?;
-        guard
-            .cached(addr)
-            .map(|v| v != 0)
-            .ok_or_else(|| anyhow::anyhow!("subgroup mute: no value pushed yet"))
+        Ok(self.cached_word(addr, "subgroup mute").await? != 0)
     }
 
     async fn set_subgroup_assign(
@@ -543,8 +510,8 @@ impl MixerDriver for Dl32sDriver {
         let g = Self::dl_check_mute_group(group)?;
         let (table, ch1) = crate::strips::resolve(ch)?;
         let addr = table.address(ch1, &format!("mutegroup{g}"))?;
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .write_int(addr, u32::from(member), VALUE_TYPE_PARAM)
             .await
     }
@@ -776,4 +743,19 @@ impl MixerDriver for Dl32sDriver {
     // Buses / main / meter subscribe keep the core defaults (unsupported):
     // output-strip fields are structurally mapped but deliberately unlabelled
     // per SPEC.
+}
+
+impl Dl32sDriver {
+    /// Inclusive cached word (own writes included) for display reads.
+    async fn cached_word(&self, addr: u32, what: &str) -> anyhow::Result<u32> {
+        self.session()
+            .await?
+            .cached(addr)
+            .ok_or_else(|| anyhow::anyhow!("{what}: no value pushed yet"))
+    }
+
+    async fn cached_fader(&self, addr: u32, what: &str) -> anyhow::Result<f32> {
+        let raw = self.cached_word(addr, what).await?;
+        Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
+    }
 }

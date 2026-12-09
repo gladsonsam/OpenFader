@@ -214,13 +214,14 @@ impl Dl32sDriver {
             name == name.trim(),
             "channel name must not start or end with whitespace"
         );
-        let guard = self.session().await?;
-        guard.set_channel_name(slot, name).await
+        self.session().await?.set_channel_name(slot, name).await
     }
 
     pub async fn download_file(&self, filename: &str) -> anyhow::Result<Vec<u8>> {
-        let guard = self.session().await?;
-        guard.download_file(filename, REQUEST_TIMEOUT).await
+        self.session()
+            .await?
+            .download_file(filename, REQUEST_TIMEOUT)
+            .await
     }
 
     pub async fn upload_file(
@@ -229,8 +230,8 @@ impl Dl32sDriver {
         data: &[u8],
         file_type: u32,
     ) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .upload_file(filename, data, file_type, REQUEST_TIMEOUT)
             .await
     }
