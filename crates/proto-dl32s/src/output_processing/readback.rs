@@ -40,14 +40,11 @@ impl Dl32sDriver {
             witness.verify_siblings(values, spec)?;
             let written_verified = witness.verify_written(values, spec, value)?;
             {
-                let native = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Output cache unavailable; result uncertain"))?;
-                anyhow::ensure!(
-                    native.generation == generation && native.view.connected,
-                    "Output connection changed after acceptance; result uncertain"
-                );
+                let native = self.native_at(
+                    generation,
+                    "Output cache unavailable; result uncertain",
+                    "Output connection changed after acceptance; result uncertain",
+                )?;
                 let row = native
                     .output_processing
                     .controls(generation)

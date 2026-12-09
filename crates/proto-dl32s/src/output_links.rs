@@ -266,12 +266,8 @@ impl OutputLinks {
 
 impl Dl32sDriver {
     pub(super) fn native_output_relationships(&self) -> Vec<OutputRelationship> {
-        let generation = self.generation.load(Ordering::Acquire);
-        self.native
-            .lock()
-            .ok()
-            .filter(|n| n.generation == generation && n.view.connected)
-            .map(|n| n.output_links.relationships(generation))
+        self.native_current()
+            .map(|n| n.output_links.relationships(n.generation))
             .unwrap_or_default()
     }
 
@@ -372,14 +368,11 @@ impl Dl32sDriver {
                 current.verify_expected(&wanted)?;
                 if current.fresh_after(baseline) {
                     let receipt = {
-                        let native = self
-                            .native
-                            .lock()
-                            .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-                        anyhow::ensure!(
-                            native.generation == generation && native.view.connected,
-                            "Output link connection changed; result uncertain"
-                        );
+                        let native = self.native_at(
+                            generation,
+                            "Output cache unavailable",
+                            "Output link connection changed; result uncertain",
+                        )?;
                         if native
                             .output_processing
                             .matches_readback(&values, &pair.members)

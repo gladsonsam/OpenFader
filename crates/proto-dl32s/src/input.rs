@@ -533,14 +533,11 @@ impl Dl32sDriver {
             }
         }
         let (relationship, native_key) = if let Some((target, role)) = &destination {
-            let native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Send connection changed"
-            );
+            let native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Send connection changed",
+            )?;
             let relationship = native
                 .output_links
                 .for_target(target, generation)

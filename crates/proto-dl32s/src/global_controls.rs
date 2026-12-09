@@ -181,14 +181,11 @@ impl Dl32sDriver {
             "Global connection changed"
         );
         let revision = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Global cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Global connection changed"
-            );
+            let mut native = self.native_at(
+                generation,
+                "Global cache unavailable",
+                "Global connection changed",
+            )?;
             let rows = native.globals.controls(generation);
             if let Some(snapshot) = snapshot {
                 let block: Vec<_> = rows.iter().filter(|row| row.target == target).collect();
@@ -263,14 +260,11 @@ impl Dl32sDriver {
                 "Global connection changed; result uncertain"
             );
             {
-                let native = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Global cache unavailable; result uncertain"))?;
-                anyhow::ensure!(
-                    native.generation == generation && native.view.connected,
-                    "Global connection changed; result uncertain"
-                );
+                let native = self.native_at(
+                    generation,
+                    "Global cache unavailable; result uncertain",
+                    "Global connection changed; result uncertain",
+                )?;
                 let rows = native.globals.controls(generation);
                 if let Some(snapshot) = snapshot {
                     anyhow::ensure!(
