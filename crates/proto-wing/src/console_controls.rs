@@ -72,7 +72,7 @@ impl WingDriver {
         let mut context = serde_json::Map::new();
         for p in paths {
             let name = p.rsplit('/').next().unwrap();
-            let def = native::child(&defs, &name).context("action state definition unavailable")?;
+            let def = native::child(&defs, name).context("action state definition unavailable")?;
             let msg = session.query_timeout(p, QUERY_TIMEOUT).await?;
             self.ensure_current(session)?;
             context.insert(name.into(), value_of(def, &msg)?);
@@ -234,7 +234,7 @@ impl WingDriver {
         let (parent, name) = req.path.rsplit_once('/').context("invalid native path")?;
         let parent = if parent.is_empty() { "/" } else { parent };
         let defs = self.native_defs(&session, parent).await?;
-        let def = native::child(&defs, &name).context("native definition unavailable")?;
+        let def = native::child(&defs, name).context("native definition unavailable")?;
         let before = self
             .observed_control(&session, generation, &req.path, def)
             .await?;
@@ -280,7 +280,7 @@ impl WingDriver {
         let arg = encode(def, &req.value)?;
         let current_defs = self.native_defs(&session, parent).await?;
         ensure!(
-            native::child(&current_defs, &name) == Some(def),
+            native::child(&current_defs, name) == Some(def),
             "native definition changed"
         );
         ensure!(
