@@ -300,6 +300,14 @@ fn parse(f: &mut File) -> io::Result<Wav> {
         names,
     })
 }
+/// Convert one 16/24/32-bit little-endian integer sample to 24-bit PCM.
+fn pcm_to_24(b: &[u8]) -> i32 {
+    match b.len() {
+        2 => i32::from(i16::from_le_bytes([b[0], b[1]])) << 8,
+        3 => crate::pcm24_sample(b),
+        _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
+    }
+}
 fn validate_take(dir: &Path) -> io::Result<TakeManifest> {
     reject_link(dir)?;
     reject_link(&dir.join("manifest.json"))?;
@@ -332,12 +340,8 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     let tmp = stage(parent(destination)?)?;
     let staged = tmp.0.join("content");
     let layout = ChannelLayout::new(wav.channels)?;
-    let mut writer = TakeWriter::create_with_layout(
-        &staged,
-        wav.rate,
-        (u32::MAX as u64 - 36) / layout.frame_bytes(),
-        layout,
-    )?;
+    let mut writer =
+        TakeWriter::create_with_layout(&staged, wav.rate, layout.max_segment_frames(), layout)?;
     let bytes = usize::from(wav.bits / 8);
     let samples_per_block = usize::from(wav.channels) * 1024;
     let mut raw = vec![0u8; samples_per_block * bytes];
@@ -346,14 +350,7 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
         let frames = left.min(1024) as usize;
         let n = frames * usize::from(wav.channels) * bytes;
         input.read_exact(&mut raw[..n])?;
-        let samples: Vec<i32> = raw[..n]
-            .chunks_exact(bytes)
-            .map(|b| match bytes {
-                2 => i32::from(i16::from_le_bytes([b[0], b[1]])) << 8,
-                3 => i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8,
-                _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
-            })
-            .collect();
+        let samples: Vec<i32> = raw[..n].chunks_exact(bytes).map(pcm_to_24).collect();
         writer.append_interleaved(&samples)?;
         left -= frames as u64;
     }
@@ -458,12 +455,8 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
     }
     let tmp = stage(parent(destination)?)?;
     let staged = tmp.0.join("content");
-    let mut writer = TakeWriter::create_with_layout(
-        &staged,
-        rate,
-        (u32::MAX as u64 - 36) / layout.frame_bytes(),
-        layout,
-    )?;
+    let mut writer =
+        TakeWriter::create_with_layout(&staged, rate, layout.max_segment_frames(), layout)?;
     let mut remaining = frames;
     let mut raw = vec![0u8; 4096];
     while remaining > 0 {
@@ -472,11 +465,7 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         for (channel, (file, bytes)) in inputs.iter_mut().enumerate() {
             file.read_exact(&mut raw[..count * *bytes])?;
             for (frame, b) in raw[..count * *bytes].chunks_exact(*bytes).enumerate() {
-                samples[frame * usize::from(channels) + channel] = match *bytes {
-                    2 => i32::from(i16::from_le_bytes([b[0], b[1]])) << 8,
-                    3 => i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8,
-                    _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
-                };
+                samples[frame * usize::from(channels) + channel] = pcm_to_24(b);
             }
         }
         writer.append_interleaved(&samples)?;
@@ -660,7 +649,7 @@ fn visit_mix(
                     .as_chunks::<3>()
                     .0
                     .iter()
-                    .map(|b| i64::from(i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8))
+                    .map(|b| i64::from(crate::pcm24_sample(b)))
                     .sum();
                 visit(sum)?;
             }
@@ -1083,12 +1072,7 @@ pub fn export_range_wav(
     visit_range(source, &m, start_frame, end_frame, |frame| {
         for &channel in channels {
             let at = channel * 3;
-            let sample = i32::from_le_bytes([
-                frame[at],
-                frame[at + 1],
-                frame[at + 2],
-                if frame[at + 2] & 0x80 != 0 { 255 } else { 0 },
-            ]);
+            let sample = crate::pcm24_sample(&frame[at..at + 3]);
             out.write_all(&crate::take_gain::pcm24(sample, gain).to_le_bytes()[..3])?;
         }
         Ok(())
@@ -1282,12 +1266,7 @@ pub fn export_range_mp3_with_encoder(
             let mut sum = 0i64;
             for &c in channels {
                 let at = c * 3;
-                let sample = i32::from_le_bytes([
-                    frame[at],
-                    frame[at + 1],
-                    frame[at + 2],
-                    if frame[at + 2] & 0x80 != 0 { 255 } else { 0 },
-                ]);
+                let sample = crate::pcm24_sample(&frame[at..at + 3]);
                 sum += i64::from(crate::take_gain::pcm24(sample, gain));
             }
             buffer.write_all(&((sum / channels.len() as i64) as i32).to_le_bytes()[..3])
@@ -1383,12 +1362,7 @@ pub fn analyze_active_channels(
         let end = start.saturating_add(options.window_frames).min(m.frames);
         visit_range(source, &m, start, end, |frame| {
             for (channel, sample) in frame.as_chunks::<3>().0.iter().enumerate() {
-                let value = i32::from_le_bytes([
-                    sample[0],
-                    sample[1],
-                    sample[2],
-                    if sample[2] & 0x80 != 0 { 255 } else { 0 },
-                ]);
+                let value = crate::pcm24_sample(sample);
                 peaks[channel] = peaks[channel].max(value.unsigned_abs());
             }
             Ok(())
