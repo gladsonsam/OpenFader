@@ -9,19 +9,12 @@
 //! verified here and stay unimplemented — see [`model_status`].
 
 use openfader_core::FaderScale;
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// DL32S input strip geometry.
 pub const INPUT_BASE: u32 = 1;
 pub const INPUT_STRIDE: u32 = 106;
 pub const INPUT_COUNT: u32 = 32;
-
-/// DL16S geometry (inherited, unverified): 16 inputs, 6 aux sends.
-pub const DL16S_STRIDE: u32 = 100;
-/// DL32R geometry (inherited, unverified): 32 inputs on a different base.
-pub const DL32R_BASE: u32 = 41;
-pub const DL32R_STRIDE: u32 = 132;
 
 /// Fader curve in dB, matching the mixer's own scale.
 pub const DB_POINTS: &[f32] = &[
@@ -358,6 +351,18 @@ impl ChannelBlock {
         Ok(self.base + (index_1_based - 1) * self.stride + f.offset)
     }
 
+    /// The 0-based strip index and field at `address`, if this block maps it.
+    pub fn locate(&self, address: u32) -> Option<(u32, &Field)> {
+        let offset = address
+            .checked_sub(self.base)
+            .filter(|offset| *offset < self.stride * self.count)?;
+        let field = self
+            .fields
+            .iter()
+            .find(|field| field.offset == offset % self.stride)?;
+        Some((offset / self.stride, field))
+    }
+
     pub fn field(&self, key: &str) -> anyhow::Result<&Field> {
         self.fields
             .iter()
@@ -469,36 +474,18 @@ pub fn dl32s_auxmasters() -> &'static ChannelBlock {
     })
 }
 
-/// Declarative map of the Mackie DL value space (mirrors the Python
-/// `addressmap.MixerMap`). Only the verified DL32S map is served.
-#[derive(Clone, Debug)]
-pub struct MixerMap {
-    pub model: &'static str,
-    pub inputs: ChannelBlock,
-    pub blocks: BTreeMap<&'static str, ChannelBlock>,
-    pub notes: &'static str,
-}
-
-pub fn get_map(model: &str) -> anyhow::Result<&'static MixerMap> {
-    match model.trim().to_lowercase().as_str() {
-        "dl32s" | "auto" | "" => Ok(DL32S_MAP.get_or_init(build_dl32s_map)),
-        _ => anyhow::bail!("no address map for mixer model {model:?}"),
-    }
-}
-
-static DL32S_MAP: OnceLock<MixerMap> = OnceLock::new();
-
-fn build_dl32s_map() -> MixerMap {
-    let mut blocks = BTreeMap::new();
-    blocks.insert("subgroup", dl32s_subgroups().clone());
-    blocks.insert("main", dl32s_main().clone());
-    blocks.insert("auxmaster", dl32s_auxmasters().clone());
-    MixerMap {
-        model: "dl32s",
-        inputs: dl32s_inputs().clone(),
-        blocks,
-        notes: "verified DL32S map",
-    }
+/// Input fields moved to another family's offsets; unverified there.
+fn input_fields_at(offset: impl Fn(u32) -> Option<u32>) -> Vec<Field> {
+    dl32s_inputs()
+        .fields
+        .iter()
+        .filter_map(|f| {
+            let mut f = f.clone();
+            f.offset = offset(f.offset)?;
+            f.verified = false;
+            Some(f)
+        })
+        .collect()
 }
 
 /// Desk-verified snapshot table layout.
@@ -508,21 +495,11 @@ fn build_dl32s_map() -> MixerMap {
 pub fn dl32s_returns() -> &'static ChannelBlock {
     static B: OnceLock<ChannelBlock> = OnceLock::new();
     B.get_or_init(|| {
-        let fields = dl32s_inputs()
-            .fields
-            .iter()
-            .filter_map(|f| {
-                let offset = match f.offset {
-                    0..=11 => f.offset,
-                    24..=105 => f.offset - 12,
-                    _ => return None,
-                };
-                let mut f = f.clone();
-                f.offset = offset;
-                f.verified = false;
-                Some(f)
-            })
-            .collect();
+        let fields = input_fields_at(|offset| match offset {
+            0..=11 => Some(offset),
+            24..=105 => Some(offset - 12),
+            _ => None,
+        });
         ChannelBlock {
             name: "return",
             base: 3393,
@@ -536,23 +513,13 @@ pub fn dl32s_returns() -> &'static ChannelBlock {
 pub fn dl32s_fxreturns() -> &'static ChannelBlock {
     static B: OnceLock<ChannelBlock> = OnceLock::new();
     B.get_or_init(|| {
-        let fields = dl32s_inputs()
-            .fields
-            .iter()
-            .filter_map(|f| {
-                let offset = match f.offset {
-                    4..=5 => f.offset - 4,
-                    7..=10 => f.offset - 5,
-                    32..=73 => f.offset - 26,
-                    82..=105 => f.offset - 34,
-                    _ => return None,
-                };
-                let mut f = f.clone();
-                f.offset = offset;
-                f.verified = false;
-                Some(f)
-            })
-            .collect();
+        let fields = input_fields_at(|offset| match offset {
+            4..=5 => Some(offset - 4),
+            7..=10 => Some(offset - 5),
+            32..=73 => Some(offset - 26),
+            82..=105 => Some(offset - 34),
+            _ => None,
+        });
         // Native balance (parameter 62), not mono pan (55); same -1..1 units.
         ChannelBlock {
             name: "fxreturn",

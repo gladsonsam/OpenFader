@@ -23,53 +23,31 @@ class WifiNet {
   /// Unicast identification needs INTERNET, not location/nearby scan grants.
   static Future<bool> prepareConnection(String host) async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    return _invoke('prepareConnection', {'host': host});
+  }
+
+  /// Platform result, or false when the channel is missing or fails.
+  static Future<bool> _invoke(String method, [Object? arguments]) async {
     try {
-      return await _ch
-              .invokeMethod<bool>('prepareConnection', {'host': host}) ??
-          false;
+      return await _ch.invokeMethod<bool>(method, arguments) ?? false;
     } catch (_) {
       return false;
     }
   }
 
-  /// Pin process traffic to Wi-Fi before probe/connect. No-op off Android.
-  static Future<bool> bindWifi() async {
-    try {
-      final v = await _ch.invokeMethod<bool>('bindWifi');
-      return v ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
-
-  static Future<bool> unbindWifi() async {
-    try {
-      final v = await _ch.invokeMethod<bool>('unbindWifi');
-      return v ?? false;
-    } catch (_) {
-      return false;
-    }
-  }
+  static Future<bool> unbindWifi()
+ => _invoke('unbindWifi');
 
   static Future<bool> scanStart() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
-    try {
-      final v = await _ch.invokeMethod<bool>('scanStart');
-      return v ?? false;
-    } catch (_) {
-      return false;
-    }
+    return _invoke('scanStart');
   }
 
   static Future<bool> scanStop() async {
     if (kIsWeb) return true;
-    try {
-      final v = await _ch.invokeMethod<bool>('scanStop');
-      return v ?? false;
-    } catch (_) {
-      return false;
-    }
+    return _invoke('scanStop');
   }
+
 
   /// Android 13+ separates nearby Wi-Fi access from physical location.
   /// Keep the existing legacy grant on older Android versions; requesting
@@ -92,22 +70,6 @@ class WifiNet {
       return permission != null && _granted(await permission.request());
     } catch (_) {
       return false;
-    }
-  }
-
-  /// Discovery guidance; directed connections do not require Location.
-  static Future<String?> permissionHint() async {
-    if (defaultTargetPlatform != TargetPlatform.android) return null;
-    try {
-      final permission = await _scanPermission();
-      if (permission == null || _granted(await permission.status)) return null;
-      final name = permission == Permission.nearbyWifiDevices
-          ? 'Nearby Wi-Fi devices'
-          : 'Location';
-      return 'Allow $name to discover mixers '
-          '(Android Settings → Apps → OpenFader → Permissions).';
-    } catch (_) {
-      return null;
     }
   }
 }

@@ -25,7 +25,6 @@ use std::{
     sync::Arc,
 };
 
-use openfader_core::show::Scene;
 use openfader_core::{
     params::{ParamDef, ParamRegistry},
     MeterFrame, MixerDriver, MixerInfo, MixerSnapshot, ParamUpdate, ParamValue, StripFamily,
@@ -96,8 +95,6 @@ pub struct SendDestination {
     pub allow_self: bool,
 }
 
-/// Object-safe mirror of [`MixerDriver`] plus the engine-only extensions.
-/// Defaults are honestly unsupported; providers override what they serve.
 /// Provider-neutral description of a soundcheck route and its guards.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SoundcheckProfile {
@@ -181,31 +178,22 @@ pub struct SceneRouteChange {
     pub source: Option<(&'static str, u8)>,
 }
 
+/// Object-safe mirror of [`MixerDriver`] plus the engine-only extensions.
+/// Extension defaults are honestly unsupported; providers override what they serve.
 #[async_trait::async_trait]
 pub trait DynDriver: Send + Sync {
     fn console_controls_capability(
         &self,
-    ) -> openfader_core::console_controls::ConsoleControlsCapability {
-        openfader_core::console_controls::ConsoleControlsCapability {
-            available: false,
-            unavailable_reason: Some(
-                "Native console controls are not available for this provider.".into(),
-            ),
-        }
-    }
+    ) -> openfader_core::console_controls::ConsoleControlsCapability;
     async fn console_controls_node(
         &self,
-        _path: &str,
-    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> {
-        anyhow::bail!("native console controls unavailable")
-    }
+        path: &str,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode>;
     async fn console_control_write(
         &self,
-        _request: &openfader_core::console_controls::ConsoleControlWrite,
-        _check: openfader_core::native_library::Check<'_>,
-    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
-        anyhow::bail!("native console controls unavailable")
-    }
+        request: &openfader_core::console_controls::ConsoleControlWrite,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult>;
     async fn diagnostics(
         &self,
         _offset: usize,
@@ -244,15 +232,11 @@ pub trait DynDriver: Send + Sync {
     fn channel_count(&self) -> usize;
     fn strip_count(&self) -> usize;
     fn topology(&self) -> Vec<StripFamily>;
-    fn stereo_pairs(&self) -> Vec<[u16; 2]> {
-        Vec::new()
-    }
+    fn stereo_pairs(&self) -> Vec<[u16; 2]>;
     /// All strips affected by a shared linked control. Providers keep
     /// independent input controls local; the engine checks every member
     /// before any write. An unavailable link state must fail closed.
-    async fn control_members(&self, strip: StripId, _param: &str) -> anyhow::Result<Vec<StripId>> {
-        Ok(vec![strip])
-    }
+    async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>>;
 
     fn current_control_members(
         &self,
@@ -264,19 +248,14 @@ pub trait DynDriver: Send + Sync {
 
     async fn set_stereo_link(
         &self,
-        _source: StripId,
-        _linked: bool,
-    ) -> anyhow::Result<Vec<(StripId, String, ParamValue)>> {
-        anyhow::bail!("stereo linking unavailable")
-    }
+        source: StripId,
+        linked: bool,
+    ) -> anyhow::Result<Vec<(StripId, String, ParamValue)>>;
     fn capabilities(&self) -> &'static [&'static str];
     /// Provider-contributed param definitions, merged with the canonical
-    /// catalogue at engine boot (see [`RegisteredDriver::param_registry`]).
-    /// Defaults to empty (canonical ids only); mirrors
-    /// [`MixerDriver::param_defs`].
-    fn param_defs(&self) -> &'static [ParamDef] {
-        &[]
-    }
+    /// catalogue at engine boot (see [`RegisteredDriver::param_registry`]);
+    /// mirrors [`MixerDriver::param_defs`].
+    fn param_defs(&self) -> &'static [ParamDef];
     /// Optional per-channel automix gain parameter used by telemetry.
     fn automix_gain_param(&self) -> Option<&'static str> {
         None
@@ -366,56 +345,39 @@ pub trait DynDriver: Send + Sync {
     }
     /// Driver-specific canonical range overrides, merged into this
     /// provider's [`ParamRegistry`]
-    /// at boot (see [`RegisteredDriver::param_registry`]). Defaults to
-    /// empty (canonical ranges); mirrors
+    /// at boot (see [`RegisteredDriver::param_registry`]); mirrors
     /// [`MixerDriver::param_range_overrides`].
-    fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
-        &[]
-    }
+    fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)];
     fn legacy_native_processor_required(
         &self,
-        _field: &str,
-        _value: &ParamValue,
-    ) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorDomain>> {
-        Ok(None)
-    }
+        field: &str,
+        value: &ParamValue,
+    ) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorDomain>>;
     async fn capture_native_processors(
         &self,
-        _check: openfader_core::native_library::Check<'_>,
-    ) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorSnapshot>> {
-        Ok(None)
-    }
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorSnapshot>>;
     fn validate_native_processors(
         &self,
-        _snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("native processor snapshots unavailable")
-    }
+        snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
+    ) -> anyhow::Result<()>;
     async fn revalidate_captured_native_processors(
         &self,
-        _snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
-        _check: openfader_core::native_library::Check<'_>,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("native processor snapshots unavailable")
-    }
+        snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<()>;
     async fn preflight_native_processors(
         &self,
-        _snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
-        _check: openfader_core::native_library::Check<'_>,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("native processor snapshots unavailable")
-    }
+        snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<()>;
     async fn recall_native_processors(
         &self,
-        _snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
-        _check: openfader_core::native_library::Check<'_>,
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("native processor snapshots unavailable")
-    }
+        snapshot: &openfader_core::native_processor::NativeProcessorSnapshot,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<()>;
 
-    fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
-        &[]
-    }
+    fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange];
     /// Optional exact guarded processor targets keyed by processor id.
     fn guarded_processor_targets(
         &self,
@@ -426,24 +388,12 @@ pub trait DynDriver: Send + Sync {
     fn param_applicable_strips(&self, _param: &str) -> Option<Vec<u16>> {
         None
     }
-    fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
-        &[]
-    }
-    fn param_label_overrides(&self) -> Vec<(&'static str, String)> {
-        Vec::new()
-    }
-    fn param_swatches(&self, _param: &str) -> &'static [openfader_core::params::ParamSwatch] {
-        &[]
-    }
-    fn param_symbols(&self, _param: &str) -> &'static [openfader_core::params::ParamSymbol] {
-        &[]
-    }
-    fn param_text_rules(&self, _param: &str) -> Option<openfader_core::params::ParamTextRules> {
-        None
-    }
-    fn param_numeric_display(&self, _param: &str) -> Option<(f32, f32, &'static str)> {
-        None
-    }
+    fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation];
+    fn param_label_overrides(&self) -> Vec<(&'static str, String)>;
+    fn param_swatches(&self, param: &str) -> &'static [openfader_core::params::ParamSwatch];
+    fn param_symbols(&self, param: &str) -> &'static [openfader_core::params::ParamSymbol];
+    fn param_text_rules(&self, param: &str) -> Option<openfader_core::params::ParamTextRules>;
+    fn param_numeric_display(&self, param: &str) -> Option<(f32, f32, &'static str)>;
     fn param_dependents(&self, _param: &str) -> &'static [&'static str] {
         &[]
     }
@@ -487,24 +437,12 @@ pub trait DynDriver: Send + Sync {
     fn subscribe_updates(&self) -> Option<tokio::sync::broadcast::Receiver<ParamUpdate>>;
     fn poll_meters(&self) -> MeterFrame;
     fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum>;
-    /// Read-only native desk snapshot view (see
-    /// [`MixerDriver::native_snapshots`]):
-    /// `None` = the driver does not model native slots (honest
-    /// `unsupported`, never faked). Sync lock-local read, no I/O.
     async fn snapshot_history(
         &self,
-        _cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
-    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch {
-        openfader_core::snapshot_history::SnapshotHistoryBatch::unavailable(
-            "Provider native snapshot history unsupported",
-        )
-    }
-    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
-        None
-    }
-    fn native_library(&self) -> Option<serde_json::Value> {
-        None
-    }
+        cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
+    ) -> openfader_core::snapshot_history::SnapshotHistoryBatch;
+    async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>>;
+    fn native_library(&self) -> Option<serde_json::Value>;
     async fn read_lan(&self) -> anyhow::Result<openfader_core::lan::LanSnapshot>;
     async fn write_lan(
         &self,
@@ -515,47 +453,34 @@ pub trait DynDriver: Send + Sync {
     ) -> Result<openfader_core::lan::LanWriteResult, openfader_core::lan::LanWriteError>;
     async fn native_library_action(
         &self,
-        _action: &serde_json::Value,
-        _expected: &serde_json::Value,
-        _check: openfader_core::native_library::Check<'_>,
-    ) -> anyhow::Result<serde_json::Value> {
-        anyhow::bail!("Native library unsupported")
-    }
-    fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
-        None
-    }
-    fn factory_processor_presets(&self) -> Vec<serde_json::Value> {
-        Vec::new()
-    }
+        action: &serde_json::Value,
+        expected: &serde_json::Value,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<serde_json::Value>;
+    /// Read-only native desk snapshot view (see
+    /// [`MixerDriver::native_snapshots`]):
+    /// `None` = the driver does not model native slots (honest
+    /// `unsupported`, never faked). Sync lock-local read, no I/O.
+    fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots>;
+    fn factory_processor_presets(&self) -> Vec<serde_json::Value>;
     /// Fail closed unless the provider serializes writes and fresh independent
     /// readback, checking the entire captured block and observed revisions.
-    fn input_processor_guard(&self) -> bool {
-        false
-    }
+    fn input_processor_guard(&self) -> bool;
     /// Complete EQ/filter/gate/compressor block, including enable flags.
     /// Identity, preamps, sources, mix levels and assignments are excluded.
-    fn channel_processing_guard(&self) -> bool {
-        false
-    }
+    fn channel_processing_guard(&self) -> bool;
     async fn input_processor(
         &self,
-        _strip: StripId,
-        _processor: &str,
-        _write: Option<(&str, ParamValue)>,
-        _expected: Option<&serde_json::Value>,
-        _check: openfader_core::input_processors::RecallCheck<'_>,
-    ) -> anyhow::Result<serde_json::Value> {
-        anyhow::bail!("guarded input processor recall unavailable for this provider")
-    }
-    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
-        Vec::new()
-    }
+        strip: StripId,
+        processor: &str,
+        write: Option<(&str, ParamValue)>,
+        expected: Option<&serde_json::Value>,
+        check: openfader_core::input_processors::RecallCheck<'_>,
+    ) -> anyhow::Result<serde_json::Value>;
+    fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl>;
     /// Explicit output relationships; empty means this provider has not opted in.
-    fn output_relationships(
-        &self,
-    ) -> Vec<openfader_core::output_relationships::OutputRelationship> {
-        Vec::new()
-    }
+    fn output_relationships(&self)
+        -> Vec<openfader_core::output_relationships::OutputRelationship>;
 
     /// Link writes require provider-local relationship and session guards.
     async fn set_output_link_guarded(
@@ -566,10 +491,7 @@ pub trait DynDriver: Send + Sync {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-        let _ = (target, control, value, expected, snapshot, context);
-        anyhow::bail!("guarded output linking unavailable")
-    }
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
 
     /// Faders retain the core protocol scale; mute uses 0/1.
     /// False means unhandled, permitting the caller's existing legacy path.
@@ -580,10 +502,7 @@ pub trait DynDriver: Send + Sync {
         value: f32,
         relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<bool> {
-        let _ = (target, control, value, relationship, context);
-        Ok(false)
-    }
+    ) -> anyhow::Result<bool>;
 
     async fn set_destination_control_guarded(
         &self,
@@ -592,36 +511,23 @@ pub trait DynDriver: Send + Sync {
         value: f32,
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
-    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
-        let _ = (target, control, value, expected, snapshot);
-        anyhow::bail!("guarded processor recall not supported")
-    }
-    fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> {
-        Vec::new()
-    }
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>>;
+    fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset>;
     /// Targets with a currently witnessed, provider-owned native reset recipe.
-    fn fx_reset_targets(&self) -> Vec<String> {
-        Vec::new()
-    }
+    fn fx_reset_targets(&self) -> Vec<String>;
     async fn reset_fx_guarded(
         &self,
         target: &str,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<()> {
-        let _ = (target, snapshot, context);
-        anyhow::bail!("Verified native FX reset unavailable for this provider")
-    }
+    ) -> anyhow::Result<()>;
     async fn apply_fx_preset_guarded(
         &self,
         target: &str,
         values: &openfader_core::fx::FxPresetValues,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<()> {
-        let _ = (target, values, snapshot, context);
-        anyhow::bail!("FX presets unavailable for this provider")
-    }
+    ) -> anyhow::Result<()>;
     async fn set_fx_control_guarded(
         &self,
         target: &str,
@@ -630,10 +536,7 @@ pub trait DynDriver: Send + Sync {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-        let _ = (target, control, value, expected, snapshot, context);
-        anyhow::bail!("guarded FX unavailable")
-    }
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
     async fn set_routing_control_guarded(
         &self,
         target: &str,
@@ -642,46 +545,31 @@ pub trait DynDriver: Send + Sync {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-        let _ = (target, control, value, expected, snapshot, context);
-        anyhow::bail!("guarded routing control unavailable")
-    }
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
     async fn read_link_settings(
         &self,
-    ) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>> {
-        Ok(None)
-    }
+    ) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>>;
 
-    async fn read_automix_settings(&self) -> anyhow::Result<Option<[bool; 4]>> {
-        Ok(None)
-    }
+    async fn read_automix_settings(&self) -> anyhow::Result<Option<[bool; 4]>>;
     /// Fresh complete per-target GEQ inventory; None means unsupported.
     async fn read_output_geq(
         &self,
-        _target: &str,
-    ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        Ok(None)
-    }
+        target: &str,
+    ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>>;
     async fn read_output_taps(
         &self,
-    ) -> anyhow::Result<Option<Vec<openfader_core::routing::OutputTapState>>> {
-        Ok(None)
-    }
+    ) -> anyhow::Result<Option<Vec<openfader_core::routing::OutputTapState>>>;
 
     /// Fresh complete monitor inventory; None means unsupported, incomplete reads error.
     /// Independent OSC reads cannot form an atomic snapshot during desk edits.
     async fn read_monitor_settings(
         &self,
-    ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        Ok(None)
-    }
+    ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>>;
 
     /// Fresh complete RTA inventory; None means unsupported.
     async fn read_rta_settings(
         &self,
-    ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        Ok(None)
-    }
+    ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>>;
 
     /// Source-bound physical tap recall; unsupported providers reject it.
     async fn set_output_tap_guarded(
@@ -690,10 +578,7 @@ pub trait DynDriver: Send + Sync {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-        let _ = (desired, expected, snapshot, context);
-        anyhow::bail!("source-bound output tap recall unavailable")
-    }
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
     async fn set_output_processor_guarded(
         &self,
         target: &str,
@@ -702,17 +587,7 @@ pub trait DynDriver: Send + Sync {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
-        anyhow::ensure!(context(), "Output processor context changed");
-        let result = self
-            .set_destination_control_guarded(target, control, value, expected, snapshot)
-            .await?;
-        anyhow::ensure!(
-            context(),
-            "Output processor result uncertain: context changed"
-        );
-        Ok(result)
-    }
+    ) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>>;
     async fn set_target_solo(
         &self,
         target: &str,
@@ -721,33 +596,21 @@ pub trait DynDriver: Send + Sync {
         expected: f32,
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-        let _ = (target, control, value, expected, snapshot, context);
-        anyhow::bail!("target solo unsupported")
-    }
+    ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
     async fn set_destination_control(
         &self,
         target: &str,
         control: &str,
         value: f32,
         expected: f32,
-    ) -> anyhow::Result<()> {
-        let _ = (target, control, value, expected);
-        anyhow::bail!("{}: destination controls not supported", self.name())
-    }
+    ) -> anyhow::Result<()>;
     async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()>;
     async fn connect(&self, addr: &str) -> anyhow::Result<()>;
-    async fn disconnect(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
-    async fn refresh_streams(&self) -> anyhow::Result<()> {
-        Ok(())
-    }
+    async fn disconnect(&self) -> anyhow::Result<()>;
+    async fn refresh_streams(&self) -> anyhow::Result<()>;
     fn telemetry_timestamps(
         &self,
-    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> {
-        None
-    }
+    ) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)>;
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()>;
     async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32>;
     async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()>;
@@ -816,7 +679,6 @@ pub trait DynDriver: Send + Sync {
     }
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot>;
     async fn recall(&self, snapshot: &MixerSnapshot) -> anyhow::Result<()>;
-    async fn recall_scene(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()>;
     async fn query_info(&self) -> anyhow::Result<MixerInfo>;
     /// Observed console clock rate. None means unknown; shared code must
     /// not infer hardware clocking from the engine's DSP/simulator rate.
@@ -827,7 +689,6 @@ pub trait DynDriver: Send + Sync {
     async fn subscribe_meters(
         &self,
     ) -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>>;
-    async fn set_fx_param(&self, slot: u8, param: u8, value: f32) -> anyhow::Result<()>;
     async fn get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32>;
     /// Single-query FX param read with an already-known effect index
     /// (xair: skips the per-param type re-query; default: ignores the hint
@@ -1086,20 +947,6 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<Option<serde_json::Value>> {
         Ok(None)
     }
-    /// Fresh link state for an even, zero-based input pair; None means unsupported.
-    async fn input_pair_link(&self, _left: StripId) -> anyhow::Result<Option<bool>> {
-        Ok(None)
-    }
-    /// Guarded pair-bank write; expected contains both complete route JSON objects.
-    async fn linked_input_bank_guarded(
-        &self,
-        _left: StripId,
-        _expected: [serde_json::Value; 2],
-        _bank: i32,
-        _check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<()> {
-        anyhow::bail!("linked input bank unsupported")
-    }
     async fn input_routes_bulk(
         &self,
     ) -> Option<std::collections::HashMap<(u16, String), (String, serde_json::Value)>> {
@@ -1151,18 +998,10 @@ pub trait DynDriver: Send + Sync {
         None
     }
     /// Serves gate/comp GR over the `gate_gr`/`comp_gr` param path.
-    fn output_meter_targets(&self) -> Vec<String> {
-        Vec::new()
-    }
-    fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {
-        None
-    }
-    fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
-        None
-    }
-    fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
-        None
-    }
+    fn output_meter_targets(&self) -> Vec<String>;
+    fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot>;
+    fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>>;
+    fn dynamics_meter_channels(&self) -> Option<Vec<u16>>;
     fn dyn_gr(&self) -> bool {
         false
     }
@@ -1353,11 +1192,6 @@ pub trait DynDriver: Send + Sync {
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> {
         Vec::new()
     }
-    /// No native bulk snapshot: the engine may capture the canonical
-    /// param plane instead (honest reads, never invented values).
-    fn param_plane_snapshot(&self) -> bool {
-        false
-    }
     /// Discovered-device dial address (bare IPs may gain an explicit port
     /// when the desk answers there; other forms pass through untouched).
     fn dial_addr(&self, ip: &str) -> String {
@@ -1406,9 +1240,6 @@ pub trait DynDriver: Send + Sync {
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
         Vec::new()
     }
-    /// Named-show recall on this driver (no default: every provider
-    /// forwards to [`Scene::recall_to`]).
-    async fn recall_show(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()>;
 }
 
 /// Implement [`DynDriver`] for one concrete driver: forward the whole
@@ -1418,336 +1249,133 @@ pub trait DynDriver: Send + Sync {
 /// a single `#[async_trait]` impl so the attribute sees every `async fn`.
 macro_rules! impl_dyn_driver {
     ($t:ty { $($ext:item)* }) => {
+        impl_dyn_driver!(@forward $t { $($ext)* } sync {
+            name() -> &'static str;
+            channel_count() -> usize;
+            strip_count() -> usize;
+            topology() -> Vec<StripFamily>;
+            stereo_pairs() -> Vec<[u16; 2]>;
+            capabilities() -> &'static [&'static str];
+            param_defs() -> &'static [ParamDef];
+            param_range_overrides() -> &'static [(&'static str, f32, f32)];
+            legacy_native_processor_required(field: &str, value: &ParamValue) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorDomain>>;
+            validate_native_processors(snapshot: &openfader_core::native_processor::NativeProcessorSnapshot) -> anyhow::Result<()>;
+            param_kind_ranges() -> &'static [openfader_core::params::ParamKindRange];
+            param_presentations() -> &'static [openfader_core::params::ParamPresentation];
+            param_label_overrides() -> Vec<(&'static str, String)>;
+            param_swatches(param: &str) -> &'static [openfader_core::params::ParamSwatch];
+            param_symbols(param: &str) -> &'static [openfader_core::params::ParamSymbol];
+            param_text_rules(param: &str) -> Option<openfader_core::params::ParamTextRules>;
+            param_numeric_display(param: &str) -> Option<(f32, f32, &'static str)>;
+            output_meter_targets() -> Vec<String>;
+            poll_output_meters() -> Option<openfader_core::OutputMeterSnapshot>;
+            poll_dynamics_meters() -> Option<Vec<openfader_core::DynamicsMeterFrame>>;
+            dynamics_meter_channels() -> Option<Vec<u16>>;
+            poll_spectrum() -> Vec<openfader_core::AudioSpectrum>;
+            meter_taps() -> &'static [&'static str];
+            native_library() -> Option<serde_json::Value>;
+            console_controls_capability() -> openfader_core::console_controls::ConsoleControlsCapability;
+            native_snapshots() -> Option<openfader_core::NativeSnapshots>;
+            factory_processor_presets() -> Vec<serde_json::Value>;
+            input_processor_guard() -> bool;
+            channel_processing_guard() -> bool;
+            output_relationships() -> Vec<openfader_core::output_relationships::OutputRelationship>;
+            destination_controls() -> Vec<openfader_core::destinations::DestinationControl>;
+            fx_reset_targets() -> Vec<String>;
+            factory_fx_presets() -> Vec<openfader_core::fx::FxFactoryPreset>;
+            bus_count() -> u8;
+            subgroup_count() -> u8;
+            mute_group_count() -> u8;
+            file_transfer() -> bool;
+            subscribe_updates() -> Option<tokio::sync::broadcast::Receiver<ParamUpdate>>;
+            poll_meters() -> MeterFrame;
+            telemetry_timestamps() -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)>;
+        } async {
+            control_members(strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>>;
+            set_stereo_link(source: StripId, linked: bool) -> anyhow::Result<Vec<(StripId, String, ParamValue)>>;
+            capture_native_processors(check: openfader_core::native_library::Check<'_>) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorSnapshot>>;
+            revalidate_captured_native_processors(snapshot: &openfader_core::native_processor::NativeProcessorSnapshot, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<()>;
+            preflight_native_processors(snapshot: &openfader_core::native_processor::NativeProcessorSnapshot, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<()>;
+            recall_native_processors(snapshot: &openfader_core::native_processor::NativeProcessorSnapshot, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<()>;
+            set_spectrum_target(owner: &str, strip: Option<StripId>) -> anyhow::Result<()>;
+            snapshot_history(cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>) -> openfader_core::snapshot_history::SnapshotHistoryBatch;
+            subscribe_snapshot_history() -> Option<tokio::sync::watch::Receiver<u64>>;
+            console_controls_node(path: &str) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode>;
+            console_control_write(request: &openfader_core::console_controls::ConsoleControlWrite, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult>;
+            read_lan() -> anyhow::Result<openfader_core::lan::LanSnapshot>;
+            write_lan(expected: openfader_core::lan::LanSnapshot, desired: openfader_core::lan::LanConfiguration, authorize: &(dyn Fn() -> bool + Send + Sync), apply_requested: bool) -> Result<openfader_core::lan::LanWriteResult, openfader_core::lan::LanWriteError>;
+            native_library_action(action: &serde_json::Value, expected: &serde_json::Value, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<serde_json::Value>;
+            input_processor(strip: StripId, processor: &str, write: Option<(&str, ParamValue)>, expected: Option<&serde_json::Value>, check: openfader_core::input_processors::RecallCheck<'_>) -> anyhow::Result<serde_json::Value>;
+            set_output_link_guarded(target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+            set_output_master_guarded(target: &str, control: &str, value: f32, relationship: Option<&openfader_core::output_relationships::OutputRelationship>, context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<bool>;
+            set_destination_control_guarded(target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl]) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>>;
+            reset_fx_guarded(target: &str, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()>;
+            apply_fx_preset_guarded(target: &str, values: &openfader_core::fx::FxPresetValues, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()>;
+            set_fx_control_guarded(target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+            set_routing_control_guarded(target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+            read_link_settings() -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>>;
+            read_automix_settings() -> anyhow::Result<Option<[bool; 4]>>;
+            read_output_geq(target: &str) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>>;
+            read_output_taps() -> anyhow::Result<Option<Vec<openfader_core::routing::OutputTapState>>>;
+            read_rta_settings() -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>>;
+            read_monitor_settings() -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>>;
+            set_output_tap_guarded(desired: &openfader_core::routing::OutputTapState, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+            set_output_processor_guarded(target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>>;
+            set_target_solo(target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+            set_destination_control(target: &str, control: &str, value: f32, expected: f32) -> anyhow::Result<()>;
+            disconnect() -> anyhow::Result<()>;
+            refresh_streams() -> anyhow::Result<()>;
+            connect(addr: &str) -> anyhow::Result<()>;
+            set_fader(strip: StripId, value: f32) -> anyhow::Result<()>;
+            get_fader(strip: StripId) -> anyhow::Result<f32>;
+            set_mute(strip: StripId, muted: bool) -> anyhow::Result<()>;
+            get_mute(strip: StripId) -> anyhow::Result<bool>;
+            set_name(strip: StripId, name: &str) -> anyhow::Result<()>;
+            get_name(strip: StripId) -> anyhow::Result<String>;
+            set_bus_fader(bus: u8, value: f32) -> anyhow::Result<()>;
+            get_bus_fader(bus: u8) -> anyhow::Result<f32>;
+            set_bus_mute(bus: u8, muted: bool) -> anyhow::Result<()>;
+            get_bus_mute(bus: u8) -> anyhow::Result<bool>;
+            set_subgroup_fader(group: u8, value: f32) -> anyhow::Result<()>;
+            get_subgroup_fader(group: u8) -> anyhow::Result<f32>;
+            set_subgroup_mute(group: u8, muted: bool) -> anyhow::Result<()>;
+            get_subgroup_mute(group: u8) -> anyhow::Result<bool>;
+            set_subgroup_assign(ch: StripId, group: u8, member: bool) -> anyhow::Result<()>;
+            get_subgroup_assign(ch: StripId, group: u8) -> anyhow::Result<bool>;
+            set_mute_group(group: u8, muted: bool) -> anyhow::Result<()>;
+            get_mute_group_name(group: u8) -> anyhow::Result<String>;
+            get_mute_group(group: u8) -> anyhow::Result<bool>;
+            set_mute_group_assign(ch: StripId, group: u8, member: bool) -> anyhow::Result<()>;
+            get_mute_group_assign(ch: StripId, group: u8) -> anyhow::Result<bool>;
+            download_file(filename: &str) -> anyhow::Result<Vec<u8>>;
+            upload_file(filename: &str, data: &[u8], file_type: u32) -> anyhow::Result<()>;
+            set_main_fader(value: f32) -> anyhow::Result<()>;
+            get_main_fader() -> anyhow::Result<f32>;
+            set_main_mute(muted: bool) -> anyhow::Result<()>;
+            get_main_mute() -> anyhow::Result<bool>;
+            set_solo(strip: StripId, soloed: bool) -> anyhow::Result<()>;
+            get_solo(strip: StripId) -> anyhow::Result<bool>;
+            set_param(strip: StripId, param: &str, value: ParamValue) -> anyhow::Result<()>;
+            get_param(strip: StripId, param: &str) -> anyhow::Result<ParamValue>;
+            snapshot() -> anyhow::Result<MixerSnapshot>;
+            recall(snapshot: &MixerSnapshot) -> anyhow::Result<()>;
+            query_info() -> anyhow::Result<MixerInfo>;
+            subscribe_meters() -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>>;
+            get_fx_param(slot: u8, param: u8) -> anyhow::Result<f32>;
+        });
+    };
+    (@forward $t:ty { $($ext:item)* }
+        sync { $($f:ident($($a:ident: $at:ty),*) -> $r:ty;)* }
+        async { $($af:ident($($aa:ident: $aat:ty),*) -> $ar:ty;)* }) => {
         #[async_trait::async_trait]
         impl DynDriver for $t {
-        fn name(&self) -> &'static str {
-            MixerDriver::name(self)
-        }
-        fn channel_count(&self) -> usize {
-            MixerDriver::channel_count(self)
-        }
-        fn strip_count(&self) -> usize {
-            MixerDriver::strip_count(self)
-        }
-        fn topology(&self) -> Vec<StripFamily> {
-            MixerDriver::topology(self)
-        }
-        fn stereo_pairs(&self) -> Vec<[u16; 2]> { MixerDriver::stereo_pairs(self) }
-        async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
-            MixerDriver::control_members(self, strip, param).await
-        }
-        async fn set_stereo_link(&self, source: StripId, linked: bool)
-            -> anyhow::Result<Vec<(StripId, String, ParamValue)>> {
-            MixerDriver::set_stereo_link(self, source, linked).await
-        }
-        fn capabilities(&self) -> &'static [&'static str] {
-            MixerDriver::capabilities(self)
-        }
-        fn param_defs(&self) -> &'static [ParamDef] {
-            MixerDriver::param_defs(self)
-        }
-        fn param_range_overrides(&self) -> &'static [(&'static str, f32, f32)] {
-            MixerDriver::param_range_overrides(self)
-        }
-        fn legacy_native_processor_required(&self, field: &str, value: &ParamValue) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorDomain>> { MixerDriver::legacy_native_processor_required(self, field, value) }
-        async fn capture_native_processors(&self, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<Option<openfader_core::native_processor::NativeProcessorSnapshot>> { MixerDriver::capture_native_processors(self, check).await }
-        fn validate_native_processors(&self, snapshot: &openfader_core::native_processor::NativeProcessorSnapshot) -> anyhow::Result<()> { MixerDriver::validate_native_processors(self, snapshot) }
-        async fn revalidate_captured_native_processors(&self, snapshot: &openfader_core::native_processor::NativeProcessorSnapshot, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<()> { MixerDriver::revalidate_captured_native_processors(self, snapshot, check).await }
-        async fn preflight_native_processors(&self, snapshot: &openfader_core::native_processor::NativeProcessorSnapshot, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<()> { MixerDriver::preflight_native_processors(self, snapshot, check).await }
-        async fn recall_native_processors(&self, snapshot: &openfader_core::native_processor::NativeProcessorSnapshot, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<()> { MixerDriver::recall_native_processors(self, snapshot, check).await }
-
-        fn param_kind_ranges(&self) -> &'static [openfader_core::params::ParamKindRange] {
-            MixerDriver::param_kind_ranges(self)
-        }
-        fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
-            MixerDriver::param_presentations(self)
-        }
-        fn param_label_overrides(&self) -> Vec<(&'static str, String)> {
-            MixerDriver::param_label_overrides(self)
-        }
-        fn param_swatches(&self, param: &str) -> &'static [openfader_core::params::ParamSwatch] {
-            MixerDriver::param_swatches(self, param)
-        }
-        fn param_symbols(&self, param: &str) -> &'static [openfader_core::params::ParamSymbol] {
-            MixerDriver::param_symbols(self, param)
-        }
-        fn param_text_rules(&self, param: &str) -> Option<openfader_core::params::ParamTextRules> {
-            MixerDriver::param_text_rules(self, param)
-        }
-        fn param_numeric_display(&self, param: &str) -> Option<(f32, f32, &'static str)> {
-            MixerDriver::param_numeric_display(self, param)
-        }
-        async fn set_spectrum_target(&self, owner: &str, strip: Option<StripId>) -> anyhow::Result<()> {
-            MixerDriver::set_spectrum_target(self, owner, strip).await
-        }
-        fn output_meter_targets(&self) -> Vec<String> { MixerDriver::output_meter_targets(self) }
-        fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> { MixerDriver::poll_output_meters(self) }
-        fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>> {
-            MixerDriver::poll_dynamics_meters(self)
-        }
-        fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
-            MixerDriver::dynamics_meter_channels(self)
-        }
-        fn poll_spectrum(&self) -> Vec<openfader_core::AudioSpectrum> {
-            MixerDriver::poll_spectrum(self)
-        }
-        fn meter_taps(&self) -> &'static [&'static str] {
-            MixerDriver::meter_taps(self)
-        }
-        async fn snapshot_history(&self, cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>) -> openfader_core::snapshot_history::SnapshotHistoryBatch { MixerDriver::snapshot_history(self, cursor).await }
-        async fn subscribe_snapshot_history(&self) -> Option<tokio::sync::watch::Receiver<u64>> { MixerDriver::subscribe_snapshot_history(self).await }
-        fn native_library(&self) -> Option<serde_json::Value> { MixerDriver::native_library(self) }
-        fn console_controls_capability(&self) -> openfader_core::console_controls::ConsoleControlsCapability { MixerDriver::console_controls_capability(self) }
-        async fn console_controls_node(&self, path: &str) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> { MixerDriver::console_controls_node(self, path).await }
-        async fn console_control_write(&self, request: &openfader_core::console_controls::ConsoleControlWrite, check: openfader_core::native_library::Check<'_>) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> { MixerDriver::console_control_write(self, request, check).await }
-        async fn read_lan(&self) -> anyhow::Result<openfader_core::lan::LanSnapshot> { MixerDriver::read_lan(self).await }
-        async fn write_lan(&self, expected: openfader_core::lan::LanSnapshot, desired: openfader_core::lan::LanConfiguration,
-            authorize: &(dyn Fn() -> bool + Send + Sync), apply_requested: bool) -> Result<openfader_core::lan::LanWriteResult, openfader_core::lan::LanWriteError> {
-            MixerDriver::write_lan(self, expected, desired, authorize, apply_requested).await
-        }
-        async fn native_library_action(&self, action: &serde_json::Value, expected: &serde_json::Value,
-            check: openfader_core::native_library::Check<'_>) -> anyhow::Result<serde_json::Value> {
-            MixerDriver::native_library_action(self, action, expected, check).await
-        }
-        fn native_snapshots(&self) -> Option<openfader_core::NativeSnapshots> {
-            MixerDriver::native_snapshots(self)
-        }
-    fn factory_processor_presets(&self) -> Vec<serde_json::Value> { MixerDriver::factory_processor_presets(self) }
-    fn input_processor_guard(&self) -> bool { MixerDriver::input_processor_guard(self) }
-    fn channel_processing_guard(&self) -> bool { MixerDriver::channel_processing_guard(self) }
-    async fn input_processor(&self, strip: StripId, processor: &str, write: Option<(&str, ParamValue)>, expected: Option<&serde_json::Value>, check: openfader_core::input_processors::RecallCheck<'_>) -> anyhow::Result<serde_json::Value> {
-        MixerDriver::input_processor(self, strip, processor, write, expected, check).await
-    }
-        fn output_relationships(
-            &self,
-        ) -> Vec<openfader_core::output_relationships::OutputRelationship> {
-            MixerDriver::output_relationships(self)
-        }
-        async fn set_output_link_guarded(
-            &self,
-            target: &str,
-            control: &str,
-            value: f32,
-            expected: f32,
-            snapshot: &[openfader_core::destinations::DestinationControl],
-            context: &(dyn Fn() -> bool + Send + Sync),
-        ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-            MixerDriver::set_output_link_guarded(
-                self, target, control, value, expected, snapshot, context,
-            )
-            .await
-        }
-        async fn set_output_master_guarded(
-            &self,
-            target: &str,
-            control: &str,
-            value: f32,
-            relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
-            context: &(dyn Fn() -> bool + Send + Sync),
-        ) -> anyhow::Result<bool> {
-            MixerDriver::set_output_master_guarded(self, target, control, value, relationship, context)
-                .await
-        }
-
-        fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
-            MixerDriver::destination_controls(self)
-        }
-    async fn set_destination_control_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl]) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
-        MixerDriver::set_destination_control_guarded(self, target, control, value, expected, snapshot).await
-    }
-        fn fx_reset_targets(&self) -> Vec<String> { MixerDriver::fx_reset_targets(self) }
-        async fn reset_fx_guarded(&self, target: &str, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
-            MixerDriver::reset_fx_guarded(self, target, snapshot, context).await
-        }
-        fn factory_fx_presets(&self) -> Vec<openfader_core::fx::FxFactoryPreset> { MixerDriver::factory_fx_presets(self) }
-        async fn apply_fx_preset_guarded(&self, target: &str, values: &openfader_core::fx::FxPresetValues, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<()> {
-            MixerDriver::apply_fx_preset_guarded(self, target, values, snapshot, context).await
-        }
-        async fn set_fx_control_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-            MixerDriver::set_fx_control_guarded(self, target, control, value, expected, snapshot, context).await
-        }
-        async fn set_routing_control_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-            MixerDriver::set_routing_control_guarded(self, target, control, value, expected, snapshot, context).await
-        }
-        async fn read_link_settings(&self) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>> { MixerDriver::read_link_settings(self).await }
-        async fn read_automix_settings(&self) -> anyhow::Result<Option<[bool; 4]>> { MixerDriver::read_automix_settings(self).await }
-        async fn read_output_geq(&self, target: &str) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> { MixerDriver::read_output_geq(self, target).await }
-        async fn read_output_taps(&self) -> anyhow::Result<Option<Vec<openfader_core::routing::OutputTapState>>> { MixerDriver::read_output_taps(self).await }
-        async fn read_rta_settings(&self) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> { MixerDriver::read_rta_settings(self).await }
-        async fn read_monitor_settings(&self) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> { MixerDriver::read_monitor_settings(self).await }
-        async fn set_output_tap_guarded(&self, desired: &openfader_core::routing::OutputTapState, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-            MixerDriver::set_output_tap_guarded(self, desired, expected, snapshot, context).await
-        }
-        async fn set_output_processor_guarded(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<Option<openfader_core::destinations::DestinationControl>> {
-            MixerDriver::set_output_processor_guarded(self, target, control, value, expected, snapshot, context).await
-        }
-        async fn set_target_solo(&self, target: &str, control: &str, value: f32, expected: f32, snapshot: &[openfader_core::destinations::DestinationControl], context: &(dyn Fn() -> bool + Send + Sync)) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-            MixerDriver::set_target_solo(self, target, control, value, expected, snapshot, context).await
-        }
-        async fn set_destination_control(&self, target: &str, control: &str, value: f32, expected: f32) -> anyhow::Result<()> {
-            MixerDriver::set_destination_control(self, target, control, value, expected).await
-        }
-        fn bus_count(&self) -> u8 {
-            MixerDriver::bus_count(self)
-        }
-        fn subgroup_count(&self) -> u8 {
-            MixerDriver::subgroup_count(self)
-        }
-        fn mute_group_count(&self) -> u8 {
-            MixerDriver::mute_group_count(self)
-        }
-        fn file_transfer(&self) -> bool {
-            MixerDriver::file_transfer(self)
-        }
-        fn subscribe_updates(&self) -> Option<tokio::sync::broadcast::Receiver<ParamUpdate>> {
-            MixerDriver::subscribe_updates(self)
-        }
-        fn poll_meters(&self) -> MeterFrame {
-            MixerDriver::poll_meters(self)
-        }
-        async fn disconnect(&self) -> anyhow::Result<()> { MixerDriver::disconnect(self).await }
-        async fn refresh_streams(&self) -> anyhow::Result<()> { MixerDriver::refresh_streams(self).await }
-        fn telemetry_timestamps(&self) -> Option<(Option<std::time::Instant>, Option<std::time::Instant>)> { MixerDriver::telemetry_timestamps(self) }
-        async fn connect(&self, addr: &str) -> anyhow::Result<()> {
-            MixerDriver::connect(self, addr).await
-        }
-        async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-            MixerDriver::set_fader(self, strip, value).await
-        }
-        async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-            MixerDriver::get_fader(self, strip).await
-        }
-        async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-            MixerDriver::set_mute(self, strip, muted).await
-        }
-        async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-            MixerDriver::get_mute(self, strip).await
-        }
-        async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
-            MixerDriver::set_name(self, strip, name).await
-        }
-        async fn get_name(&self, strip: StripId) -> anyhow::Result<String> {
-            MixerDriver::get_name(self, strip).await
-        }
-        async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-            MixerDriver::set_bus_fader(self, bus, value).await
-        }
-        async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-            MixerDriver::get_bus_fader(self, bus).await
-        }
-        async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-            MixerDriver::set_bus_mute(self, bus, muted).await
-        }
-        async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-            MixerDriver::get_bus_mute(self, bus).await
-        }
-        async fn set_subgroup_fader(&self, group: u8, value: f32) -> anyhow::Result<()> {
-            MixerDriver::set_subgroup_fader(self, group, value).await
-        }
-        async fn get_subgroup_fader(&self, group: u8) -> anyhow::Result<f32> {
-            MixerDriver::get_subgroup_fader(self, group).await
-        }
-        async fn set_subgroup_mute(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-            MixerDriver::set_subgroup_mute(self, group, muted).await
-        }
-        async fn get_subgroup_mute(&self, group: u8) -> anyhow::Result<bool> {
-            MixerDriver::get_subgroup_mute(self, group).await
-        }
-        async fn set_subgroup_assign(
-            &self,
-            ch: StripId,
-            group: u8,
-            member: bool,
-        ) -> anyhow::Result<()> {
-            MixerDriver::set_subgroup_assign(self, ch, group, member).await
-        }
-        async fn get_subgroup_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
-            MixerDriver::get_subgroup_assign(self, ch, group).await
-        }
-        async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
-            MixerDriver::set_mute_group(self, group, muted).await
-        }
-        async fn get_mute_group_name(&self, group: u8) -> anyhow::Result<String> {
-            MixerDriver::get_mute_group_name(self, group).await
-        }
-        async fn get_mute_group(&self, group: u8) -> anyhow::Result<bool> {
-            MixerDriver::get_mute_group(self, group).await
-        }
-        async fn set_mute_group_assign(
-            &self,
-            ch: StripId,
-            group: u8,
-            member: bool,
-        ) -> anyhow::Result<()> {
-            MixerDriver::set_mute_group_assign(self, ch, group, member).await
-        }
-        async fn get_mute_group_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
-            MixerDriver::get_mute_group_assign(self, ch, group).await
-        }
-        async fn download_file(&self, filename: &str) -> anyhow::Result<Vec<u8>> {
-            MixerDriver::download_file(self, filename).await
-        }
-        async fn upload_file(
-            &self,
-            filename: &str,
-            data: &[u8],
-            file_type: u32,
-        ) -> anyhow::Result<()> {
-            MixerDriver::upload_file(self, filename, data, file_type).await
-        }
-        async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-            MixerDriver::set_main_fader(self, value).await
-        }
-        async fn get_main_fader(&self) -> anyhow::Result<f32> {
-            MixerDriver::get_main_fader(self).await
-        }
-        async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-            MixerDriver::set_main_mute(self, muted).await
-        }
-        async fn get_main_mute(&self) -> anyhow::Result<bool> {
-            MixerDriver::get_main_mute(self).await
-        }
-        async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
-            MixerDriver::set_solo(self, strip, soloed).await
-        }
-        async fn get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
-            MixerDriver::get_solo(self, strip).await
-        }
-        async fn set_param(
-            &self,
-            strip: StripId,
-            param: &str,
-            value: ParamValue,
-        ) -> anyhow::Result<()> {
-            MixerDriver::set_param(self, strip, param, value).await
-        }
-        async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue> {
-            MixerDriver::get_param(self, strip, param).await
-        }
-        async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
-            MixerDriver::snapshot(self).await
-        }
-        async fn recall(&self, snapshot: &MixerSnapshot) -> anyhow::Result<()> {
-            MixerDriver::recall(self, snapshot).await
-        }
-        async fn recall_scene(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()> {
-            MixerDriver::recall_scene(self, scene, fade_ms).await
-        }
-        async fn query_info(&self) -> anyhow::Result<MixerInfo> {
-            MixerDriver::query_info(self).await
-        }
-        async fn subscribe_meters(
-            &self,
-        ) -> anyhow::Result<tokio::sync::broadcast::Receiver<MeterFrame>> {
-            MixerDriver::subscribe_meters(self).await
-        }
-        async fn set_fx_param(&self, slot: u8, param: u8, value: f32) -> anyhow::Result<()> {
-            MixerDriver::set_fx_param(self, slot, param, value).await
-        }
-        async fn get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32> {
-            MixerDriver::get_fx_param(self, slot, param).await
-        }
-        $($ext)*
+            $(fn $f(&self $(, $a: $at)*) -> $r {
+                MixerDriver::$f(self $(, $a)*)
+            })*
+            $(async fn $af(&self $(, $aa: $aat)*) -> $ar {
+                MixerDriver::$af(self $(, $aa)*).await
+            })*
+            $($ext)*
         }
     };
 }
@@ -1776,7 +1404,7 @@ fn soundcheck_guard(
     if !state.is_null() {
         let expected = &state["expected"][channel.to_string()];
         anyhow::ensure!(
-            *expected == serde_json::json!({"analog":route[0],"usb":route[1],"bank":route[2]}),
+            *expected == route_json(route),
             "routing conflict: input/{channel}"
         );
     }
@@ -1789,8 +1417,7 @@ fn soundcheck_update(
 ) -> serde_json::Value {
     let mut updated = state.clone();
     if !updated.is_null() {
-        updated["expected"][channel.to_string()] =
-            serde_json::json!({"analog":route[0],"usb":route[1],"bank":route[2]});
+        updated["expected"][channel.to_string()] = route_json(route);
     }
     updated
 }
@@ -1863,7 +1490,7 @@ impl_dyn_driver!(openfader_sim::SimDriver {
                 changes.push((format!("input/{channel}/usb"), analog));
                 changes.push((format!("input/{channel}/bank"), 1));
                 keys.extend(["analog", "usb", "bank"].map(|key| format!("input/{channel}/{key}")));
-                expected.insert(channel.to_string(), serde_json::json!({"analog": analog, "usb": usb, "bank": bank}));
+                expected.insert(channel.to_string(), route_json([analog, usb, bank]));
             }
         }
         let output_mapping = mask.iter().enumerate().map(|(lane, enabled)| enabled.then_some(lane)).collect();
@@ -1872,10 +1499,8 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         Ok(Some(profile))
     }
 
-    async fn input_pair_link(&self, _left: StripId) -> anyhow::Result<Option<bool>> { Ok(Some(false)) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
-        let [analog, usb, bank] = self.selector_read(strip.0)?;
-        Ok(Some(serde_json::json!({"analog": analog, "usb": usb, "bank": bank})))
+        Ok(Some(route_json(self.selector_read(strip.0)?)))
     }
     async fn patch_target_guarded(&self, strip: StripId, target: &str, source: Option<(&str, u8)>, guard: Option<&serde_json::Value>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<RoutingPatch> {
         let guard = guard.ok_or_else(|| anyhow::anyhow!("missing route guard"))?;
@@ -1986,29 +1611,25 @@ impl_dyn_driver!(openfader_sim::SimDriver {
                 let serde_json::Value::String(t) = value else {
                     anyhow::bail!("fx type push value must be a string")
                 };
-                self.set_fx_type(strip, t)?;
-                Ok(())
+                self.set_fx_type(strip, t)
             }
             "on" => {
                 let serde_json::Value::Bool(b) = value else {
                     anyhow::bail!("fx on push value must be a bool")
                 };
-                self.set_fx_on(strip, *b)?;
-                Ok(())
+                self.set_fx_on(strip, *b)
             }
             "bypass" => {
                 let serde_json::Value::Bool(b) = value else {
                     anyhow::bail!("fx bypass push value must be a bool")
                 };
-                self.set_fx_bypass(strip, *b)?;
-                Ok(())
+                self.set_fx_bypass(strip, *b)
             }
             _ => {
                 let serde_json::Value::Number(n) = value else {
                     anyhow::bail!("fx push value must be a number")
                 };
-                self.set_fx_param(strip, param, n.as_f64().unwrap_or(0.0) as f32)?;
-                Ok(())
+                self.set_fx_param(strip, param, n.as_f64().unwrap_or(0.0) as f32)
             }
         }
     }
@@ -2068,9 +1689,6 @@ impl_dyn_driver!(openfader_sim::SimDriver {
     }
     fn source_bulk(&self) -> Option<std::collections::HashMap<u16, String>> {
         Some(self.bulk_sources())
-    }
-    async fn recall_show(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()> {
-        scene.recall_to(self, fade_ms).await
     }
 });
 
@@ -2200,7 +1818,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     async fn soundcheck_profile(&self) -> anyhow::Result<Option<SoundcheckProfile>> {
         let readback = openfader_proto_xair::XAirDriver::soundcheck_readback(self).await?;
         let preflight = openfader_proto_xair::soundcheck_profile::preflight(&readback)?;
-        let expected: serde_json::Map<String, serde_json::Value> = preflight.expected.iter().map(|(channel, route)| (channel.to_string(), serde_json::json!({"analog": route.analog, "usb": route.usb, "bank": route.bank}))).collect();
+        let expected: serde_json::Map<String, serde_json::Value> = preflight.expected.iter().map(|(channel, route)| (channel.to_string(), route_json([route.analog, route.usb, route.bank]))).collect();
         let profile = SoundcheckProfile { capture_channels: 18, output_channels: 18,
             capture_sources: readback["sends"].as_array().unwrap().iter().map(|s| format!("xair/{}/usb-send/source/{}/tap/0", readback["model"].as_str().unwrap(), s["source"].as_i64().unwrap())).collect(),
             output_mapping: preflight.output_mapping,
@@ -2221,33 +1839,22 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         let mut out = std::collections::HashMap::new();
         for (i, result) in reads.into_iter().enumerate() {
             let Ok(route) = result else { continue };
-            let guard = serde_json::json!({"analog": route.analog, "usb": route.usb, "bank": route.bank});
-            let analog = match route.analog { 0..=15 => format!("Mic {}", route.analog + 1), 16..=17 => format!("Aux {}", route.analog - 15), 18 => "-".to_string(), _ => continue };
+            let guard = xair_route_json(&route);
+            let Some(analog) = xair_analog_label(route.analog) else { continue };
             out.insert((i as u16, "analog".into()), (analog, guard.clone()));
             out.insert((i as u16, "usb".into()), (format!("USB {}", route.usb + 1), guard.clone()));
             out.insert((i as u16, "bank".into()), (format!("Bank {}", route.bank + 1), guard));
         }
         Some(out)
     }
-    async fn input_pair_link(&self, left: StripId) -> anyhow::Result<Option<bool>> {
-        match MixerDriver::get_param(self, left, "link").await? { ParamValue::Bool(value) => Ok(Some(value)), _ => anyhow::bail!("invalid link state") }
-    }
-    async fn linked_input_bank_guarded(&self, left: StripId, expected: [serde_json::Value; 2], bank: i32, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
-        let parse = |v: &serde_json::Value| -> anyhow::Result<openfader_proto_xair::input_routing::InputRoute> {
-            let field = |key: &str| -> anyhow::Result<i32> { Ok(i32::try_from(v[key].as_i64().ok_or_else(|| anyhow::anyhow!("invalid route"))?)?) };
-            Ok(openfader_proto_xair::input_routing::InputRoute { analog: field("analog")?, usb: field("usb")?, bank: field("bank")? })
-        };
-        self.set_linked_input_bank_guarded(left, [parse(&expected[0])?, parse(&expected[1])?], bank, check).await
-    }
     async fn soundcheck_readback(&self) -> anyhow::Result<Option<serde_json::Value>> { Ok(Some(openfader_proto_xair::XAirDriver::soundcheck_readback(self).await?)) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
-        let route = self.input_route(strip).await?;
-        Ok(Some(serde_json::json!({"analog": route.analog, "usb": route.usb, "bank": route.bank})))
+        Ok(Some(xair_route_json(&self.input_route(strip).await?)))
     }
     async fn routing_source(&self, strip: StripId, target: &str) -> anyhow::Result<String> {
         let route = self.input_route(strip).await?;
         match target {
-            "analog" => Ok(match route.analog { 0..=15 => format!("Mic {}", route.analog + 1), 16..=17 => format!("Aux {}", route.analog - 15), 18 => "-".to_string(), _ => anyhow::bail!("xair: invalid analog source") }),
+            "analog" => xair_analog_label(route.analog).ok_or_else(|| anyhow::anyhow!("xair: invalid analog source")),
             "usb" => Ok(format!("USB {}", route.usb + 1)),
             "bank" => Ok(format!("Bank {}", route.bank + 1)),
             _ => anyhow::bail!("xair: invalid input routing target"),
@@ -2255,10 +1862,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     async fn patch_target_guarded(&self, strip: StripId, target: &str, source: Option<(&str, u8)>, guard: Option<&serde_json::Value>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<RoutingPatch> {
         let guard = guard.ok_or_else(|| anyhow::anyhow!("xair: input routing requires a captured route"))?;
-        let field = |id| -> anyhow::Result<i32> {
-            Ok(i32::try_from(guard.get(id).and_then(|v| v.as_i64()).ok_or_else(|| anyhow::anyhow!("xair: invalid captured input route"))?)?)
-        };
-        let expected = openfader_proto_xair::input_routing::InputRoute { analog: field("analog")?, usb: field("usb")?, bank: field("bank")? };
+        let expected = xair_route_from_json(guard, "xair: invalid captured input route")?;
         let mut desired = expected;
         let label = match (target, source) {
             ("analog", None) => { desired.analog = 18; "-".to_string() },
@@ -2322,31 +1926,23 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if matches!(param, "gain" | "phantom") {
             return self.write_active_preamp_guarded(strip, param, value, expected).await;
         }
-        for (id, wanted) in expected {
-            anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Input source changed; reopen the control.");
-        }
+        xair_expect(self, strip, expected, "Input source changed; reopen the control.").await?;
         MixerDriver::set_param(self, strip, param, value).await
     }
     async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         if matches!(param, "gain" | "phantom") {
             return self.write_active_preamp_guarded_checked(strip, param, value, expected, check).await;
         }
-        if matches!(param, "fader" | "mute") && self.current_bus_control_members(strip)?.is_some() {
-            for (id, wanted) in expected {
-                anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Control changed; reopen the control.");
-            }
-            return self.set_bus_master_checked(strip, param, value, check).await;
-        }
         if self.current_bus_control_members(strip)?.is_some() {
-            for (id, wanted) in expected {
-                anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Control changed; reopen the control.");
-            }
-            return self.set_bus_param_checked(strip, param, value, check).await;
+            xair_expect(self, strip, expected, "Control changed; reopen the control.").await?;
+            return if matches!(param, "fader" | "mute") {
+                self.set_bus_master_checked(strip, param, value, check).await
+            } else {
+                self.set_bus_param_checked(strip, param, value, check).await
+            };
         }
         if is_xair_bus_send(param) {
-            for (id, wanted) in expected {
-                anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Input source changed; reopen the control.");
-            }
+            xair_expect(self, strip, expected, "Input source changed; reopen the control.").await?;
             return self.set_bus_send_checked(strip, param, value, check).await;
         }
         check(&[strip])?;
@@ -2507,9 +2103,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         const DCA: &[StripKind] = &[StripKind::In, StripKind::Ret, StripKind::Bus, StripKind::FxSnd];
         vec![("comp_key_src", SCOPES), ("dca1_assign", DCA), ("dca2_assign", DCA), ("dca3_assign", DCA), ("dca4_assign", DCA)]
     }
-    fn param_plane_snapshot(&self) -> bool {
-        true
-    }
     fn dial_addr(&self, ip: &str) -> String {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_xair::addrs::PORT)
     }
@@ -2549,11 +2142,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                 if def.inferred && position.is_none() {
                     label.push('?');
                 }
-                let choices: Vec<_> = def.options.unwrap_or(&[]).iter().enumerate()
+                let options = def.options.unwrap_or(&[]);
+                let choices: Vec<_> = options.iter().enumerate()
                     .map(|(i, label)| crate::protocol::FxChoiceCaps {
-                        value: if def.options.unwrap_or(&[]).len() > 1 {
-                            i as f32 / (def.options.unwrap_or(&[]).len() - 1) as f32
-                        } else { 0.0 },
+                        value: if options.len() > 1 { i as f32 / (options.len() - 1) as f32 } else { 0.0 },
                         label: (*label).to_string(),
                     }).collect();
                 params.push(crate::protocol::FxParamCaps {
@@ -2616,11 +2208,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     /// effect table behind `caps.fx`) to the firmware index, then write
     /// it. Unknown names bail locally, never hitting the desk.
     async fn fx_set_type(&self, slot: u8, fx_type: &str) -> anyhow::Result<()> {
-        let index = (0..=openfader_proto_xair::fx::FX_TYPE_MAX)
-            .find(|&i| {
-                openfader_proto_xair::fx::fx_effect_name(i) == Some(fx_type)
-                    || openfader_proto_xair::fx::fx_effect_full_name(i) == Some(fx_type)
-            })
+        let index = DynDriver::fx_type_index_of(self, fx_type)
             .ok_or_else(|| anyhow::anyhow!("unknown fx type {fx_type:?}"))?;
         openfader_proto_xair::XAirDriver::set_fx_type(self, slot, index).await
     }
@@ -2706,9 +2294,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     async fn clear_solo(&self) -> anyhow::Result<()> {
         self.clear_solo().await
-    }
-    async fn recall_show(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()> {
-        scene.recall_to(self, fade_ms).await
     }
 });
 
@@ -2917,9 +2502,6 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
         // Mackie correlated request/response: no concurrency headroom.
         1
     }
-    async fn recall_show(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()> {
-        scene.recall_to(self, fade_ms).await
-    }
 });
 
 mod wing;
@@ -2996,14 +2578,6 @@ pub fn registered_drivers(preset: Option<openfader_sim::SimPreset>) -> Vec<Regis
     ]
 }
 
-/// Registry as a name-keyed map for the session.
-pub fn driver_map(preset: Option<openfader_sim::SimPreset>) -> HashMap<String, RegisteredDriver> {
-    registered_drivers(preset)
-        .into_iter()
-        .map(|r| (r.name.to_string(), r))
-        .collect()
-}
-
 /// Sorted driver keys for `unknown driver` diagnostics.
 pub fn driver_names(map: &HashMap<String, RegisteredDriver>) -> Vec<String> {
     let mut names: Vec<String> = map.keys().cloned().collect();
@@ -3022,6 +2596,59 @@ pub(crate) fn parse_par_id(id: &str) -> Option<u8> {
     } else {
         None
     }
+}
+
+/// Captured guard and soundcheck expectation for one input selector triple.
+fn route_json([analog, usb, bank]: [i32; 3]) -> serde_json::Value {
+    serde_json::json!({"analog": analog, "usb": usb, "bank": bank})
+}
+
+fn xair_route_json(route: &openfader_proto_xair::input_routing::InputRoute) -> serde_json::Value {
+    route_json([route.analog, route.usb, route.bank])
+}
+
+fn xair_route_from_json(
+    value: &serde_json::Value,
+    error: &str,
+) -> anyhow::Result<openfader_proto_xair::input_routing::InputRoute> {
+    let field = |key: &str| -> anyhow::Result<i32> {
+        Ok(i32::try_from(
+            value[key]
+                .as_i64()
+                .ok_or_else(|| anyhow::anyhow!("{error}"))?,
+        )?)
+    };
+    Ok(openfader_proto_xair::input_routing::InputRoute {
+        analog: field("analog")?,
+        usb: field("usb")?,
+        bank: field("bank")?,
+    })
+}
+
+/// X-Air analog selector label (`0..=15` mic, `16..=17` aux, `18` off).
+fn xair_analog_label(analog: i32) -> Option<String> {
+    match analog {
+        0..=15 => Some(format!("Mic {}", analog + 1)),
+        16..=17 => Some(format!("Aux {}", analog - 15)),
+        18 => Some("-".to_string()),
+        _ => None,
+    }
+}
+
+/// Reject a write when any stored companion field no longer matches the desk.
+async fn xair_expect(
+    driver: &openfader_proto_xair::XAirDriver,
+    strip: StripId,
+    expected: &BTreeMap<String, ParamValue>,
+    message: &str,
+) -> anyhow::Result<()> {
+    for (id, wanted) in expected {
+        anyhow::ensure!(
+            MixerDriver::get_param(driver, strip, id).await? == *wanted,
+            "{message}"
+        );
+    }
+    Ok(())
 }
 
 fn is_xair_bus_send(param: &str) -> bool {

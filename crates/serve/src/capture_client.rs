@@ -125,14 +125,6 @@ impl CaptureClient {
             ready,
         }
     }
-    async fn request(
-        &self,
-        value: Value,
-        state: &'static str,
-        deadline: Instant,
-    ) -> Result<Value, String> {
-        self.request_kind(value, state, deadline, true).await
-    }
     /// Soft requests keep the helper alive: a helper-side failure comes back as
     /// a value with an `error` field instead of terminating the session.
     async fn request_kind(
@@ -159,25 +151,7 @@ impl CaptureClient {
             .map_err(|_| "capture helper terminated".to_string())?
     }
     pub async fn commit(&self, generation: u64, take_id: &str) -> Result<Value, String> {
-        self.commit_named(generation, take_id, None).await
-    }
-    pub async fn commit_named(
-        &self,
-        generation: u64,
-        take_id: &str,
-        name: Option<&str>,
-    ) -> Result<Value, String> {
-        self.commit_with_channels(generation, take_id, name, None)
-            .await
-    }
-    pub async fn commit_with_channels(
-        &self,
-        generation: u64,
-        take_id: &str,
-        name: Option<&str>,
-        channel_names: Option<&[String]>,
-    ) -> Result<Value, String> {
-        self.commit_with_mapping(generation, take_id, name, channel_names, None)
+        self.commit_value(generation, take_id, None, None, None, true)
             .await
     }
     pub async fn commit_with_mapping(
@@ -299,13 +273,7 @@ impl CaptureClient {
         self.generation
     }
     pub async fn status(&self) -> Result<Value, String> {
-        self.request_kind(
-            json!({"op":"status", "generation":self.generation}),
-            "STATUS",
-            Instant::now() + OP_TIMEOUT,
-            false,
-        )
-        .await
+        self.status_soft(Instant::now() + OP_TIMEOUT).await
     }
     /// Status for the background health timer. A timeout must not terminate a
     /// session that may still be recording; the caller keeps last known state.
@@ -319,10 +287,11 @@ impl CaptureClient {
         .await
     }
     pub async fn stop(&self, deadline: Instant) -> Result<Value, String> {
-        self.request(
+        self.request_kind(
             json!({"op":"stop", "generation":self.generation}),
             "STOPPED",
             deadline,
+            true,
         )
         .await
     }

@@ -8,28 +8,12 @@ class _InputTab extends StatelessWidget {
   Future<void> _confirmPhantom(BuildContext context) async {
     final current = store.paramBool('phantom');
     if (!store.supports('phantom') || current == null) return;
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final key = store.stripKey;
+    final sameStrip = _sameStrip(store);
     final name = store.displayName;
-    Object sourceContext() {
-      final source = store.source;
-      return (
-        source.sourceA,
-        source.sourceB,
-        source.selected,
-        source.usbReturn,
-        source.srcName,
-        source.srcGroup,
-      );
-    }
-
-    final target = sourceContext();
+    final target = _sourceContext(store);
     bool targetCurrent() =>
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == accessEpoch &&
-        store.stripKey == key &&
-        sourceContext() == target &&
+        sameStrip() &&
+        _sourceContext(store) == target &&
         store.supports('phantom') &&
         store.paramBool('phantom') == current;
     final confirmed = await showConsoleDialog<bool>(
@@ -138,13 +122,7 @@ class _InputTab extends StatelessWidget {
   }
 
   Future<void> _editSources(BuildContext context) async {
-    final epoch = store.connectionEpoch;
-    final access = store.controlAccessEpoch;
-    final key = store.stripKey;
-    bool current() =>
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == access &&
-        store.stripKey == key;
+    final current = _sameStrip(store);
     await showAnchoredPopover<void>(
       context,
       (popupContext) => ListenableBuilder(
@@ -315,9 +293,7 @@ class _InputTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
     final src = store.source;
-    final sourceEpoch = store.connectionEpoch;
-    final sourceAccess = store.controlAccessEpoch;
-    final sourceKey = store.stripKey;
+    final sameSourceStrip = _sameStrip(store);
     Widget sourceKeyControl(int index, String label) => SizedBox(
       width: AppDesign.touchTarget,
       child: ConsoleKey(
@@ -330,9 +306,7 @@ class _InputTab extends StatelessWidget {
         onPressed: store.supports('source_select') && src.selected != null
             ? () {
                 final current = store.source;
-                if (store.connectionEpoch == sourceEpoch &&
-                    store.controlAccessEpoch == sourceAccess &&
-                    store.stripKey == sourceKey &&
+                if (sameSourceStrip() &&
                     current.sourceA == src.sourceA &&
                     current.sourceB == src.sourceB &&
                     current.selected == src.selected &&
@@ -347,25 +321,30 @@ class _InputTab extends StatelessWidget {
     final pre = store.preamp;
     final hasSource =
         store.inputSource != null ||
-        store.paramApplies('source') ||
-        store.paramApplies('source_a') ||
-        store.paramApplies('usbreturn') ||
-        store.paramApplies('provider:input_mode') ||
-        store.paramApplies('provider:source_auto');
-    final hasPreamp =
-        store.paramApplies('gain') ||
-        store.paramApplies('trim') ||
-        store.paramApplies('polarity') ||
-        store.paramApplies('phantom') ||
-        store.paramApplies('provider:input_balance') ||
-        store.paramApplies('provider:width');
-    final hasSignalPath =
-        store.hasDelay ||
-        store.paramApplies('delay_ms') ||
+        const [
+          'source',
+          'source_a',
+          'usbreturn',
+          'provider:input_mode',
+          'provider:source_auto',
+        ].any(store.paramApplies);
+    final hasPreamp = const [
+      'gain',
+      'trim',
+      'polarity',
+      'phantom',
+      'provider:input_balance',
+      'provider:width',
+    ].any(store.paramApplies);
+    final hasInsert =
         store.inputInserts.isNotEmpty ||
-        store.paramApplies('insert_on') ||
-        store.paramApplies('insert_sel') ||
-        store.paramApplies('provider:insert_position');
+        const [
+          'insert_on',
+          'insert_sel',
+          'provider:insert_position',
+        ].any(store.paramApplies);
+    final hasSignalPath =
+        store.hasDelay || store.paramApplies('delay_ms') || hasInsert;
     final hasAssignments =
         store.supports('automix_group') ||
         store.paramApplies('lr_assign') ||
@@ -376,6 +355,17 @@ class _InputTab extends StatelessWidget {
         store.automixSettings.isNotEmpty ||
         store.paramApplies('automix_weight') ||
         store.paramApplies('provider:automix_gain');
+
+    Widget onOffRow(String leaf, String label) {
+      final on = store.paramBool(leaf) == true;
+      return _InputToggleRow(
+        label: label,
+        value: on ? 'On' : 'Off',
+        active: on,
+        enabled: store.supports(leaf),
+        onTap: () => store.cmdParam(leaf, store.paramBool(leaf) != true),
+      );
+    }
 
     Widget sourceAssignments() => Builder(
       builder: (anchor) => ConsoleKey(
@@ -454,18 +444,7 @@ class _InputTab extends StatelessWidget {
         ],
         if (store.paramApplies('provider:source_auto')) ...[
           const SizedBox(height: 8),
-          _InputToggleRow(
-            label: 'Auto alternate source',
-            value: store.paramBool('provider:source_auto') == true
-                ? 'On'
-                : 'Off',
-            active: store.paramBool('provider:source_auto') == true,
-            enabled: store.supports('provider:source_auto'),
-            onTap: () => store.cmdParam(
-              'provider:source_auto',
-              store.paramBool('provider:source_auto') != true,
-            ),
-          ),
+          onOffRow('provider:source_auto', 'Auto alternate source'),
         ],
       ],
     );
@@ -589,11 +568,7 @@ class _InputTab extends StatelessWidget {
       children: [
         if (store.hasDelay) ...[
           _InputDelayControl(store: store, onFocus: onFocus),
-          if (store.inputInserts.isNotEmpty ||
-              store.paramApplies('insert_on') ||
-              store.paramApplies('insert_sel') ||
-              store.paramApplies('provider:insert_position'))
-            const SizedBox(height: 12),
+          if (hasInsert) const SizedBox(height: 12),
         ],
         // Native delay leaves without a structured unit codec (X32
         // `delay/time` 0.3..500 ms, protocol reference v4.09-02): generic direct
@@ -605,17 +580,7 @@ class _InputTab extends StatelessWidget {
             label: 'Delay',
             inlineLabel: true,
             onFocus: onFocus,
-            trailing: _ProcessingButton(
-              label: 'On',
-              active: store.paramBool('delay_on') == true,
-              semanticsLabel: 'Delay enabled',
-              onTap: store.supports('delay_on')
-                  ? () => store.cmdParam(
-                      'delay_on',
-                      store.paramBool('delay_on') != true,
-                    )
-                  : null,
-            ),
+            trailing: _delayOnButton(store),
           ),
           const SizedBox(height: 12),
         ],
@@ -659,16 +624,7 @@ class _InputTab extends StatelessWidget {
           ],
         // Provider-labelled simple insert controls supplement the richer surface.
         if (store.inputInserts.isEmpty && store.paramApplies('insert_on')) ...[
-          _InputToggleRow(
-            label: 'Insert',
-            value: store.paramBool('insert_on') == true ? 'On' : 'Off',
-            active: store.paramBool('insert_on') == true,
-            enabled: store.supports('insert_on'),
-            onTap: () => store.cmdParam(
-              'insert_on',
-              store.paramBool('insert_on') != true,
-            ),
-          ),
+          onOffRow('insert_on', 'Insert'),
           if (store.paramApplies('insert_sel') ||
               store.paramApplies('provider:insert_position'))
             const SizedBox(height: 8),
@@ -760,13 +716,11 @@ class _InputTab extends StatelessWidget {
           ],
           for (var i = 0; i < store.sends.length; i++) ...[
             if (i > 0) const SizedBox(height: AppDesign.spaceXs),
-            _InputSendSurface(
-              child: _ProcessingSend(
-                store: store,
-                send: store.sends[i],
-                wide: wide,
-                onFocus: onFocus,
-              ),
+            _ProcessingSend(
+              store: store,
+              send: store.sends[i],
+              wide: wide,
+              onFocus: onFocus,
             ),
           ],
         ],
@@ -922,15 +876,14 @@ class _InputToggleRow extends StatelessWidget {
   }
 }
 
-class _InputSendSurface extends StatelessWidget {
-  final Widget child;
-  const _InputSendSurface({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return child;
-  }
-}
+Widget _delayOnButton(ChannelStore store) => _ProcessingButton(
+  label: 'On',
+  active: store.paramBool('delay_on') == true,
+  semanticsLabel: 'Delay enabled',
+  onTap: store.supports('delay_on')
+      ? () => store.cmdParam('delay_on', store.paramBool('delay_on') != true)
+      : null,
+);
 
 class _InputDelayControl extends StatelessWidget {
   final ChannelStore store;
@@ -940,14 +893,10 @@ class _InputDelayControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final snapshot = store.delay;
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final key = store.stripKey;
+    final sameStrip = _sameStrip(store);
     bool current() =>
         snapshot != null &&
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == accessEpoch &&
-        store.stripKey == key &&
+        sameStrip() &&
         store.delay?.context == snapshot.context;
     String readout(ChannelDelayVm value) =>
         '${value.value.toStringAsFixed(value.precision)} ${value.unitLabel}';
@@ -995,17 +944,7 @@ class _InputDelayControl extends StatelessWidget {
             apply(value);
             focus();
           },
-          trailing: _ProcessingButton(
-            label: 'On',
-            active: store.paramBool('delay_on') == true,
-            semanticsLabel: 'Delay enabled',
-            onTap: store.supports('delay_on')
-                ? () => store.cmdParam(
-                    'delay_on',
-                    store.paramBool('delay_on') != true,
-                  )
-                : null,
-          ),
+          trailing: _delayOnButton(store),
         ),
         const SizedBox(height: 7),
         _ParameterChoices(
@@ -1052,6 +991,7 @@ class _InputPreampControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final metadata = store.paramMetadata(leaf);
     final range = _inputRange(metadata);
     final value = store.paramNum(leaf);
@@ -1087,9 +1027,7 @@ class _InputPreampControl extends StatelessWidget {
       compact: true,
       inline: inlineLabel,
       showLabel: inlineLabel,
-      color: leaf == 'gain'
-          ? ConsolePalette.of(context).mute
-          : ConsolePalette.of(context).success,
+      color: leaf == 'gain' ? palette.mute : palette.success,
       fillFromStart: true,
       solidFill: true,
       value: value ?? range?.min ?? 0,

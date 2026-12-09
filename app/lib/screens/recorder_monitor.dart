@@ -64,6 +64,11 @@ class RecorderMonitorController extends ChangeNotifier {
     notifyListeners();
   }
 
+  void _editAndApply(void Function(_MonitorConfig config) change) {
+    _edit(change);
+    apply();
+  }
+
   Map<String, dynamic> get _monitor => store.state['monitor'] is Map
       ? Map<String, dynamic>.from(store.state['monitor'] as Map)
       : const <String, dynamic>{};
@@ -120,9 +125,6 @@ class RecorderMonitorController extends ChangeNotifier {
 
   /// True when this host lists monitor outputs at all.
   bool get hostCanMonitor => _outputs.isNotEmpty;
-
-  /// True when a monitor output is chosen.
-  bool get hasOutput => _config.outputDeviceId.isNotEmpty;
 
   /// Why per-input monitor settings cannot be changed now, or null.
   String? get editReason {
@@ -193,15 +195,12 @@ class RecorderMonitorController extends ChangeNotifier {
     }
   }
 
-  Future<void> _start() async {
-    await store.command('start_monitor');
-    if (_disposed) return;
-    _actionError = store.error;
-    notifyListeners();
-  }
+  Future<void> _start() => _run('start_monitor');
 
-  Future<void> stop() async {
-    await store.command('stop_monitor');
+  Future<void> stop() => _run('stop_monitor');
+
+  Future<void> _run(String action) async {
+    await store.command(action);
     if (_disposed) return;
     _actionError = store.error;
     notifyListeners();
@@ -259,11 +258,9 @@ class RecorderMonitorPanel extends StatelessWidget {
         context,
         monitor: monitor,
         outputs: outputs,
-        outputsError: outputsError,
         config: config,
         endpoint: endpoint,
         active: active,
-        enabled: enabled,
         busy: busy,
         ready: ready,
         startReason: startReason,
@@ -276,11 +273,9 @@ class RecorderMonitorPanel extends StatelessWidget {
     BuildContext context, {
     required Map<String, dynamic> monitor,
     required List<Map<String, dynamic>> outputs,
-    required String? outputsError,
     required _MonitorConfig config,
     required Map<String, dynamic>? endpoint,
     required bool active,
-    required int enabled,
     required bool busy,
     required bool ready,
     required String? startReason,
@@ -315,12 +310,9 @@ class RecorderMonitorPanel extends StatelessWidget {
                 ],
                 onChanged: busy || outputs.isEmpty
                     ? null
-                    : (id) {
-                        controller._edit(
-                          (config) => config.outputDeviceId = id,
-                        );
-                        controller.apply();
-                      },
+                    : (id) => controller._editAndApply(
+                        (config) => config.outputDeviceId = id,
+                      ),
               ),
             ),
             ConsoleIconButton(
@@ -344,12 +336,9 @@ class RecorderMonitorPanel extends StatelessWidget {
               selected: config.muted,
               onPressed: busy
                   ? null
-                  : () {
-                      controller._edit(
-                        (config) => config.muted = !config.muted,
-                      );
-                      controller.apply();
-                    },
+                  : () => controller._editAndApply(
+                      (config) => config.muted = !config.muted,
+                    ),
               child: Icon(config.muted ? Icons.volume_off : Icons.volume_up),
             ),
             ConsoleIconButton(
@@ -358,12 +347,9 @@ class RecorderMonitorPanel extends StatelessWidget {
               selected: config.autoStart,
               onPressed: busy
                   ? null
-                  : () {
-                      controller._edit(
-                        (config) => config.autoStart = !config.autoStart,
-                      );
-                      controller.apply();
-                    },
+                  : () => controller._editAndApply(
+                      (config) => config.autoStart = !config.autoStart,
+                    ),
               child: const Icon(Icons.restart_alt),
             ),
             Builder(
@@ -447,22 +433,13 @@ class _DiagnosticsPopover extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _DiagnosticRow(
-              label: 'Dropped',
-              value: _counter(monitor['dropped_frames']),
-            ),
-            _DiagnosticRow(
-              label: 'Underrun',
-              value: _counter(monitor['underrun_frames']),
-            ),
-            _DiagnosticRow(
-              label: 'Clipped',
-              value: _counter(monitor['clipped_frames']),
-            ),
-            _DiagnosticRow(
-              label: 'Queued',
-              value: _counter(monitor['queue_frames']),
-            ),
+            for (final (label, key) in const [
+              ('Dropped', 'dropped_frames'),
+              ('Underrun', 'underrun_frames'),
+              ('Clipped', 'clipped_frames'),
+              ('Queued', 'queue_frames'),
+            ])
+              _DiagnosticRow(label: label, value: _counter(monitor[key])),
             _DiagnosticRow(
               label: 'Clock drift',
               value: _drift(monitor['drift_ppm']),

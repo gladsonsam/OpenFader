@@ -75,6 +75,25 @@ impl std::fmt::Display for ArchivePrecondition {
 impl std::error::Error for ArchivePrecondition {}
 
 /// An existing journal always blocks another transition until it is restored.
+/// Every recorded selector still holds its prior value, or the value a
+/// confirmed attempt wrote.
+async fn ensure_recoverable(
+    provider: &mut impl RoutingProvider,
+    changes: &[Change],
+) -> anyhow::Result<()> {
+    for change in changes {
+        provider.check_cancelled()?;
+        let current = provider.read(&change.key).await?;
+        anyhow::ensure!(
+            current == change.before
+                || (change.attempted && !change.skipped && current == change.after),
+            "routing conflict: {}",
+            change.key
+        );
+    }
+    Ok(())
+}
+
 pub struct RoutingTransaction {
     path: PathBuf,
 }
@@ -192,16 +211,7 @@ impl RoutingTransaction {
         // Check the entire set before restoring anything, so an already visible
         // conflict does not cause a partial recovery. Independent controllers can
         // still race these reads; OSC has no atomic compare-and-swap.
-        for change in &changes {
-            provider.check_cancelled()?;
-            let current = provider.read(&change.key).await?;
-            anyhow::ensure!(
-                current == change.before
-                    || (change.attempted && !change.skipped && current == change.after),
-                "routing conflict: {}",
-                change.key
-            );
-        }
+        ensure_recoverable(provider, &changes).await?;
         for change in changes.iter().rev() {
             provider.check_cancelled()?;
             anyhow::ensure!(
@@ -221,7 +231,6 @@ impl RoutingTransaction {
             provider
                 .write_if_expected(&change.key, change.after, change.before)
                 .await?;
-            provider.check_cancelled()?;
             provider.check_cancelled()?;
             if provider.read(&change.key).await? != change.before {
                 anyhow::bail!("routing restore not confirmed: {}", change.key);
@@ -247,16 +256,7 @@ impl RoutingTransaction {
         );
         provider.check_cancelled()?;
         let identity = provider.identity().await?;
-        for change in &changes {
-            provider.check_cancelled()?;
-            let current = provider.read(&change.key).await?;
-            anyhow::ensure!(
-                current == change.before
-                    || (change.attempted && !change.skipped && current == change.after),
-                "routing conflict: {}",
-                change.key
-            );
-        }
+        ensure_recoverable(provider, &changes).await?;
         provider.check_cancelled()?;
         anyhow::ensure!(provider.identity().await? == identity, "session changed");
         self.replace(&identity, &changes)

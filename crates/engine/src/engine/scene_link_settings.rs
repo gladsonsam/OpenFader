@@ -122,9 +122,7 @@ fn cached_controls(
 impl Engine {
     fn check_link_capture(&self, driver: &str, generation: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
+            self.session_live(driver, generation),
             "desk changed during link settings capture"
         );
         Ok(())
@@ -149,9 +147,7 @@ impl Engine {
                 for member in pair {
                     anyhow::ensure!(
                         seen.insert(member)
-                            && topo.iter().any(|f| f.kind == openfader_core::StripKind::In
-                                && usize::from(member) >= f.first
-                                && usize::from(member) < f.first + f.count),
+                            && strip_is_kind(&topo, StripKind::In, usize::from(member)),
                         "input link capture topology invalid"
                     );
                 }
@@ -251,13 +247,10 @@ impl Engine {
         driver: &str,
         check: Check<'_>,
     ) -> anyhow::Result<Option<PreparedLinks>> {
-        let Some(saved) = saved.filter(|s| s.provider == driver).filter(|_| {
-            scope.is_none_or(|s| {
-                s.globals
-                    .as_ref()
-                    .is_some_and(|g| g.iter().any(|id| id == "link_settings"))
-            })
-        }) else {
+        let Some(saved) = saved
+            .filter(|s| s.provider == driver)
+            .filter(|_| scope.is_none_or(|s| s.names_global("link_settings")))
+        else {
             return Ok(None);
         };
         crate::local_library::validate_stored_link_settings(saved, "link_settings")

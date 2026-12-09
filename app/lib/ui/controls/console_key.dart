@@ -12,9 +12,6 @@ enum ConsoleKeyTone {
   /// Default selected key, filled with the accent.
   neutral,
 
-  /// Legacy alias for the default selected accent.
-  pale,
-
   /// Accent (lime by default). Green is the ON colour.
   accent,
 
@@ -74,12 +71,11 @@ class RubberKeySkin {
   factory RubberKeySkin.filled(
     ConsolePalette p,
     Color fill,
-    Color text, {
-    Color? edge,
-  }) => RubberKeySkin(
+    Color text,
+  ) => RubberKeySkin(
     fill: fill,
     text: text,
-    edge: edge ?? Color.lerp(fill, p.keyEdgeShade, .4),
+    edge: Color.lerp(fill, p.keyEdgeShade, .4),
     highlight: p.keyHighlight,
   );
 
@@ -91,7 +87,6 @@ class RubberKeySkin {
     if (!on) return RubberKeySkin.off(p);
     return switch (tone) {
       ConsoleKeyTone.neutral ||
-      ConsoleKeyTone.pale ||
       ConsoleKeyTone.accent => RubberKeySkin.filled(p, p.accent, p.onAccent),
       ConsoleKeyTone.danger ||
       ConsoleKeyTone.mute => RubberKeySkin.filled(p, p.mute, p.onDanger),

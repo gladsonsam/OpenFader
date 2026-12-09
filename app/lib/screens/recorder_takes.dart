@@ -138,10 +138,11 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                           final current = id == _selected;
                           final date = widget.dateOf(take);
                           final tracks = recorderChannelCount(take);
+                          final name = widget.nameOf(take);
                           return _TakeRow(
                             palette: p,
                             current: current,
-                            name: widget.nameOf(take),
+                            name: name,
                             detail: [
                               if (date.isNotEmpty) date,
                               if (tracks > 0) '$tracks tracks',
@@ -154,8 +155,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                             action: complete
                                 ? ConsoleKey(
                                     label: 'Open',
-                                    semanticLabel:
-                                        'Open ${widget.nameOf(take)}',
+                                    semanticLabel: 'Open $name',
                                     on: current,
                                     tone: ConsoleKeyTone.accent,
                                     width: 96,
@@ -167,8 +167,7 @@ class _RecorderTakesState extends State<_RecorderTakes> {
                                   )
                                 : ConsoleKey(
                                     label: 'Recover',
-                                    semanticLabel:
-                                        'Recover ${widget.nameOf(take)}',
+                                    semanticLabel: 'Recover $name',
                                     width: 96,
                                     onPressed: reasons.recover == null
                                         ? () => _pop(
@@ -261,10 +260,7 @@ class _TakeRow extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(width: AppDesign.spaceMd),
-                ConsoleText(
-                  duration,
-                  role: ConsoleTextRole.parameterValue,
-                ),
+                ConsoleText(duration, role: ConsoleTextRole.parameterValue),
                 const SizedBox(width: AppDesign.spaceLg),
                 action,
               ],

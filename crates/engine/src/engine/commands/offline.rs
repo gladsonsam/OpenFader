@@ -57,8 +57,7 @@ impl Engine {
                 }
                 policy.allow_recall()?;
                 self.offline_push_apply(writer, out).await?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 self.push_state_with_by(writer, out).await;
                 Ok(None)
             }

@@ -83,8 +83,7 @@ impl Engine {
                         },
                     );
                 }
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 out.push(self.locks_message());
                 Ok(None)
             }
@@ -98,8 +97,7 @@ impl Engine {
                         let mut locks = self.locks.write().unwrap();
                         locks.remove(&ch);
                     }
-                    self.note_write(writer);
-                    self.touch_holder_locks(writer);
+                    self.note_writer_activity(writer);
                     out.push(self.locks_message());
                 }
                 // Unlocking an unlocked/expired strip is a no-op success.

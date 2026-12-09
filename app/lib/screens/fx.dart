@@ -159,6 +159,10 @@ class _U4FxPageState extends State<U4FxPage> {
             final readout = selected == null
                 ? null
                 : _selectedReadout(context, selected);
+            void focusOn(String id) => setState(() {
+              _focusedTarget = selected!.key;
+              _focusedId = id;
+            });
             final readoutSession = store.controlSession;
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (mounted && readoutSession == store.controlSession) {
@@ -223,10 +227,7 @@ class _U4FxPageState extends State<U4FxPage> {
                                 _LegacyFxDetail(
                                   store: store,
                                   slot: slot,
-                                  onFocus: (id) => setState(() {
-                                    _focusedTarget = selected.key;
-                                    _focusedId = id;
-                                  }),
+                                  onFocus: focusOn,
                                 )
                               else
                                 _NativeFxDetail(
@@ -235,10 +236,7 @@ class _U4FxPageState extends State<U4FxPage> {
                                   focusedId: _focusedTarget == selected.key
                                       ? _focusedId
                                       : null,
-                                  onFocus: (id) => setState(() {
-                                    _focusedTarget = selected.key;
-                                    _focusedId = id;
-                                  }),
+                                  onFocus: focusOn,
                                 ),
                             ],
                           ],
@@ -280,17 +278,17 @@ class _U4FxPageState extends State<U4FxPage> {
           : knob == null
           ? null
           : () async {
-              if (!mounted ||
-                  _focusedTarget != target.key ||
-                  _focusedId != knob.id ||
-                  store.selected >= store.slots.length ||
-                  store.slots[store.selected].slot != target.slot?.slot ||
-                  store.slots[store.selected].type != target.slot?.type) {
-                return;
-              }
+              final slot = target.slot!;
+              bool sameKnob() =>
+                  mounted &&
+                  _focusedTarget == target.key &&
+                  _focusedId == knob.id &&
+                  store.selected < store.slots.length &&
+                  store.slots[store.selected].slot == slot.slot &&
+                  store.slots[store.selected].type == slot.type;
+              if (!sameKnob()) return;
               final epoch = store.controlAccessEpoch;
               final session = store.controlSession;
-              final slot = target.slot!;
               final double? value;
               if (knob.choices.isNotEmpty) {
                 final choice = await showCompactChoiceDialog<int>(
@@ -301,14 +299,9 @@ class _U4FxPageState extends State<U4FxPage> {
                   selected: (index) => index.toDouble() == knob.entryValue,
                   changes: store,
                   isCurrent: () =>
-                      mounted &&
                       epoch == store.controlAccessEpoch &&
                       session == store.controlSession &&
-                      _focusedTarget == target.key &&
-                      _focusedId == knob.id &&
-                      store.selected < store.slots.length &&
-                      store.slots[store.selected].slot == slot.slot &&
-                      store.slots[store.selected].type == slot.type &&
+                      sameKnob() &&
                       store.knobs.any(
                         (candidate) =>
                             candidate.id == knob.id &&
@@ -325,18 +318,13 @@ class _U4FxPageState extends State<U4FxPage> {
                   max: knob.entryMax,
                 );
               }
-              if (!mounted ||
-                  value == null ||
+              if (value == null ||
                   epoch != store.controlAccessEpoch ||
                   session != store.controlSession ||
                   !value.isFinite ||
                   value < knob.entryMin ||
                   value > knob.entryMax ||
-                  _focusedTarget != target.key ||
-                  _focusedId != knob.id ||
-                  store.selected >= store.slots.length ||
-                  store.slots[store.selected].slot != slot.slot ||
-                  store.slots[store.selected].type != slot.type ||
+                  !sameKnob() ||
                   !store.knobs.any(
                     (k) =>
                         k.id == knob.id &&
@@ -506,7 +494,15 @@ class _NativeFxDetail extends StatelessWidget {
     if (!store.destinationControlIsCurrent(control)) return;
     final value = control.wireValue(candidate);
     if (value == null) return;
-    final error = await store.setDestinationControl(control, value);
+    await _report(context, store.setDestinationControl(control, value));
+  }
+
+  /// Shows a rejected write beside the controls.
+  static Future<void> _report(
+    BuildContext context,
+    Future<String?> result,
+  ) async {
+    final error = await result;
     if (context.mounted && error != null) {
       InlineFeedbackScope.show(context, error);
     }
@@ -593,19 +589,15 @@ class _NativeFxDetail extends StatelessWidget {
                             '${control.authority == 'accepted' ? ' (unconfirmed)' : ''}',
                         active: control.value == control.choices.last.value,
                         onTap: store.destinationControlIsCurrent(control)
-                            ? () async {
-                                final next =
-                                    control.value == control.choices.first.value
-                                    ? control.choices.last.value
-                                    : control.choices.first.value;
-                                final error = await store.setDestinationControl(
+                            ? () => _report(
+                                context,
+                                store.setDestinationControl(
                                   control,
-                                  next,
-                                );
-                                if (context.mounted && error != null) {
-                                  InlineFeedbackScope.show(context, error);
-                                }
-                              }
+                                  control.value == control.choices.first.value
+                                      ? control.choices.last.value
+                                      : control.choices.first.value,
+                                ),
+                              )
                             : null,
                       ),
                     ),
@@ -675,14 +667,10 @@ class _NativeFxDetail extends StatelessWidget {
                         : 'Tap ${control.label}',
                     active: false,
                     onTap: store.destinationControlIsCurrent(control)
-                        ? () async {
-                            final error = await store.tapDestinationControl(
-                              control,
-                            );
-                            if (context.mounted && error != null) {
-                              InlineFeedbackScope.show(context, error);
-                            }
-                          }
+                        ? () => _report(
+                            context,
+                            store.tapDestinationControl(control),
+                          )
                         : null,
                   ),
                 ),

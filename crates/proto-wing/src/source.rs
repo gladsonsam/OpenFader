@@ -3,7 +3,9 @@
 //! Mode writes carry the captured source identity and optionally old mode.
 use crate::{
     mapping::{mapping, Mapping, WireKind},
-    native, WingDriver, ROUTING_GROUPS,
+    native,
+    presentation::choice,
+    WingDriver, ROUTING_GROUPS,
 };
 use anyhow::{ensure, Context};
 use openfader_core::{params::*, ParamValue, StripId};
@@ -291,18 +293,9 @@ pub const PRESENTATIONS: &[ParamPresentation] = &[ParamPresentation {
     id: EFFECTIVE,
     when: None,
     choices: &[
-        ParamChoice {
-            value: 0.,
-            label: "Mono",
-        },
-        ParamChoice {
-            value: 1.,
-            label: "Stereo",
-        },
-        ParamChoice {
-            value: 2.,
-            label: "Mid/side",
-        },
+        choice(0., "Mono"),
+        choice(1., "Stereo"),
+        choice(2., "Mid/side"),
     ],
     value_labels: &[],
     limiter_value: None,

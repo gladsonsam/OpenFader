@@ -115,9 +115,6 @@ abstract final class AppDesign {
   static const phoneBreakpoint = 700.0;
   static const compactToolbarBreakpoint = 800.0;
   static const settingsSidebarBreakpoint = 900.0;
-  static const recorderTitleBreakpoint = 360.0;
-  static const recorderTimecodeWidth = 128.0;
-  static const recorderCompactTimecodeWidth = 104.0;
   static const menuConstraints = BoxConstraints(
     minWidth: 224,
     maxWidth: 320,

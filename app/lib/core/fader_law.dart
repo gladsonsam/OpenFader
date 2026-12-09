@@ -189,13 +189,6 @@ const Map<String, FaderLaw> _laws = {
 /// Registered provider law, or null when no conversion is known.
 FaderLaw? lawForDriver(String? driver) => _laws[driver];
 
-String formatDb(double db) {
-  if (!db.isFinite || db <= floorDb) return '-inf';
-  final rounded = (db * 10).round() / 10;
-  if (rounded == 0) return '0.0';
-  return '${db >= 0 ? '+' : ''}${db.toStringAsFixed(1)}';
-}
-
 /// Max design-to-xair deviation in dB over a sweep (the mismatch report).
 ({double maxDb, double atF}) maxLawDeviation([int samples = 1001]) {
   var maxDb = 0.0;

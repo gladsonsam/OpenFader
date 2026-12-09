@@ -39,6 +39,9 @@ pub(super) enum Control {
     DetachMonitor,
 }
 
+// Payloads are never read: they only carry ownership back to the control
+// thread so that dropping them never happens in the callback.
+#[allow(dead_code)]
 pub(super) enum Retired {
     /// The whole recorder slot, including its shared signal Arcs, so no
     /// reference count is touched on the callback thread.
@@ -65,6 +68,17 @@ pub(super) struct StreamSignal {
     pub failed: Arc<AtomicBool>,
     pub reason: Arc<AtomicU32>,
     pub native_error: Arc<Mutex<Option<String>>>,
+}
+
+impl StreamSignal {
+    pub(super) fn native_error_text(&self) -> String {
+        self.native_error
+            .lock()
+            .unwrap()
+            .as_deref()
+            .unwrap_or("unknown native device error")
+            .to_owned()
+    }
 }
 
 /// Time for a held input peak to fall to 1/e. Long enough for a client polling
@@ -254,20 +268,27 @@ impl ControlLink {
         false
     }
 
-    fn wait_for(
+    /// Send one command and wait for the callback's matching reply. A sink
+    /// returned by a detach is dropped here, on the control thread.
+    fn command(
         &mut self,
+        control: Control,
         matched: impl Fn(&Retired) -> bool,
+        (queue_full, no_ack): (&str, &str),
         attempts: usize,
         delay: Duration,
-    ) -> bool {
+    ) -> io::Result<()> {
+        if !self.send(control) {
+            return Err(super::error(queue_full));
+        }
         for _ in 0..attempts {
             match self.retired_rx.pop() {
-                Ok(item) if matched(&item) => return true,
+                Ok(item) if matched(&item) => return Ok(()),
                 Ok(_) => continue,
                 Err(_) => thread::sleep(delay),
             }
         }
-        false
+        Err(super::error(no_ack))
     }
 
     fn attach_recorder(
@@ -275,43 +296,29 @@ impl ControlLink {
         producer: rtrb::Producer<Frame>,
         signal: RecorderSignal,
     ) -> io::Result<()> {
-        if !self.send(Control::AttachRecorder(producer, signal)) {
-            return Err(super::error("capture control queue is full"));
-        }
-        if !self.wait_for(
+        self.command(
+            Control::AttachRecorder(producer, signal),
             |r| matches!(r, Retired::AttachedRecorder),
+            (
+                "capture control queue is full",
+                "capture callback did not acknowledge recorder attach",
+            ),
             ACK_ATTEMPTS,
             ACK_DELAY,
-        ) {
-            return Err(super::error(
-                "capture callback did not acknowledge recorder attach",
-            ));
-        }
-        Ok(())
+        )
     }
 
     fn detach_recorder_with(&mut self, attempts: usize, delay: Duration) -> io::Result<()> {
-        if !self.send(Control::DetachRecorder) {
-            return Err(super::error(
+        self.command(
+            Control::DetachRecorder,
+            |r| matches!(r, Retired::Recorder(_) | Retired::DetachedRecorder),
+            (
                 "capture control queue full; recorder detach unconfirmed",
-            ));
-        }
-        for _ in 0..attempts {
-            match self.retired_rx.pop() {
-                Ok(Retired::Recorder(recorder)) => {
-                    // Deallocation of the producer and its signal Arcs happens
-                    // here, on the control thread.
-                    drop(recorder);
-                    return Ok(());
-                }
-                Ok(Retired::DetachedRecorder) => return Ok(()),
-                Ok(_) => continue,
-                Err(_) => thread::sleep(delay),
-            }
-        }
-        Err(super::error(
-            "capture callback did not acknowledge recorder detach",
-        ))
+                "capture callback did not acknowledge recorder detach",
+            ),
+            attempts,
+            delay,
+        )
     }
 
     fn detach_recorder(&mut self) -> io::Result<()> {
@@ -319,41 +326,29 @@ impl ControlLink {
     }
 
     fn attach_monitor(&mut self, tap: Box<dyn Tap>) -> io::Result<()> {
-        if !self.send(Control::AttachMonitor(tap)) {
-            return Err(super::error("capture control queue is full"));
-        }
-        if !self.wait_for(
+        self.command(
+            Control::AttachMonitor(tap),
             |r| matches!(r, Retired::AttachedMonitor),
+            (
+                "capture control queue is full",
+                "capture callback did not acknowledge monitor attach",
+            ),
             ACK_ATTEMPTS,
             ACK_DELAY,
-        ) {
-            return Err(super::error(
-                "capture callback did not acknowledge monitor attach",
-            ));
-        }
-        Ok(())
+        )
     }
 
     fn detach_monitor_with(&mut self, attempts: usize, delay: Duration) -> io::Result<()> {
-        if !self.send(Control::DetachMonitor) {
-            return Err(super::error(
+        self.command(
+            Control::DetachMonitor,
+            |r| matches!(r, Retired::Monitor(_) | Retired::DetachedMonitor),
+            (
                 "capture control queue full; monitor detach unconfirmed",
-            ));
-        }
-        for _ in 0..attempts {
-            match self.retired_rx.pop() {
-                Ok(Retired::Monitor(tap)) => {
-                    drop(tap);
-                    return Ok(());
-                }
-                Ok(Retired::DetachedMonitor) => return Ok(()),
-                Ok(_) => continue,
-                Err(_) => thread::sleep(delay),
-            }
-        }
-        Err(super::error(
-            "capture callback did not acknowledge monitor detach",
-        ))
+                "capture callback did not acknowledge monitor detach",
+            ),
+            attempts,
+            delay,
+        )
     }
 
     fn detach_monitor(&mut self) -> io::Result<()> {

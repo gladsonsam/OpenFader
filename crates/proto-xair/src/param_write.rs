@@ -58,6 +58,21 @@ impl XAirDriver {
             .await
     }
 
+    /// One-argument write on the live session, re-authorized at dispatch.
+    async fn send_authorized(
+        &self,
+        addr: &str,
+        arg: OscType,
+        authorize: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let guard = self.session().await?;
+        guard
+            .as_ref()
+            .unwrap()
+            .send_checked(addr, vec![arg], authorize)
+            .await
+    }
+
     async fn driver_set_param_checked(
         &self,
         strip: StripId,
@@ -96,15 +111,7 @@ impl XAirDriver {
             ("name", ParamValue::Text(n))
                 if kind == openfader_core::StripKind::Bus && check.is_some() =>
             {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &strip_config_name(&root),
-                        vec![OscType::String(n)],
-                        &authorize,
-                    )
+                self.send_authorized(&strip_config_name(&root), OscType::String(n), &authorize)
                     .await
             }
             ("name", ParamValue::Text(n)) => self.set_name(strip, &n).await,
@@ -119,30 +126,14 @@ impl XAirDriver {
             }
             ("pan", ParamValue::Float(pan)) => {
                 let wire = mix::pan_to_wire(pan)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &format!("{root}/mix/pan"),
-                        vec![OscType::Float(wire)],
-                        &authorize,
-                    )
+                self.send_authorized(&format!("{root}/mix/pan"), OscType::Float(wire), &authorize)
                     .await
             }
             ("lr_assign", ParamValue::Bool(assigned)) => {
                 // No leaf on `/lr` (the `/lr/mix` container has no `lr`
                 // field) — the scope check above already confines this to
                 // channel/FX-return/bus strips.
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &mix::mix_lr(&root),
-                        vec![codec::bool_arg(assigned)],
-                        &authorize,
-                    )
+                self.send_authorized(&mix::mix_lr(&root), codec::bool_arg(assigned), &authorize)
                     .await
             }
             ("color", ParamValue::Float(v)) => {
@@ -170,35 +161,15 @@ impl XAirDriver {
                     .await
             }
             ("gate_on", ParamValue::Bool(on)) => {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &format!("{root}/gate/on"),
-                        vec![codec::bool_arg(on)],
-                        &authorize,
-                    )
+                self.send_authorized(&format!("{root}/gate/on"), codec::bool_arg(on), &authorize)
                     .await
             }
             ("comp_on", ParamValue::Bool(on)) => {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &format!("{root}/dyn/on"),
-                        vec![codec::bool_arg(on)],
-                        &authorize,
-                    )
+                self.send_authorized(&format!("{root}/dyn/on"), codec::bool_arg(on), &authorize)
                     .await
             }
             ("eq_on", ParamValue::Bool(on)) => {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(&eq::eq_on_r(&root), vec![codec::bool_arg(on)], &authorize)
+                self.send_authorized(&eq::eq_on_r(&root), codec::bool_arg(on), &authorize)
                     .await
             }
             (p, ParamValue::Float(v)) if p.starts_with("eq") => {
@@ -217,12 +188,7 @@ impl XAirDriver {
                     "type" => (eq::eq_type_r(&root, band)?, eq::eqtype_to_arg(v)?),
                     _ => anyhow::bail!("{}: unknown param {p:?}", self.name()),
                 };
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(&addr, vec![arg], &authorize)
-                    .await
+                self.send_authorized(&addr, arg, &authorize).await
             }
             (p, ParamValue::Float(v))
                 if matches!(p, "gate_mode" | "gate_key_src" | "gate_filter_type") =>
@@ -251,37 +217,24 @@ impl XAirDriver {
                         )?,
                     ),
                 };
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(&addr, vec![arg], &authorize)
-                    .await
+                self.send_authorized(&addr, arg, &authorize).await
             }
             ("gate_filter_on", ParamValue::Bool(on)) => {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &gate::gate_filter_on(&root),
-                        vec![codec::bool_arg(on)],
-                        &authorize,
-                    )
-                    .await
+                self.send_authorized(
+                    &gate::gate_filter_on(&root),
+                    codec::bool_arg(on),
+                    &authorize,
+                )
+                .await
             }
             ("gate_filter_freq", ParamValue::Float(v)) => {
                 let wire = gate::filter_hz_to_wire(v)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &gate::gate_filter_freq(&root),
-                        vec![OscType::Float(wire)],
-                        &authorize,
-                    )
-                    .await
+                self.send_authorized(
+                    &gate::gate_filter_freq(&root),
+                    OscType::Float(wire),
+                    &authorize,
+                )
+                .await
             }
             (p, ParamValue::Float(v)) if p.starts_with("gate_") => {
                 let addr = match p {
@@ -327,11 +280,7 @@ impl XAirDriver {
                     ),
                     _ => anyhow::bail!("{}: unknown param {p:?}", self.name()),
                 };
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(&addr.0, vec![OscType::Float(addr.1)], &authorize)
+                self.send_authorized(&addr.0, OscType::Float(addr.1), &authorize)
                     .await
             }
             (p, ParamValue::Float(v))
@@ -396,24 +345,12 @@ impl XAirDriver {
                         comp::lin_to_wire(v, comp::COMP_MIX_MIN, comp::COMP_MIX_MAX, "mix")?,
                     ),
                 };
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(&addr, vec![OscType::Float(wire)], &authorize)
+                self.send_authorized(&addr, OscType::Float(wire), &authorize)
                     .await
             }
             ("comp_ratio", ParamValue::Float(v)) => {
                 let idx = comp::ratio_to_index(v)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &comp::comp_ratio(&root),
-                        vec![OscType::Int(idx)],
-                        &authorize,
-                    )
+                self.send_authorized(&comp::comp_ratio(&root), OscType::Int(idx), &authorize)
                     .await
             }
             (p, ParamValue::Float(v))
@@ -444,49 +381,28 @@ impl XAirDriver {
                         comp::int_leaf_to_arg(v, 0, 8, "filter type")?,
                     ),
                 };
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(&addr, vec![arg], &authorize)
-                    .await
+                self.send_authorized(&addr, arg, &authorize).await
             }
             ("comp_auto", ParamValue::Bool(on)) => {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &comp::comp_auto(&root),
-                        vec![codec::bool_arg(on)],
-                        &authorize,
-                    )
+                self.send_authorized(&comp::comp_auto(&root), codec::bool_arg(on), &authorize)
                     .await
             }
             ("comp_filter_on", ParamValue::Bool(on)) => {
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &comp::comp_filter_on(&root),
-                        vec![codec::bool_arg(on)],
-                        &authorize,
-                    )
-                    .await
+                self.send_authorized(
+                    &comp::comp_filter_on(&root),
+                    codec::bool_arg(on),
+                    &authorize,
+                )
+                .await
             }
             ("comp_filter_freq", ParamValue::Float(v)) => {
                 let wire = gate::filter_hz_to_wire(v)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &comp::comp_filter_freq(&root),
-                        vec![OscType::Float(wire)],
-                        &authorize,
-                    )
-                    .await
+                self.send_authorized(
+                    &comp::comp_filter_freq(&root),
+                    OscType::Float(wire),
+                    &authorize,
+                )
+                .await
             }
             (p, ParamValue::Float(v)) if p.starts_with("aux") => {
                 let n = aux_send(p)?;
@@ -590,39 +506,23 @@ impl XAirDriver {
             ("trim", ParamValue::Float(db)) => {
                 let ch = self.check_channel(strip.0)?;
                 let wire = input::rtntrim_db_to_wire(db)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send(&input::preamp_rtntrim(ch), vec![OscType::Float(wire)])
+                self.send_one(&input::preamp_rtntrim(ch), OscType::Float(wire))
                     .await
             }
             ("polarity", ParamValue::Bool(on)) => {
                 let ch = self.check_channel(strip.0)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send(&input::preamp_invert(ch), vec![codec::bool_arg(on)])
+                self.send_one(&input::preamp_invert(ch), codec::bool_arg(on))
                     .await
             }
             ("hpf_on", ParamValue::Bool(on)) => {
                 let ch = self.check_channel(strip.0)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send(&input::preamp_hpf_on(ch), vec![codec::bool_arg(on)])
+                self.send_one(&input::preamp_hpf_on(ch), codec::bool_arg(on))
                     .await
             }
             ("hpf_freq", ParamValue::Float(hz)) => {
                 let ch = self.check_channel(strip.0)?;
                 let wire = input::hpf_hz_to_wire(hz)?;
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send(&input::preamp_hpf(ch), vec![OscType::Float(wire)])
+                self.send_one(&input::preamp_hpf(ch), OscType::Float(wire))
                     .await
             }
             ("automix_weight", ParamValue::Float(w)) => {
@@ -702,15 +602,7 @@ impl XAirDriver {
                 // 2026-10-20). The scope check above already confined this
                 // to channel/bus/main strips (returns/sends/masters have no
                 // insert leaf — the desk is silent there).
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &insert::insert_on(&root),
-                        vec![codec::bool_arg(on)],
-                        &authorize,
-                    )
+                self.send_authorized(&insert::insert_on(&root), codec::bool_arg(on), &authorize)
                     .await
             }
             ("insert_sel", ParamValue::Float(v)) => {

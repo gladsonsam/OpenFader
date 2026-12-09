@@ -80,18 +80,26 @@ pub enum StripKind {
 }
 
 impl StripKind {
+    /// The seven canonical kinds and their wire names.
+    const CANONICAL: [(StripKind, &'static str); 7] = [
+        (StripKind::In, "in"),
+        (StripKind::Ret, "ret"),
+        (StripKind::Bus, "bus"),
+        (StripKind::FxSnd, "fxsnd"),
+        (StripKind::Mtx, "mtx"),
+        (StripKind::Main, "main"),
+        (StripKind::Dca, "dca"),
+    ];
+
     /// Wire name used in the `caps` frame (`in|ret|bus|fxsnd|mtx|main|dca`,
     /// or the provider name for [`StripKind::Custom`]).
     pub fn as_str(self) -> &'static str {
         match self {
-            StripKind::In => "in",
-            StripKind::Ret => "ret",
-            StripKind::Bus => "bus",
-            StripKind::FxSnd => "fxsnd",
-            StripKind::Mtx => "mtx",
-            StripKind::Main => "main",
-            StripKind::Dca => "dca",
             StripKind::Custom(name) => name,
+            kind => Self::CANONICAL
+                .iter()
+                .find(|(k, _)| *k == kind)
+                .map_or("", |(_, name)| name),
         }
     }
 
@@ -99,16 +107,10 @@ impl StripKind {
     /// return `None`, use [`StripKind::kind_from_str`] when provider kinds
     /// must resolve instead of failing.
     pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "in" => Some(StripKind::In),
-            "ret" => Some(StripKind::Ret),
-            "bus" => Some(StripKind::Bus),
-            "fxsnd" => Some(StripKind::FxSnd),
-            "mtx" => Some(StripKind::Mtx),
-            "main" => Some(StripKind::Main),
-            "dca" => Some(StripKind::Dca),
-            _ => None,
-        }
+        Self::CANONICAL
+            .iter()
+            .find(|(_, name)| *name == s)
+            .map(|(kind, _)| *kind)
     }
 
     /// Extensible kind resolution: the seven canonical wire names map to
@@ -191,28 +193,17 @@ pub fn strip_family_alias(family_key: &str) -> &str {
 /// (empty input, extra slashes, non-numeric index).
 pub fn parse_strip_key(key: &str) -> Option<(String, u16)> {
     let key = key.trim();
-    if key.is_empty() {
-        return None;
-    }
     if key == "main" {
         return Some(("main".to_string(), 1));
     }
     let (fam, num) = key.split_once('/')?;
     let fam = strip_family_alias(fam.trim());
-    if fam.is_empty() || fam.contains('/') || fam.contains(char::is_whitespace) {
+    if fam.is_empty() || fam.contains(char::is_whitespace) {
         return None;
     }
-    if num.trim().is_empty() {
-        return None;
-    }
-    if num.contains('/') {
-        return None;
-    }
+    // A second slash or empty index fails the numeric parse.
     let idx: u16 = num.trim().parse().ok()?;
-    if idx == 0 {
-        return None;
-    }
-    Some((fam.to_string(), idx))
+    (idx != 0).then(|| (fam.to_string(), idx))
 }
 
 /// Canonical family key behind [`strip_key_for_index`]: bus-kind families
@@ -264,13 +255,10 @@ pub fn strip_index_for_key(topology: &[StripFamily], key: &str) -> Option<usize>
                 .find(|f| canonical_family_key(f) == fam_key.as_str())
         })?;
     if fam.count == 1 {
-        return if idx == 1 { Some(fam.first) } else { None };
+        return (idx == 1).then_some(fam.first);
     }
     let n = idx as usize;
-    if n == 0 || n > fam.count {
-        return None;
-    }
-    Some(fam.first + n - 1)
+    (n <= fam.count).then(|| fam.first + n - 1)
 }
 
 /// Per-tick meter levels, one entry per strip (linear 0.0..=1.0).
@@ -452,63 +440,22 @@ pub struct FaderScale {
     units: &'static [f32],
 }
 
-/// A fader table has too few entries to interpolate between adjacent points.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InvalidFaderScale {
-    entries: usize,
-}
-
-impl InvalidFaderScale {
-    /// Number of entries supplied in the rejected table.
-    pub const fn entries(self) -> usize {
-        self.entries
-    }
-}
-
-impl std::fmt::Display for InvalidFaderScale {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            formatter,
-            "fader scale requires at least two table entries, got {}",
-            self.entries
-        )
-    }
-}
-
-impl std::error::Error for InvalidFaderScale {}
-
 impl FaderScale {
     /// Build a scale from at least two uniformly spaced table entries.
     ///
     /// # Panics
     /// Panics when the table has fewer than two entries.
     pub const fn from_uniform(units: &'static [f32]) -> Self {
-        match Self::try_from_uniform(units) {
-            Ok(scale) => scale,
-            Err(_) => panic!("fader scale requires at least two table entries"),
-        }
-    }
-
-    /// Build a scale after validating the table has enough points to interpolate.
-    ///
-    /// # Errors
-    /// Returns [`InvalidFaderScale`] when fewer than two entries are supplied.
-    pub const fn try_from_uniform(units: &'static [f32]) -> Result<Self, InvalidFaderScale> {
-        if units.len() < 2 {
-            Err(InvalidFaderScale {
-                entries: units.len(),
-            })
-        } else {
-            Ok(Self { units })
-        }
+        assert!(
+            units.len() >= 2,
+            "fader scale requires at least two table entries"
+        );
+        Self { units }
     }
 
     /// Level to engineering units; out-of-range clamps.
     pub fn forward(&self, level: f32) -> f32 {
         let pts = self.units;
-        if pts.is_empty() {
-            return 0.0;
-        }
         if level <= 0.0 {
             return pts[0];
         }
@@ -526,9 +473,6 @@ impl FaderScale {
     /// Engineering units back to level; out-of-range clamps.
     pub fn inverse(&self, units: f32) -> f32 {
         let pts = self.units;
-        if pts.is_empty() {
-            return 0.0;
-        }
         if units <= pts[0] {
             return 0.0;
         }
@@ -1000,7 +944,7 @@ pub trait MixerDriver: Send + Sync {
     where
         Self: Sync,
     {
-        crate::show::recall_scene(self, scene, fade_ms).await
+        scene.recall_to(self, fade_ms).await
     }
 
     async fn query_info(&self) -> anyhow::Result<MixerInfo> {

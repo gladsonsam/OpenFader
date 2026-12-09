@@ -24,9 +24,6 @@
 
 /// DCA group count (bits 0..=3 of `{root}/grp/dca`).
 pub const DCA_GROUPS: u8 = 4;
-/// Mute group count (bits 0..=3 of `{root}/grp/mute`, matching the four
-/// `/config/mute/N` masters).
-pub const MUTE_GROUPS: u8 = 4;
 /// Bitmask covering the valid group bits (both leaves).
 pub const GROUP_MASK: i32 = 0x0F;
 

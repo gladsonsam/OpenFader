@@ -164,8 +164,7 @@ impl Engine {
                     };
                     anyhow::ensure!(check(), "Native control context changed during write; outcome uncertain");
                     if matches!(receipt.status, ConsoleControlStatus::Verified | ConsoleControlStatus::Accepted) {
-                        self.note_write(writer);
-                        self.touch_holder_locks(writer);
+                        self.note_writer_activity(writer);
                     }
                     Ok::<_, anyhow::Error>(receipt)
                 }.await;
