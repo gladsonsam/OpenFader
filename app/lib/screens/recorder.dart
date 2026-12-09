@@ -2959,8 +2959,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
               : 'App connections disabled',
           style: TextStyle(color: p.mutedText),
         ),
-        const SizedBox(height: 8),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Text(
           store.remoteStatus['password_required'] == true
               ? 'Password required'
@@ -2981,8 +2980,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
           ),
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        const SizedBox(height: 12),
+        const SizedBox(height: 20),
         ConsoleActionGroup(
           children: [
             ConsoleButton(
