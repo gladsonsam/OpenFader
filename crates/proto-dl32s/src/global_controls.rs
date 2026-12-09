@@ -216,14 +216,13 @@ impl Dl32sDriver {
             .write_int(*address, raw(spec, value), VALUE_TYPE_MUTE_GROUP)
             .await?;
         let readback_revision = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Global cache unavailable"))?;
+            let mut native = self.native_at(
+                generation,
+                "Global cache unavailable",
+                "Global connection changed; result uncertain",
+            )?;
             anyhow::ensure!(
-                self.generation.load(Ordering::Acquire) == generation
-                    && native.generation == generation
-                    && native.view.connected,
+                self.generation.load(Ordering::Acquire) == generation,
                 "Global connection changed; result uncertain"
             );
             let entry = native
