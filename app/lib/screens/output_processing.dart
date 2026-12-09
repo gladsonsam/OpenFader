@@ -47,10 +47,13 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
     });
   }
 
+  bool _isFocused(DestinationControlVm control) =>
+      _focusTarget == control.target &&
+      _focusSurface == control.surface &&
+      _focusId == control.id;
+
   void _complete(DestinationControlVm control) {
-    if (_focusTarget == control.target &&
-        _focusSurface == control.surface &&
-        _focusId == control.id) {
+    if (_isFocused(control)) {
       setState(() {
         _focusPending = false;
         _focusDraft = null;
@@ -85,12 +88,8 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
             'output_delay': 'Delay',
             'output_controls': 'Output controls',
           };
-          surfaces.sort(
-            (a, b) => labels.keys
-                .toList()
-                .indexOf(a)
-                .compareTo(labels.keys.toList().indexOf(b)),
-          );
+          final order = labels.keys.toList();
+          surfaces.sort((a, b) => order.indexOf(a).compareTo(order.indexOf(b)));
           final surface =
               surfaces.contains(_surface) ? _surface : surfaces.firstOrNull;
           final processor = selected
@@ -109,6 +108,17 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
             _focusDraft = null;
           }
           final focused = processor.where((c) => c.id == _focusId).firstOrNull;
+          bool isGain(DestinationControlVm c) =>
+              RegExp(r'^geq\d+_gain$').hasMatch(c.id);
+          Widget tile(DestinationControlVm control, {bool vertical = false}) =>
+              _ControlTile(
+                key: ValueKey((control.target, control.id)),
+                store: store,
+                control: control,
+                onFocus: _focus,
+                onComplete: _complete,
+                vertical: vertical,
+              );
           return InlineFeedbackScope(
               expand: true,
               builder: (context) => Scaffold(
@@ -146,12 +156,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                                       changes: store,
                                                       isCurrent: (control) =>
                                                           mounted &&
-                                                          _focusTarget ==
-                                                              control.target &&
-                                                          _focusSurface ==
-                                                              control.surface &&
-                                                          _focusId ==
-                                                              control.id &&
+                                                          _isFocused(control) &&
                                                           store.outputProcessingTarget ==
                                                               control.target &&
                                                           store
@@ -258,18 +263,9 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                         ),
                                       const SizedBox(height: AppDesign.spaceMd),
                                       if (surface == 'output_geq') ...[
-                                        for (final control in processor.where(
-                                          (c) => !RegExp(r'^geq\d+_gain$')
-                                              .hasMatch(c.id),
-                                        ))
-                                          _ControlTile(
-                                            key: ValueKey(
-                                                (control.target, control.id)),
-                                            store: store,
-                                            control: control,
-                                            onFocus: _focus,
-                                            onComplete: _complete,
-                                          ),
+                                        for (final control in processor
+                                            .where((c) => !isGain(c)))
+                                          tile(control),
                                         const SizedBox(
                                             height: AppDesign.spaceMd),
                                         SizedBox(
@@ -281,24 +277,11 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                                   CrossAxisAlignment.stretch,
                                               children: [
                                                 for (final control
-                                                    in processor.where(
-                                                  (c) =>
-                                                      RegExp(r'^geq\d+_gain$')
-                                                          .hasMatch(c.id),
-                                                ))
+                                                    in processor.where(isGain))
                                                   SizedBox(
                                                     width: 74,
-                                                    child: _ControlTile(
-                                                      key: ValueKey((
-                                                        control.target,
-                                                        control.id,
-                                                      )),
-                                                      store: store,
-                                                      control: control,
-                                                      onFocus: _focus,
-                                                      onComplete: _complete,
-                                                      vertical: true,
-                                                    ),
+                                                    child: tile(control,
+                                                        vertical: true),
                                                   ),
                                               ],
                                             ),
@@ -306,14 +289,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                         ),
                                       ] else
                                         for (final control in processor)
-                                          _ControlTile(
-                                            key: ValueKey(
-                                                (control.target, control.id)),
-                                            store: store,
-                                            control: control,
-                                            onFocus: _focus,
-                                            onComplete: _complete,
-                                          ),
+                                          tile(control),
                                     ],
                                   ),
                           ),
@@ -477,6 +453,11 @@ class _ControlTileState extends State<_ControlTile> {
         ),
       );
     }
+    final label = ConsoleButton(
+        variant: ConsoleButtonVariant.quiet,
+        alignment: MainAxisAlignment.start,
+        onPressed: () => widget.onFocus(control, null, _pending),
+        label: control.label);
     return Card(
       color: palette.panel,
       child: Padding(
@@ -487,29 +468,12 @@ class _ControlTileState extends State<_ControlTile> {
             if (slider != null)
               Row(
                 children: [
-                  SizedBox(
-                      width: AppDesign.inlineLabelWidth,
-                      child: ConsoleButton(
-                          variant: ConsoleButtonVariant.quiet,
-                          alignment: MainAxisAlignment.start,
-                          onPressed: () =>
-                              widget.onFocus(control, null, _pending),
-                          label: control.label)),
+                  SizedBox(width: AppDesign.inlineLabelWidth, child: label),
                   Expanded(child: slider),
                 ],
               )
             else
-              Row(
-                children: [
-                  Expanded(
-                      child: ConsoleButton(
-                          variant: ConsoleButtonVariant.quiet,
-                          alignment: MainAxisAlignment.start,
-                          onPressed: () =>
-                              widget.onFocus(control, null, _pending),
-                          label: control.label)),
-                ],
-              ),
+              Row(children: [Expanded(child: label)]),
             if (!control.numeric)
               ConsoleActionGroup(
                 children: [
