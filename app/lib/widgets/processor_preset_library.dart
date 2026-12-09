@@ -116,15 +116,16 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
             'Recall')) {
           return;
         }
-        final result =
-            await widget.store.recallProcessorPreset(target, preset.id);
-        if (!mounted) return;
-        setState(() {
-          _result =
-              '${result.confirmed} of ${result.total} settings confirmed.';
-          _error = result.error;
-        });
+        _show(await widget.store.recallProcessorPreset(target, preset.id));
       });
+
+  void _show(ProcessorPresetResult result) {
+    if (!mounted) return;
+    setState(() {
+      _result = '${result.confirmed} of ${result.total} settings confirmed.';
+      _error = result.error;
+    });
+  }
 
   Future<void> _copy() => _run(() async {
         final error = (widget.store as InputProcessorPresetStore)
@@ -148,15 +149,8 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
         )) {
           return;
         }
-        final result = await (widget.store as InputProcessorPresetStore)
-            .pasteInputProcessor(target);
-        if (mounted) {
-          setState(() {
-            _result =
-                '${result.confirmed} of ${result.total} settings confirmed.';
-            _error = result.error;
-          });
-        }
+        _show(await (widget.store as InputProcessorPresetStore)
+            .pasteInputProcessor(target));
       });
 
   Future<void> _delete(ProcessorPreset preset) => _run(() async {
