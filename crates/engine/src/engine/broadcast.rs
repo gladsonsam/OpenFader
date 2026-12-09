@@ -205,6 +205,21 @@ impl Engine {
         Some(entry.holder.clone())
     }
 
+    /// Lock-rejection event when another client holds strip `ch`.
+    pub(super) fn foreign_lock(&self, ch: u16, writer: &str) -> Option<Event> {
+        self.lock_holder(ch)
+            .filter(|holder| holder != writer)
+            .map(|holder| Self::locked_error(ch, &holder))
+    }
+
+    /// Fail when another client holds strip `ch`.
+    pub(super) fn ensure_unlocked(&self, ch: u16, writer: &str) -> anyhow::Result<()> {
+        if let Some(holder) = self.lock_holder(ch) {
+            anyhow::ensure!(holder == writer, "strip {ch} locked by {holder}");
+        }
+        Ok(())
+    }
+
     /// Refresh expiry on every non-expired hold owned by `writer`.
     pub(super) fn touch_holder_locks(&self, writer: &str) {
         let deadline = Instant::now() + self.lock_ttl;
