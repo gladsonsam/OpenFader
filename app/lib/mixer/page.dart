@@ -93,10 +93,14 @@ class _MixerPageState extends State<MixerPage> {
   void _startLayoutEdit(MixerController controller) {
     if (!controller.canEditLayout) return;
     setState(() {
-      _draftKeys = controller.editableChannelKeys;
-      _draftChannels = controller.channelsForKeys(_draftKeys!);
+      _setDraft(controller.editableChannelKeys);
       _editSelectionKey = controller.selectionKey;
     });
+  }
+
+  void _setDraft(List<String> keys) {
+    _draftKeys = keys;
+    _draftChannels = widget.controller.channelsForKeys(keys);
   }
 
   void _cancelLayoutEdit() {
@@ -116,18 +120,12 @@ class _MixerPageState extends State<MixerPage> {
 
   void _addDraftChannel(String key) {
     if (_draftKeys?.contains(key) ?? false) return;
-    setState(() {
-      _draftKeys = [...?_draftKeys, key];
-      _draftChannels = widget.controller.channelsForKeys(_draftKeys!);
-    });
+    setState(() => _setDraft([...?_draftKeys, key]));
   }
 
   void _removeDraftChannel(String key) {
     if (!(_draftKeys?.contains(key) ?? false)) return;
-    setState(() {
-      _draftKeys = [...?_draftKeys]..remove(key);
-      _draftChannels = widget.controller.channelsForKeys(_draftKeys!);
-    });
+    setState(() => _setDraft([...?_draftKeys]..remove(key)));
   }
 
   void _moveDraftChannel(String key, int delta) {
@@ -139,10 +137,8 @@ class _MixerPageState extends State<MixerPage> {
     final to = (from + delta).clamp(0, visible.length - 1);
     if (to == from) return;
     visible.insert(to, visible.removeAt(from));
-    setState(() {
-      _draftKeys = widget.controller.mergeVisibleOrder(keys, visible);
-      _draftChannels = widget.controller.channelsForKeys(_draftKeys!);
-    });
+    setState(
+        () => _setDraft(widget.controller.mergeVisibleOrder(keys, visible)));
   }
 
   void _reorderDraftChannel(int oldIndex, int newIndex) {
@@ -152,10 +148,8 @@ class _MixerPageState extends State<MixerPage> {
     if (oldIndex < 0 || oldIndex >= visible.length) return;
     final moved = visible.removeAt(oldIndex);
     visible.insert(newIndex.clamp(0, visible.length), moved);
-    setState(() {
-      _draftKeys = widget.controller.mergeVisibleOrder(keys, visible);
-      _draftChannels = widget.controller.channelsForKeys(_draftKeys!);
-    });
+    setState(
+        () => _setDraft(widget.controller.mergeVisibleOrder(keys, visible)));
   }
 
   @override
@@ -555,8 +549,6 @@ class _MixerPageState extends State<MixerPage> {
                                 ],
                               ),
                       ),
-                      if (!sideRail && !mobile)
-                        MixerBanks(controller: controller),
                     ],
                   ),
                 ),

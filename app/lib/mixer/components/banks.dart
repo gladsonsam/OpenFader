@@ -2,7 +2,6 @@ import '../design.dart';
 import '../../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
-import 'layers.dart';
 import '../store.dart';
 import '../../settings/prefs.dart';
 import 'toggle.dart';
@@ -77,100 +76,6 @@ Future<void> showMixerBuses(
       selected != null &&
       controller.store.busRows.any((bus) => bus.id == selected)) {
     controller.store.selectBus(selected);
-  }
-}
-
-class MixerBanks extends StatelessWidget {
-  final MixerController controller;
-  const MixerBanks({super.key, required this.controller});
-  Widget _pager(BuildContext context) =>
-      Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Expanded(
-            child: ConsoleIconButton(
-                label: 'Previous channels',
-                onPressed:
-                    controller.page > 0 ? () => controller.nextPage(-1) : null,
-                child: const Icon(Icons.chevron_left))),
-        Text('${controller.page + 1}/${controller.pageCount.clamp(1, 999)}',
-            style: mixerType(context, 11)),
-        Expanded(
-            child: ConsoleIconButton(
-                label: 'Next channels',
-                onPressed: controller.page + 1 < controller.pageCount
-                    ? () => controller.nextPage(1)
-                    : null,
-                child: const Icon(Icons.chevron_right))),
-      ]);
-  @override
-  Widget build(BuildContext context) {
-    final banks = controller.store.banks;
-    final layers = PrefsService.instance.mixerLayers;
-    final status = controller.demo
-        ? const SizedBox.shrink()
-        : Text(controller.connectionLabel.toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: mixerType(context, 10,
-                color: ConsolePalette.of(context).accent,
-                weight: FontWeight.w600));
-    return Material(
-        color: ConsolePalette.of(context).panel,
-        child: SizedBox(
-        height: 54,
-        child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(children: [
-              Expanded(
-                  // Long-press opens the custom layers editor.
-                  child: GestureDetector(
-                      onLongPress: () =>
-                          showMixerLayers(context, controller),
-                      child: DropdownButtonHideUnderline(
-                          child: DropdownButton<String>(
-                              isExpanded: true,
-                              dropdownColor:
-                                  ConsolePalette.of(context).chip,
-                              value: controller.isCustomLayerActive
-                                  ? 'layer:${controller.activeLayer.id}'
-                                  : banks.any((b) =>
-                                          b.key ==
-                                          controller.store.bank)
-                                      ? controller.store.bank
-                                      : null,
-                              hint: status,
-                              style: mixerType(context, 14),
-                              items: [
-                                for (final b in banks)
-                                  DropdownMenuItem(
-                                      value: b.key,
-                                      child: Text(b.label,
-                                          overflow:
-                                              TextOverflow.ellipsis)),
-                                for (final layer in layers)
-                                  DropdownMenuItem(
-                                      value: 'layer:${layer.id}',
-                                      child: Text(layer.name,
-                                          overflow:
-                                              TextOverflow.ellipsis))
-                              ],
-                              onChanged: (key) {
-                                if (key == null) return;
-                                if (key.startsWith('layer:')) {
-                                  controller
-                                      .setActiveLayer(key.substring(6));
-                                } else {
-                                  controller.setBank(key);
-                                }
-                              })))),
-              SizedBox(width: 114, child: _pager(context)),
-              if (controller.muteGroupCount > 0)
-                Builder(builder: (anchor) => ConsoleIconButton(
-                    label: 'Mute groups',
-                    child:
-                        const Icon(Icons.volume_off_outlined, size: 20),
-                    onPressed: () =>
-                        showMixerMuteGroups(anchor, controller))),
-            ]))));
   }
 }
 
