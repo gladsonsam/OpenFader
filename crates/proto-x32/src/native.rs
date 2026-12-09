@@ -562,6 +562,15 @@ fn cue_number(n: i64) -> anyhow::Result<i32> {
     Ok(n as i32)
 }
 
+/// Validated scene/snippet slot from an action, with its library key.
+fn named_slot(dataset: &str, action: &Value) -> anyhow::Result<(i64, &'static str)> {
+    let slot = action_i64(action, "slot")?;
+    Ok(match dataset {
+        "scene" => (scene_slot(slot)? as i64, "scenes"),
+        _ => (snippet_slot(slot)? as i64, "snippets"),
+    })
+}
+
 fn action_i64(action: &Value, key: &str) -> anyhow::Result<i64> {
     action[key]
         .as_i64()
@@ -940,27 +949,15 @@ impl X32Driver {
         ))
     }
 
-    async fn op_rename(
-        &self,
+    /// Live name leaf of a known slot whose name still matches `expected`.
+    async fn ensure_live_name(
         session: &Arc<OscSession>,
         dataset: &str,
-        action: &Value,
+        key: &str,
+        slot: i64,
         expected: &Value,
         check: Check<'_>,
-        dispatched: &mut bool,
-    ) -> anyhow::Result<(&'static str, String)> {
-        let slot = action_i64(action, "slot")?;
-        let slot = match dataset {
-            "scene" => scene_slot(slot)? as i64,
-            _ => snippet_slot(slot)? as i64,
-        };
-        let key = if dataset == "scene" {
-            "scenes"
-        } else {
-            "snippets"
-        };
-        let new_name = action_str(action, "name")?;
-        validate_name(new_name)?;
+    ) -> anyhow::Result<String> {
         let prior: String = expected[key]
             .as_array()
             .and_then(|slots| slots.iter().find(|s| s["slot"] == slot))
@@ -971,6 +968,22 @@ impl X32Driver {
         let live = read_string(session, &leaf).await?;
         anyhow::ensure!(live == prior, "x32 native: name changed; refresh first");
         anyhow::ensure!(check(), "x32 native: session changed");
+        Ok(leaf)
+    }
+
+    async fn op_rename(
+        &self,
+        session: &Arc<OscSession>,
+        dataset: &str,
+        action: &Value,
+        expected: &Value,
+        check: Check<'_>,
+        dispatched: &mut bool,
+    ) -> anyhow::Result<(&'static str, String)> {
+        let (slot, key) = named_slot(dataset, action)?;
+        let new_name = action_str(action, "name")?;
+        validate_name(new_name)?;
+        let leaf = Self::ensure_live_name(session, dataset, key, slot, expected, check).await?;
         *dispatched = true;
         // The independent emulator does not implement /rename (silent);
         // a real desk answers /rename with correlated status.
@@ -1009,26 +1022,8 @@ impl X32Driver {
         check: Check<'_>,
         dispatched: &mut bool,
     ) -> anyhow::Result<(&'static str, String)> {
-        let slot = action_i64(action, "slot")?;
-        let slot = match dataset {
-            "scene" => scene_slot(slot)? as i64,
-            _ => snippet_slot(slot)? as i64,
-        };
-        let key = if dataset == "scene" {
-            "scenes"
-        } else {
-            "snippets"
-        };
-        let prior: String = expected[key]
-            .as_array()
-            .and_then(|slots| slots.iter().find(|s| s["slot"] == slot))
-            .and_then(|s| s["name"].as_str())
-            .ok_or_else(|| anyhow::anyhow!("x32 native: refresh {key} first"))?
-            .to_string();
-        let leaf = format!("/-show/showfile/{dataset}/{slot:03}/name");
-        let live = read_string(session, &leaf).await?;
-        anyhow::ensure!(live == prior, "x32 native: name changed; refresh first");
-        anyhow::ensure!(check(), "x32 native: session changed");
+        let (slot, key) = named_slot(dataset, action)?;
+        let leaf = Self::ensure_live_name(session, dataset, key, slot, expected, check).await?;
         *dispatched = true;
         dataset_op(
             session,
