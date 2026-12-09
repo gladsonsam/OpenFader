@@ -58,57 +58,35 @@ pub fn is_explicit_shape(len: usize) -> bool {
 
 pub const STRIP_ADDRESSES: [i32; STRIP_COUNT] = strip_addresses();
 
-const fn strip_addresses() -> [i32; STRIP_COUNT] {
-    let mut a = [0; STRIP_COUNT];
-    let mut i = 0;
-    while i < INPUT_COUNT {
-        a[i] = 34 + 7 * i as i32;
-        i += 1;
+/// Write `count` addresses `base + stride * k` starting at `a[offset]`.
+const fn fill<const N: usize>(
+    mut a: [i32; N],
+    offset: usize,
+    count: usize,
+    base: i32,
+    stride: i32,
+) -> [i32; N] {
+    let mut k = 0;
+    while k < count {
+        a[offset + k] = base + stride * k as i32;
+        k += 1;
     }
-    i = 0;
-    while i < RETURN_COUNT {
-        a[RETURN_OFFSET + i] = 258 + 4 * i as i32;
-        i += 1;
-    }
-    i = 0;
-    while i < FX_COUNT {
-        a[FX_SEND_OFFSET + i] = 266 + i as i32;
-        i += 1;
-    }
-    i = 0;
-    while i < AUX_COUNT {
-        a[AUX_OFFSET + i] = 310 + 4 * i as i32;
-        i += 1;
-    }
-    i = 0;
-    while i < FX_COUNT * STEREO_WIDTH {
-        a[FX_RETURN_OFFSET + i] = 270 + i as i32;
-        i += 1;
-    }
-    i = 0;
-    while i < SUBGROUP_COUNT {
-        a[SUBGROUP_OFFSET + i] = 278 + 4 * i as i32;
-        i += 1;
-    }
-    a[MAIN_OFFSET] = 302;
-    a[MAIN_OFFSET + 1] = 303;
     a
+}
+
+const fn strip_addresses() -> [i32; STRIP_COUNT] {
+    let a = fill([0; STRIP_COUNT], 0, INPUT_COUNT, 34, 7);
+    let a = fill(a, RETURN_OFFSET, RETURN_COUNT, 258, 4);
+    let a = fill(a, FX_SEND_OFFSET, FX_COUNT, 266, 1);
+    let a = fill(a, AUX_OFFSET, AUX_COUNT, 310, 4);
+    let a = fill(a, FX_RETURN_OFFSET, FX_COUNT * STEREO_WIDTH, 270, 1);
+    let a = fill(a, SUBGROUP_OFFSET, SUBGROUP_COUNT, 278, 4);
+    fill(a, MAIN_OFFSET, STEREO_WIDTH, 302, 1)
 }
 
 // Native COMP_GR getters, in provider order: Aux, Subgroup, Main L/R.
 const fn output_gr_addresses() -> [i32; OUTPUT_GR_COUNT] {
-    let mut a = [0; OUTPUT_GR_COUNT];
-    let mut i = 0;
-    while i < AUX_COUNT {
-        a[i] = 312 + 4 * i as i32;
-        i += 1;
-    }
-    i = 0;
-    while i < SUBGROUP_COUNT {
-        a[AUX_COUNT + i] = 280 + 4 * i as i32;
-        i += 1;
-    }
-    a[OUTPUT_GR_COUNT - 2] = 306;
-    a[OUTPUT_GR_COUNT - 1] = 307;
-    a
+    let a = fill([0; OUTPUT_GR_COUNT], 0, AUX_COUNT, 312, 4);
+    let a = fill(a, AUX_COUNT, SUBGROUP_COUNT, 280, 4);
+    fill(a, AUX_COUNT + SUBGROUP_COUNT, STEREO_WIDTH, 306, 1)
 }

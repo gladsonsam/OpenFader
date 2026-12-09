@@ -71,13 +71,22 @@ pub fn parse_value_blocks(body: &[u8]) -> Option<Vec<ValueBlock>> {
         if count > 0 {
             start.checked_add(u32::try_from(count - 1).ok()?)?;
         }
-        let raws = (0..count).map(|i| word(8 + i * 4)).collect();
         Some(vec![ValueBlock {
             start,
             value_type,
-            raws,
+            raws: be_words(&body[8..8 + count * 4]),
         }])
     }
+}
+
+/// Big-endian words of `bytes`; a trailing partial word is ignored.
+pub(crate) fn be_words(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|word| u32::from_be_bytes(*word))
+        .collect()
 }
 
 /// Compatibility view for callers that require one contiguous range.
@@ -126,11 +135,12 @@ pub fn decode_word(raw: u32, is_float: bool) -> DecodedWord {
 /// `[address, count(1)|type|0, value]`.
 pub fn build_single_set(address: u32, value: RawValue, value_type: u8) -> Vec<u8> {
     let meta = (1u32 << 16) | ((value_type as u32) << 8);
-    let mut out = Vec::with_capacity(12);
-    out.extend_from_slice(&address.to_be_bytes());
-    out.extend_from_slice(&meta.to_be_bytes());
-    out.extend_from_slice(&value.to_be_bytes());
-    out
+    [
+        address.to_be_bytes(),
+        meta.to_be_bytes(),
+        value.to_be_bytes(),
+    ]
+    .concat()
 }
 
 /// Build a multi-address CHANNEL_VALUES write the way the mixer app does:
@@ -146,12 +156,10 @@ pub fn build_multi_set(pairs: &[(u32, u32)], value_type: u8) -> anyhow::Result<V
     let count = pairs.len() as u32;
     let meta = ((count | u32::from(SPARSE_FLAG)) << 16) | ((value_type as u32) << 8);
     let mut out = Vec::with_capacity(pairs.len() * 8 + 4);
-    let mut first = true;
-    for (addr, raw) in pairs {
+    for (i, (addr, raw)) in pairs.iter().enumerate() {
         out.extend_from_slice(&addr.to_be_bytes());
-        if first {
+        if i == 0 {
             out.extend_from_slice(&meta.to_be_bytes());
-            first = false;
         }
         out.extend_from_slice(&raw.to_be_bytes());
     }
@@ -162,8 +170,5 @@ pub fn build_multi_set(pairs: &[(u32, u32)], value_type: u8) -> anyhow::Result<V
 /// work, only listening to pushes does, so this is used for probing only.
 pub fn build_read_request(start: u32, count: u32, value_type: u8) -> Vec<u8> {
     let meta = ((count & 0xFFFF) << 16) | ((value_type as u32) << 8);
-    let mut out = Vec::with_capacity(8);
-    out.extend_from_slice(&start.to_be_bytes());
-    out.extend_from_slice(&meta.to_be_bytes());
-    out
+    [start, meta].map(u32::to_be_bytes).concat()
 }

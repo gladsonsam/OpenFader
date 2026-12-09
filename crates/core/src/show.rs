@@ -191,14 +191,6 @@ pub async fn fade_strips<D: FadeDriver + Sync + ?Sized>(
     Ok(())
 }
 
-pub async fn recall_scene<D: MixerDriver + Sync + ?Sized>(
-    driver: &D,
-    scene: &Scene,
-    fade_ms: u64,
-) -> anyhow::Result<()> {
-    scene.recall_to(driver, fade_ms).await
-}
-
 /// An ordered library of scenes.
 #[derive(Clone, Debug, Default)]
 pub struct Show {

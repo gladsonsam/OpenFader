@@ -1,28 +1,11 @@
 //! Reconnect with exponential backoff.
 use std::time::Duration;
 
-/// A backoff multiplier that cannot produce a finite, nondecreasing delay.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct InvalidBackoffFactor(f64);
-
-impl std::fmt::Display for InvalidBackoffFactor {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "backoff factor must be finite and at least 1, got {}",
-            self.0
-        )
-    }
-}
-
-impl std::error::Error for InvalidBackoffFactor {}
-
-/// Exponential retry delays capped by the configured maximum duration.
+/// Doubling retry delays capped by the configured maximum duration.
 #[derive(Debug)]
 pub struct Backoff {
     pub initial: Duration,
     pub max: Duration,
-    factor: f64,
     attempts: u32,
 }
 
@@ -31,21 +14,8 @@ impl Backoff {
         Self {
             initial,
             max,
-            factor: 2.0,
             attempts: 0,
         }
-    }
-
-    /// Set the multiplier applied between retry attempts.
-    ///
-    /// # Errors
-    /// Returns an error for non-finite factors or factors below one.
-    pub fn with_factor(mut self, factor: f64) -> Result<Self, InvalidBackoffFactor> {
-        if !factor.is_finite() || factor < 1.0 {
-            return Err(InvalidBackoffFactor(factor));
-        }
-        self.factor = factor;
-        Ok(self)
     }
 
     pub fn attempts(&self) -> u32 {
@@ -58,7 +28,7 @@ impl Backoff {
 
     /// Return the next capped delay and advance the retry count.
     pub fn next_delay(&mut self) -> Duration {
-        let exp = self.factor.powi(self.attempts.min(16) as i32);
+        let exp = 2f64.powi(self.attempts.min(16) as i32);
         let seconds = if self.initial.is_zero() {
             0.0
         } else {
