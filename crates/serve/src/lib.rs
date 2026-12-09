@@ -167,6 +167,7 @@ enum StreamKind {
 /// Everything else queues in `control` FIFO with reliable ordered
 /// delivery. The sender task drains control first, then one stream frame
 /// per pass.
+#[derive(Default)]
 struct Outbox {
     binary: bool,
     /// R2 taps preference (`hello {"taps":true}`): taps frames encode as
@@ -191,27 +192,6 @@ struct Outbox {
 }
 
 impl Outbox {
-    fn new() -> Self {
-        Self {
-            binary: false,
-            taps_binary: false,
-            seq: 0,
-            meters: None,
-            meters_sent: 0,
-            meters_dropped: 0,
-            taps: HashMap::new(),
-            spectrum: HashMap::new(),
-            spectrum_sent: 0,
-            spectrum_dropped: 0,
-            gr: HashMap::new(),
-            gr_sent: 0,
-            gr_dropped: 0,
-            outputs: None,
-            control: VecDeque::new(),
-            pump_closed: false,
-        }
-    }
-
     /// Store one engine event: meter-class events collapse into bounded
     /// slots of 1 (replacement counts a drop), everything else queues in
     /// the reliable control FIFO. The pump task calls this per mailbox
@@ -240,8 +220,7 @@ impl Outbox {
                 }
             }
             E::Taps { tap, .. } => {
-                let key = tap.clone();
-                if self.taps.insert(key, frame).is_some() {
+                if self.taps.insert(tap.clone(), frame).is_some() {
                     self.meters_dropped += 1;
                 }
             }
@@ -251,14 +230,12 @@ impl Outbox {
                 }
             }
             E::Spectrum { ch, .. } => {
-                let key = *ch;
-                if self.spectrum.insert(key, frame).is_some() {
+                if self.spectrum.insert(*ch, frame).is_some() {
                     self.spectrum_dropped += 1;
                 }
             }
             E::Gr { ch, .. } => {
-                let key = *ch;
-                if self.gr.insert(key, frame).is_some() {
+                if self.gr.insert(*ch, frame).is_some() {
                     self.gr_dropped += 1;
                 }
             }
@@ -320,28 +297,14 @@ impl Outbox {
                 StreamKind::Meters,
             ));
         }
-        if let Some(tap) = self.taps.keys().next().cloned() {
-            let event = self.taps.remove(&tap).expect("key just read");
-            return Some((
-                encode_stream(event, &mut self.seq, t_ms, self.taps_binary),
-                StreamKind::Meters,
-            ));
-        }
-        if let Some(ch) = self.spectrum.keys().next().copied() {
-            let event = self.spectrum.remove(&ch).expect("key just read");
-            return Some((
-                encode_stream(event, &mut self.seq, t_ms, self.binary),
-                StreamKind::Spectrum,
-            ));
-        }
-        if let Some(ch) = self.gr.keys().next().copied() {
-            let event = self.gr.remove(&ch).expect("key just read");
-            return Some((
-                encode_stream(event, &mut self.seq, t_ms, self.binary),
-                StreamKind::Gr,
-            ));
-        }
-        None
+        let (event, binary, kind) = if let Some(event) = pop_any(&mut self.taps) {
+            (event, self.taps_binary, StreamKind::Meters)
+        } else if let Some(event) = pop_any(&mut self.spectrum) {
+            (event, self.binary, StreamKind::Spectrum)
+        } else {
+            (pop_any(&mut self.gr)?, self.binary, StreamKind::Gr)
+        };
+        Some((encode_stream(event, &mut self.seq, t_ms, binary), kind))
     }
 
     fn mark_sent(&mut self, kind: StreamKind) {
@@ -352,6 +315,11 @@ impl Outbox {
             StreamKind::Control => {}
         }
     }
+}
+
+fn pop_any<K: Clone + Eq + std::hash::Hash, V>(map: &mut HashMap<K, V>) -> Option<V> {
+    let key = map.keys().next()?.clone();
+    map.remove(&key)
 }
 
 fn encode_stream(
@@ -417,6 +385,42 @@ fn is_stats_request(text: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// Commands a simulation-only host refuses: hardware connections and discovery.
+pub(crate) fn sim_only_blocks(cmd: &openfader_engine::Cmd) -> bool {
+    use openfader_engine::Cmd;
+    match cmd {
+        Cmd::Connect { driver, .. } => driver != "sim",
+        Cmd::Scan
+        | Cmd::Probe { .. }
+        | Cmd::ConnectDevice { .. }
+        | Cmd::RefreshDevices { .. }
+        | Cmd::DiscoverDevices { .. } => true,
+        _ => false,
+    }
+}
+
+/// The unicast reply a simulation-only socket sends instead of forwarding `cmd`.
+fn sim_only_refusal(cmd: openfader_engine::Cmd) -> Option<openfader_engine::Event> {
+    use openfader_engine::{Cmd, Event};
+    let (request_id, operation) = match cmd {
+        Cmd::RefreshDevices { request_id, .. } => (request_id, "refresh"),
+        Cmd::DiscoverDevices { request_id } => (request_id, "discover"),
+        cmd => {
+            return sim_only_blocks(&cmd).then(|| Event::Error {
+                message: "Simulation only: hardware connections and discovery are disabled".into(),
+                locked_by: None,
+                ch: None,
+            })
+        }
+    };
+    Some(Event::DeviceOperationComplete {
+        request_id,
+        operation: operation.into(),
+        results: Vec::new(),
+        error: Some("Simulation only: hardware discovery is disabled".into()),
+    })
+}
+
 enum SenderJob {
     Stats,
 }
@@ -438,7 +442,7 @@ async fn handle_socket(
     let client = engine.attach(name).await;
     let id = client.id.clone();
     let (ws_tx, ws_rx) = socket.split();
-    let outbox = Arc::new(Mutex::new(Outbox::new()));
+    let outbox = Arc::new(Mutex::new(Outbox::default()));
     let notify = Arc::new(Notify::new());
     let (job_tx, job_rx) = mpsc::channel::<SenderJob>(8);
 
@@ -459,54 +463,18 @@ async fn handle_socket(
                         if active.as_ref().is_some_and(|rx| !*rx.borrow()) {
                             break;
                         }
-                        if sim_only {
-                            use openfader_engine::Cmd;
-                            let operation = match openfader_engine::parse_cmd(&text) {
-                                Ok(Cmd::RefreshDevices { request_id, .. }) => {
-                                    Some((request_id, "refresh"))
-                                }
-                                Ok(Cmd::DiscoverDevices { request_id }) => {
-                                    Some((request_id, "discover"))
-                                }
-                                _ => None,
-                            };
-                            if let Some((request_id, operation)) = operation {
-                                outbox.lock().await.control.push_back(
-                                    openfader_engine::SharedEvent::new(
-                                        openfader_engine::Event::DeviceOperationComplete {
-                                            request_id,
-                                            operation: operation.into(),
-                                            results: Vec::new(),
-                                            error: Some(
-                                                "Simulation only: hardware discovery is disabled"
-                                                    .into(),
-                                            ),
-                                        },
-                                    ),
-                                );
-                                notify.notify_one();
-                                continue;
-                            }
-                            let blocked = match openfader_engine::parse_cmd(&text) {
-                                Ok(Cmd::Connect { driver, .. }) => driver != "sim",
-                                Ok(
-                                    Cmd::Scan
-                                    | Cmd::Probe { .. }
-                                    | Cmd::ConnectDevice { .. }
-                                    | Cmd::RefreshDevices { .. }
-                                    | Cmd::DiscoverDevices { .. },
-                                ) => true,
-                                _ => false,
-                            };
-                            if blocked {
-                                outbox.lock().await.control.push_back(openfader_engine::SharedEvent::new(openfader_engine::Event::Error {
-                                    message: "Simulation only: hardware connections and discovery are disabled".into(),
-                                    locked_by: None,
-                                    ch: None,
-                                }));
-                                notify.notify_one();
-                                continue;
-                            }
+                        let refusal = sim_only
+                            .then(|| openfader_engine::parse_cmd(&text).ok())
+                            .flatten()
+                            .and_then(sim_only_refusal);
+                        if let Some(event) = refusal {
+                            outbox
+                                .lock()
+                                .await
+                                .control
+                                .push_back(openfader_engine::SharedEvent::new(event));
+                            notify.notify_one();
+                            continue;
                         }
                         if is_stats_request(&text) {
                             if job_tx.send(SenderJob::Stats).await.is_err() {
@@ -1818,7 +1786,7 @@ mod tests {
         use openfader_engine::protocol::BIN_TYPE_TAPS;
         use openfader_engine::Event;
         let engine = openfader_engine::Engine::new(openfader_engine::EngineConfig::default());
-        let mut o = Outbox::new();
+        let mut o = Outbox::default();
         let shared = openfader_engine::SharedEvent::new;
         o.store(shared(Event::Taps {
             tap: "in".into(),
@@ -1864,7 +1832,7 @@ mod tests {
     fn outbox_latest_only_slots() {
         use openfader_engine::Event;
         let engine = openfader_engine::Engine::new(openfader_engine::EngineConfig::default());
-        let mut o = Outbox::new();
+        let mut o = Outbox::default();
         let shared = openfader_engine::SharedEvent::new;
         // Two meter frames with no take in between: one drop.
         o.store(shared(Event::Meters { levels: vec![0.1] }));
