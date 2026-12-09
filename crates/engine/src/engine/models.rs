@@ -374,6 +374,12 @@ impl RecallScope {
             .as_ref()
             .is_none_or(|g| g.iter().any(|x| x == global))
     }
+    /// Opt-in globals: a supplied scope must name them explicitly.
+    pub(crate) fn names_global(&self, global: &str) -> bool {
+        self.globals
+            .as_ref()
+            .is_some_and(|g| g.iter().any(|x| x == global))
+    }
 }
 
 /// Catalogue param id -> recall scope group (the desk Edit-Snapshots
@@ -451,6 +457,16 @@ pub(super) fn pv_bool(value: &ParamValue) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// Whether `index` lies in a topology family of `kind`.
+pub(super) fn strip_is_kind(
+    topo: &[openfader_core::StripFamily],
+    kind: openfader_core::StripKind,
+    index: usize,
+) -> bool {
+    topo.iter()
+        .any(|f| f.kind == kind && (f.first..f.first + f.count).contains(&index))
 }
 
 pub(super) type ReadFailures = HashMap<(String, u16, String), (u8, Instant)>;

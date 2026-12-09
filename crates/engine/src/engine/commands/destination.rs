@@ -555,10 +555,7 @@ impl Engine {
                                         })?;
                                     anyhow::ensure!(
                                         row.surface != "bus_link"
-                                            || topology.iter().any(|family| family.kind
-                                                == openfader_core::StripKind::Bus
-                                                && index >= family.first
-                                                && index < family.first + family.count),
+                                            || strip_is_kind(&topology, StripKind::Bus, index),
                                         "Bus link member is not a bus"
                                     );
                                     Ok(StripId(u16::try_from(index)?))
