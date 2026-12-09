@@ -179,15 +179,22 @@ impl CoordinatorBackend {
             mapping_profile: None,
         }
     }
+    /// A routing adapter for the current session, bound to a pending journal's keys.
+    async fn journal_adapter(&self) -> anyhow::Result<EngineAdapter> {
+        let session = self.engine.selector_session().await?;
+        let transaction = RoutingTransaction::new(&self.config.journal);
+        if transaction.pending() {
+            Ok(EngineAdapter::with_snapshot_keys(
+                session,
+                transaction.recovery_keys()?,
+            ))
+        } else {
+            EngineAdapter::new(session).await
+        }
+    }
     async fn acquire(&mut self) -> anyhow::Result<()> {
         if self.coordinator.is_none() {
-            let session = self.engine.selector_session().await?;
-            let transaction = RoutingTransaction::new(&self.config.journal);
-            let route = if transaction.pending() {
-                EngineAdapter::with_snapshot_keys(session, transaction.recovery_keys()?)
-            } else {
-                EngineAdapter::new(session).await?
-            };
+            let route = self.journal_adapter().await?;
             self.coordinator = Some(Coordinator::new(
                 route,
                 Soundcheck::new(RoutingTransaction::new(&self.config.journal)),
@@ -500,13 +507,7 @@ impl CoordinatorBackend {
                 );
             }
             self.coordinator = None;
-            let session = self.engine.selector_session().await?;
-            let transaction = RoutingTransaction::new(&self.config.journal);
-            let mut provider = if transaction.pending() {
-                EngineAdapter::with_snapshot_keys(session, transaction.recovery_keys()?)
-            } else {
-                EngineAdapter::new(session).await?
-            };
+            let mut provider = self.journal_adapter().await?;
             RoutingTransaction::new(&self.config.journal)
                 .archive_current_if_restored(&mut provider, true, true)
                 .await?;
