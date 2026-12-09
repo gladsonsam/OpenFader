@@ -171,11 +171,6 @@ impl X32Driver {
         })
     }
 
-    /// Documented parameter count for one catalogue effect.
-    pub fn fx_effect_param_count(code: &str) -> Option<usize> {
-        catalogue::param_count(code)
-    }
-
     /// Typed single-query param read with an already-known effect index
     /// (connect burst / poller fast path). `None` (unknown/unreadable type)
     /// falls back to the two-query path via the live type leaf.
@@ -252,36 +247,6 @@ impl X32Driver {
             (actual - value).abs() <= eps,
             "x32: FX {slot}/{code}/par{:02} readback did not match requested value {value} (observed {actual}, tolerance {eps})",
             param + 1
-        );
-        Ok(())
-    }
-
-    pub async fn read_fx_source(&self, slot: u8, side: &str) -> anyhow::Result<u8> {
-        check_slot(slot)?;
-        ensure!(slot <= 4, "x32: FX source is slots 1..4 only");
-        ensure!(side == "l" || side == "r", "x32: FX source side l|r");
-        let index = self.read_int(&format!("/fx/{slot}/source/{side}")).await?;
-        ensure!(
-            (0..crate::addrs::FX_SOURCES.len() as i32).contains(&index),
-            "x32: FX source out of range"
-        );
-        Ok(index as u8)
-    }
-
-    pub async fn write_fx_source(&self, slot: u8, side: &str, index: u8) -> anyhow::Result<()> {
-        check_slot(slot)?;
-        ensure!(slot <= 4, "x32: FX source is slots 1..4 only");
-        ensure!(side == "l" || side == "r", "x32: FX source side l|r");
-        ensure!(
-            (index as usize) < crate::addrs::FX_SOURCES.len(),
-            "x32: FX source out of range"
-        );
-        let path = format!("/fx/{slot}/source/{side}");
-        self.send(&path, rosc::OscType::Int(index as i32)).await?;
-        let actual = self.read_int(&path).await?;
-        ensure!(
-            actual == index as i32,
-            "x32: FX source readback did not match the requested write"
         );
         Ok(())
     }

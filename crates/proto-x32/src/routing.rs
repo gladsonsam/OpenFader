@@ -1434,37 +1434,6 @@ pub(crate) fn cached_route_raws(
     Ok((hit.src, hit.tap, hit.invert))
 }
 
-/// Telemetry/push integration hook: record an independently observed route
-/// triple (source, tap, invert raws) for a plane destination id. The push
-/// owner (lifecycle/telemetry) calls this when desk-originated traffic for
-/// `/outputs/*`, `/config/routing/*` or `/config/userrout/*` arrives, so
-/// sync readers converge without polling. `generation` must be the live
-/// session identity; stale generations are ignored, never stored.
-/// Undetectable on-wire transitions stay undetectable: this hook only
-/// records what was actually observed, and every guarded write still
-/// re-reads before dispatch.
-pub fn note_route_observed(id: &str, generation: u64, src: i32, tap: i32, invert: i32) {
-    if !ROUTE_SESSIONS
-        .lock()
-        .ok()
-        .and_then(|sessions| sessions.get(&generation).and_then(std::sync::Weak::upgrade))
-        .is_some()
-    {
-        return;
-    }
-    if !(0..=8).contains(&tap) || !(0..=1).contains(&invert) {
-        return;
-    }
-    let addr = match route_addr(id) {
-        Ok(addr) => addr,
-        Err(_) => return,
-    };
-    let Ok(source) = route_source_label(&addr, src) else {
-        return;
-    };
-    let _ = remember_route(id, generation, src, tap, invert, &source);
-}
-
 /// Every advertised route destination id: routing-bank rows, output-patch
 /// destinations, user planes, the REC/PLAY selector and the 8 FX
 /// insert-source selectors (161 total).
@@ -1603,7 +1572,7 @@ fn is_single_leaf_id(id: &str) -> bool {
 
 /// Push-plane entry: record or invalidate one desk-originated route leaf.
 /// Bank/user/mode/FX leaves carry the whole state, so a well-formed int is
-/// recorded directly via [`note_route_observed`]; output leaves only
+/// recorded directly; output leaves only
 /// invalidate their destination (the maintenance task re-reads the full
 /// independent triple, plus the extra-control leaves). Malformed leaves
 /// invalidate too — never stored. Stale generations are ignored, never
