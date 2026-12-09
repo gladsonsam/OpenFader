@@ -104,8 +104,7 @@ impl Dl32sDriver {
         group_0_based: u8,
     ) -> anyhow::Result<bool> {
         let g = Self::dl_check_mute_group(group_0_based)?;
-        let (table, ch1) = crate::strips::resolve(ch)?;
-        let addr = table.address(ch1, &format!("mutegroup{g}"))?;
+        let addr = crate::strips::address(ch, &format!("mutegroup{g}"))?;
         let v = self
             .verified_value_u32(addr)
             .await?

@@ -325,8 +325,7 @@ impl Dl32sDriver {
             "b" => "source_b",
             _ => anyhow::bail!("dl32s: choose routing target A or B"),
         };
-        let (table, n) = crate::strips::resolve(strip)?;
-        let address = table.address(n, leaf)?;
+        let address = crate::strips::address(strip, leaf)?;
         self.request_value_u32(address)
             .await?
             .ok_or_else(|| anyhow::anyhow!("dl32s: source unavailable"))
@@ -423,13 +422,11 @@ impl Dl32sDriver {
     ) -> anyhow::Result<ParamValue> {
         match param {
             "fader" => {
-                let (table, ch) = crate::strips::resolve(strip)?;
-                let addr = table.address(ch, "fader")?;
+                let addr = crate::strips::address(strip, "fader")?;
                 self.verified_fader(addr).await.map(ParamValue::Float)
             }
             "mute" => {
-                let (table, ch) = crate::strips::resolve(strip)?;
-                let addr = table.address(ch, "mute")?;
+                let addr = crate::strips::address(strip, "mute")?;
                 self.verified_mute(addr).await.map(ParamValue::Bool)
             }
             "name" => {

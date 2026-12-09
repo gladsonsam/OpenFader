@@ -286,8 +286,7 @@ impl MixerDriver for Dl32sDriver {
 
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         let level = validate_fader(value)?;
-        let (table, ch) = crate::strips::resolve(strip)?;
-        let addr = table.address(ch, "fader")?;
+        let addr = crate::strips::address(strip, "fader")?;
         let db = addrs::DL32S_FADER_SCALE.forward(level);
         self.session().await?.write_float(addr, db).await
     }
@@ -296,8 +295,7 @@ impl MixerDriver for Dl32sDriver {
     /// own writes included, no proof claimed. Verification uses `get_param`
     /// (desk-proven) instead.
     async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
-        let (table, ch) = crate::strips::resolve(strip)?;
-        let addr = table.address(ch, "fader")?;
+        let addr = crate::strips::address(strip, "fader")?;
         self.cached_fader(addr, "fader").await
     }
 
@@ -321,8 +319,7 @@ impl MixerDriver for Dl32sDriver {
     }
 
     async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        let (table, ch) = crate::strips::resolve(strip)?;
-        let addr = table.address(ch, "mute")?;
+        let addr = crate::strips::address(strip, "mute")?;
         self.session()
             .await?
             .write_int(addr, u32::from(muted), VALUE_TYPE_PARAM)
@@ -364,8 +361,7 @@ impl MixerDriver for Dl32sDriver {
 
     /// DISPLAY continuity read (inclusive).
     async fn get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
-        let (table, ch) = crate::strips::resolve(strip)?;
-        let addr = table.address(ch, "mute")?;
+        let addr = crate::strips::address(strip, "mute")?;
         Ok(self.cached_word(addr, "mute").await? != 0)
     }
 
@@ -450,8 +446,7 @@ impl MixerDriver for Dl32sDriver {
     /// DISPLAY continuity read (inclusive).
     async fn get_subgroup_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
         let g = Self::dl_check_subgroup(group)?;
-        let (table, ch1) = crate::strips::resolve(ch)?;
-        let addr = table.address(ch1, &format!("sub{g}"))?;
+        let addr = crate::strips::address(ch, &format!("sub{g}"))?;
         let v = self
             .request_value_u32(addr)
             .await?
@@ -488,8 +483,7 @@ impl MixerDriver for Dl32sDriver {
         member: bool,
     ) -> anyhow::Result<()> {
         let g = Self::dl_check_mute_group(group)?;
-        let (table, ch1) = crate::strips::resolve(ch)?;
-        let addr = table.address(ch1, &format!("mutegroup{g}"))?;
+        let addr = crate::strips::address(ch, &format!("mutegroup{g}"))?;
         self.session()
             .await?
             .write_int(addr, u32::from(member), VALUE_TYPE_PARAM)
@@ -499,8 +493,7 @@ impl MixerDriver for Dl32sDriver {
     /// DISPLAY continuity read (inclusive).
     async fn get_mute_group_assign(&self, ch: StripId, group: u8) -> anyhow::Result<bool> {
         let g = Self::dl_check_mute_group(group)?;
-        let (table, ch1) = crate::strips::resolve(ch)?;
-        let addr = table.address(ch1, &format!("mutegroup{g}"))?;
+        let addr = crate::strips::address(ch, &format!("mutegroup{g}"))?;
         let v = self
             .request_value_u32(addr)
             .await?
