@@ -98,13 +98,12 @@ class DynCurvePainter extends CustomPainter {
       old.color != color;
 }
 
-/// Vertical drag edits ratio on comp only; threshold edits work for both kinds.
+/// Horizontal drag edits the threshold.
 class U4DynGraph extends StatefulWidget {
   final ChannelDynVm dyn;
   final double? levelDb;
   final Color color;
   final ValueChanged<double> onThreshold;
-  final ValueChanged<double>? onRatio;
 
   const U4DynGraph({
     super.key,
@@ -112,7 +111,6 @@ class U4DynGraph extends StatefulWidget {
     this.levelDb,
     required this.color,
     required this.onThreshold,
-    this.onRatio,
   });
 
   @override
@@ -122,13 +120,9 @@ class U4DynGraph extends StatefulWidget {
 class _U4DynGraphState extends State<U4DynGraph> {
   final Map<int, Offset> _pointers = {};
   double _threshold = 0;
-  double _ratio = 1;
 
   void _down(PointerDownEvent event) {
-    if (_pointers.isEmpty) {
-      _threshold = widget.dyn.thr;
-      _ratio = widget.dyn.ratio;
-    }
+    if (_pointers.isEmpty) _threshold = widget.dyn.thr;
     _pointers[event.pointer] = event.localPosition;
   }
 
@@ -142,12 +136,6 @@ class _U4DynGraphState extends State<U4DynGraph> {
       _threshold = (_threshold + delta.dx / size.width * -widget.dyn.lo)
           .clamp(widget.dyn.lo, 0.0);
       widget.onThreshold(_threshold);
-    }
-    if (delta.dy != 0 &&
-        widget.dyn.kind == DynKind.comp &&
-        widget.onRatio != null) {
-      _ratio = (_ratio - delta.dy / size.height * 19).clamp(1.0, 20.0);
-      widget.onRatio!(_ratio);
     }
   }
 

@@ -178,13 +178,11 @@ class _MixerRailState extends State<MixerRail> {
                     key('All', () => setState(() => _filter = null),
                         on: activeFilter == null,
                         toggle: true,
-                        tone: ConsoleKeyTone.accent,
                         semanticLabel: 'Show all outputs'),
                     for (final role in filters)
                       key(_roleLabel(role), () => setState(() => _filter = role),
                           on: activeFilter == role,
                           toggle: true,
-                          tone: ConsoleKeyTone.accent,
                           semanticLabel: 'Show ${_roleLabel(role)} outputs'),
                   ], filterCols),
                 Expanded(

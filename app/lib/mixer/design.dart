@@ -138,7 +138,6 @@ void mixerText(
   required Color color,
   FontWeight weight = FontWeight.w400,
   double? width,
-  TextAlign align = TextAlign.left,
 }) {
   final p = TextPainter(
     text: TextSpan(
@@ -146,7 +145,7 @@ void mixerText(
       style: AppDesign.type(size, color: color, weight: weight),
     ),
     textDirection: TextDirection.ltr,
-    textAlign: align,
+    textAlign: TextAlign.left,
     maxLines: 1,
   )..layout(minWidth: width ?? 0, maxWidth: width ?? double.infinity);
   p.paint(c, offset);
