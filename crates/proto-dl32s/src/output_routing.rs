@@ -216,14 +216,11 @@ impl Dl32sDriver {
     pub fn output_route(&self, id: &str) -> anyhow::Result<RouteState> {
         let (pid, plane) = address(id)?;
         let generation = self.generation.load(Ordering::Acquire);
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-        anyhow::ensure!(
-            native.generation == generation && native.view.connected,
-            "Output session unavailable"
-        );
+        let native = self.native_at(
+            generation,
+            "Output cache unavailable",
+            "Output session unavailable",
+        )?;
         anyhow::ensure!(
             !native.output_routes.pending.contains(&pid),
             "Output write awaits independent readback"

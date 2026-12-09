@@ -56,20 +56,18 @@ impl MixerDriver for Dl32sDriver {
     }
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         let mut controls = self.collect_destination_controls();
-        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
-        if let Ok(native) = self.native.lock() {
-            if native.generation == generation && native.view.connected {
-                controls.extend(native.output_processing.controls(generation));
-                controls.extend(
-                    native
-                        .globals
-                        .controls(generation)
-                        .into_iter()
-                        .filter(|row| row.target != "rta"),
-                );
-                controls.extend(native.solos.controls(generation));
-                controls.extend(native.output_links.controls(generation));
-            }
+        if let Some(native) = self.native_current() {
+            let generation = native.generation;
+            controls.extend(native.output_processing.controls(generation));
+            controls.extend(
+                native
+                    .globals
+                    .controls(generation)
+                    .into_iter()
+                    .filter(|row| row.target != "rta"),
+            );
+            controls.extend(native.solos.controls(generation));
+            controls.extend(native.output_links.controls(generation));
         }
         controls
     }
@@ -106,11 +104,7 @@ impl MixerDriver for Dl32sDriver {
     }
 
     fn fx_reset_targets(&self) -> Vec<String> {
-        let generation = self.generation.load(std::sync::atomic::Ordering::Acquire);
-        self.native
-            .lock()
-            .ok()
-            .filter(|n| n.generation == generation && n.view.connected)
+        self.native_current()
             .map(|n| n.fx.reset_targets())
             .unwrap_or_default()
     }

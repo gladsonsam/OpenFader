@@ -276,14 +276,11 @@ impl Dl32sDriver {
             .transpose()?;
         let mut dependency_guard = None;
         let (revision, dispatch_rows) = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Output connection changed"
-            );
+            let mut native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Output connection changed",
+            )?;
             if let Some(snapshot) = snapshot {
                 let current = native.output_processing.controls(generation);
                 let block: Vec<_> = current

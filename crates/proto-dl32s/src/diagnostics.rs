@@ -139,14 +139,11 @@ impl Dl32sDriver {
             native.device_information = information;
         }
         let snapshot = session.received_state();
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("diagnostics unavailable"))?;
-        anyhow::ensure!(
-            native.generation == generation && native.view.connected,
-            "Diagnostic connection changed"
-        );
+        let native = self.native_at(
+            generation,
+            "diagnostics unavailable",
+            "Diagnostic connection changed",
+        )?;
         let mut rows: Vec<Value> = native
             .device_information
             .iter()

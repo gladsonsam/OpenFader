@@ -4,7 +4,7 @@ use crate::{destination, fx, Dl32sDriver};
 use openfader_transport::mackie::{
     MackieSession, PushEvent, VALUE_TYPE_MUTE_GROUP, VALUE_TYPE_PARAM,
 };
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, MutexGuard};
 
 /// Private generation-tagged wrapper around the public
 /// [`openfader_core::NativeSnapshots`] view: `generation` names the
@@ -33,12 +33,35 @@ pub(super) struct NativeCache {
 }
 
 impl Dl32sDriver {
-    pub(super) fn native_param_label_overrides(&self) -> Vec<(&'static str, String)> {
+    /// Native cache for `generation`; `changed` once it moved on or disconnected.
+    pub(super) fn native_at(
+        &self,
+        generation: u64,
+        unavailable: &'static str,
+        changed: &'static str,
+    ) -> anyhow::Result<MutexGuard<'_, NativeCache>> {
+        let native = self
+            .native
+            .lock()
+            .map_err(|_| anyhow::anyhow!(unavailable))?;
+        anyhow::ensure!(
+            native.generation == generation && native.view.connected,
+            changed
+        );
+        Ok(native)
+    }
+
+    /// The connected native cache of the current generation, if any.
+    pub(super) fn native_current(&self) -> Option<MutexGuard<'_, NativeCache>> {
         let generation = self.generation.load(Ordering::Acquire);
         self.native
             .lock()
             .ok()
             .filter(|n| n.generation == generation && n.view.connected)
+    }
+
+    pub(super) fn native_param_label_overrides(&self) -> Vec<(&'static str, String)> {
+        self.native_current()
             .map(|n| {
                 n.parameter_labels
                     .iter()

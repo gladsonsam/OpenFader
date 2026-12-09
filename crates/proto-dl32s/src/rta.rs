@@ -13,14 +13,11 @@ pub(crate) struct Lease {
 impl Dl32sDriver {
     fn analyzer_rows(&self) -> anyhow::Result<Vec<DestinationControl>> {
         let generation = self.generation.load(Ordering::Acquire);
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Analyzer cache unavailable"))?;
-        anyhow::ensure!(
-            native.generation == generation && native.view.connected,
-            "Analyzer connection unavailable"
-        );
+        let native = self.native_at(
+            generation,
+            "Analyzer cache unavailable",
+            "Analyzer connection unavailable",
+        )?;
         let rows: Vec<_> = native
             .globals
             .controls(generation)

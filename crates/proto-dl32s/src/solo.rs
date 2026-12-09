@@ -268,14 +268,11 @@ impl Dl32sDriver {
                 "Solo context changed; result uncertain"
             );
             {
-                let native = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("Solo cache unavailable"))?;
-                anyhow::ensure!(
-                    native.generation == generation && native.view.connected,
-                    "Solo connection changed; result uncertain"
-                );
+                let native = self.native_at(
+                    generation,
+                    "Solo cache unavailable",
+                    "Solo connection changed; result uncertain",
+                )?;
                 let rows = native.solos.controls(generation);
                 if let Some(current) = &rows[i].current {
                     anyhow::ensure!(

@@ -202,14 +202,11 @@ impl Dl32sDriver {
                         now.0 == value as u32 && now.1 == revision,
                         "Destination tap fresh readback differs; result uncertain"
                     );
-                    let native = self
-                        .native
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("Destination unavailable"))?;
-                    anyhow::ensure!(
-                        native.generation == generation && native.view.connected,
-                        "Destination connection changed; result uncertain"
-                    );
+                    let native = self.native_at(
+                        generation,
+                        "Destination unavailable",
+                        "Destination connection changed; result uncertain",
+                    )?;
                     let receipt = native
                         .destinations
                         .controls(generation)

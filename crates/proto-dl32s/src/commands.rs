@@ -121,14 +121,11 @@ impl Dl32sDriver {
         let _write = self.output_write.lock().await;
         let session = self.session().await?;
         let (resolved, flags) = {
-            let native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
-            anyhow::ensure!(
-                native.generation == generation && native.view.connected,
-                "Output connection changed"
-            );
+            let native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Output connection changed",
+            )?;
             let current = native.output_links.for_target(target, generation);
             anyhow::ensure!(
                 current.as_ref() == relationship,
