@@ -883,23 +883,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         showMixerLayout(
           context,
           _mixer,
-          (d) => _go(switch (d) {
-            MixerDestination.meters => AppTab.meters,
-            MixerDestination.channel => AppTab.channel,
-            MixerDestination.scenes => AppTab.scenes,
-            MixerDestination.fx => AppTab.fx,
-            MixerDestination.routing => AppTab.routing,
-            MixerDestination.connect => AppTab.connect,
-            MixerDestination.settings => AppTab.settings,
-            MixerDestination.debug => AppTab.debug,
-          }),
+          _navigateMixer,
           locked: widget.store.locked,
-          onLock: () => widget.store.locked
-              ? widget.store.cmdUnlock()
-              : widget.store.cmdLock(),
+          onLock: _toggleLock,
         );
     }
   }
+
+  void _toggleLock() =>
+      widget.store.locked ? widget.store.cmdUnlock() : widget.store.cmdLock();
 
   void _navigateMixer(MixerDestination destination) =>
       _go(switch (destination) {
@@ -946,7 +938,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           controlFocus: _channelFocus,
           onHome: () => _go(AppTab.mixer),
           onTool: _channelTool,
-          onLock: () => store.locked ? store.cmdUnlock() : store.cmdLock(),
+          onLock: _toggleLock,
           trailing: _mixer.demo
               ? null
               : ConsoleButton(
@@ -1045,9 +1037,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           _mixer,
           _navigateMixer,
           locked: widget.store.locked,
-          onLock: () => widget.store.locked
-              ? widget.store.cmdUnlock()
-              : widget.store.cmdLock(),
+          onLock: _toggleLock,
         ),
       ),
       AppTab.mixer => _mixerPage(),
