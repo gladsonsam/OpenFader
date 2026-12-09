@@ -50,25 +50,21 @@ class NativeSnapshotsVm {
   /// Last reported native recall id, not confirmation of mixer audio state.
   final int? current;
 
-  const NativeSnapshotsVm.unknown({this.driver = ''})
+  const NativeSnapshotsVm.unknown({String driver = ''})
+    : this._empty(driver, NativeSnapshotsStatus.unknown);
+
+  const NativeSnapshotsVm.unsupported({String driver = ''})
+    : this._empty(driver, NativeSnapshotsStatus.unsupported);
+
+  const NativeSnapshotsVm._empty(this.driver, this.status)
     : complete = false,
       error = null,
       epoch = null,
       supported = false,
       readOnly = false,
-      status = NativeSnapshotsStatus.unknown,
       slots = const [],
       current = null;
 
-  const NativeSnapshotsVm.unsupported({this.driver = ''})
-    : complete = false,
-      error = null,
-      epoch = null,
-      supported = false,
-      readOnly = false,
-      status = NativeSnapshotsStatus.unsupported,
-      slots = const [],
-      current = null;
 
   NativeSnapshotsVm._({
     required this.driver,
@@ -293,9 +289,6 @@ class Strip {
   );
 }
 
-/// Cmd JSON strings the engine accepts (see `Cmd::known_tags` in
-/// `crates/engine/src/protocol.rs`).
-
 // ---------------------------------------------------------------------------
 // Binary frames (SPEC 2a header + protocol.rs constants).
 // ---------------------------------------------------------------------------
@@ -505,19 +498,6 @@ class FxSlot {
   }) : params = params ?? {};
 }
 
-class OfflineChange {
-  final int strip;
-  final String id;
-  final Object? from;
-  final Object? to;
-  const OfflineChange({
-    required this.strip,
-    required this.id,
-    this.from,
-    this.to,
-  });
-}
-
 /// Provider-advertised guarded processor applicability for exact strip keys.
 class GuardedProcessorTargets {
   const GuardedProcessorTargets(this.processor, this.stripKeys);
@@ -679,12 +659,10 @@ class EngineState {
   List<ServerEntry> servers = [];
   String? serverDiscoveryRequest;
   String? serverDiscoveryError;
-  List<OfflineChange> offlineDiff = [];
+
   String linkState = '';
   String linkName = '';
   String error = '';
-  String? errorLockedBy;
-  int? errorCh;
 
   /// Latest explicitly correlated discovery/refresh completion. Parents match
   /// request_id; unrelated or old operations cannot complete their spinner.
@@ -724,8 +702,6 @@ class EngineState {
   List<DestinationControlVm> destinationControls = const [];
   List<OutputRelationship> outputRelationships = const [];
   bool outputRelationshipsValid = true;
-  Set<String> meterTaps = {};
-  int meterSeq = 0;
 
   bool get connected =>
       driver == 'sim' ? strips.isNotEmpty : linkState == 'connected';
@@ -753,7 +729,7 @@ class EngineState {
     outputRelationshipsValid = true;
     factoryFxPresets = const [];
     fxResetTargets = const {};
-    meterTaps.clear();
+
     strips = [];
     topology = [];
     stereoPairs = const [];
@@ -1079,10 +1055,7 @@ class EngineState {
         dynamicsMeterChannels = dynamicsChannels is List
             ? dynamicsChannels.whereType<int>().where((ch) => ch >= 0).toSet()
             : null;
-        meterTaps = {
-          for (final tap in e['meter_taps'] as List? ?? const [])
-            if (tap is String) tap,
-        };
+
         final groups = e['groups'];
         clearSoloScope = groups is Map && groups['clear_solo_scope'] is String
             ? groups['clear_solo_scope'] as String
@@ -1517,22 +1490,10 @@ class EngineState {
         };
         return true;
       case 'offline_diff':
-        final raw = (e['changes'] as List?) ?? const [];
-        offlineDiff = [
-          for (final c in raw)
-            if (c is Map)
-              OfflineChange(
-                strip: (c['strip'] as num?)?.toInt() ?? 0,
-                id: (c['id'] as String?) ?? '',
-                from: c['from'] as Object?,
-                to: c['to'] as Object?,
-              ),
-        ];
         return true;
       case 'error':
         error = (e['message'] as String?) ?? error;
-        errorLockedBy = e['locked_by'] as String?;
-        errorCh = (e['ch'] as num?)?.toInt();
+
         return true;
       default:
         return false;
@@ -1542,7 +1503,7 @@ class EngineState {
   /// Apply one decoded BINARY frame (meters/GR/taps). Never rebuilds.
   void applyBinary(BinaryFrame f) {
     if (!connected && (f.kind == 'gr' || f.levels.isNotEmpty)) return;
-    meterSeq = f.seq;
+
     switch (f.kind) {
       case 'meters':
         meters = List.of(f.levels);
