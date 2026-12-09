@@ -707,9 +707,7 @@ class EngineState {
       driver == 'sim' ? strips.isNotEmpty : linkState == 'connected';
 
   /// Discard values before a new connection, even to the same driver/IP.
-  void resetSession() => _resetDesk();
-
-  void _resetDesk() {
+  void resetSession() {
     session++;
     _nativeSnapshots = null;
     _nativeSnapshotsCaps = null;
@@ -864,7 +862,7 @@ class EngineState {
           }
           return false;
         }
-        _resetDesk();
+        resetSession();
         return true;
       case 'you':
         clientId = (e['id'] as String?) ?? clientId;
@@ -957,7 +955,7 @@ class EngineState {
         return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
-        if (nextDriver != driver) _resetDesk();
+        if (nextDriver != driver) resetSession();
         driver = nextDriver;
         outputMeterTargets = List.unmodifiable([
           for (final target in (e['output_meter_targets'] as List? ?? const []))
@@ -1031,7 +1029,7 @@ class EngineState {
         return true;
       case 'caps':
         final nextDriver = e['driver'] as String? ?? driver;
-        if (nextDriver != driver) _resetDesk();
+        if (nextDriver != driver) resetSession();
         driver = nextDriver;
         capsReady = true;
         final factory = e['factory_processor_presets'];
