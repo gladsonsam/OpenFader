@@ -497,11 +497,26 @@ impl XAirDriver {
         self.refresh_pref(session.clone(), super::midi_setup::ADDRESS);
         self.refresh_mute_behavior(session.clone());
         self.start_output_routing(session.clone(), connection);
-        self.start_output_geq(session.clone(), connection);
-        self.start_automix_settings(session.clone(), connection);
+        self.start_blocks(
+            &super::output_geq::SPEC,
+            &self.output_geq,
+            session.clone(),
+            connection,
+        );
+        self.start_blocks(
+            &super::automix_settings::SPEC,
+            &self.automix_settings,
+            session.clone(),
+            connection,
+        );
         self.start_rta_settings(session.clone(), connection);
         self.start_monitor_settings(session.clone(), connection);
-        self.start_output_misc(session.clone(), connection);
+        self.start_blocks(
+            &super::output_misc::SPEC,
+            &self.output_misc,
+            session.clone(),
+            connection,
+        );
         *self.session.lock().await = Some(session);
         *self.peer.lock().await = peer.to_string();
         self.connected
