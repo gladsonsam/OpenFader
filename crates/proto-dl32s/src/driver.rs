@@ -731,4 +731,14 @@ impl Dl32sDriver {
         let raw = self.cached_word(addr, what).await?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
     }
+
+    /// Canonical registry with this provider's definitions and ranges.
+    pub(crate) fn param_registry(&self) -> openfader_core::params::ParamRegistry {
+        let mut registry = openfader_core::params::ParamRegistry::canonical();
+        registry.register(self.param_defs());
+        for (id, min, max) in self.param_range_overrides() {
+            registry.override_range(id, *min, *max);
+        }
+        registry
+    }
 }
