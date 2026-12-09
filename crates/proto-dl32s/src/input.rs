@@ -6,45 +6,44 @@ use crate::{addrs, Dl32sDriver};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use openfader_transport::mackie::VALUE_TYPE_PARAM;
 
-/// Canonical id -> native table key for renamed leaves (`None` = same name).
+/// Canonical id -> native table key for renamed leaves.
 /// Pure renames only — unit conversions (pan) and domain guards (modes)
 /// stay as explicit arms in `set_param`/`get_param`/decode.
+const RENAMES: &[(&str, &str)] = &[
+    ("lr_assign", "main_assign"),
+    ("link", "stereo_link"),
+    ("color", "colour"),
+    ("gate_thr", "gate_threshold"),
+    ("gate_att", "gate_attack"),
+    ("gate_rel", "gate_release"),
+    ("comp_thr", "comp_threshold"),
+    ("comp_makeup", "comp_gain"),
+    ("comp_att", "comp_attack"),
+    ("comp_rel", "comp_release"),
+];
+
+fn renames() -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    MEMBERSHIP_ALIASES.iter().chain(RENAMES)
+}
+
+/// Canonical id -> native table key (`None` = same name).
 pub(super) fn alias_target(param: &str) -> Option<&'static str> {
-    if let Some((_, native)) = MEMBERSHIP_ALIASES.iter().find(|(id, _)| *id == param) {
-        return Some(*native);
-    }
-    Some(match param {
-        "lr_assign" => "main_assign",
-        "link" => "stereo_link",
-        "color" => "colour",
-        "gate_thr" => "gate_threshold",
-        "gate_att" => "gate_attack",
-        "gate_rel" => "gate_release",
-        "comp_thr" => "comp_threshold",
-        "comp_makeup" => "comp_gain",
-        "comp_att" => "comp_attack",
-        "comp_rel" => "comp_release",
-        _ => return None,
-    })
+    renames().find(|(id, _)| *id == param).map(|(_, key)| *key)
 }
 
 pub(super) fn canonical_for_table_key(key: &str) -> Option<&'static str> {
-    if let Some((id, _)) = MEMBERSHIP_ALIASES.iter().find(|(_, native)| *native == key) {
-        return Some(*id);
+    renames()
+        .find(|(_, native)| *native == key)
+        .map(|(id, _)| *id)
+}
+
+/// Preamp fields live on the physical input strip, not the routed strip.
+fn field_table(table: &'static addrs::ChannelBlock, key: &str) -> &'static addrs::ChannelBlock {
+    if matches!(key, "gain" | "phantom") {
+        addrs::dl32s_inputs()
+    } else {
+        table
     }
-    Some(match key {
-        "main_assign" => "lr_assign",
-        "stereo_link" => "link",
-        "colour" => "color",
-        "gate_threshold" => "gate_thr",
-        "gate_attack" => "gate_att",
-        "gate_release" => "gate_rel",
-        "comp_threshold" => "comp_thr",
-        "comp_gain" => "comp_makeup",
-        "comp_attack" => "comp_att",
-        "comp_release" => "comp_rel",
-        _ => return None,
-    })
 }
 
 /// Generic send slot -> native table key. `send1-8` ride the aux sends
@@ -105,11 +104,7 @@ impl Dl32sDriver {
         expected: Option<&std::collections::BTreeMap<String, ParamValue>>,
     ) -> anyhow::Result<()> {
         let (table, channel) = crate::strips::resolve(strip)?;
-        let field = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().field(key)?
-        } else {
-            table.field(key)?
-        };
+        let field = field_table(table, key).field(key)?;
         anyhow::ensure!(
             crate::strips::supports(table, key),
             "Control unavailable for this strip family"
@@ -199,11 +194,7 @@ impl Dl32sDriver {
         } else {
             channel
         };
-        let addr = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().address(physical, key)?
-        } else {
-            table.address(physical, key)?
-        };
+        let addr = field_table(table, key).address(physical, key)?;
 
         match out {
             Out::Int(v) => session.write_int(addr, v, VALUE_TYPE_PARAM).await,
@@ -234,11 +225,7 @@ impl Dl32sDriver {
         let output_key = self.resolve_output_send_key(key)?;
         let key = output_key.as_str();
         let (table, channel) = crate::strips::resolve(strip)?;
-        let field = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().field(key)?
-        } else {
-            table.field(key)?
-        };
+        let field = field_table(table, key).field(key)?;
         anyhow::ensure!(
             crate::strips::supports(table, key),
             "Control unavailable for this strip family"
@@ -275,11 +262,7 @@ impl Dl32sDriver {
         } else {
             channel
         };
-        let addr = if matches!(key, "gain" | "phantom") {
-            addrs::dl32s_inputs().address(physical, key)?
-        } else {
-            table.address(physical, key)?
-        };
+        let addr = field_table(table, key).address(physical, key)?;
         let raw = if verified {
             session.cached_verified(addr)
         } else {
