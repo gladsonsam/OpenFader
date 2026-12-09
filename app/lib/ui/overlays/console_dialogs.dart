@@ -6,43 +6,6 @@ import '../controls/console_button.dart';
 import '../motion.dart';
 import '../text/console_text.dart';
 
-/// Standard dialog action spacing, including when the action bar stacks on
-/// narrow screens. Material's default overflow spacing is zero.
-class ConsoleAlertDialog extends AlertDialog {
-  const ConsoleAlertDialog({
-    super.key,
-    super.icon,
-    super.iconPadding,
-    super.iconColor,
-    super.title,
-    super.titlePadding,
-    super.titleTextStyle,
-    super.content,
-    super.contentPadding,
-    super.contentTextStyle,
-    super.actions,
-    super.actionsPadding,
-    super.actionsAlignment,
-    super.actionsOverflowAlignment,
-    super.actionsOverflowDirection,
-    super.actionsOverflowButtonSpacing = AppDesign.spaceSm,
-    super.buttonPadding = const EdgeInsets.symmetric(
-      horizontal: AppDesign.spaceXs,
-    ),
-    super.backgroundColor,
-    super.elevation,
-    super.shadowColor,
-    super.surfaceTintColor,
-    super.semanticLabel,
-    super.insetPadding,
-    super.clipBehavior,
-    super.shape,
-    super.alignment,
-    super.constraints,
-    super.scrollable = false,
-  });
-}
-
 /// Standard console dialog: panel surface, title, body and action bar.
 /// Dialogs only return decisions or text; callers own validation and actions.
 class ConsoleDialog extends StatelessWidget {
@@ -63,7 +26,7 @@ class ConsoleDialog extends StatelessWidget {
   }) : assert(content == null || message == null);
 
   @override
-  Widget build(BuildContext context) => ConsoleAlertDialog(
+  Widget build(BuildContext context) => AlertDialog(
     backgroundColor: ConsolePalette.of(context).panel,
     scrollable: scrollable,
     constraints: BoxConstraints(maxWidth: maxWidth),
@@ -81,6 +44,10 @@ class ConsoleDialog extends StatelessWidget {
                 ).copyWith(height: 1.4),
               )),
     actions: actions,
+    // Keep standard action spacing when the action bar stacks on narrow
+    // screens; Material's default overflow spacing is zero.
+    actionsOverflowButtonSpacing: AppDesign.spaceSm,
+    buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
   );
 }
 
