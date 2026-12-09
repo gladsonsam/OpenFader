@@ -5,7 +5,7 @@ use crate::native::NativeCache;
 use crate::preamp::{affects_preamp_binding, routed_preamp_updates};
 use crate::telemetry::{
     decode_dynamics_meters, decode_input_meters, decode_rta_bins, rta_enable_from_push,
-    rta_selector_from_push, RTA_ENABLE_ADDR, RTA_SELECTOR_ADDR,
+    rta_selector_from_push, MeterState, RTA_ENABLE_ADDR, RTA_SELECTOR_ADDR,
 };
 use crate::{addrs, Dl32sDriver};
 use openfader_transport::mackie::MackieSession;
@@ -25,28 +25,15 @@ const INITIAL_STATE_TIMEOUT: std::time::Duration = std::time::Duration::from_sec
 /// expected in the whole-space push). Returns an `awaiting initial mixer
 /// state` error on timeout — never TCP-success with zero audio data.
 async fn wait_for_initial_state(session: &MackieSession) -> anyhow::Result<()> {
-    let table = dl32s_inputs();
-    let sentinels: [(&str, u32); 5] = [
-        ("ch1 mute", table.address(1, "mute").expect("table static")),
-        (
-            "ch1 fader",
-            table.address(1, "fader").expect("table static"),
-        ),
-        (
-            "ch32 mute",
-            table.address(32, "mute").expect("table static"),
-        ),
-        (
-            "ch32 fader",
-            table.address(32, "fader").expect("table static"),
-        ),
-        (
-            "main fader",
-            addrs::dl32s_main()
-                .address(1, "fader")
-                .expect("table static"),
-        ),
-    ];
+    let (inputs, main) = (dl32s_inputs(), addrs::dl32s_main());
+    let sentinels = [
+        ("ch1 mute", inputs, 1, "mute"),
+        ("ch1 fader", inputs, 1, "fader"),
+        ("ch32 mute", inputs, 32, "mute"),
+        ("ch32 fader", inputs, 32, "fader"),
+        ("main fader", main, 1, "fader"),
+    ]
+    .map(|(name, table, channel, key)| (name, table.address(channel, key).expect("table static")));
     let deadline = std::time::Instant::now() + INITIAL_STATE_TIMEOUT;
     loop {
         // Liveness gate (r50): check BEFORE the sentinel-success test so a
@@ -76,6 +63,11 @@ async fn wait_for_initial_state(session: &MackieSession) -> anyhow::Result<()> {
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     }
+}
+
+/// The RTA enable word: 0 off, 1 on, anything else unknown.
+fn rta_enabled(word: u32) -> Option<bool> {
+    (word <= 1).then_some(word == 1)
 }
 
 impl Dl32sDriver {
@@ -181,13 +173,10 @@ impl Dl32sDriver {
         // leave the retained session's generation and telemetry intact.
         let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         if let Ok(mut m) = self.meters.lock() {
-            m.generation = generation;
-            m.updated_at = None;
-            m.levels.clear();
-            m.outputs_at = None;
-            m.outputs.clear();
-            m.dynamics_at = None;
-            m.dynamics.clear();
+            *m = MeterState {
+                generation,
+                ..MeterState::default()
+            };
         }
         // Initial shared-source read: the rig-confirmed initial bulk carries
         // the type-2 addr-22 selector (5000 = Return 1–2). Treated as a
@@ -199,11 +188,7 @@ impl Dl32sDriver {
         let initial_selector = session.cached_type2(RTA_SELECTOR_ADDR);
         if let Ok(mut s) = self.spectrum.lock() {
             s.generation = generation;
-            s.enabled = match session.cached_type2(RTA_ENABLE_ADDR) {
-                Some(0) => Some(false),
-                Some(1) => Some(true),
-                _ => None,
-            };
+            s.enabled = session.cached_type2(RTA_ENABLE_ADDR).and_then(rta_enabled);
             s.selector = initial_selector;
             s.epoch = generation << 32;
             s.switched_at = Some(std::time::Instant::now());
@@ -236,11 +221,7 @@ impl Dl32sDriver {
                         // clear the cache, bump the epoch, restart the
                         // settle window.
                         let selector = rta_selector_from_push(&push);
-                        let enabled = rta_enable_from_push(&push).map(|word| match word {
-                            0 => Some(false),
-                            1 => Some(true),
-                            _ => None,
-                        });
+                        let enabled = rta_enable_from_push(&push).map(rta_enabled);
                         if selector.is_some() || enabled.is_some() {
                             if let Ok(mut s) = spectrum.lock() {
                                 if s.generation == generation
@@ -265,38 +246,25 @@ impl Dl32sDriver {
                                 m.generation = generation;
                                 m.updated_at = Some(std::time::Instant::now());
                                 m.levels = levels;
-                                if let Some(outputs) = crate::output_meters::decode(&push) {
-                                    m.outputs_at = Some(std::time::Instant::now());
-                                    m.outputs = outputs;
-                                } else {
-                                    // A legacy input-only shape cannot retain output GR.
-                                    m.outputs.clear();
-                                    m.outputs_at = None;
-                                }
-                                if let Some(frames) = decode_dynamics_meters(&push) {
-                                    m.dynamics_at = Some(std::time::Instant::now());
-                                    m.dynamics = frames;
-                                } else {
-                                    // A shorter/invalid frame withdraws previous processor data.
-                                    m.dynamics.clear();
-                                    m.dynamics_at = None;
-                                }
+                                // A legacy input-only shape cannot retain output GR,
+                                // and a shorter/invalid frame withdraws previous
+                                // processor data.
+                                let outputs = crate::output_meters::decode(&push);
+                                m.outputs_at = outputs.is_some().then(std::time::Instant::now);
+                                m.outputs = outputs.unwrap_or_default();
+                                let frames = decode_dynamics_meters(&push);
+                                m.dynamics_at = frames.is_some().then(std::time::Instant::now);
+                                m.dynamics = frames.unwrap_or_default();
                             }
                             // The explicit frame carries RTA after the 62-word strip
                             // prefix. Legacy 60-word frames supply input IN only;
                             // their output aliases must never be labelled DL32S.
-                            if let Some(bins) = decode_rta_bins(&push) {
-                                if let Ok(mut s) = spectrum.lock() {
-                                    if s.generation == generation {
-                                        s.bins_db = bins;
-                                        s.updated_at = Some(std::time::Instant::now());
-                                    }
-                                }
-                            } else if let Ok(mut s) = spectrum.lock() {
+                            // Short shapes and transition/invalid bins withdraw RTA.
+                            let bins = decode_rta_bins(&push);
+                            if let Ok(mut s) = spectrum.lock() {
                                 if s.generation == generation {
-                                    // Short shapes and transition/invalid bins withdraw RTA.
-                                    s.bins_db.clear();
-                                    s.updated_at = None;
+                                    s.updated_at = bins.is_some().then(std::time::Instant::now);
+                                    s.bins_db = bins.unwrap_or_default();
                                 }
                             }
                             continue;
@@ -359,12 +327,10 @@ impl Dl32sDriver {
         }
         *self.addr.lock().await = None;
         if let Ok(mut m) = self.meters.lock() {
-            m.updated_at = None;
-            m.levels.clear();
-            m.outputs_at = None;
-            m.outputs.clear();
-            m.dynamics_at = None;
-            m.dynamics.clear();
+            *m = MeterState {
+                generation: m.generation,
+                ..MeterState::default()
+            };
         }
         if let Ok(mut s) = self.spectrum.lock() {
             s.updated_at = None;
