@@ -67,20 +67,22 @@ fn valid_key(key: &str) -> bool {
     }
     (0..48).any(|strip| {
         root(StripId(strip)).is_ok_and(|(path, _)| {
-            [
-                "in/conn/grp",
-                "in/conn/in",
-                "in/conn/altgrp",
-                "in/conn/altin",
-                "in/set/altsrc",
-                "in/set/$mode",
-                "in/set/srcauto",
-            ]
-            .iter()
-            .any(|field| key == format!("{path}/{field}"))
+            STRIP_SOURCE_FIELDS
+                .iter()
+                .any(|field| key == format!("{path}/{field}"))
         })
     })
 }
+/// Per-strip source fields; `values[4]` selects main/alt, `values[5]` is width.
+const STRIP_SOURCE_FIELDS: [&str; 7] = [
+    "in/conn/grp",
+    "in/conn/in",
+    "in/conn/altgrp",
+    "in/conn/altin",
+    "in/set/altsrc",
+    "in/set/$mode",
+    "in/set/srcauto",
+];
 fn writable(key: &str) -> bool {
     key.contains("/in/conn/")
         || key.ends_with("/in/set/altsrc")
@@ -191,15 +193,7 @@ impl WingDriver {
             let id = StripId(strip);
             let prefix = root(id)?.0;
             let mut values = Vec::new();
-            for field in [
-                "in/conn/grp",
-                "in/conn/in",
-                "in/conn/altgrp",
-                "in/conn/altin",
-                "in/set/altsrc",
-                "in/set/$mode",
-                "in/set/srcauto",
-            ] {
+            for field in STRIP_SOURCE_FIELDS {
                 let key = format!("{prefix}/{field}");
                 let value = self.soundcheck_value(&key).await?;
                 expected.insert(key, value);
@@ -419,15 +413,7 @@ impl WingDriver {
         }
         for strip in 0..48 {
             let prefix = root(StripId(strip))?.0;
-            for field in [
-                "in/conn/grp",
-                "in/conn/in",
-                "in/conn/altgrp",
-                "in/conn/altin",
-                "in/set/altsrc",
-                "in/set/$mode",
-                "in/set/srcauto",
-            ] {
+            for field in STRIP_SOURCE_FIELDS {
                 let key = format!("{prefix}/{field}");
                 expected.insert(key.clone(), self.soundcheck_value(&key).await?);
             }
