@@ -34,9 +34,6 @@ use std::collections::VecDeque;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
-/// Prefix matching any meter stream address.
-pub const METER_PREFIX: &str = "/meters";
-
 /// Meter tick interval (50ms => 20 fps, cheap enough for canvas meters).
 pub const METER_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -44,25 +41,21 @@ pub const METER_INTERVAL: Duration = Duration::from_millis(50);
 pub const METER_CAPACITY: usize = 32;
 
 pub fn is_meter_addr(addr: &str) -> bool {
-    // Level streams only: `/meters/4` is RTA100 audio-frequency data;
-    // `/meters/6` is the ALL DYN (GR) blob, signed
-    // 1/256 dB samples behind a 4-byte size word, not levels. It must not
-    // enter the level hub (it would decode as ~41 garbage levels and
-    // clobber the level cache); GR arrives via `ingest_dyn_message`.
-    // The desk-addressed no-slash `meters/6` form is excluded too.
-    // RTA100 is a frequency spectrum, never a strip-level frame.
-    if matches!(addr, "/meters/4" | "meters/4" | "/meters/6" | "meters/6") {
+    // Desk-addressed meter blobs arrive WITHOUT the leading slash
+    // (`meters/N`, rig-verified 2026-10-19, the `/batchsubscribe` reply
+    // form). No-slash traffic has no other known source, and the payload
+    // gate in `parse_meter_message` (blob/float args required) keeps stray
+    // messages out anyway.
+    let addr = addr.strip_prefix('/').unwrap_or(addr);
+    // Level streams only: `meters/4` is RTA100 frequency-spectrum data;
+    // `meters/6` is the ALL DYN (GR) blob, signed 1/256 dB samples behind a
+    // 4-byte size word, not levels. It must not enter the level hub (it
+    // would decode as ~41 garbage levels and clobber the level cache); GR
+    // arrives via `ingest_dyn_message`.
+    if matches!(addr, "meters/4" | "meters/6") {
         return false;
     }
-    addr == "/meters"
-        || addr.starts_with("/meters/")
-        // Desk-addressed meter blobs arrive WITHOUT the leading slash
-        // (`meters/N`, rig-verified 2026-10-19, the `/batchsubscribe`
-        // reply form). No-slash traffic has no other known source, and the
-        // payload gate in `parse_meter_message` (blob/float args required)
-        // keeps stray messages out anyway.
-        || addr == "meters"
-        || addr.starts_with("meters/")
+    addr == "meters" || addr.starts_with("meters/")
 }
 
 fn sample_to_level(raw: i16) -> f32 {
@@ -93,29 +86,30 @@ pub fn parse_xair_meter_blob(blob: &[u8]) -> Option<Vec<f32>> {
     if 4 + (count as usize) * 2 != blob.len() {
         return None;
     }
-    let mut out = Vec::with_capacity(count as usize);
-    for c in blob[4..].as_chunks::<2>().0 {
-        out.push(xair_sample_to_level(i16::from_le_bytes([c[0], c[1]])));
-    }
-    Some(out)
+    Some(
+        blob[4..]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| xair_sample_to_level(i16::from_le_bytes(*c)))
+            .collect(),
+    )
 }
 
 pub fn parse_meter_blob(blob: &[u8]) -> Vec<f32> {
     blob.as_chunks::<2>()
         .0
         .iter()
-        .map(|c| sample_to_level(i16::from_le_bytes([c[0], c[1]])))
+        .map(|c| sample_to_level(i16::from_le_bytes(*c)))
         .collect()
 }
 
 /// Build levels for tests / fake mixers.
 pub fn build_meter_blob(levels: &[f32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(levels.len() * 2);
-    for l in levels {
-        let raw = (l.clamp(0.0, 1.0) * 32767.0) as i16;
-        out.extend_from_slice(&raw.to_le_bytes());
-    }
-    out
+    levels
+        .iter()
+        .flat_map(|l| ((l.clamp(0.0, 1.0) * 32767.0) as i16).to_le_bytes())
+        .collect()
 }
 
 /// Parse any meter-style message into a frame. Returns None for non-meter addrs
@@ -128,18 +122,15 @@ pub fn parse_meter_message(msg: &OscMessage) -> Option<MeterFrame> {
     // matches exactly, else the legacy plain LE-i16 run (fake/sim desks).
     for arg in &msg.args {
         if let OscType::Blob(b) = arg {
-            let levels = match parse_xair_meter_blob(b) {
-                Some(levels) => levels,
-                None => parse_meter_blob(b),
-            };
+            let levels = parse_xair_meter_blob(b).unwrap_or_else(|| parse_meter_blob(b));
             if !levels.is_empty() {
                 return Some(MeterFrame { levels });
             }
         }
     }
     // Arg-list form (floats or ints) for future providers.
-    if !msg.args.is_empty() {
-        let levels: Vec<f32> = msg
+    (!msg.args.is_empty()).then(|| MeterFrame {
+        levels: msg
             .args
             .iter()
             .map(|a| match a {
@@ -148,12 +139,8 @@ pub fn parse_meter_message(msg: &OscMessage) -> Option<MeterFrame> {
                 OscType::Int(i) => (*i as f32 / 32768.0).clamp(0.0, 1.0),
                 _ => 0.0,
             })
-            .collect();
-        if !levels.is_empty() {
-            return Some(MeterFrame { levels });
-        }
-    }
-    None
+            .collect(),
+    })
 }
 
 /// Fixed-capacity ring of recent meter frames (UI reads latest, drops old).
@@ -230,24 +217,6 @@ impl MeterHub {
 
     pub fn push_lossy(&self, frame: MeterFrame) {
         let _ = self.tx.send(frame);
-    }
-
-    /// Spawn a 50ms ticker calling `generate` and pushing each frame.
-    /// Returns the task handle; abort it to stop. Uses
-    /// [`tokio::time::interval`] (first tick immediate).
-    pub fn spawn_50ms<F>(&self, generate: F) -> tokio::task::JoinHandle<()>
-    where
-        F: Fn() -> MeterFrame + Send + 'static,
-    {
-        let tx = self.tx.clone();
-        tokio::spawn(async move {
-            let mut tick = tokio::time::interval(METER_INTERVAL);
-            loop {
-                tick.tick().await;
-                let frame = generate();
-                let _ = tx.send(frame);
-            }
-        })
     }
 }
 
