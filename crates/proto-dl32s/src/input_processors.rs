@@ -1,6 +1,6 @@
 //! Guard existing input mappings with transport-observed revisions/fresh pushes.
 //! Local serialization and observed-state checks are not atomic desk CAS.
-use crate::{input::alias_target, Dl32sDriver, DL32S_CAPABILITIES};
+use crate::{addrs::ChannelBlock, input::alias_target, Dl32sDriver, DL32S_CAPABILITIES};
 use openfader_core::{
     input_processors::{domain, member, writable},
     ParamValue, StripId,
@@ -15,12 +15,19 @@ pub(super) struct Refresh {
     pending: std::sync::Arc<std::sync::Mutex<std::collections::BTreeSet<u32>>>,
 }
 
-fn processor_addresses(strip: StripId, processor: &str) -> anyhow::Result<Vec<u32>> {
-    let (table, channel) = crate::strips::resolve(strip)?;
-    let mut addresses = DL32S_CAPABILITIES
+fn processor_ids(table: &ChannelBlock, processor: &str) -> Vec<&'static str> {
+    DL32S_CAPABILITIES
         .iter()
         .copied()
         .filter(|id| member(processor, id) && crate::strips::supports(table, id))
+        .collect()
+}
+
+/// Field words, then both native stereo words: left link state and right
+/// direction.
+fn native_addresses(table: &ChannelBlock, channel: u32, ids: &[&str]) -> anyhow::Result<Vec<u32>> {
+    let mut addresses = ids
+        .iter()
         .map(|id| table.address(channel, alias_target(id).unwrap_or(id)))
         .collect::<anyhow::Result<Vec<_>>>()?;
     if table.field("stereo_link").is_ok() {
@@ -31,6 +38,11 @@ fn processor_addresses(strip: StripId, processor: &str) -> anyhow::Result<Vec<u3
         ]);
     }
     Ok(addresses)
+}
+
+fn processor_addresses(strip: StripId, processor: &str) -> anyhow::Result<Vec<u32>> {
+    let (table, channel) = crate::strips::resolve(strip)?;
+    native_addresses(table, channel, &processor_ids(table, processor))
 }
 
 fn capture(
@@ -44,22 +56,9 @@ fn capture(
         "Unknown input processor"
     );
     let (table, channel) = crate::strips::resolve(StripId(ch))?;
-    let ids: Vec<_> = DL32S_CAPABILITIES
-        .iter()
-        .copied()
-        .filter(|id| member(processor, id) && crate::strips::supports(table, id))
-        .collect();
+    let ids = processor_ids(table, processor);
     anyhow::ensure!(!ids.is_empty(), "Input processor unavailable");
-    let mut addresses = ids
-        .iter()
-        .map(|id| table.address(channel, alias_target(id).unwrap_or(id)))
-        .collect::<anyhow::Result<Vec<_>>>()?;
-    // Both native stereo words matter: left link state and right direction.
-    if table.field("stereo_link").is_ok() {
-        let left = channel - (channel - 1) % 2;
-        addresses.push(table.address(left, "stereo_link")?);
-        addresses.push(table.address(left + 1, "stereo_link")?);
-    }
+    let addresses = native_addresses(table, channel, &ids)?;
     let observed = session.verified_value_snapshot(&addresses).ok_or_else(|| {
         anyhow::anyhow!("Waiting for complete verified input processor and stereo link readback")
     })?;
@@ -181,10 +180,8 @@ impl Dl32sDriver {
             capture(session, strip.0, processor, generation)?.0 == before,
             "Input processor changed before dispatch"
         );
-        session
-            .write_int(table.address(channel, native)?, raw, VALUE_TYPE_PARAM)
-            .await?;
         let address = table.address(channel, native)?;
+        session.write_int(address, raw, VALUE_TYPE_PARAM).await?;
         // Accepted is not verified. Baseline the receipt counter after ACK;
         // only a subsequent independent push may complete this command.
         let sequence = session.observed_value_sequence(address).unwrap_or(0);
