@@ -51,6 +51,27 @@ class ConsoleDialog extends StatelessWidget {
   );
 }
 
+/// Standard Cancel + primary action pair for a [ConsoleDialog]. Cancel pops
+/// [context] with no result; [canCancel] false disables it while busy.
+List<Widget> consoleDialogActions(
+  BuildContext context, {
+  required String confirmLabel,
+  required VoidCallback? onConfirm,
+  bool canCancel = true,
+}) => [
+  ConsoleButton(
+    label: 'Cancel',
+    size: ConsoleButtonSize.regular,
+    onPressed: canCancel ? () => Navigator.pop(context) : null,
+  ),
+  ConsoleButton(
+    label: confirmLabel,
+    variant: ConsoleButtonVariant.primary,
+    size: ConsoleButtonSize.regular,
+    onPressed: onConfirm,
+  ),
+];
+
 /// Shows [builder] without a transition. Dialogs only return decisions or text.
 Future<T?> showConsoleDialog<T>(
   BuildContext context, {
@@ -377,18 +398,10 @@ class _TextInputDialogState extends State<_TextInputDialog> {
       },
       onSubmitted: (_) => submit(),
     ),
-    actions: [
-      ConsoleButton(
-        label: 'Cancel',
-        size: ConsoleButtonSize.regular,
-        onPressed: () => Navigator.pop(context),
-      ),
-      ConsoleButton(
-        label: widget.confirmLabel,
-        variant: ConsoleButtonVariant.primary,
-        size: ConsoleButtonSize.regular,
-        onPressed: submit,
-      ),
-    ],
+    actions: consoleDialogActions(
+      context,
+      confirmLabel: widget.confirmLabel,
+      onConfirm: submit,
+    ),
   );
 }

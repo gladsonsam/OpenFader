@@ -406,16 +406,9 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
                         onSubmitted: (_) {
                           if (unavailable == null) _apply();
                         })),
-                actions: [
-                  ConsoleButton(
-                      label: 'Cancel',
-                      size: ConsoleButtonSize.regular,
-                      onPressed: _busy ? null : () => Navigator.pop(context)),
-                  ConsoleButton(
-                      label: _busy ? 'Please wait…' : widget.action,
-                      variant: ConsoleButtonVariant.primary,
-                      size: ConsoleButtonSize.regular,
-                      onPressed: _busy || unavailable != null ? null : _apply),
-                ]));
+                actions: consoleDialogActions(context,
+                    canCancel: !_busy,
+                    confirmLabel: _busy ? 'Please wait…' : widget.action,
+                    onConfirm: _busy || unavailable != null ? null : _apply)));
       });
 }
