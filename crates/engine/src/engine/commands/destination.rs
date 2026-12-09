@@ -35,6 +35,23 @@ fn guard_value_matches(captured: &Value, current: &Value) -> bool {
     }
 }
 
+/// Surfaces whose writes always require the current configuration guard.
+const GUARDED_SURFACES: &[&str] = &[
+    "global",
+    "solo",
+    "fx",
+    "routing",
+    "input_insert",
+    "automix_settings",
+    "bus_link",
+    "link_policy",
+    "usb_interface",
+    "safe_levels",
+    "clock_rate",
+    "midi_setup",
+    "mute_behavior",
+];
+
 impl Engine {
     // A provider with a bus strip family exposes the same masters through
     // strip commands. Admit both the target and known linked members before
@@ -378,23 +395,10 @@ impl Engine {
                             .is_some_and(|current| current.value == expected),
                         "Destination changed; reopen the control."
                     );
+                    let shared_surface = GUARDED_SURFACES.contains(&row.surface.as_str());
                     anyhow::ensure!(
-                        (!matches!(
-                            row.surface.as_str(),
-                            "global"
-                                | "solo"
-                                | "fx"
-                                | "routing"
-                                | "input_insert"
-                                | "automix_settings"
-                                | "bus_link"
-                                | "link_policy"
-                                | "usb_interface"
-                                | "safe_levels"
-                                | "clock_rate"
-                                | "midi_setup"
-                                | "mute_behavior"
-                        ) && !(row.surface == "send" && control == "tap")
+                        (!shared_surface
+                            && !(row.surface == "send" && control == "tap")
                             && !row.surface.starts_with("output_")
                             && row.gesture.is_none())
                             || guard.is_some(),
@@ -409,22 +413,7 @@ impl Engine {
                         let serialized = Self::destination_rows(&block);
                         anyhow::ensure!(
                             (row.preset
-                                || matches!(
-                                    row.surface.as_str(),
-                                    "global"
-                                        | "solo"
-                                        | "fx"
-                                        | "routing"
-                                        | "input_insert"
-                                        | "automix_settings"
-                                        | "bus_link"
-                                        | "link_policy"
-                                        | "usb_interface"
-                                        | "safe_levels"
-                                        | "clock_rate"
-                                        | "midi_setup"
-                                        | "mute_behavior"
-                                )
+                                || shared_surface
                                 || row.surface.starts_with("output_")
                                 || (row.surface == "send" && control == "tap")
                                 || row.gesture.is_some())
@@ -439,8 +428,8 @@ impl Engine {
                                     .all(|(a, b)| guard_value_matches(a, b)),
                             "Shared control changed; reopen the control."
                         );
+                        let driver_id = self.active_driver();
                         let receipt = if row.surface == "output_link" {
-                            let driver_id = self.active_driver();
                             let relationships = driver.output_relationships();
                             let relationship = relationships
                                 .iter()
@@ -507,32 +496,27 @@ impl Engine {
                                     )
                                     .await?,
                             )
-                        } else if row.surface == "solo" {
+                        } else if matches!(row.surface.as_str(), "solo" | "input_insert") {
                             self.check_solo_scope(&row.members, writer)?;
-                            let driver_id = self.active_driver();
                             let context = || {
                                 self.session_live(&driver_id, epoch)
                                     && self.check_solo_scope(&row.members, writer).is_ok()
                             };
-                            Some(
+                            if row.surface == "solo" {
+                                Some(
+                                    driver
+                                        .set_target_solo(
+                                            &target, &control, value, expected, &block, &context,
+                                        )
+                                        .await?,
+                                )
+                            } else {
                                 driver
-                                    .set_target_solo(
+                                    .set_output_processor_guarded(
                                         &target, &control, value, expected, &block, &context,
                                     )
-                                    .await?,
-                            )
-                        } else if row.surface == "input_insert" {
-                            self.check_solo_scope(&row.members, writer)?;
-                            let driver_id = self.active_driver();
-                            let context = || {
-                                self.session_live(&driver_id, epoch)
-                                    && self.check_solo_scope(&row.members, writer).is_ok()
-                            };
-                            driver
-                                .set_output_processor_guarded(
-                                    &target, &control, value, expected, &block, &context,
-                                )
-                                .await?
+                                    .await?
+                            }
                         } else if matches!(
                             row.surface.as_str(),
                             "bus_link"
@@ -543,7 +527,6 @@ impl Engine {
                                 | "mute_behavior"
                                 | "clock_rate"
                         ) {
-                            let driver_id = self.active_driver();
                             let topology = driver.topology();
                             let members = row
                                 .members
@@ -636,7 +619,6 @@ impl Engine {
                                 )
                                 .await?
                         } else if row.surface == "send" && control == "tap" {
-                            let driver_id = self.active_driver();
                             let relationship =
                                 self.output_relationship_witness(&driver_id, &target, "tap")?;
                             let members = relationship
@@ -671,7 +653,6 @@ impl Engine {
                         } else if row.surface.starts_with("output_")
                             || row.surface == "automix_settings"
                         {
-                            let driver_id = self.active_driver();
                             let mut members = row.members.clone();
                             let topology = driver.topology();
                             for key in &row.members {
@@ -763,7 +744,6 @@ impl Engine {
                                 )
                                 .await?
                         } else if row.surface == "routing" {
-                            let driver_id = self.active_driver();
                             let context = || {
                                 self.session_live(&driver_id, epoch)
                                     && self.policy_of(writer).allow_master().is_ok()
@@ -777,7 +757,6 @@ impl Engine {
                             )
                         } else if row.surface == "fx" {
                             self.check_solo_scope(std::slice::from_ref(&target), writer)?;
-                            let driver_id = self.active_driver();
                             let context = || {
                                 self.session_live(&driver_id, epoch)
                                     && self
