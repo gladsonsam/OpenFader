@@ -666,7 +666,6 @@ class _DescriptorBanks extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     bool writable = enabled && view.connected && view.complete;
-    Future<void> act(Map<String, dynamic> a) => onAction(a);
     TextStyle head = TextStyle(
       color: palette.text,
       fontWeight: FontWeight.w700,
@@ -698,90 +697,41 @@ class _DescriptorBanks extends StatelessWidget {
       return '$prefix${row['slot']}, $name';
     }
 
-    Object rowKeyOf(NativeBankDescriptor bank, Map<String, dynamic> row) =>
-        row[bank.rowKey] as Object;
-
     List<Widget> rowButtons(
       NativeBankDescriptor bank,
       Map<String, dynamic> row,
     ) {
       final key = bank.rowKey == 'position' ? 'position' : 'slot';
-      final id = rowKeyOf(bank, row);
+      final id = row[bank.rowKey] as Object;
       final name = row['name'];
-      final buttons = <Widget>[];
+      String fill(String? template, String fallback) => template == null
+          ? fallback
+          : _fill(template, slot: id, name: name, bank: bank.bank);
+      Widget confirmed(String label, NativeBankAction action) => btn(
+        label,
+        guard(
+          () => onConfirm(
+            {
+              'op': action.op,
+              if (bank.bank != null) 'bank': bank.bank,
+              key: id,
+            },
+            fill(action.confirmTitle, '$label?'),
+            fill(action.confirmMessage, 'Apply this change on the mixer?'),
+          ),
+        ),
+      );
       final recall = bank.recall;
-      if (recall != null && view.supports(recall.op)) {
-        buttons.add(
-          btn(
-            'Recall',
-            guard(
-              () => onConfirm(
-                {
-                  'op': recall.op,
-                  if (bank.bank != null) 'bank': bank.bank,
-                  key: id,
-                },
-                recall.confirmTitle == null
-                    ? 'Recall?'
-                    : _fill(
-                        recall.confirmTitle!,
-                        slot: id,
-                        name: name,
-                        bank: bank.bank,
-                      ),
-                recall.confirmMessage == null
-                    ? 'Apply this change on the mixer?'
-                    : _fill(
-                        recall.confirmMessage!,
-                        slot: id,
-                        name: name,
-                        bank: bank.bank,
-                      ),
-              ),
-            ),
-          ),
-        );
-      }
       final rename = bank.rename;
-      if (rename != null && view.supports(rename.op)) {
-        buttons.add(
-          btn('Rename', guard(() => _rename(context, bank, rename, row))),
-        );
-      }
       final delete = bank.delete;
-      if (delete != null && view.supports(delete.op)) {
-        buttons.add(
-          btn(
-            'Delete',
-            guard(
-              () => onConfirm(
-                {
-                  'op': delete.op,
-                  if (bank.bank != null) 'bank': bank.bank,
-                  key: id,
-                },
-                delete.confirmTitle == null
-                    ? 'Delete?'
-                    : _fill(
-                        delete.confirmTitle!,
-                        slot: id,
-                        name: name,
-                        bank: bank.bank,
-                      ),
-                delete.confirmMessage == null
-                    ? 'Apply this change on the mixer?'
-                    : _fill(
-                        delete.confirmMessage!,
-                        slot: id,
-                        name: name,
-                        bank: bank.bank,
-                      ),
-              ),
-            ),
-          ),
-        );
-      }
-      return buttons;
+      return [
+        if (recall != null && view.supports(recall.op))
+          confirmed('Recall', recall),
+        if (rename != null && view.supports(rename.op))
+          btn('Rename', guard(() => _rename(context, bank, rename, row))),
+        if (delete != null && view.supports(delete.op))
+          confirmed('Delete', delete),
+      ];
     }
 
     final archive = view.archive;
@@ -810,7 +760,7 @@ class _DescriptorBanks extends StatelessWidget {
                           bank.slotMax,
                         );
                         if (input == null || !context.mounted) return;
-                        await act({
+                        await onAction({
                           'op': add.op,
                           if (bank.bank != null) 'bank': bank.bank,
                           add.numberArg ?? 'number': input['slot'],
@@ -838,7 +788,7 @@ class _DescriptorBanks extends StatelessWidget {
                     guard(() async {
                       final args = await onCopy(form);
                       if (args == null || !context.mounted) return;
-                      await act({'op': form.op, ...args});
+                      await onAction({'op': form.op, ...args});
                     }),
                   ),
             ],
@@ -859,7 +809,7 @@ class _DescriptorBanks extends StatelessWidget {
                         kind.slotMax!,
                       );
                       if (input == null || !context.mounted) return;
-                      await act({
+                      await onAction({
                         'op': archive.exportOp,
                         'kind': kind.id,
                         'slot': input['slot'],
@@ -869,7 +819,7 @@ class _DescriptorBanks extends StatelessWidget {
                 else
                   btn(
                     'Export ${kind.label}',
-                    guard(() => act({'op': archive.exportOp, 'kind': kind.id})),
+                    guard(() => onAction({'op': archive.exportOp, 'kind': kind.id})),
                   ),
               if (view.supports(archive.inspectOp))
                 btn(
@@ -879,7 +829,7 @@ class _DescriptorBanks extends StatelessWidget {
                       'Inspect local archive (no mixer write)',
                     );
                     if (doc == null || !context.mounted) return;
-                    await act({'op': archive.inspectOp, 'archive': doc});
+                    await onAction({'op': archive.inspectOp, 'archive': doc});
                   }),
                 ),
               if (view.supports(archive.importOp))
