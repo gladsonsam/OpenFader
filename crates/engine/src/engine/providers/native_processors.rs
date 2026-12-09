@@ -7,6 +7,32 @@ struct ProcessorAttempt<'a> {
     driver: &'a str,
     generation: u64,
 }
+/// Existing native callbacks are synchronous and cannot prove an
+/// asynchronously changing linked-member set on every leaf write. Reject
+/// linked or linkable targets until a provider supplies a guarded
+/// member-aware native recall contract.
+async fn ensure_unlinked_processor_target(
+    drv: &dyn DynDriver,
+    index: u16,
+    domain: NativeProcessorDomain,
+) -> anyhow::Result<()> {
+    let field = match domain {
+        NativeProcessorDomain::Gate => "gate_mode",
+        NativeProcessorDomain::Dynamics => "comp_mode",
+        NativeProcessorDomain::Eq => "eq_mode",
+    };
+    anyhow::ensure!(
+        !drv.stereo_pairs().iter().any(|pair| pair.contains(&index)),
+        "native processor recall unavailable for linkable targets"
+    );
+    let affected = drv.control_members(StripId(index), field).await?;
+    anyhow::ensure!(
+        affected.as_slice() == [StripId(index)],
+        "native processor recall unavailable for linked targets"
+    );
+    Ok(())
+}
+
 impl Drop for ProcessorAttempt<'_> {
     fn drop(&mut self) {
         self.engine
@@ -187,34 +213,10 @@ impl Engine {
         for block in &selected.blocks {
             let index =
                 openfader_core::strip_index_for_key(topology, &block.strip_key).unwrap() as u16;
-            let field = match block.domain {
-                NativeProcessorDomain::Gate => "gate_mode",
-                NativeProcessorDomain::Dynamics => "comp_mode",
-                NativeProcessorDomain::Eq => "eq_mode",
-            };
-            // Existing native callbacks are synchronous and cannot prove an
-            // asynchronously changing linked-member set on every leaf write.
-            // Reject linked or linkable targets until a provider supplies a
-            // guarded member-aware native recall contract.
-            anyhow::ensure!(
-                !drv.stereo_pairs().iter().any(|pair| pair.contains(&index)),
-                "native processor recall unavailable for linkable targets"
-            );
-            let affected = drv.control_members(StripId(index), field).await?;
-            anyhow::ensure!(
-                affected.as_slice() == [StripId(index)],
-                "native processor recall unavailable for linked targets"
-            );
+            ensure_unlinked_processor_target(drv.as_ref(), index, block.domain).await?;
             members.insert(index);
         }
-        let check = || {
-            self.session_live(driver, generation)
-                && self.policy_of(writer).allow_recall().is_ok()
-                && members.iter().all(|ch| {
-                    self.policy_of(writer).allow_strip(StripId(*ch)).is_ok()
-                        && self.lock_holder(*ch).is_none_or(|owner| owner == writer)
-                })
-        };
+        let check = || self.native_recall_allowed(driver, generation, writer, &members);
         anyhow::ensure!(
             check(),
             "native processor recall access, locks or session changed"
@@ -229,6 +231,21 @@ impl Engine {
 }
 
 impl Engine {
+    fn native_recall_allowed(
+        &self,
+        driver: &str,
+        generation: u64,
+        writer: &str,
+        members: &std::collections::BTreeSet<u16>,
+    ) -> bool {
+        self.session_live(driver, generation)
+            && self.policy_of(writer).allow_recall().is_ok()
+            && members.iter().all(|ch| {
+                self.policy_of(writer).allow_strip(StripId(*ch)).is_ok()
+                    && self.lock_holder(*ch).is_none_or(|owner| owner == writer)
+            })
+    }
+
     pub(in crate::engine) async fn restore_scene_native_processors(
         &self,
         snapshot: &NativeProcessorSnapshot,
@@ -250,34 +267,10 @@ impl Engine {
             let index = openfader_core::strip_index_for_key(topology, &block.strip_key)
                 .ok_or_else(|| anyhow::anyhow!("native processor strip unavailable"))?
                 as u16;
-            let field = match block.domain {
-                NativeProcessorDomain::Gate => "gate_mode",
-                NativeProcessorDomain::Dynamics => "comp_mode",
-                NativeProcessorDomain::Eq => "eq_mode",
-            };
-            // Existing native callbacks are synchronous and cannot prove an
-            // asynchronously changing linked-member set on every leaf write.
-            // Reject linked or linkable targets until a provider supplies a
-            // guarded member-aware native recall contract.
-            anyhow::ensure!(
-                !drv.stereo_pairs().iter().any(|pair| pair.contains(&index)),
-                "native processor recall unavailable for linkable targets"
-            );
-            let affected = drv.control_members(StripId(index), field).await?;
-            anyhow::ensure!(
-                affected.as_slice() == [StripId(index)],
-                "native processor recall unavailable for linked targets"
-            );
+            ensure_unlinked_processor_target(drv.as_ref(), index, block.domain).await?;
             members.insert(index);
         }
-        let check = || {
-            self.session_live(driver, generation)
-                && self.policy_of(writer).allow_recall().is_ok()
-                && members.iter().all(|ch| {
-                    self.policy_of(writer).allow_strip(StripId(*ch)).is_ok()
-                        && self.lock_holder(*ch).is_none_or(|owner| owner == writer)
-                })
-        };
+        let check = || self.native_recall_allowed(driver, generation, writer, &members);
         anyhow::ensure!(
             check(),
             "native processor recall access, locks or session changed"
