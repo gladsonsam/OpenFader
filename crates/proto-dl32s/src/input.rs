@@ -1,7 +1,7 @@
 //! Input field validation, canonical mapping, verified reads and push decoding.
 use crate::addrs::INPUT_COUNT;
 use crate::assignments::MEMBERSHIP_ALIASES;
-use crate::preamp::selected_preamp_strip;
+use crate::preamp::{preamp_route, routed_preamp, selected_preamp_strip};
 use crate::{addrs, Dl32sDriver};
 use openfader_core::{MixerDriver, ParamValue, StripId};
 use openfader_transport::mackie::VALUE_TYPE_PARAM;
@@ -163,11 +163,7 @@ impl Dl32sDriver {
         let guard = self.session().await?;
         let session = &*guard;
         let route = if matches!(key, "gain" | "phantom") {
-            Some(
-                session
-                    .cached_range::<3>(table.address(channel, "source_a")?)
-                    .ok_or_else(|| anyhow::anyhow!("preamp routing context is unavailable"))?,
-            )
+            Some(preamp_route(session, table, channel)?)
         } else {
             None
         };
@@ -188,19 +184,9 @@ impl Dl32sDriver {
                 );
             }
         }
-        let physical = if let Some([a, b, selected]) = route {
-            let source = match selected {
-                1 => a,
-                0 => b,
-                _ => anyhow::bail!("preamp source selection is unavailable"),
-            };
-            anyhow::ensure!(
-                (1000..=1031).contains(&source),
-                "preamp unavailable for selected input source"
-            );
-            source - 999
-        } else {
-            channel
+        let physical = match route {
+            Some(route) => routed_preamp(route)?,
+            None => channel,
         };
         let addr = field_table(table, key).address(physical, key)?;
 
