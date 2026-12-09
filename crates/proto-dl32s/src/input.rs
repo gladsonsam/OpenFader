@@ -62,6 +62,14 @@ pub(super) fn send_table_key(param: &str) -> Option<String> {
     Some(native)
 }
 
+/// Wire pan -1.0..+1.0 back out to canonical -100..+100.
+fn pan_out(value: ParamValue) -> ParamValue {
+    match value {
+        ParamValue::Float(v) => ParamValue::Float(v * 100.0),
+        other => other,
+    }
+}
+
 pub(super) fn decode_colour(raw: u32) -> f32 {
     if raw == u32::MAX {
         -1.0
@@ -392,12 +400,11 @@ impl Dl32sDriver {
             // across 32 channels): modern=0/vintage=1 per Mackie convention
             // (polarity assumed — the desk accepts both, labels may swap).
             // Anything else is rejected before it reaches the wire.
-            ("comp_mode", ParamValue::Float(v)) => {
+            (key @ ("comp_mode" | "gate_mode" | "eq_mode"), ParamValue::Float(v)) => {
                 if v != 0.0 && v != 1.0 {
-                    anyhow::bail!("dl32s: comp_mode must be 0 or 1, got {v}");
+                    anyhow::bail!("dl32s: {key} must be 0 or 1, got {v}");
                 }
-                self.set_field(strip, "comp_mode", ParamValue::Float(v))
-                    .await
+                self.set_field(strip, key, ParamValue::Float(v)).await
             }
             ("comp_knee", ParamValue::Float(v)) => {
                 if v != 0.0 && v != 1.0 {
@@ -406,58 +413,17 @@ impl Dl32sDriver {
                 self.set_field(strip, "comp_knee", ParamValue::Float(v))
                     .await
             }
-            // Gate attack uses the canonical alias path below (gate_attack
-            // in the native table); modes retain their explicit domain guards.
-            ("gate_mode", ParamValue::Float(v)) => {
-                if v != 0.0 && v != 1.0 {
-                    anyhow::bail!("dl32s: gate_mode must be 0 or 1, got {v}");
-                }
-                self.set_field(strip, "gate_mode", ParamValue::Float(v))
-                    .await
-            }
-            ("eq_mode", ParamValue::Float(v)) => {
-                if v != 0.0 && v != 1.0 {
-                    anyhow::bail!("dl32s: eq_mode must be 0 or 1, got {v}");
-                }
-                self.set_field(strip, "eq_mode", ParamValue::Float(v)).await
-            }
             ("eq1_type" | "eq2_type" | "eq3_type" | "eq4_type", ParamValue::Float(v)) => {
                 if !(0.0..=5.0).contains(&v) {
                     anyhow::bail!("dl32s: {param} must be 0..=5, got {v}");
                 }
                 self.set_field(strip, param, ParamValue::Float(v)).await
             }
-            (key, ParamValue::Float(v)) => {
-                if let Some(alias) = alias_target(key) {
-                    return self.set_field(strip, alias, ParamValue::Float(v)).await;
-                }
-                // Generic send slots ride the aux/FX leaves; send pans are
-                // canonical -100..+100 vs wire -1.0..+1.0.
-                if let Some(mapped) = send_table_key(key) {
-                    let w = if mapped.ends_with("_pan") {
-                        v / 100.0
-                    } else {
-                        v
-                    };
-                    return self.set_field(strip, &mapped, ParamValue::Float(w)).await;
-                }
-                self.set_field(strip, key, ParamValue::Float(v)).await
-            }
+            // Renames (e.g. gate_att -> gate_attack), else the raw table key
+            // (experts only). Send slots took the guarded lane above.
             (key, v) => {
-                if let Some(alias) = alias_target(key) {
-                    return self.set_field(strip, alias, v).await;
-                }
-                // Generic send slots ride the aux/FX leaves; anything else
-                // falls through to the raw table key (experts only).
-                let owned;
-                let table_key = match send_table_key(key) {
-                    Some(mapped) => {
-                        owned = mapped;
-                        &owned
-                    }
-                    None => key,
-                };
-                self.set_field(strip, table_key, v).await
+                self.set_field(strip, alias_target(key).unwrap_or(key), v)
+                    .await
             }
         }
     }
@@ -487,24 +453,19 @@ impl Dl32sDriver {
                 self.verified_name(ch).await.map(ParamValue::Text)
             }
             // Wire pan -1.0..+1.0 back out to canonical -100..+100.
-            "pan" => match self.get_field(strip, "pan").await? {
-                ParamValue::Float(v) => Ok(ParamValue::Float(v * 100.0)),
-                other => Ok(other),
-            },
+            "pan" => self.get_field(strip, "pan").await.map(pan_out),
             key => {
                 // Renames, then send slots, then the raw table key.
                 if let Some(alias) = alias_target(key) {
                     return self.get_field(strip, alias).await;
                 }
                 if let Some(mapped) = send_table_key(key) {
-                    let pv = self.get_field(strip, &mapped).await?;
-                    if mapped.ends_with("_pan") {
-                        return match pv {
-                            ParamValue::Float(v) => Ok(ParamValue::Float(v * 100.0)),
-                            other => Ok(other),
-                        };
-                    }
-                    return Ok(pv);
+                    let value = self.get_field(strip, &mapped).await;
+                    return if mapped.ends_with("_pan") {
+                        value.map(pan_out)
+                    } else {
+                        value
+                    };
                 }
                 self.get_field(strip, key).await
             }
