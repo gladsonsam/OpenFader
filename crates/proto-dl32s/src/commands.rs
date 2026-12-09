@@ -86,11 +86,7 @@ impl Dl32sDriver {
         relationship: Option<&openfader_core::output_relationships::OutputRelationship>,
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<bool> {
-        if target != "main"
-            && !crate::output_links::pairs()
-                .iter()
-                .any(|p| p.members.iter().any(|m| m == target))
-        {
+        if target != "main" && crate::output_links::pair_for(target).is_none() {
             return Ok(false);
         }
         let raw = match control {
@@ -139,9 +135,7 @@ impl Dl32sDriver {
             } else {
                 target.to_string()
             };
-            let flags = crate::output_links::pairs()
-                .iter()
-                .find(|p| p.members.iter().any(|m| m == target))
+            let flags = crate::output_links::pair_for(target)
                 .map(|p| {
                     let addresses = p.relationship_addresses();
                     session

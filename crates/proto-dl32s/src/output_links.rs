@@ -60,6 +60,13 @@ pub(super) fn pairs() -> &'static [Pair] {
     })
 }
 
+/// The linked pair `target` belongs to, if any.
+pub(super) fn pair_for(target: &str) -> Option<&'static Pair> {
+    pairs()
+        .iter()
+        .find(|p| p.members.iter().any(|m| m == target))
+}
+
 #[derive(Debug, Default)]
 struct Reservations {
     pending: BTreeSet<String>,
@@ -163,10 +170,7 @@ impl OutputLinks {
     }
 
     pub(super) fn for_target(&self, target: &str, generation: u64) -> Option<OutputRelationship> {
-        pairs()
-            .iter()
-            .find(|p| p.members.iter().any(|m| m == target))
-            .map(|pair| self.relationship(pair, generation))
+        pair_for(target).map(|pair| self.relationship(pair, generation))
     }
 
     pub(super) fn controls(&self, generation: u64) -> Vec<DestinationControl> {
