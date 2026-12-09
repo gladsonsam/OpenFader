@@ -58,8 +58,7 @@ impl KeepaliveConfig {
 /// Shared keepalive ticker: the first tick fires immediately, and missed ticks
 /// use `Delay` so a stalled loop resumes with one ping instead of a catch-up
 /// burst. Used by [`OscSession`] (`/xremote`) and by `MackieSession`
-/// (KeepAlive frames); the 50ms meter hub keeps its own default-behavior
-/// interval, so it is deliberately not routed through here.
+/// (KeepAlive frames).
 pub fn keepalive_ticker(interval: Duration) -> tokio::time::Interval {
     let mut ticker = tokio::time::interval(interval);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -125,6 +124,37 @@ impl ReplyPredicate {
 struct PendingQuery {
     tx: oneshot::Sender<(std::time::Instant, OscMessage)>,
     accepts: ReplyPredicate,
+}
+
+/// X-Air secondary meter banks routed apart from primary levels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum XairBank {
+    Input,
+    Outputs,
+    Automix,
+    Dca,
+}
+
+impl XairBank {
+    /// Bank for `/meters/N` or the no-slash `meters/N` form.
+    fn of(addr: &str) -> Option<Self> {
+        match addr.strip_prefix('/').unwrap_or(addr) {
+            "meters/2" => Some(Self::Input),
+            "meters/5" => Some(Self::Outputs),
+            "meters/7" => Some(Self::Automix),
+            "meters/8" => Some(Self::Dca),
+            _ => None,
+        }
+    }
+
+    /// Level count of a valid blob (automix blobs are not parsed here).
+    fn levels(self) -> usize {
+        match self {
+            Self::Dca => 4,
+            Self::Input => 36,
+            Self::Outputs | Self::Automix => 44,
+        }
+    }
 }
 
 /// Timestamped X-Air secondary meter snapshot shared with the ingest task.
@@ -227,56 +257,37 @@ impl OscSession {
                         }
                         // X-Air's DCA bank is a separate four-value stream.
                         // Opt-in keeps other OSC providers' meter semantics intact.
-                        if xair_secondary_meters_enabled.load(std::sync::atomic::Ordering::Acquire)
-                            && matches!(
-                                msg.addr.as_str(),
-                                "/meters/8"
-                                    | "meters/8"
-                                    | "/meters/5"
-                                    | "meters/5"
-                                    | "/meters/2"
-                                    | "meters/2"
-                                    | "/meters/7"
-                                    | "meters/7"
-                            )
-                        {
-                            // Automix is signed gain telemetry, not a level
-                            // frame. Let the provider validate its own bank.
-                            if matches!(msg.addr.as_str(), "/meters/7" | "meters/7") {
-                                let _ = received_tx.send((received, msg.clone()));
-                                continue;
-                            }
-                            if let [OscType::Blob(blob)] = msg.args.as_slice() {
-                                let dca = matches!(msg.addr.as_str(), "/meters/8" | "meters/8");
-                                let input = matches!(msg.addr.as_str(), "/meters/2" | "meters/2");
-                                let count = if dca {
-                                    4
-                                } else if input {
-                                    36
-                                } else {
-                                    44
-                                };
-                                if blob.len() == 4 + count * 2 {
-                                    if let Some(levels) = crate::meters::parse_xair_meter_blob(blob)
-                                        .filter(|levels| levels.len() == count)
-                                    {
-                                        if input {
-                                            let _ = received_tx.send((received, msg.clone()));
-                                            continue;
-                                        }
-                                        let cache = if dca {
-                                            &latest_xair_dca
-                                        } else {
-                                            &latest_xair_outputs
-                                        };
-                                        *cache.lock().unwrap() = Some((received, levels));
-                                        if !dca {
-                                            let _ = received_tx.send((received, msg.clone()));
-                                        }
-                                    }
+                        let bank = xair_secondary_meters_enabled
+                            .load(std::sync::atomic::Ordering::Acquire)
+                            .then(|| XairBank::of(&msg.addr))
+                            .flatten();
+                        if let Some(bank) = bank {
+                            let levels = match msg.args.as_slice() {
+                                [OscType::Blob(blob)]
+                                    if bank != XairBank::Automix
+                                        && blob.len() == 4 + bank.levels() * 2 =>
+                                {
+                                    crate::meters::parse_xair_meter_blob(blob)
+                                        .filter(|levels| levels.len() == bank.levels())
                                 }
-                            }
+                                _ => None,
+                            };
                             // Malformed secondary banks must not poison the main level cache.
+                            match (bank, levels) {
+                                // Automix is signed gain telemetry, not a level
+                                // frame. Let the provider validate its own bank.
+                                (XairBank::Automix, _) | (XairBank::Input, Some(_)) => {
+                                    let _ = received_tx.send((received, msg));
+                                }
+                                (XairBank::Dca, Some(levels)) => {
+                                    *latest_xair_dca.lock().unwrap() = Some((received, levels));
+                                }
+                                (XairBank::Outputs, Some(levels)) => {
+                                    *latest_xair_outputs.lock().unwrap() = Some((received, levels));
+                                    let _ = received_tx.send((received, msg));
+                                }
+                                _ => {}
+                            }
                             continue;
                         }
                         if let Some(frame) = parse_meter_message(&msg) {
@@ -411,7 +422,7 @@ impl OscSession {
         addr: &str,
         timeout: Duration,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
-        self.query_received_with_args_timeout(addr, vec![], timeout, |_| true)
+        self.query_received_filtered_timeout(addr, vec![], timeout, ReplyPredicate::Shape(|_| true))
             .await
     }
 
@@ -428,20 +439,9 @@ impl OscSession {
         timeout: Duration,
         accepts: fn(&OscMessage) -> bool,
     ) -> anyhow::Result<OscMessage> {
-        self.query_received_with_args_timeout(addr, args, timeout, accepts)
-            .await
-            .map(|(_, message)| message)
-    }
-
-    async fn query_received_with_args_timeout(
-        &self,
-        addr: &str,
-        args: Vec<OscType>,
-        timeout: Duration,
-        accepts: fn(&OscMessage) -> bool,
-    ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         self.query_received_filtered_timeout(addr, args, timeout, ReplyPredicate::Shape(accepts))
             .await
+            .map(|(_, message)| message)
     }
 
     async fn query_received_filtered_timeout(
