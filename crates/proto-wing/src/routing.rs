@@ -1,6 +1,6 @@
 //! Main/alternate input patching and selected physical preamp addressing.
 use crate::{
-    mapping::{mapping, root, Mapping, WireKind},
+    mapping::{root, Mapping, WireKind},
     WingDriver,
 };
 use anyhow::{ensure, Context};
@@ -74,17 +74,7 @@ impl WingDriver {
         strip: StripId,
         param: &str,
     ) -> anyhow::Result<Mapping> {
-        let selector = self.read(&mapping(strip, "source_select")?).await?;
-        let source = self
-            .routing_source(
-                strip,
-                if selector == ParamValue::Float(1.) {
-                    "alt"
-                } else {
-                    "main"
-                },
-            )
-            .await?;
+        let source = self.selected_source(strip).await?;
         let (group, index) = source
             .split_once(' ')
             .context("WING: input has no physical preamp")?;

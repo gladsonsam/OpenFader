@@ -24,17 +24,41 @@ pub(crate) fn boolean(v: ParamValue) -> anyhow::Result<bool> {
     }
 }
 
+/// A bus send slot that would feed the bus itself.
+fn self_send(strip: StripId, param: &str) -> anyhow::Result<bool> {
+    Ok(root(strip)?.1 == openfader_core::StripKind::Bus
+        && param
+            .strip_prefix("send")
+            .and_then(|p| p.split_once('_'))
+            .and_then(|(n, _)| n.parse::<u16>().ok())
+            .is_some_and(|slot| slot <= 16 && strip.0 - 48 + 1 == slot))
+}
+
 impl WingDriver {
+    async fn loaded_model(&self, strip: StripId, block: &str) -> anyhow::Result<ParamValue> {
+        self.read(&Mapping {
+            path: format!("{}/{block}/mdl", root(strip)?.0),
+            kind: WireKind::Text(32),
+            model: None,
+        })
+        .await
+    }
+    /// The route feeding the strip's selected main/alternate input.
+    pub(crate) async fn selected_source(&self, strip: StripId) -> anyhow::Result<String> {
+        let selector = self.read(&mapping(strip, "source_select")?).await?;
+        self.routing_source(
+            strip,
+            if selector == ParamValue::Float(1.) {
+                "alt"
+            } else {
+                "main"
+            },
+        )
+        .await
+    }
     pub(crate) async fn check_model(&self, strip: StripId, m: &Mapping) -> anyhow::Result<()> {
         if let Some((block, model)) = m.model {
-            let path = format!("{}/{block}/mdl", root(strip)?.0);
-            let current = self
-                .read(&Mapping {
-                    path,
-                    kind: WireKind::Text(32),
-                    model: None,
-                })
-                .await?;
+            let current = self.loaded_model(strip, block).await?;
             ensure!(current == ParamValue::Text(model.into()), "WING: this control requires the {model} model; the loaded model has different parameters");
         }
         Ok(())
@@ -52,17 +76,7 @@ impl WingDriver {
             return Ok(strip.0 < 48);
         }
         if matches!(param, "gain" | "phantom" | source::MODE) {
-            let selector = self.read(&mapping(strip, "source_select")?).await?;
-            let route = self
-                .routing_source(
-                    strip,
-                    if selector == ParamValue::Float(1.) {
-                        "alt"
-                    } else {
-                        "main"
-                    },
-                )
-                .await?;
+            let route = self.selected_source(strip).await?;
             let Some((group, index)) = route.split_once(' ') else {
                 return Ok(false);
             };
@@ -85,16 +99,8 @@ impl WingDriver {
         }
         // A bus cannot feed itself; the family-wide send catalogue also
         // contains these per-strip holes, so never capture them for recall.
-        if root(strip)?.1 == openfader_core::StripKind::Bus {
-            if let Some(slot) = param
-                .strip_prefix("send")
-                .and_then(|p| p.split_once('_'))
-                .and_then(|(n, _)| n.parse::<u16>().ok())
-            {
-                if (1..=16).contains(&slot) && strip.0 - 48 + 1 == slot {
-                    return Ok(false);
-                }
-            }
+        if self_send(strip, param)? {
+            return Ok(false);
         }
         let m = match mapping(strip, param) {
             Ok(m) => m,
@@ -106,14 +112,7 @@ impl WingDriver {
             return Ok(false);
         }
         if let Some((block, model)) = m.model {
-            let current = self
-                .read(&Mapping {
-                    path: format!("{}/{block}/mdl", root(strip)?.0),
-                    kind: WireKind::Text(32),
-                    model: None,
-                })
-                .await?;
-            return Ok(current == ParamValue::Text(model.into()));
+            return Ok(self.loaded_model(strip, block).await? == ParamValue::Text(model.into()));
         }
         Ok(true)
     }
@@ -234,18 +233,10 @@ impl WingDriver {
                 );
             }
         }
-        if root(strip)?.1 == openfader_core::StripKind::Bus {
-            if let Some(slot) = param
-                .strip_prefix("send")
-                .and_then(|p| p.split_once('_'))
-                .and_then(|(n, _)| n.parse::<u16>().ok())
-            {
-                ensure!(
-                    slot > 16 || strip.0 - 48 + 1 != slot,
-                    "WING: a bus cannot send to itself"
-                );
-            }
-        }
+        ensure!(
+            !self_send(strip, param)?,
+            "WING: a bus cannot send to itself"
+        );
         let arg = m.encode(value)?;
         for (id, wanted) in expected {
             ensure!(
