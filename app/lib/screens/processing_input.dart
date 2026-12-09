@@ -580,17 +580,7 @@ class _InputTab extends StatelessWidget {
             label: 'Delay',
             inlineLabel: true,
             onFocus: onFocus,
-            trailing: _ProcessingButton(
-              label: 'On',
-              active: store.paramBool('delay_on') == true,
-              semanticsLabel: 'Delay enabled',
-              onTap: store.supports('delay_on')
-                  ? () => store.cmdParam(
-                      'delay_on',
-                      store.paramBool('delay_on') != true,
-                    )
-                  : null,
-            ),
+            trailing: _delayOnButton(store),
           ),
           const SizedBox(height: 12),
         ],
@@ -726,13 +716,11 @@ class _InputTab extends StatelessWidget {
           ],
           for (var i = 0; i < store.sends.length; i++) ...[
             if (i > 0) const SizedBox(height: AppDesign.spaceXs),
-            _InputSendSurface(
-              child: _ProcessingSend(
-                store: store,
-                send: store.sends[i],
-                wide: wide,
-                onFocus: onFocus,
-              ),
+            _ProcessingSend(
+              store: store,
+              send: store.sends[i],
+              wide: wide,
+              onFocus: onFocus,
             ),
           ],
         ],
@@ -888,15 +876,14 @@ class _InputToggleRow extends StatelessWidget {
   }
 }
 
-class _InputSendSurface extends StatelessWidget {
-  final Widget child;
-  const _InputSendSurface({required this.child});
-
-  @override
-  Widget build(BuildContext context) {
-    return child;
-  }
-}
+Widget _delayOnButton(ChannelStore store) => _ProcessingButton(
+  label: 'On',
+  active: store.paramBool('delay_on') == true,
+  semanticsLabel: 'Delay enabled',
+  onTap: store.supports('delay_on')
+      ? () => store.cmdParam('delay_on', store.paramBool('delay_on') != true)
+      : null,
+);
 
 class _InputDelayControl extends StatelessWidget {
   final ChannelStore store;
@@ -957,17 +944,7 @@ class _InputDelayControl extends StatelessWidget {
             apply(value);
             focus();
           },
-          trailing: _ProcessingButton(
-            label: 'On',
-            active: store.paramBool('delay_on') == true,
-            semanticsLabel: 'Delay enabled',
-            onTap: store.supports('delay_on')
-                ? () => store.cmdParam(
-                    'delay_on',
-                    store.paramBool('delay_on') != true,
-                  )
-                : null,
-          ),
+          trailing: _delayOnButton(store),
         ),
         const SizedBox(height: 7),
         _ParameterChoices(
