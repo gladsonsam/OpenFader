@@ -76,7 +76,6 @@ class BridgeTap {
 abstract class MetersStore extends ChangeNotifier {
   bool get online;
   bool get demo;
-  String? get deskName;
   List<BridgeGroup> get groups;
   BridgeTap tapOf(int ch);
   List<BridgeOutputGroup> get physicalOutputGroups => const [];

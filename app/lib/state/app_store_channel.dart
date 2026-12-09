@@ -1031,47 +1031,11 @@ mixin _AppStoreChannel on _AppStoreContext {
   }
 
   @override
-  void setHpfSlope(int slope) {
-    // The public VM uses dB/oct while the catalogue uses a provider-native
-    // enum. Resolve through the connected provider's advertised choices so
-    // an unverified slope never writes: X32 documents 0..2 = 12/18/24
-    // (protocol reference v4.09-02 `/ch/[01..32]/preamp/hpslope`).
-    if (!supports('hpf_slope')) return;
-    final policy = mixerProviderPolicy(engine.driver);
-    for (final choice in parameterChoices(paramMetadata('hpf_slope'))) {
-      if (policy.hpfSlope(choice.value) == slope) {
-        cmdParam('hpf_slope', choice.value);
-        return;
-      }
-    }
-  }
-
-  @override
-  void resetEq() {
-    for (var b = 1; b <= _eqBandCount; b++) {
-      cmdParam('eq${b}_g', 0.0);
-    }
-    notifyListeners();
-  }
-
-  @override
   void setDynParam(DynKind kind, String prop, double value) =>
       cmdParam('${kind.name}_$prop', value);
 
   @override
   void setDynOn(DynKind kind, bool on) => cmdParam('${kind.name}_on', on);
-
-  @override
-  void resetDyn(DynKind kind) {
-    final defaults = kind == DynKind.gate ? dynResetGate : dynResetComp;
-    for (final entry in defaults.entries) {
-      if (kind == DynKind.comp && entry.key == 'knee') {
-        setCompSoftKnee(true);
-      } else {
-        cmdParam('${kind.name}_${entry.key}', entry.value);
-      }
-    }
-  }
 
   @override
   void setSendLevel(int slot, double value) {

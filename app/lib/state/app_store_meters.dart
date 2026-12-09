@@ -225,9 +225,6 @@ mixin _AppStoreMeters on _AppStoreContext {
   bool get demo => _demo;
 
   @override
-  String? get deskName => _deskName;
-
-  @override
   List<BridgeGroup> get groups {
     final cached = _groupsCache;
     if (cached != null) return cached;

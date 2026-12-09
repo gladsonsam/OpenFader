@@ -125,11 +125,6 @@ abstract class ChannelStore extends ChangeNotifier
   ) {}
   ChannelSourceModeVm? get sourceMode => null;
   void setSourceMode(ChannelSourceModeVm snapshot, int mode) {}
-
-  /// True when the connected provider exposes an input-source routing
-  /// plane covering this strip. The `source` leaf stays a read-only
-  /// label; patching goes through Routing.
-  bool get canPatchInputSource => false;
   void setSourceSelected(int selected);
   void setSendPan(int slot, double pan);
 
@@ -182,12 +177,11 @@ abstract class ChannelStore extends ChangeNotifier
   void setEqBandType(int band, int value);
   void setEqOn(bool on);
   void setEqBandOn(int band, bool on);
-  void setHpfSlope(int slope);
-  void resetEq();
+
   void setDynParam(DynKind kind, String prop, double value);
   void setDynOn(DynKind kind, bool on);
   void setCompSoftKnee(bool soft);
-  void resetDyn(DynKind kind);
+
   void setSendLevel(int slot, double value);
   void setSendTap(int slot, int tap);
   void setSendMute(int slot, bool muted);

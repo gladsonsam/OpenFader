@@ -91,9 +91,9 @@ abstract class ConnectionStore extends ChangeNotifier {
   bool get scanning;
   String get lastScan;
   String? get scanError;
-  String? get errorAt;
+
   String? get lastProbe;
-  int get probeAttempt;
+
   bool get probing;
   List<ConnDevice> get devices;
   String? get emptyText;
@@ -109,7 +109,7 @@ abstract class ConnectionStore extends ChangeNotifier {
   List<String> get writers;
 
   void scan();
-  void refreshKnown(List<String> hosts);
+
   String? checkStatusOf(String host);
   MixerType get lastMixerType;
   String get connectionProgress;
@@ -119,8 +119,6 @@ abstract class ConnectionStore extends ChangeNotifier {
   void connectSim();
   void disconnect();
   void requestInfo();
-  void clearError();
-  Future<bool> ensurePermissions();
 }
 
 class U4ConnectionPage extends StatefulWidget {
