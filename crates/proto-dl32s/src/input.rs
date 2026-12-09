@@ -158,7 +158,7 @@ impl Dl32sDriver {
             (enc, got) => anyhow::bail!("{key} has {enc:?} encoding, got {got:?}"),
         };
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let route = if matches!(key, "gain" | "phantom") {
             Some(
                 session
@@ -244,7 +244,7 @@ impl Dl32sDriver {
             "Control unavailable for this strip family"
         );
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         if let Some((number, leaf @ ("pan" | "mute"))) =
             key.strip_prefix("aux").and_then(|s| s.split_once('_'))
         {
@@ -313,8 +313,6 @@ impl Dl32sDriver {
     pub(super) async fn verified_fader(&self, addr: u32) -> anyhow::Result<f32> {
         let guard = self.session().await?;
         let raw = guard
-            .as_ref()
-            .expect("checked above")
             .cached_verified(addr)
             .ok_or_else(|| anyhow::anyhow!("fader: no desk-confirmed value yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -324,8 +322,6 @@ impl Dl32sDriver {
     pub(super) async fn verified_mute(&self, addr: u32) -> anyhow::Result<bool> {
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .cached_verified(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("mute: no desk-confirmed value yet"))
@@ -335,8 +331,6 @@ impl Dl32sDriver {
     pub(super) async fn verified_name(&self, ch: u32) -> anyhow::Result<String> {
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .name_slot_verified(ch)
             .ok_or_else(|| anyhow::anyhow!("name: no desk-confirmed value yet"))
     }
@@ -364,7 +358,7 @@ impl Dl32sDriver {
 
     pub async fn request_value_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         Ok(session.cached(address))
     }
 
@@ -372,7 +366,7 @@ impl Dl32sDriver {
     /// withholds own-write-pending words (no desk proof).
     pub async fn request_value_verified_u32(&self, address: u32) -> anyhow::Result<Option<u32>> {
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         Ok(session.cached_verified(address))
     }
 }
@@ -578,7 +572,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked session");
+        let session = &*guard;
         let (table, channel) = crate::strips::resolve(strip)?;
         let mut addresses = Vec::new();
         let mut members = vec![strip];

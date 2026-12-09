@@ -109,7 +109,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let session_guard = self.session().await?;
-        let session = session_guard.as_ref().expect("checked session");
+        let session = &*session_guard;
         let connected = || -> anyhow::Result<()> {
             anyhow::ensure!(
                 session.is_alive() && generation == self.generation.load(Ordering::Acquire),

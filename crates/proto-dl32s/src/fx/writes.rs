@@ -91,7 +91,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("session checked");
+        let session = &*guard;
         let addresses = banks::addresses(slot);
         anyhow::ensure!(context(), "FX authority or session changed");
         let (before, operation, pairs) = {

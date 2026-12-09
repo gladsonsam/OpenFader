@@ -44,7 +44,7 @@ impl Dl32sDriver {
     pub(super) async fn read_identity(&self) -> anyhow::Result<MixerInfo> {
         let addr = self.addr.lock().await.clone().unwrap_or_default();
         let name = if let Ok(guard) = self.session().await {
-            let session = guard.as_ref().expect("checked above");
+            let session = &*guard;
             if let Some(body) = session.received_info(3) {
                 MackieSession::info_string(&body)
             } else {
@@ -67,7 +67,7 @@ impl Dl32sDriver {
     pub async fn read_diagnostics(&self, offset: usize, limit: usize) -> anyhow::Result<Value> {
         let generation = self.generation.load(Ordering::Acquire);
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above").clone();
+        let session = std::sync::Arc::clone(&guard);
         drop(guard);
         if offset == 0 {
             let mut information = Vec::new();

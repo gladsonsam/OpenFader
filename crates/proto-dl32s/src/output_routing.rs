@@ -266,7 +266,7 @@ impl Dl32sDriver {
         );
         let _lane = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("session checked");
+        let session = &*guard;
         anyhow::ensure!(context(), "Output engine session or policy changed");
         anyhow::ensure!(
             session.is_alive() && &self.output_route(id)? == expected,

@@ -86,8 +86,6 @@ impl Dl32sDriver {
     pub async fn check_control_health(&self) -> anyhow::Result<()> {
         let guard = self.session().await?;
         let reply = guard
-            .as_ref()
-            .expect("checked above")
             .request_general_info(3, openfader_transport::mackie::REQUEST_TIMEOUT)
             .await?;
         anyhow::ensure!(
@@ -97,23 +95,32 @@ impl Dl32sDriver {
         Ok(())
     }
 
-    pub(super) async fn session(
-        &self,
-    ) -> anyhow::Result<MutexGuard<'_, Option<Arc<MackieSession>>>> {
+    /// The live session, locked for the guard's lifetime.
+    pub(super) async fn session(&self) -> anyhow::Result<LiveSession<'_>> {
         let guard = self.session.lock().await;
-        if guard.is_none() {
+        let Some(session) = guard.as_ref() else {
             anyhow::bail!("not connected: call connect() first");
-        }
+        };
         // Liveness gate (r50): a stored session whose transport tasks have
         // finished is a closed TCP connection, not a live desk. Report it as
         // a transport closure (wording avoids the engine's drop-class
         // substrings) so callers reconnect instead of serving stale cache.
-        if !guard.as_ref().expect("checked above").is_alive() {
+        if !session.is_alive() {
             anyhow::bail!(
                 "dl32s: transport closed: connection lost; reconnect once the mixer is reachable"
             );
         }
-        Ok(guard)
+        Ok(LiveSession(guard))
+    }
+}
+
+/// Session lock guard that holds a connected session.
+pub(super) struct LiveSession<'a>(MutexGuard<'a, Option<Arc<MackieSession>>>);
+
+impl std::ops::Deref for LiveSession<'_> {
+    type Target = Arc<MackieSession>;
+    fn deref(&self) -> &Self::Target {
+        self.0.as_ref().expect("checked on construction")
     }
 }
 impl Dl32sDriver {

@@ -120,7 +120,7 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked session");
+        let session = &*guard;
         let (resolved, flags) = {
             let native = self
                 .native
@@ -215,20 +215,12 @@ impl Dl32sDriver {
             "channel name must not start or end with whitespace"
         );
         let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .set_channel_name(slot, name)
-            .await
+        guard.set_channel_name(slot, name).await
     }
 
     pub async fn download_file(&self, filename: &str) -> anyhow::Result<Vec<u8>> {
         let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
-            .download_file(filename, REQUEST_TIMEOUT)
-            .await
+        guard.download_file(filename, REQUEST_TIMEOUT).await
     }
 
     pub async fn upload_file(
@@ -239,8 +231,6 @@ impl Dl32sDriver {
     ) -> anyhow::Result<()> {
         let guard = self.session().await?;
         guard
-            .as_ref()
-            .expect("checked above")
             .upload_file(filename, data, file_type, REQUEST_TIMEOUT)
             .await
     }
