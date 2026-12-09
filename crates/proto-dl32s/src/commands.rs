@@ -2,6 +2,12 @@
 use crate::{addrs, Dl32sDriver};
 use openfader_transport::mackie::{REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
 
+/// A finite master fader dB word, clamped to the native -120..10 dB range.
+fn master_fader_raw(db: f32) -> anyhow::Result<u32> {
+    anyhow::ensure!(db.is_finite(), "Master fader must be finite");
+    Ok(db.clamp(-120., 10.).to_bits())
+}
+
 impl Dl32sDriver {
     pub(super) fn check_filename(filename: &str) -> anyhow::Result<()> {
         if filename.is_empty() || filename.len() > 128 {
@@ -14,53 +20,36 @@ impl Dl32sDriver {
     }
 
     pub async fn set_subgroup_mute(&self, group: u32, muted: bool) -> anyhow::Result<()> {
-        self.write_output_master_legacy(
-            &format!("subgroup/{group:02}"),
-            "mute",
-            u32::from(muted),
-            &|| true,
-        )
-        .await
+        let target = format!("subgroup/{group:02}");
+        self.write_output_master_legacy(&target, "mute", u32::from(muted))
+            .await
     }
 
     pub async fn set_subgroup_fader_db(&self, group: u32, db: f32) -> anyhow::Result<()> {
-        anyhow::ensure!(db.is_finite(), "Master fader must be finite");
-        self.write_output_master_legacy(
-            &format!("subgroup/{group:02}"),
-            "fader",
-            db.clamp(-120., 10.).to_bits(),
-            &|| true,
-        )
-        .await
+        let raw = master_fader_raw(db)?;
+        self.write_output_master_legacy(&format!("subgroup/{group:02}"), "fader", raw)
+            .await
     }
 
     pub async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
-        self.write_output_master_legacy("main", "mute", u32::from(muted), &|| true)
+        self.write_output_master_legacy("main", "mute", u32::from(muted))
             .await
     }
 
     pub async fn set_main_fader_db(&self, db: f32) -> anyhow::Result<()> {
-        anyhow::ensure!(db.is_finite(), "Master fader must be finite");
-        self.write_output_master_legacy("main", "fader", db.clamp(-120., 10.).to_bits(), &|| true)
+        self.write_output_master_legacy("main", "fader", master_fader_raw(db)?)
             .await
     }
 
     pub async fn set_auxmaster_mute(&self, aux: u32, muted: bool) -> anyhow::Result<()> {
-        self.write_output_master_legacy(&format!("bus/{aux:02}"), "mute", u32::from(muted), &|| {
-            true
-        })
-        .await
+        self.write_output_master_legacy(&format!("bus/{aux:02}"), "mute", u32::from(muted))
+            .await
     }
 
     pub async fn set_auxmaster_fader_db(&self, aux: u32, db: f32) -> anyhow::Result<()> {
-        anyhow::ensure!(db.is_finite(), "Master fader must be finite");
-        self.write_output_master_legacy(
-            &format!("bus/{aux:02}"),
-            "fader",
-            db.clamp(-120., 10.).to_bits(),
-            &|| true,
-        )
-        .await
+        let raw = master_fader_raw(db)?;
+        self.write_output_master_legacy(&format!("bus/{aux:02}"), "fader", raw)
+            .await
     }
 
     async fn write_output_master_legacy(
@@ -68,13 +57,12 @@ impl Dl32sDriver {
         target: &str,
         control: &str,
         raw: u32,
-        context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
         let relationship = self
             .native_output_relationships()
             .into_iter()
             .find(|r| r.members.iter().any(|m| m == target));
-        self.write_native_output_master(target, control, raw, relationship.as_ref(), context)
+        self.write_native_output_master(target, control, raw, relationship.as_ref(), &|| true)
             .await
     }
 
