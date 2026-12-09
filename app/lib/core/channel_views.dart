@@ -242,7 +242,6 @@ double specFromDrag(
   return min + (max - min) * n;
 }
 
-
 /// Independently selected display model; never the mixer's sample rate.
 enum EqCutModel { unavailable, xairButterworth96k }
 
@@ -395,14 +394,12 @@ class EqGraphGeom {
   static const double dbTop = 15;
   static const double dbBottom = -15;
 
-
   static double xOf(double f) => math.log(f / fMin) / math.log(fMax / fMin) * w;
 
   static double yOf(double db) => (dbTop - db) / (dbTop - dbBottom) * h;
 
   static double fOfX(double x) =>
       fMin * math.pow(fMax / fMin, x / w).toDouble();
-
 }
 
 // --- RBJ biquad magnitude response at 48 kHz (designData.ts filters/resp) ---
@@ -648,24 +645,7 @@ class ChannelDynVm {
   });
 
   double get lo => kind == DynKind.gate ? -80 : -60;
-
 }
-
-const dynResetGate = <String, double>{
-  'thr': -50,
-  'range': 40,
-  'att': 0.5,
-  'hold': 50,
-  'rel': 150,
-};
-const dynResetComp = <String, double>{
-  'thr': -20,
-  'ratio': 3,
-  'knee': 3,
-  'att': 10,
-  'rel': 120,
-  'makeup': 0,
-};
 
 /// Configured Gate output for input [x] dB. Providers may advertise a
 /// verified attenuation response; otherwise retain the legacy expander preview.
@@ -717,7 +697,6 @@ List<(double, double)> dynCurve(ChannelDynVm p) {
   }
   return pts;
 }
-
 
 // --- Sends / groups / source ---
 

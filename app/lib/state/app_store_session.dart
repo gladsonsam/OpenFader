@@ -8,8 +8,7 @@ abstract interface class _AppStoreSessionContract {
   set _online(bool value);
   bool get _demo;
   set _demo(bool value);
-  String get _deskName;
-  set _deskName(String value);
+
   String get _transportError;
   set _transportError(String value);
   set _transportErrorAt(DateTime? value);
@@ -27,9 +26,6 @@ mixin _AppStoreSession on _AppStoreContext {
   bool _online = false;
   @override
   bool _demo = true;
-  @override
-  String _deskName = 'sim';
-
 
   // --- visible transport errors (never silently swallowed) ---
   // Engine `error` frames already land in engine.error; poll/cmd transport
@@ -42,7 +38,6 @@ mixin _AppStoreSession on _AppStoreContext {
   String _lastEngineError = '';
   @override
   DateTime? _engineErrorAt;
-
 
   // ------------------------------------------------------------------
   // Lifecycle

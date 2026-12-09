@@ -67,7 +67,6 @@ class ShellConnectionStore extends ShellStoreAdapter
   String _connectionProgress = '';
   int _connectionRun = 0;
   int get connectionRun => _connectionRun;
-  int _probeAttempt = 0;
   bool _probing = false;
 
   // Scanning ends on an engine answer; the timer is only a fallback so the spinner cannot stick.
@@ -187,16 +186,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   @override
-  String? get errorAt {
-    final at = app.visibleErrorAt;
-    return at == null ? null : _fmtTime(at);
-  }
-
-  @override
   String? get lastProbe => _lastProbe.isEmpty ? null : _lastProbe;
-
-  @override
-  int get probeAttempt => _probeAttempt;
 
   @override
   MixerType get lastMixerType => _lastMixerType;
@@ -286,13 +276,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   List<String> get writers => engine.writers;
 
   @override
-  Future<bool> ensurePermissions() => WifiNet.ensureScanPermissions();
-
-  @override
   void scan() => _findDevices();
-
-  @override
-  void refreshKnown(List<String> hosts) => _findDevices(hosts: hosts);
 
   @override
   String? checkStatusOf(String host) => _checks[host.trim().toLowerCase()];
@@ -381,7 +365,6 @@ class ShellConnectionStore extends ShellStoreAdapter
         (!direct || engine.driver == _lastMixerType.driver);
     _probing = true;
     _operationError = null;
-    _probeAttempt = 0;
     _connectionProgress = _lastMixerType == MixerType.automatic
         ? 'Connecting to $_lastProbe…'
         : 'Connecting to ${_lastMixerType.label} at $_lastProbe…';
@@ -419,7 +402,6 @@ class ShellConnectionStore extends ShellStoreAdapter
       // prevents slower protocols from ever finishing (including auto-detected ones).
       const attempts = 1;
       for (var i = 0; i < attempts; i++) {
-        _probeAttempt = i + 1;
         _connectionProgress = direct
             ? 'Connecting to ${_lastMixerType.label} at $_lastProbe…'
             : 'Connecting to mixer at $_lastProbe…';
@@ -519,11 +501,4 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   void requestInfo() => send(Cmds.info());
-
-  @override
-  void clearError() {
-    _operationError = null;
-    app.clearErrors();
-    notifyListeners();
-  }
 }

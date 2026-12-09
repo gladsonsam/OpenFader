@@ -42,7 +42,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
             g,
       ];
   String _target = '';
-  String _group = '';
+  final String _group = '';
   int? _sel;
   String? _selection;
   int _sequence = 0;
@@ -261,9 +261,6 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   int? get selectedStrip => _selected == null ? null : _sel;
   @override
   String get selectedName => _selected == null ? '' : _name(_selected!);
-  @override
-  String get selectedSrc =>
-      _selected == null ? '' : _sourceLabel(_route(_selected!));
 
   @override
   List<RouteSrcTile> get srcTiles => _tilesForGroup(group);
@@ -315,13 +312,6 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     _sequence++;
     _sel = strip;
     _selection = _identity(d);
-    notifyListeners();
-  }
-
-  @override
-  void selectGroup(String value) {
-    if (!groups.contains(value)) return;
-    _group = value;
     notifyListeners();
   }
 

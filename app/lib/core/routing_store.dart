@@ -65,7 +65,7 @@ abstract class RoutingStore extends ChangeNotifier {
   String get group;
   int? get selectedStrip;
   String get selectedName;
-  String get selectedSrc;
+
   List<RouteSrcTile> get srcTiles;
   List<RouteSrcTile> get allSrcTiles => srcTiles;
   bool get routingSupported;
@@ -91,7 +91,6 @@ abstract class RoutingStore extends ChangeNotifier {
       'Routing tap unavailable.';
 
   void selectStrip(int strip);
-  void selectGroup(String group);
   void patch(RouteSrcTile tile);
   void clearPatch(int strip, {String? operationKey});
   List<RouteChange>? planMappings(List<(int, RouteSrcTile)> mappings);
