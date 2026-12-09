@@ -260,6 +260,12 @@ impl XAirDriver {
         }
         Ok(guard)
     }
+
+    /// One-argument write on the live session.
+    async fn send_one(&self, addr: &str, arg: OscType) -> anyhow::Result<()> {
+        let guard = self.session().await?;
+        guard.as_ref().unwrap().send(addr, vec![arg]).await
+    }
 }
 
 impl MixerDriver for XAirDriver {
