@@ -161,8 +161,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get muteOffBg => control;
   Color get muteOffTx => text;
   Color get muteOffBd => line;
-  Color get muteOnBg => mute;
-  Color get muteOnBd => mute;
   Color get railBg => well;
   Color get railRing => line;
   Color get scaleTick => mutedText;
