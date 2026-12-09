@@ -93,6 +93,14 @@ abstract class MetersStore extends ChangeNotifier {
   void setSpectrumTarget(int? ch);
 }
 
+/// Same provider control, ignoring its current value.
+bool _sameControl(DestinationControlVm? a, DestinationControlVm b) =>
+    a != null &&
+    a.epoch == b.epoch &&
+    a.target == b.target &&
+    a.surface == b.surface &&
+    a.id == b.id;
+
 class U4MetersPage extends StatefulWidget {
   final MetersStore store;
   final VoidCallback? onClose;
@@ -112,10 +120,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
     final focus = _focused;
     if (focus == null) return null;
     for (final row in widget.store.monitorControls) {
-      if (row.epoch == focus.epoch &&
-          row.target == focus.target &&
-          row.surface == focus.surface &&
-          row.id == focus.id &&
+      if (_sameControl(focus, row) &&
           row.numeric &&
           row.choices.isEmpty &&
           row.available &&
@@ -159,13 +164,9 @@ class _U4MetersPageState extends State<U4MetersPage> {
         ),
       ),
     );
-    if (!mounted ||
-        selected == null ||
-        widget.store != store ||
-        _currentFocus?.epoch != row.epoch ||
-        _currentFocus?.target != row.target ||
-        _currentFocus?.surface != row.surface ||
-        _currentFocus?.id != row.id ||
+    if (!mounted || selected == null || widget.store != store) return;
+    final current = _currentFocus;
+    if (!_sameControl(current, row) ||
         !store.monitorControlIsCurrent(row) ||
         !row.allowsValue(selected) ||
         selected == row.value) {
@@ -202,13 +203,12 @@ class _U4MetersPageState extends State<U4MetersPage> {
   /// Analyser follows the first visible ladder.
   void _retarget() {
     if (_focused != null && _currentFocus == null) _focused = null;
-    int? first;
-    for (final g in widget.store.groups) {
-      if (g.ladders.isNotEmpty) {
-        first = g.ladders.first.ch;
-        break;
-      }
-    }
+    final first = widget.store.groups
+        .where((g) => g.ladders.isNotEmpty)
+        .firstOrNull
+        ?.ladders
+        .first
+        .ch;
     if (first != _target) {
       _target = first;
       widget.store.setSpectrumTarget(first);
@@ -795,12 +795,6 @@ class _MonitorControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    bool isFocused(DestinationControlVm row) =>
-        focused != null &&
-        focused!.epoch == row.epoch &&
-        focused!.target == row.target &&
-        focused!.surface == row.surface &&
-        focused!.id == row.id;
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
@@ -862,10 +856,10 @@ class _MonitorControls extends StatelessWidget {
                   )
                 else if (row.numeric)
                   Semantics(
-                    selected: isFocused(row),
+                    selected: _sameControl(focused, row),
                     child: ConsoleButton(
                       label: row.label,
-                      selected: isFocused(row),
+                      selected: _sameControl(focused, row),
                       onPressed:
                           !store.monitorControlIsCurrent(row) || !row.available
                           ? null
