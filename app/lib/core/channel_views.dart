@@ -610,10 +610,6 @@ class ChannelDynVm {
   final int? mode;
   final int? detector;
   final int? envelope;
-  final int? keySource;
-  final bool? filterOn;
-  final int? filterType;
-  final double? filterFreq;
   final double? mix;
   final bool? auto;
   final bool? softKnee; // Driver-specific enum interpretation.
@@ -635,10 +631,6 @@ class ChannelDynVm {
     this.mode,
     this.detector,
     this.envelope,
-    this.keySource,
-    this.filterOn,
-    this.filterType,
-    this.filterFreq,
     this.mix,
     this.auto,
     this.softKnee,
@@ -709,7 +701,6 @@ class ChannelSendVm {
   final bool muted;
   final bool canMute;
   final double? pan; // -1..1; null unless a stereo destination is known.
-  final bool? grpon; // null = unsupported leaf
   final int? tap; // desk tap enum 0..5, null = unknown
   final List<int> tapOptions;
 
@@ -721,7 +712,6 @@ class ChannelSendVm {
     this.muted = false,
     this.canMute = false,
     this.pan,
-    this.grpon,
     this.tap,
     this.tapOptions = const [],
   });
@@ -824,23 +814,18 @@ class ChannelDelayVm {
 }
 
 class ChannelPreampVm {
-  final bool hasInput;
   final double gain; // dB
   final double trim; // dB
   final bool phantom;
   final bool invert;
-  final double delayMs;
-  final bool delayOn;
 
   const ChannelPreampVm({
-    this.hasInput = true,
     this.gain = 30,
     this.trim = 0,
     this.phantom = false,
     this.invert = false,
-    this.delayMs = 0,
-    this.delayOn = false,
   });
+
 }
 
 class ChannelSourceVm {

@@ -382,14 +382,12 @@ mixin _AppStoreInput on _AppStoreContext {
 
   @override
   ChannelPreampVm get preamp => ChannelPreampVm(
-        hasInput: supports('gain'),
         gain: paramNum('gain') ?? 0,
         trim: paramNum('trim') ?? 0,
         phantom: paramBool('phantom') ?? false,
         invert: paramBool('polarity') ?? false,
-        delayMs: paramNum('delay_ms') ?? 0,
-        delayOn: paramBool('delay_on') ?? false,
       );
+
 
   @override
   ChannelSourceVm get source {
