@@ -199,11 +199,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     if (_wasProbing && !probing && _pending != null) {
       final addr = _pending!;
       final name = _pendingName ?? addr;
-      final hit =
-          _store.connectedHost == _store.canonicalHost(addr) ||
-          (addr.startsWith('id:') &&
-              _store.devices.any((d) => d.connected && 'id:${d.id}' == addr));
-      if (!hit && (_store.scanError?.isEmpty ?? true)) {
+      if (!_reached(addr) && (_store.scanError?.isEmpty ?? true)) {
         _pending = null;
         _pendingName = null;
         _showFeedback('No response from $name');
@@ -213,11 +209,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     if (_pending != null && !probing) {
       final addr = _pending!;
       final name = _pendingName ?? addr;
-      final hit =
-          _store.connectedHost == _store.canonicalHost(addr) ||
-          (addr.startsWith('id:') &&
-              _store.devices.any((d) => d.connected && 'id:${d.id}' == addr));
-      if (hit) {
+      if (_reached(addr)) {
         _pending = null;
         _pendingName = null;
         unawaited(_persistAndEnter(name, addr, _pendingType));
@@ -226,6 +218,11 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     }
     setState(() {});
   }
+
+  bool _reached(String addr) =>
+      _store.connectedHost == _store.canonicalHost(addr) ||
+      (addr.startsWith('id:') &&
+          _store.devices.any((d) => d.connected && 'id:${d.id}' == addr));
 
   Future<void> _persistAndEnter(
     String name,
@@ -304,103 +301,107 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
             RecentMixers.instance,
             PrefsService.instance,
           ]),
-          builder: (context, _) => Stack(
-            children: [
-              Column(
-                children: [
-                  Expanded(
-                    child: Center(
-                      child: SingleChildScrollView(
-                        padding: EdgeInsets.fromLTRB(
-                          wide ? 32 : 24,
-                          wide ? 100 : 82,
-                          wide ? 32 : 24,
-                          wide ? 40 : 20,
-                        ),
-                        child: Transform.translate(
-                          offset: Offset(0, wide ? -40 : -10),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              _Brand(wide: wide),
-                              SizedBox(height: wide ? 56 : 36),
-                              _Box(
-                                wide: wide,
-                                title: _rows().any((r) => r.discovered)
-                                    ? 'Connections'
-                                    : 'Recent connections',
-                                scanned: _store.lastScan != 'never',
-                                refreshing: _store.scanning,
-                                error: (_store.scanError?.isEmpty ?? true)
-                                    ? null
-                                    : _store.scanError,
-                                rows: _rows(),
-                                pending: _pending,
-                                progress: _store.probing
-                                    ? _store.connectionProgress
-                                    : null,
-                                onRetry:
-                                    !_store.probing &&
-                                        (_store.lastProbe?.isNotEmpty ?? false)
-                                    ? _retryConnection
-                                    : null,
-                                onConnect: _connectRow,
-                                onDiscover: _store.scanning || _store.probing
-                                    ? null
-                                    : () => _store.scan(),
-                                onAdd: _showManualAdd,
-                              ),
-                              if (_store.isConnected &&
-                                  !_store.isOffline &&
-                                  !_rows().any((row) => row.connected)) ...[
-                                const SizedBox(height: AppDesign.spaceMd),
-                                ConsoleButton(
-                                  label: 'Open mixer',
-                                  variant: ConsoleButtonVariant.primary,
-                                  onPressed: widget.onEnterMixer,
+          builder: (context, _) {
+            final rows = _rows();
+            return Stack(
+              children: [
+                Column(
+                  children: [
+                    Expanded(
+                      child: Center(
+                        child: SingleChildScrollView(
+                          padding: EdgeInsets.fromLTRB(
+                            wide ? 32 : 24,
+                            wide ? 100 : 82,
+                            wide ? 32 : 24,
+                            wide ? 40 : 20,
+                          ),
+                          child: Transform.translate(
+                            offset: Offset(0, wide ? -40 : -10),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _Brand(wide: wide),
+                                SizedBox(height: wide ? 56 : 36),
+                                _Box(
+                                  wide: wide,
+                                  title: rows.any((r) => r.discovered)
+                                      ? 'Connections'
+                                      : 'Recent connections',
+                                  scanned: _store.lastScan != 'never',
+                                  refreshing: _store.scanning,
+                                  error: (_store.scanError?.isEmpty ?? true)
+                                      ? null
+                                      : _store.scanError,
+                                  rows: rows,
+                                  pending: _pending,
+                                  progress: _store.probing
+                                      ? _store.connectionProgress
+                                      : null,
+                                  onRetry:
+                                      !_store.probing &&
+                                          (_store.lastProbe?.isNotEmpty ??
+                                              false)
+                                      ? _retryConnection
+                                      : null,
+                                  onConnect: _connectRow,
+                                  onDiscover: _store.scanning || _store.probing
+                                      ? null
+                                      : () => _store.scan(),
+                                  onAdd: _showManualAdd,
                                 ),
+                                if (_store.isConnected &&
+                                    !_store.isOffline &&
+                                    !rows.any((row) => row.connected)) ...[
+                                  const SizedBox(height: AppDesign.spaceMd),
+                                  ConsoleButton(
+                                    label: 'Open mixer',
+                                    variant: ConsoleButtonVariant.primary,
+                                    onPressed: widget.onEnterMixer,
+                                  ),
+                                ],
                               ],
-                            ],
+                            ),
                           ),
                         ),
                       ),
                     ),
-                  ),
-                  SizedBox(
-                    height: wide ? 112 : 100,
-                    child: Center(
-                      child: _WorkOffline(
-                        active: _store.isOffline,
-                        onTap: _store.isOffline
-                            ? widget.onEnterMixer
-                            : widget.onWorkOffline,
+                    SizedBox(
+                      height: wide ? 112 : 100,
+                      child: Center(
+                        child: _WorkOffline(
+                          active: _store.isOffline,
+                          onTap: _store.isOffline
+                              ? widget.onEnterMixer
+                              : widget.onWorkOffline,
+                        ),
                       ),
-                    ),
-                  ),
-                ],
-              ),
-              Positioned(
-                top: wide ? 32 : 18,
-                right: wide ? 40 : 18,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    _CornerIcon(
-                      tooltip: 'Connection help',
-                      onTap: widget.onHelp,
-                      child: const _HelpGlyph(),
-                    ),
-                    SizedBox(width: wide ? 12 : 6),
-                    _CornerIcon(
-                      tooltip: 'Settings',
-                      onTap: widget.onSettings,
-                      child: const _GearGlyph(),
                     ),
                   ],
                 ),
-              ),
-            ],
-          ),
+                Positioned(
+                  top: wide ? 32 : 18,
+                  right: wide ? 40 : 18,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _CornerIcon(
+                        tooltip: 'Connection help',
+                        onTap: widget.onHelp,
+                        child: const _HelpGlyph(),
+                      ),
+                      SizedBox(width: wide ? 12 : 6),
+                      _CornerIcon(
+                        tooltip: 'Settings',
+                        onTap: widget.onSettings,
+                        child: const _GearGlyph(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -491,106 +492,106 @@ class _Box extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => ConstrainedBox(
-    constraints: BoxConstraints(maxWidth: wide ? 680 : 560),
-    child: Container(
-      decoration: BoxDecoration(
-        color: ConsolePalette.of(context).chip,
-        border: Border.all(color: ConsolePalette.of(context).lineCtl),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: wide ? 28 : 20,
-              vertical: wide ? 20 : 14,
-            ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    title,
-                    style: AppDesign.type(
-                      wide ? 27 : 21,
-                      weight: FontWeight.w500,
-                      color: ConsolePalette.of(context).text,
-                    ),
-                  ),
-                ),
-                Tooltip(
-                  message:
-                      progress ??
-                      error ??
-                      (onRetry == null
-                          ? 'Choose a mixer first'
-                          : 'Retry connection'),
-                  child: ConsoleIconButton(
-                    label: 'Retry connection',
-                    onPressed: onRetry,
-                    child: const Icon(Icons.refresh),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          Divider(color: ConsolePalette.of(context).line, height: 1),
-          if (rows.isEmpty)
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: wide ? 680 : 560),
+      child: Container(
+        decoration: BoxDecoration(
+          color: palette.chip,
+          border: Border.all(color: palette.lineCtl),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Padding(
               padding: EdgeInsets.symmetric(
                 horizontal: wide ? 28 : 20,
-                vertical: wide ? 24 : 18,
+                vertical: wide ? 20 : 14,
               ),
-              child: Text(
-                refreshing
-                    ? 'Scanning for mixers…'
-                    : scanned
-                    ? 'No mixers found'
-                    : 'No recent mixers',
-                style: AppDesign.type(
-                  wide ? 23 : 17,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ),
-            )
-          else
-            ConstrainedBox(
-              constraints: BoxConstraints(maxHeight: wide ? 460 : 370),
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    for (var i = 0; i < rows.length; i++) ...[
-                      _DeviceRow(
-                        key: ValueKey(rows[i].key),
-                        row: rows[i],
-                        index: i,
-                        wide: wide,
-                        busy: pending != null,
-                        connecting:
-                            pending != null &&
-                            (pending == rows[i].addr ||
-                                pending == rows[i].name),
-                        onConnect: () => onConnect(rows[i]),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: AppDesign.type(
+                        wide ? 27 : 21,
+                        weight: FontWeight.w500,
+                        color: palette.text,
                       ),
-                      if (i < rows.length - 1)
-                        Divider(
-                          color: ConsolePalette.of(context).line,
-                          height: 1,
-                        ),
-                    ],
-                  ],
-                ),
+                    ),
+                  ),
+                  Tooltip(
+                    message:
+                        progress ??
+                        error ??
+                        (onRetry == null
+                            ? 'Choose a mixer first'
+                            : 'Retry connection'),
+                    child: ConsoleIconButton(
+                      label: 'Retry connection',
+                      onPressed: onRetry,
+                      child: const Icon(Icons.refresh),
+                    ),
+                  ),
+                ],
               ),
             ),
-          Divider(color: ConsolePalette.of(context).line, height: 1),
-          _BoxActions(wide: wide, onDiscover: onDiscover, onAdd: onAdd),
-        ],
+            Divider(color: palette.line, height: 1),
+            if (rows.isEmpty)
+              Padding(
+                padding: EdgeInsets.symmetric(
+                  horizontal: wide ? 28 : 20,
+                  vertical: wide ? 24 : 18,
+                ),
+                child: Text(
+                  refreshing
+                      ? 'Scanning for mixers…'
+                      : scanned
+                      ? 'No mixers found'
+                      : 'No recent mixers',
+                  style: AppDesign.type(
+                    wide ? 23 : 17,
+                    color: palette.mutedText,
+                  ),
+                ),
+              )
+            else
+              ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: wide ? 460 : 370),
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      for (var i = 0; i < rows.length; i++) ...[
+                        _DeviceRow(
+                          key: ValueKey(rows[i].key),
+                          row: rows[i],
+                          index: i,
+                          wide: wide,
+                          busy: pending != null,
+                          connecting:
+                              pending != null &&
+                              (pending == rows[i].addr ||
+                                  pending == rows[i].name),
+                          onConnect: () => onConnect(rows[i]),
+                        ),
+                        if (i < rows.length - 1)
+                          Divider(color: palette.line, height: 1),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            Divider(color: palette.line, height: 1),
+            _BoxActions(wide: wide, onDiscover: onDiscover, onAdd: onAdd),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _DeviceRow extends StatelessWidget {
@@ -984,111 +985,107 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => _Dialog(
-    title: 'Add mixer manually',
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        MixerTypeField(
-          value: _mixerType,
-          includeServer: widget.onConnectServer != null,
-          onChanged: (type) => setState(() => _mixerType = type),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        const ConsoleText(
-          'IP address or hostname',
-          role: ConsoleTextRole.controlLabel,
-          tone: ConsoleTextTone.muted,
-        ),
-        const SizedBox(height: AppDesign.spaceXs),
-        TextField(
-          controller: _addr,
-          maxLines: 1,
-          keyboardType: TextInputType.url,
-          autocorrect: false,
-          style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
-          decoration: InputDecoration(
-            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
-            filled: true,
-            fillColor: ConsolePalette.of(context).well,
-            border: OutlineInputBorder(
-              borderRadius: AppDesign.actionCorners,
-              borderSide: BorderSide(color: ConsolePalette.of(context).lineCtl),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: AppDesign.actionCorners,
-              borderSide: BorderSide(color: ConsolePalette.of(context).lineCtl),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: AppDesign.actionCorners,
-              borderSide: BorderSide(color: ConsolePalette.of(context).accent),
-            ),
-            contentPadding: AppDesign.fieldPadding,
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return _Dialog(
+      title: 'Add mixer manually',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          MixerTypeField(
+            value: _mixerType,
+            includeServer: widget.onConnectServer != null,
+            onChanged: (type) => setState(() => _mixerType = type),
           ),
-          onSubmitted: (_) => _submit(),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        if (_mixerType != MixerType.server) ...[
+          const SizedBox(height: AppDesign.spaceMd),
           const ConsoleText(
-            'Name (optional)',
+            'IP address or hostname',
             role: ConsoleTextRole.controlLabel,
             tone: ConsoleTextTone.muted,
           ),
           const SizedBox(height: AppDesign.spaceXs),
           TextField(
-            controller: _name,
+            controller: _addr,
+            maxLines: 1,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
             style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
             decoration: InputDecoration(
               constraints: const BoxConstraints(
                 minHeight: AppDesign.touchTarget,
               ),
               filled: true,
-              fillColor: ConsolePalette.of(context).well,
+              fillColor: palette.well,
               border: OutlineInputBorder(
                 borderRadius: AppDesign.actionCorners,
-                borderSide: BorderSide(
-                  color: ConsolePalette.of(context).lineCtl,
-                ),
+                borderSide: BorderSide(color: palette.lineCtl),
               ),
               enabledBorder: OutlineInputBorder(
                 borderRadius: AppDesign.actionCorners,
-                borderSide: BorderSide(
-                  color: ConsolePalette.of(context).lineCtl,
-                ),
+                borderSide: BorderSide(color: palette.lineCtl),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: AppDesign.actionCorners,
-                borderSide: BorderSide(
-                  color: ConsolePalette.of(context).accent,
-                ),
+                borderSide: BorderSide(color: palette.accent),
               ),
               contentPadding: AppDesign.fieldPadding,
             ),
             onSubmitted: (_) => _submit(),
           ),
-        ],
-        if (_error != null) ...[
-          const SizedBox(height: 10),
-          Text(
-            _error!,
-            style: AppDesign.type(
-              AppDesign.rowLabel,
-              color: ConsolePalette.of(context).mute,
+          const SizedBox(height: AppDesign.spaceMd),
+          if (_mixerType != MixerType.server) ...[
+            const ConsoleText(
+              'Name (optional)',
+              role: ConsoleTextRole.controlLabel,
+              tone: ConsoleTextTone.muted,
+            ),
+            const SizedBox(height: AppDesign.spaceXs),
+            TextField(
+              controller: _name,
+              style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
+              decoration: InputDecoration(
+                constraints: const BoxConstraints(
+                  minHeight: AppDesign.touchTarget,
+                ),
+                filled: true,
+                fillColor: palette.well,
+                border: OutlineInputBorder(
+                  borderRadius: AppDesign.actionCorners,
+                  borderSide: BorderSide(color: palette.lineCtl),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: AppDesign.actionCorners,
+                  borderSide: BorderSide(color: palette.lineCtl),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: AppDesign.actionCorners,
+                  borderSide: BorderSide(color: palette.accent),
+                ),
+                contentPadding: AppDesign.fieldPadding,
+              ),
+              onSubmitted: (_) => _submit(),
+            ),
+          ],
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(
+              _error!,
+              style: AppDesign.type(AppDesign.rowLabel, color: palette.mute),
+            ),
+          ],
+          const SizedBox(height: 18),
+          SizedBox(
+            height: 52,
+            child: ConsoleButton(
+              label: 'Add mixer',
+              variant: ConsoleButtonVariant.primary,
+              size: ConsoleButtonSize.large,
+              onPressed: _submit,
             ),
           ),
         ],
-        const SizedBox(height: 18),
-        SizedBox(
-          height: 52,
-          child: ConsoleButton(
-            label: 'Add mixer',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.large,
-            onPressed: _submit,
-          ),
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }
