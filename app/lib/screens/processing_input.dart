@@ -8,28 +8,12 @@ class _InputTab extends StatelessWidget {
   Future<void> _confirmPhantom(BuildContext context) async {
     final current = store.paramBool('phantom');
     if (!store.supports('phantom') || current == null) return;
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final key = store.stripKey;
+    final sameStrip = _sameStrip(store);
     final name = store.displayName;
-    Object sourceContext() {
-      final source = store.source;
-      return (
-        source.sourceA,
-        source.sourceB,
-        source.selected,
-        source.usbReturn,
-        source.srcName,
-        source.srcGroup,
-      );
-    }
-
-    final target = sourceContext();
+    final target = _sourceContext(store);
     bool targetCurrent() =>
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == accessEpoch &&
-        store.stripKey == key &&
-        sourceContext() == target &&
+        sameStrip() &&
+        _sourceContext(store) == target &&
         store.supports('phantom') &&
         store.paramBool('phantom') == current;
     final confirmed = await showConsoleDialog<bool>(
@@ -138,13 +122,7 @@ class _InputTab extends StatelessWidget {
   }
 
   Future<void> _editSources(BuildContext context) async {
-    final epoch = store.connectionEpoch;
-    final access = store.controlAccessEpoch;
-    final key = store.stripKey;
-    bool current() =>
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == access &&
-        store.stripKey == key;
+    final current = _sameStrip(store);
     await showAnchoredPopover<void>(
       context,
       (popupContext) => ListenableBuilder(
@@ -315,9 +293,7 @@ class _InputTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
     final src = store.source;
-    final sourceEpoch = store.connectionEpoch;
-    final sourceAccess = store.controlAccessEpoch;
-    final sourceKey = store.stripKey;
+    final sameSourceStrip = _sameStrip(store);
     Widget sourceKeyControl(int index, String label) => SizedBox(
       width: AppDesign.touchTarget,
       child: ConsoleKey(
@@ -330,9 +306,7 @@ class _InputTab extends StatelessWidget {
         onPressed: store.supports('source_select') && src.selected != null
             ? () {
                 final current = store.source;
-                if (store.connectionEpoch == sourceEpoch &&
-                    store.controlAccessEpoch == sourceAccess &&
-                    store.stripKey == sourceKey &&
+                if (sameSourceStrip() &&
                     current.sourceA == src.sourceA &&
                     current.sourceB == src.sourceB &&
                     current.selected == src.selected &&
@@ -940,14 +914,10 @@ class _InputDelayControl extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final snapshot = store.delay;
-    final epoch = store.connectionEpoch;
-    final accessEpoch = store.controlAccessEpoch;
-    final key = store.stripKey;
+    final sameStrip = _sameStrip(store);
     bool current() =>
         snapshot != null &&
-        store.connectionEpoch == epoch &&
-        store.controlAccessEpoch == accessEpoch &&
-        store.stripKey == key &&
+        sameStrip() &&
         store.delay?.context == snapshot.context;
     String readout(ChannelDelayVm value) =>
         '${value.value.toStringAsFixed(value.precision)} ${value.unitLabel}';
