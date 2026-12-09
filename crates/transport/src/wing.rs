@@ -199,9 +199,6 @@ impl WingMeterSession {
         });
         Ok(Self { latest, tx, task })
     }
-    pub fn is_running(&self) -> bool {
-        !self.task.is_finished()
-    }
     pub fn latest(&self) -> Option<WingMeterSample> {
         self.latest
             .lock()
