@@ -94,7 +94,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
   }
 
   void _observe() {
-    if (_applying || _finished || _invalid != null) return;
+    if (!_editable) return;
     final error = widget.store.outputGeqDraftTargetError(widget.target);
     // Staleness is permanent for this draft, even if the peer restores a value.
     if (error != null && mounted) setState(() => _invalid = error);
@@ -106,6 +106,9 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
     if (_applying) widget.store.cancelOutputPresetRecall();
     super.dispose();
   }
+
+  void _setSelectedGain(double value) => setState(
+      () => _gains[_selected] = outputGeqDraftGain(_bands[_selected], value));
 
   void _draw(Offset point, Size size) {
     if (!_editable || size.width <= 0 || size.height <= 0) return;
@@ -254,8 +257,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                 GestureDetector(
                   onDoubleTap: _editable &&
                           numericResetValue(band.min!, band.max!) != null
-                      ? () => setState(
-                          () => _gains[_selected] = outputGeqDraftGain(band, 0))
+                      ? () => _setSelectedGain(0)
                       : null,
                   child: Slider(
                     min: band.min!,
@@ -263,14 +265,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                     value: _gains[_selected].clamp(band.min!, band.max!),
                     semanticFormatterCallback: (value) =>
                         '${band.label}: ${value.toStringAsFixed(band.decimals)} ${band.unit}, local draft',
-                    onChanged: _editable
-                        ? (value) => setState(
-                              () => _gains[_selected] = outputGeqDraftGain(
-                                band,
-                                value,
-                              ),
-                            )
-                        : null,
+                    onChanged: _editable ? _setSelectedGain : null,
                   ),
                 ),
                 if (_applying) ...[
