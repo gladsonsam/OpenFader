@@ -156,6 +156,20 @@ fn integer(s: &str) -> Result<u64> {
     s.parse()
         .map_err(|_| Failure::usage("Expected a nonnegative integer."))
 }
+/// A take configuration object from `raw` with the command's take ID added.
+fn take_config(take: &str, raw: &str, kind: &str) -> Result<Value> {
+    let mut args = input::json(raw)?;
+    let object = args
+        .as_object_mut()
+        .ok_or_else(|| Failure::usage(format!("{kind} configuration must be an object.")))?;
+    if object.contains_key("take_id") {
+        return Err(Failure::usage(
+            "Supply take_id only as the command argument.",
+        ));
+    }
+    object.insert("take_id".into(), json!(take));
+    Ok(args)
+}
 fn parse(words: &[String]) -> Result<(String, Value)> {
     let w: Vec<&str> = words.iter().map(String::as_str).collect();
     let (name, args) = match w.as_slice() {
@@ -224,33 +238,15 @@ fn parse(words: &[String]) -> Result<(String, Value)> {
         ["recorder", "inspect", raw] => ("recorder_inspect", input::json(raw)?),
         ["recorder", "waveform", raw] => ("recorder_waveform", input::json(raw)?),
         ["recording", "mark", label] => ("recording_mark", json!({"label":label})),
-        ["recording", "active-channels", take, config] => {
-            let mut args = input::json(config)?;
-            let object = args
-                .as_object_mut()
-                .ok_or_else(|| Failure::usage("Analysis configuration must be an object."))?;
-            if object.contains_key("take_id") {
-                return Err(Failure::usage(
-                    "Supply take_id only as the command argument.",
-                ));
-            }
-            object.insert("take_id".into(), json!(take));
-            ("recording_analyze_channels", args)
-        }
+        ["recording", "active-channels", take, config] => (
+            "recording_analyze_channels",
+            take_config(take, config, "Analysis")?,
+        ),
         ["recording", "annotations", take] => ("recording_annotations", json!({"take_id":take})),
-        ["recording", "export-sections", take, config] => {
-            let mut args = input::json(config)?;
-            let object = args
-                .as_object_mut()
-                .ok_or_else(|| Failure::usage("Export configuration must be an object."))?;
-            if object.contains_key("take_id") {
-                return Err(Failure::usage(
-                    "Supply take_id only as the command argument.",
-                ));
-            }
-            object.insert("take_id".into(), json!(take));
-            ("recording_export_sections", args)
-        }
+        ["recording", "export-sections", take, config] => (
+            "recording_export_sections",
+            take_config(take, config, "Export")?,
+        ),
         ["mute", target, "toggle", expected] => (
             "mute_toggle",
             json!({"target":target,"expected_muted":boolean(expected)?}),
@@ -360,7 +356,7 @@ async fn main() {
             if machine {
                 println!(
                     "{}",
-                    json!({"version":1,"ok":false,"status":match failure.code {4=>"uncertain",3=>"unavailable",_=>"rejected"},"error":failure.message})
+                    json!({"version":1,"ok":false,"status":failure.status(),"error":failure.message})
                 );
             } else {
                 eprintln!("{}", failure.message);

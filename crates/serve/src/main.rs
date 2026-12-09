@@ -53,167 +53,57 @@ async fn main() -> anyhow::Result<()> {
     let mut bind = if desktop_host { "127.0.0.1" } else { "0.0.0.0" }.to_string();
     let mut poll_ms: u64 = 50;
     let mut opts = ServeOptions::default();
+    // `--flag value` and `--flag=value` spell the same option.
+    const VALUE_FLAGS: &[&str] = &[
+        "--port",
+        "--bind",
+        "--driver",
+        "--preset",
+        "--addr",
+        "--static-dir",
+        "--poll-ms",
+        "--poll-inflight",
+        "--app-port",
+        "--app-bind",
+        "--web-port",
+        "--web-bind",
+        "--web-dir",
+        "--data-dir",
+    ];
     let mut i = 0;
     while i < argv.len() {
-        match argv[i].as_str() {
+        let arg = argv[i].as_str();
+        let (flag, inline) = match arg.split_once('=') {
+            Some((flag, value)) if VALUE_FLAGS.contains(&flag) => (flag, Some(value)),
+            _ => (arg, None),
+        };
+        let mut value = || match inline {
+            Some(value) => Ok(value.to_string()),
+            None => {
+                i += 1;
+                argv.get(i)
+                    .cloned()
+                    .ok_or_else(|| anyhow::anyhow!("{flag} needs a value"))
+            }
+        };
+        let not_number = |_| anyhow::anyhow!("{flag} must be a number");
+        match flag {
             "--desktop-host" => {}
             "--sim-only" => opts.sim_only = true,
-            "--port" => {
-                i += 1;
-                port = argv
-                    .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--port needs a value"))?
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("--port must be a number"))?;
-            }
-            v if v.starts_with("--port=") => {
-                port = v["--port=".len()..]
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("--port must be a number"))?;
-            }
-            "--bind" => {
-                i += 1;
-                bind = argv
-                    .get(i)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("--bind needs a value"))?;
-            }
-            v if v.starts_with("--bind=") => {
-                bind = v["--bind=".len()..].to_string();
-            }
-            "--driver" => {
-                i += 1;
-                opts.driver = argv
-                    .get(i)
-                    .cloned()
-                    .ok_or_else(|| anyhow::anyhow!("--driver needs a value"))?;
-            }
-            v if v.starts_with("--driver=") => {
-                opts.driver = v["--driver=".len()..].to_string();
-            }
-            "--preset" => {
-                i += 1;
-                opts.preset = Some(
-                    argv.get(i)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("--preset needs a value"))?,
-                );
-            }
-            v if v.starts_with("--preset=") => {
-                opts.preset = Some(v["--preset=".len()..].to_string());
-            }
-            "--addr" => {
-                i += 1;
-                opts.addr = Some(
-                    argv.get(i)
-                        .cloned()
-                        .ok_or_else(|| anyhow::anyhow!("--addr needs a value"))?,
-                );
-            }
-            v if v.starts_with("--addr=") => {
-                opts.addr = Some(v["--addr=".len()..].to_string());
-            }
-            "--static-dir" => {
-                i += 1;
-                opts.static_dir =
-                    Some(PathBuf::from(argv.get(i).cloned().ok_or_else(|| {
-                        anyhow::anyhow!("--static-dir needs a value")
-                    })?));
-            }
-            v if v.starts_with("--static-dir=") => {
-                opts.static_dir = Some(PathBuf::from(&v["--static-dir=".len()..]));
-            }
-            "--poll-ms" => {
-                i += 1;
-                poll_ms = argv
-                    .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--poll-ms needs a value"))?
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("--poll-ms must be a number"))?;
-            }
-            v if v.starts_with("--poll-ms=") => {
-                poll_ms = v["--poll-ms=".len()..]
-                    .parse()
-                    .map_err(|_| anyhow::anyhow!("--poll-ms must be a number"))?;
-            }
-            "--poll-inflight" => {
-                i += 1;
-                opts.poll_inflight = Some(
-                    argv.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--poll-inflight needs a value"))?
-                        .parse()
-                        .map_err(|_| anyhow::anyhow!("--poll-inflight must be a number"))?,
-                );
-            }
-            v if v.starts_with("--poll-inflight=") => {
-                opts.poll_inflight = Some(
-                    v["--poll-inflight=".len()..]
-                        .parse()
-                        .map_err(|_| anyhow::anyhow!("--poll-inflight must be a number"))?,
-                );
-            }
-            "--app-port" => {
-                i += 1;
-                opts.app_port = Some(
-                    argv.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--app-port needs a value"))?
-                        .parse()?,
-                );
-            }
-            v if v.starts_with("--app-port=") => {
-                opts.app_port = Some(v["--app-port=".len()..].parse()?);
-            }
-            "--app-bind" => {
-                i += 1;
-                opts.app_bind = argv
-                    .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--app-bind needs a value"))?
-                    .parse()?;
-            }
-            v if v.starts_with("--app-bind=") => {
-                opts.app_bind = v["--app-bind=".len()..].parse()?;
-            }
-            "--web-port" => {
-                i += 1;
-                opts.web_port = Some(
-                    argv.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--web-port needs a value"))?
-                        .parse()?,
-                );
-            }
-            v if v.starts_with("--web-port=") => {
-                opts.web_port = Some(v["--web-port=".len()..].parse()?);
-            }
-            "--web-bind" => {
-                i += 1;
-                opts.web_bind = argv
-                    .get(i)
-                    .ok_or_else(|| anyhow::anyhow!("--web-bind needs a value"))?
-                    .parse()?;
-            }
-            v if v.starts_with("--web-bind=") => {
-                opts.web_bind = v["--web-bind=".len()..].parse()?;
-            }
-            "--web-dir" => {
-                i += 1;
-                opts.web_dir = Some(PathBuf::from(
-                    argv.get(i)
-                        .ok_or_else(|| anyhow::anyhow!("--web-dir needs a value"))?,
-                ));
-            }
-            v if v.starts_with("--web-dir=") => {
-                opts.web_dir = Some(PathBuf::from(&v["--web-dir=".len()..]));
-            }
-            "--data-dir" => {
-                i += 1;
-                opts.data_dir =
-                    Some(PathBuf::from(argv.get(i).cloned().ok_or_else(|| {
-                        anyhow::anyhow!("--data-dir needs a value")
-                    })?));
-            }
-            v if v.starts_with("--data-dir=") => {
-                opts.data_dir = Some(PathBuf::from(&v["--data-dir=".len()..]));
-            }
+            "--port" => port = value()?.parse().map_err(not_number)?,
+            "--bind" => bind = value()?,
+            "--driver" => opts.driver = value()?,
+            "--preset" => opts.preset = Some(value()?),
+            "--addr" => opts.addr = Some(value()?),
+            "--static-dir" => opts.static_dir = Some(PathBuf::from(value()?)),
+            "--poll-ms" => poll_ms = value()?.parse().map_err(not_number)?,
+            "--poll-inflight" => opts.poll_inflight = Some(value()?.parse().map_err(not_number)?),
+            "--app-port" => opts.app_port = Some(value()?.parse()?),
+            "--app-bind" => opts.app_bind = value()?.parse()?,
+            "--web-port" => opts.web_port = Some(value()?.parse()?),
+            "--web-bind" => opts.web_bind = value()?.parse()?,
+            "--web-dir" => opts.web_dir = Some(PathBuf::from(value()?)),
+            "--data-dir" => opts.data_dir = Some(PathBuf::from(value()?)),
             "-h" | "--help" | "help" => {
                 print!("{HELP}");
                 return Ok(());

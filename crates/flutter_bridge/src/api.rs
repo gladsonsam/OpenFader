@@ -130,36 +130,33 @@ pub async fn cmd(client_id: String, json: String) {
 /// frames, so delaying this poll cannot accumulate realtime telemetry.
 #[flutter_rust_bridge::frb]
 pub async fn poll(client_id: String, cap: u32) -> Vec<String> {
-    let cap = if cap == 0 {
-        DRAIN_CAP_DEFAULT
-    } else {
-        (cap as usize).min(DRAIN_CAP_MAX)
-    };
+    let cap = drain_cap(cap);
     let mut map = clients().lock().unwrap();
     let Some(client) = map.get_mut(&client_id) else {
         return Vec::new();
     };
-    let mut out = Vec::new();
-    while out.len() < cap {
-        if let Some(json) = client.pending_json.pop_front() {
-            out.push(json);
-        } else {
-            break;
-        }
-    }
+    let stashed = cap.min(client.pending_json.len());
+    let mut out: Vec<String> = client.pending_json.drain(..stashed).collect();
     if out.len() < cap {
-        if let Some(json) = client.pending_output_json.take() {
-            out.push(json);
-        }
+        out.extend(client.pending_output_json.take());
     }
     while out.len() < cap {
-        match client.handle.events.try_recv() {
-            // The FRB boundary needs owned strings; no per-client `serde_json` run.
-            Ok(frame) => out.push(frame.json.to_string()),
-            Err(_) => break,
-        }
+        let Ok(frame) = client.handle.events.try_recv() else {
+            break;
+        };
+        // The FRB boundary needs owned strings; no per-client `serde_json` run.
+        out.push(frame.json.to_string());
     }
     out
+}
+
+/// Frames to drain per poll: `0` means the default, anything else is capped.
+fn drain_cap(cap: u32) -> usize {
+    if cap == 0 {
+        DRAIN_CAP_DEFAULT
+    } else {
+        (cap as usize).min(DRAIN_CAP_MAX)
+    }
 }
 
 /// Pack individual `to_binary` frames into one `poll_binary` return blob:
@@ -394,11 +391,7 @@ pub fn stats(client_id: String) -> String {
 /// JSON-only output meters instead replace the client's pending output slot.
 #[flutter_rust_bridge::frb]
 pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
-    let cap = if cap == 0 {
-        DRAIN_CAP_DEFAULT
-    } else {
-        (cap as usize).min(DRAIN_CAP_MAX)
-    };
+    let cap = drain_cap(cap);
     let Some(eng) = engine() else {
         return Vec::new();
     };
@@ -408,26 +401,17 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
         return Vec::new();
     };
     let mut frames: Vec<Vec<u8>> = Vec::new();
-    let mut drained = 0usize;
-    while drained < cap {
-        match client.handle.events.try_recv() {
-            Ok(frame) => {
-                drained += 1;
-                match frame.event.to_binary(client.bin_seq, t_ms) {
-                    Some(bytes) => {
-                        client.bin_seq = client.bin_seq.wrapping_add(1);
-                        frames.push(bytes);
-                    }
-                    None => {
-                        if matches!(&*frame.event, openfader_engine::Event::OutputMeters { .. }) {
-                            client.pending_output_json = Some(frame.json.to_string());
-                        } else {
-                            client.pending_json.push_back(frame.json.to_string());
-                        }
-                    }
-                }
-            }
-            Err(_) => break,
+    for _ in 0..cap {
+        let Ok(frame) = client.handle.events.try_recv() else {
+            break;
+        };
+        if let Some(bytes) = frame.event.to_binary(client.bin_seq, t_ms) {
+            client.bin_seq = client.bin_seq.wrapping_add(1);
+            frames.push(bytes);
+        } else if matches!(&*frame.event, openfader_engine::Event::OutputMeters { .. }) {
+            client.pending_output_json = Some(frame.json.to_string());
+        } else {
+            client.pending_json.push_back(frame.json.to_string());
         }
     }
     encode_binary_batch(&frames)
