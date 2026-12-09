@@ -56,6 +56,13 @@ enum SettingsSection {
   final IconData icon;
 }
 
+typedef _SettingsConfirm = Future<void> Function({
+  required String title,
+  required String body,
+  required String action,
+  required Future<void> Function() onConfirm,
+});
+
 // Implemented by the shell over prefs, recents, mixes, and platform plugins.
 abstract class SettingsStore extends ChangeNotifier {
   PrefsService get prefs;
