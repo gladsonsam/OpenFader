@@ -269,8 +269,7 @@ fn rta_word_from_push(push: &PushEvent, address: u32) -> Option<u32> {
         } if *value_type == VALUE_TYPE_MUTE_GROUP => (*start, raws),
         _ => return None,
     };
-    let i = address.checked_sub(start)? as usize;
-    raws.get(i).copied()
+    crate::native::pushed_word(start, raws, address)
 }
 
 impl Dl32sDriver {

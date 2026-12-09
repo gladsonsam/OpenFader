@@ -150,6 +150,11 @@ impl NativeCache {
     }
 }
 
+/// The word a push block starting at `start` carries for `address`.
+pub(crate) fn pushed_word(start: u32, words: &[u32], address: u32) -> Option<u32> {
+    words.get(address.checked_sub(start)? as usize).copied()
+}
+
 /// Ingest desk-originated metadata; false retires an obsolete connection task.
 pub(super) fn ingest_native(
     native: &std::sync::Mutex<NativeCache>,

@@ -60,10 +60,7 @@ impl FxState {
                 slot.selector_sequence = selector.map_or(0, |v| v.2);
             }
             for (word, address) in bank.iter().enumerate() {
-                if address
-                    .checked_sub(start)
-                    .is_some_and(|n| (n as usize) < raws.len())
-                {
+                if crate::native::pushed_word(start, raws, *address).is_some() {
                     // Push events can lag behind the transport cache. An old
                     // bank event must not hydrate a newer selector-only push.
                     // Full snapshots place parameter words after the selector.
