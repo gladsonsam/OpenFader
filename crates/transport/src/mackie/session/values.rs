@@ -244,9 +244,8 @@ impl MackieSession {
     }
 
     /// Push-evidenced snapshot names: ONLY genuine desk snapshot pushes
-    /// populate this (see the `snapshot_names_pushed` store docs). Own
-    /// `save_show_snapshot` optimism and `delete_snapshot` removals never
-    /// touch it. Passive read (no `Show.zip` download, no wire traffic).
+    /// populate this (see the `snapshot_names_pushed` store docs). Own writes
+    /// never touch it. Passive read (no `Show.zip` download, no wire traffic).
     pub fn snapshot_names_pushed(&self) -> HashMap<u32, String> {
         self.caches
             .snapshot_names_pushed

@@ -145,14 +145,10 @@ struct Caches {
     snapshot_names: StdMutex<HashMap<u32, String>>,
     /// Push-only native snapshot record (verified desk evidence): written
     /// EXCLUSIVELY by the receive loop when a genuine desk snapshot push
-    /// (recall relay / rename relay) arrives. Own-write paths
-    /// (`save_show_snapshot`'s optimistic insert, `delete_snapshot`'s
-    /// removal) touch `snapshot_names` only and never these stores, so no
-    /// readback path can mistake our own optimism for desk confirmation
-    ///, no future pending-cache laundering by construction (there is no
-    /// pending mark here at all: push writes are proof, everything else
-    /// cannot write). A fresh session starts empty (a new connect means a
-    /// new `Caches`), so stale desks never survive a session change.
+    /// (recall relay / rename relay) arrives. Own writes never touch it, so
+    /// no readback path can mistake our own optimism for desk confirmation.
+    /// A fresh session starts empty (a new connect means a new `Caches`), so
+    /// stale desks never survive a session change.
     snapshot_names_pushed: StdMutex<HashMap<u32, String>>,
     current_snapshot_pushed: StdMutex<Option<u32>>,
     snapshot_history: StdMutex<openfader_core::snapshot_history::SnapshotHistory>,
