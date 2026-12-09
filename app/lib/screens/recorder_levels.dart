@@ -119,7 +119,6 @@ class _RecorderLevelsState extends State<RecorderLevels> {
                       ? _linearToDb((peaks[i] as num).toDouble())
                       : null,
                   peak: live ? _hold[i] : null,
-                  colorIndex: i,
                 ),
               ),
           ],
@@ -147,9 +146,8 @@ class _LevelTile extends StatelessWidget {
     required this.armed,
     required this.level,
     required this.peak,
-    required this.colorIndex,
   });
-  final int index, colorIndex;
+  final int index;
   final String name;
   final ConsolePalette palette;
   final bool armed;
@@ -178,7 +176,7 @@ class _LevelTile extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               ColoredBox(
-                color: levelChannelColor(p, colorIndex),
+                color: levelChannelColor(p, index),
                 child: const SizedBox(height: _tileBar),
               ),
               const SizedBox(height: AppDesign.spaceSm),
