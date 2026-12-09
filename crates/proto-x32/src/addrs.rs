@@ -10,9 +10,7 @@ use openfader_core::{StripFamily, StripId, StripKind};
 
 /// OSC control port for the whole X32/M32 family.
 pub const PORT: u16 = 10023;
-pub const XREMOTE: &str = "/xremote";
 pub const INFO: &str = "/info";
-pub const STATUS: &str = "/status";
 /// Fire-and-forget clear-solo (`1` = clear, like pressing CLEAR SOLO).
 pub const CLEAR_SOLO: &str = "/-action/clearsolo";
 
@@ -245,9 +243,6 @@ pub const OUTPUT_PLANES: &[(&str, &str, u16, bool)] = &[
     ("rec", "Recorder outputs", 2, false),
 ];
 
-/// Output-patch source count: wire int `0..76`.
-pub const OUTPUT_SRC_COUNT: i32 = 77;
-
 /// FX insert-source selector: slots 1..4 only, sides L/R, wire int
 /// `0..17` (`INS`, `MIX1..16`, `M/C`; protocol reference v4.09-02 p.40). The
 /// routing-plane canonical identity is 1-based `{Source} {index}`
@@ -255,11 +250,6 @@ pub const OUTPUT_SRC_COUNT: i32 = 77;
 /// correctly and never collides with the cleared input-source `0`.
 pub const FX_SOURCE_SLOTS: u8 = 4;
 pub const FX_SOURCE_COUNT: i32 = 18;
-
-/// Output phase-invert leaf: documented on `main`, `aux`, `p16`,
-/// `aes` (the document lists no `rec` invert leaf, so `rec` invert
-/// reads may honestly report unavailable).
-pub const OUTPUT_INVERT_LEAF: &str = "invert";
 
 /// Per-physical-output delay leaves: `main` outputs only
 /// (protocol reference v4.09-02 p.40: `/outputs/main/NN/delay/on|time`).
