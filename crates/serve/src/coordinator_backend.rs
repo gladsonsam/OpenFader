@@ -1,7 +1,7 @@
 //! Lazy session-bound adapter for journaled soundcheck playback.
 use crate::{
     engine_adapter::EngineAdapter,
-    playback_client::PlaybackClient,
+    playback_client::{PlaybackClient, PlaybackTransport},
     recorder::soundcheck_backend::{CancellationHandle, SoundcheckBackend, SoundcheckState},
     routing_transaction::RoutingTransaction,
     soundcheck::{InputMode, Soundcheck, Transport},
