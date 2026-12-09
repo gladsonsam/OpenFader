@@ -660,13 +660,6 @@ impl MixerDriver for Dl32sDriver {
         self.read_native_snapshots()
     }
 
-    /// Non-blocking input-meter sample: the cached linear levels (one per
-    /// input strip), or empty when no fresh push backs this generation —
-    /// empty means unavailable, never a fabricated silence row. The engine
-    /// skips both the `meters` and the `in` tap frames on empty, so a dead
-    /// stream goes quiet instead of frozen. No polling here: pushes arrive
-    /// on the existing broadcast feed, and the shell's 80 ms ticker stays
-    /// the only meter clock.
     fn output_meter_targets(&self) -> Vec<String> {
         crate::output_meters::targets()
     }
@@ -687,19 +680,7 @@ impl MixerDriver for Dl32sDriver {
         Some((0..(INPUT_COUNT + RETURN_COUNT) as u16).collect())
     }
 
-    /// Passive shared RTA: the desk's source selected on the desk,
-    /// followed read-only — no acquisition, no restore writes. Returns the
-    /// global (`strip: None`) frame for the confirmed selector 5000
-    /// (`DL32S Return 1–2 (shared)` / `shared`); input selectors 4000–4031
-    /// attribute to the corresponding zero-based input [`StripId`].
-    /// Unknown selectors (and the unsettled/stale windows) report empty —
-    /// unavailable, never fabricated. Source changes clear the cache, bump
-    /// the epoch (monotonic across source/generation changes) and withhold
-    /// frames for `RTA_SETTLE` so in-flight old-source words are never
-    /// misattributed. Stale (>1 s, same bound as input meters) reads
-    /// empty. Band edges are nominal (see `rta_band_edges_hz`). No
-    /// Return-strip id or param is invented here — return processing stays
-    /// a later slice.
+    /// Passive shared RTA; see `telemetry_poll_spectrum`.
     fn poll_spectrum(&self) -> Vec<AudioSpectrum> {
         self.telemetry_poll_spectrum()
     }
