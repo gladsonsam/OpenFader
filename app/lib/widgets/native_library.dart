@@ -109,19 +109,11 @@ class NativeLibrarySection extends StatelessWidget {
                 ),
               ),
             ),
-            actions: [
-              ConsoleButton(
-                label: 'Cancel',
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(context),
-              ),
-              ConsoleButton(
-                label: 'Apply',
-                variant: ConsoleButtonVariant.primary,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(context, draft.join()),
-              ),
-            ],
+            actions: consoleDialogActions(
+              context,
+              confirmLabel: 'Apply',
+              onConfirm: () => Navigator.pop(context, draft.join()),
+            ),
           );
         },
       ),
@@ -203,25 +195,17 @@ class NativeLibrarySection extends StatelessWidget {
               ),
             ),
           ),
-          actions: [
-            ConsoleButton(
-              label: 'Cancel',
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context),
-            ),
-            ConsoleButton(
-              label: 'Continue',
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: () {
-                if (formKey.currentState?.validate() != true) return;
-                Navigator.pop(context, {
-                  'slot': int.parse(slotCtl.text.trim()),
-                  'name': nameCtl.text,
-                });
-              },
-            ),
-          ],
+          actions: consoleDialogActions(
+            context,
+            confirmLabel: 'Continue',
+            onConfirm: () {
+              if (formKey.currentState?.validate() != true) return;
+              Navigator.pop(context, {
+                'slot': int.parse(slotCtl.text.trim()),
+                'name': nameCtl.text,
+              });
+            },
+          ),
         ),
       );
       return result;
@@ -265,19 +249,11 @@ class NativeLibrarySection extends StatelessWidget {
               ),
             ),
           ),
-          actions: [
-            ConsoleButton(
-              label: 'Cancel',
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context),
-            ),
-            ConsoleButton(
-              label: 'Continue',
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context, ctl.text),
-            ),
-          ],
+          actions: consoleDialogActions(
+            context,
+            confirmLabel: 'Continue',
+            onConfirm: () => Navigator.pop(context, ctl.text),
+          ),
         ),
       );
       if (text == null || text.trim().isEmpty) return null;
@@ -320,31 +296,23 @@ class NativeLibrarySection extends StatelessWidget {
               ],
             ],
           ),
-          actions: [
-            ConsoleButton(
-              label: 'Cancel',
-              size: ConsoleButtonSize.regular,
-              onPressed: () => Navigator.pop(context),
-            ),
-            ConsoleButton(
-              label: form.submitLabel,
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: () {
-                final args = <String, int>{};
-                for (final field in form.fields) {
-                  final value =
-                      int.tryParse((ctls[field.key]!.text).trim()) ?? -1;
-                  if (value < field.min || value > field.max) {
-                    Navigator.pop(context);
-                    return;
-                  }
-                  args[field.key] = value;
+          actions: consoleDialogActions(
+            context,
+            confirmLabel: form.submitLabel,
+            onConfirm: () {
+              final args = <String, int>{};
+              for (final field in form.fields) {
+                final value =
+                    int.tryParse((ctls[field.key]!.text).trim()) ?? -1;
+                if (value < field.min || value > field.max) {
+                  Navigator.pop(context);
+                  return;
                 }
-                Navigator.pop(context, args);
-              },
-            ),
-          ],
+                args[field.key] = value;
+              }
+              Navigator.pop(context, args);
+            },
+          ),
         ),
       );
     } finally {
