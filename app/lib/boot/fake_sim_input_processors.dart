@@ -110,24 +110,24 @@ extension _FakeSimInputProcessors on FakeSimEngine {
         }
         if (_params[ch][field] != value) _processorRevision++;
         _params[ch][field] = value as Object;
-        _mailbox.add(jsonEncode({
+        _emit({
           'type': 'param',
           'ch': ch,
           'field': field,
           'value': value,
           'authority': 'verified'
-        }));
+        });
       }
       result = capture();
     } catch (e) {
       error = '$e';
     }
-    _mailbox.add(jsonEncode({
+    _emit({
       'type': 'input_processor_result',
       'request_id': c['request_id'],
       'epoch': c['epoch'],
       'snapshot': result,
       'message': error
-    }));
+    });
   }
 }

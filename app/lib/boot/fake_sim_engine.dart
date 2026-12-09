@@ -143,6 +143,7 @@ class FakeSimEngine implements EngineApi {
   final List<double> _subgroupFaders = List.filled(6, 0);
   final List<bool> _subgroupMuted = List.filled(6, false);
   final Queue<String> _mailbox = Queue<String>();
+  void _emit(Map<String, Object?> frame) => _mailbox.add(jsonEncode(frame));
   final Map<int, String> _pendingSpectra = {};
   final Stopwatch _signalClock = Stopwatch()..start();
   int _lastMeterTick = -1;
@@ -151,152 +152,144 @@ class FakeSimEngine implements EngineApi {
   @override
   Future<String> boot() async {
     _processorEpoch++;
-    _mailbox.add(jsonEncode({'type': 'you', 'id': 'client-1'}));
-    _mailbox.add(jsonEncode({'type': 'sync_epoch', 'epoch': _processorEpoch}));
+    _emit({'type': 'you', 'id': 'client-1'});
+    _emit({'type': 'sync_epoch', 'epoch': _processorEpoch});
     _snapshot();
     return 'client-1';
   }
 
   void _snapshot() {
-    _mailbox.add(
-      jsonEncode({
-        'type': 'caps',
-        'input_processor_guard': true,
-        'channel_processing_guard': true,
-        'driver': 'sim',
-        'topology': [
-          for (final first in [0, 8, 10, 14])
-            {
-              'key': _family(first),
-              'kind': _kind(first),
-              'params_scope': [_kind(first)],
-              'label': first == 0
-                  ? 'Inputs'
-                  : first == 8
-                  ? 'Returns'
-                  : first == 10
-                  ? 'FX returns'
-                  : 'VCA 1-6',
-              'name_prefix': first == 0
-                  ? 'CH'
-                  : first == 8
-                  ? 'Return'
-                  : first == 10
-                  ? 'FX Return'
-                  : 'VCA',
-              'first': first,
-              'count': first == 0
-                  ? 8
-                  : first == 8
-                  ? 2
-                  : first == 10
-                  ? 4
-                  : 6,
-            },
-        ],
-        'stereo_pairs': [
-          for (var i = 0; i < 10; i += 2) [i, i + 1],
-        ],
-        'groups': {'subgroups': _subgroupFaders.length},
-        'params': [
-          for (final id in _params.first.keys)
-            {
-              'id': id,
-              if (id == 'name')
-                'presentations': [
-                  {
-                    'text': {
-                      'max_utf8_bytes': 16,
-                      'allow_empty': false,
-                      'allow_edge_whitespace': true,
-                    },
+    _emit({
+      'type': 'caps',
+      'input_processor_guard': true,
+      'channel_processing_guard': true,
+      'driver': 'sim',
+      'topology': [
+        for (final first in [0, 8, 10, 14])
+          {
+            'key': _family(first),
+            'kind': _kind(first),
+            'params_scope': [_kind(first)],
+            'label': first == 0
+                ? 'Inputs'
+                : first == 8
+                ? 'Returns'
+                : first == 10
+                ? 'FX returns'
+                : 'VCA 1-6',
+            'name_prefix': first == 0
+                ? 'CH'
+                : first == 8
+                ? 'Return'
+                : first == 10
+                ? 'FX Return'
+                : 'VCA',
+            'first': first,
+            'count': first == 0
+                ? 8
+                : first == 8
+                ? 2
+                : first == 10
+                ? 4
+                : 6,
+          },
+      ],
+      'stereo_pairs': [
+        for (var i = 0; i < 10; i += 2) [i, i + 1],
+      ],
+      'groups': {'subgroups': _subgroupFaders.length},
+      'params': [
+        for (final id in _params.first.keys)
+          {
+            'id': id,
+            if (id == 'name')
+              'presentations': [
+                {
+                  'text': {
+                    'max_utf8_bytes': 16,
+                    'allow_empty': false,
+                    'allow_edge_whitespace': true,
                   },
-                ],
-              'scope': 'channel',
-              'scopes': [
-                for (final first in [0, 8, 10, 14])
-                  if (_params[first].containsKey(id)) _kind(first),
-              ],
-              'kind': _params.first[id] is bool
-                  ? 'bool'
-                  : _params.first[id] is String
-                  ? 'text'
-                  : id.endsWith('_type') ||
-                        id.endsWith('_tap') ||
-                        id == 'usbreturn'
-                  ? 'enum'
-                  : 'float',
-              if (RegExp(r'^eq[1-4]_type$').hasMatch(id)) ...{
-                'min': 0,
-                'max': 5,
-                'unit': '',
-              },
-              if (RegExp(r'^send\d+_level$').hasMatch(id)) ...{
-                'min': -90,
-                'max': 10,
-                'unit': 'dB',
-                'destination': {
-                  'key': int.parse(id.substring(4, id.indexOf('_'))) <= 6
-                      ? 'bus/${int.parse(id.substring(4, id.indexOf('_'))).toString().padLeft(2, '0')}'
-                      : 'fx/${(int.parse(id.substring(4, id.indexOf('_'))) - 6).toString().padLeft(2, '0')}',
                 },
-              },
-              if (RegExp(r'^send\d+_pan$').hasMatch(id)) ...{
-                'min': -100,
-                'max': 100,
-                'unit': '%',
-              },
-              if (canonicalSimDspRange(id) case final range?) ...{
-                'min': range.first,
-                'max': range.last,
-                'kind': 'float',
-                'unit': id.endsWith('_freq')
-                    ? 'Hz'
-                    : RegExp(r'_(att|hold|rel)$').hasMatch(id)
-                    ? 'ms'
-                    : id == 'gain' ||
-                          id == 'trim' ||
-                          RegExp(r'_(thr|range|makeup|gain)$').hasMatch(id)
-                    ? 'dB'
-                    : '',
+              ],
+            'scope': 'channel',
+            'scopes': [
+              for (final first in [0, 8, 10, 14])
+                if (_params[first].containsKey(id)) _kind(first),
+            ],
+            'kind': _params.first[id] is bool
+                ? 'bool'
+                : _params.first[id] is String
+                ? 'text'
+                : id.endsWith('_type') ||
+                      id.endsWith('_tap') ||
+                      id == 'usbreturn'
+                ? 'enum'
+                : 'float',
+            if (RegExp(r'^eq[1-4]_type$').hasMatch(id)) ...{
+              'min': 0,
+              'max': 5,
+              'unit': '',
+            },
+            if (RegExp(r'^send\d+_level$').hasMatch(id)) ...{
+              'min': -90,
+              'max': 10,
+              'unit': 'dB',
+              'destination': {
+                'key': int.parse(id.substring(4, id.indexOf('_'))) <= 6
+                    ? 'bus/${int.parse(id.substring(4, id.indexOf('_'))).toString().padLeft(2, '0')}'
+                    : 'fx/${(int.parse(id.substring(4, id.indexOf('_'))) - 6).toString().padLeft(2, '0')}',
               },
             },
-        ],
-      }),
-    );
+            if (RegExp(r'^send\d+_pan$').hasMatch(id)) ...{
+              'min': -100,
+              'max': 100,
+              'unit': '%',
+            },
+            if (canonicalSimDspRange(id) case final range?) ...{
+              'min': range.first,
+              'max': range.last,
+              'kind': 'float',
+              'unit': id.endsWith('_freq')
+                  ? 'Hz'
+                  : RegExp(r'_(att|hold|rel)$').hasMatch(id)
+                  ? 'ms'
+                  : id == 'gain' ||
+                        id == 'trim' ||
+                        RegExp(r'_(thr|range|makeup|gain)$').hasMatch(id)
+                  ? 'dB'
+                  : '',
+            },
+          },
+      ],
+    });
     _echoMain();
     for (var group = 0; group < _subgroupFaders.length; group++) {
       _echoSubgroup(group);
     }
     for (var ch = 0; ch < _params.length; ch++) {
       _echoSolo(ch);
-      _mailbox.add(
-        jsonEncode({
-          'type': 'params',
-          'ch': ch,
-          'values': _params[ch],
-          'authority': {
-            for (final field in _params[ch].keys) field: 'verified',
-          },
-        }),
-      );
+      _emit({
+        'type': 'params',
+        'ch': ch,
+        'values': _params[ch],
+        'authority': {for (final field in _params[ch].keys) field: 'verified'},
+      });
     }
-    _mailbox.add(
-      jsonEncode({
-        'type': 'state',
-        'driver': 'sim',
-        'strips': [
-          for (final s in _strips)
-            {
-              'ch': s.ch,
-              'key': s.key,
-              'name': s.name,
-              'fader': s.fader,
-              'muted': s.muted,
-            },
-        ],
-      }),
-    );
+    _emit({
+      'type': 'state',
+      'driver': 'sim',
+      'strips': [
+        for (final s in _strips)
+          {
+            'ch': s.ch,
+            'key': s.key,
+            'name': s.name,
+            'fader': s.fader,
+            'muted': s.muted,
+          },
+      ],
+    });
   }
 
   @override
@@ -310,95 +303,83 @@ class FakeSimEngine implements EngineApi {
     }
     switch (c['cmd']) {
       case 'console_controls':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'console_controls',
-            'driver': 'sim',
-            'epoch': _processorEpoch,
-            'request_id': c['request_id'],
-            'node': {
-              'path': c['path'],
-              'label': 'Console controls',
-              'items': [],
-              'unavailable_reason':
-                  'The offline simulator has no native console controls.',
-            },
-          }),
-        );
+        _emit({
+          'type': 'console_controls',
+          'driver': 'sim',
+          'epoch': _processorEpoch,
+          'request_id': c['request_id'],
+          'node': {
+            'path': c['path'],
+            'label': 'Console controls',
+            'items': [],
+            'unavailable_reason':
+                'The offline simulator has no native console controls.',
+          },
+        });
         return;
       case 'console_control_set':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'console_control_result',
-            'driver': 'sim',
-            'epoch': _processorEpoch,
-            'request_id': c['request_id'],
-            'status': 'rejected',
-            'message': 'The offline simulator has no native console controls.',
-          }),
-        );
+        _emit({
+          'type': 'console_control_result',
+          'driver': 'sim',
+          'epoch': _processorEpoch,
+          'request_id': c['request_id'],
+          'status': 'rejected',
+          'message': 'The offline simulator has no native console controls.',
+        });
         return;
       case 'diagnostics':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'diagnostics',
-            'driver': 'sim',
-            'epoch': _processorEpoch,
-            'data': {
-              'supported': false,
-              'offset': 0,
-              'total': 0,
-              'rows': [],
-              'reason': 'The offline fallback has no received hardware data.',
-            },
-          }),
-        );
+        _emit({
+          'type': 'diagnostics',
+          'driver': 'sim',
+          'epoch': _processorEpoch,
+          'data': {
+            'supported': false,
+            'offset': 0,
+            'total': 0,
+            'rows': [],
+            'reason': 'The offline fallback has no received hardware data.',
+          },
+        });
         return;
       case 'native_library':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'native_library_result',
-            'request_id': c['request_id'],
-            'driver': c['driver'],
-            'epoch': c['epoch'],
-            'operation': (c['action'] as Map?)?['op'],
-            'result': {
-              'status': 'rejected',
-              'message': 'Provider libraries unavailable in the fallback engine. Use the Rust simulator.',
-              'inventory': null,
-            },
-          }),
-        );
+        _emit({
+          'type': 'native_library_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': (c['action'] as Map?)?['op'],
+          'result': {
+            'status': 'rejected',
+            'message': 'Provider libraries unavailable in the fallback engine. Use the Rust simulator.',
+            'inventory': null,
+          },
+        });
         return;
       case 'native_library_cancel':
         return;
       case 'local_library_status':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'local_library_status',
-            'mode': 'memory',
-            'status': 'error',
-            'revision': 0,
-            'error': 'Local scenes/shows are unsupported in the offline fallback. No durable library is available.',
-          }),
-        );
+        _emit({
+          'type': 'local_library_status',
+          'mode': 'memory',
+          'status': 'error',
+          'revision': 0,
+          'error': 'Local scenes/shows are unsupported in the offline fallback. No durable library is available.',
+        });
         return;
       case 'local_library_mutate':
         final action = c['action'];
         if (c['request_id'] is String &&
             action is Map &&
             LocalLibraryAction.operations.contains(action['op'])) {
-          _mailbox.add(
-            jsonEncode({
-              'type': 'local_library_result',
-              'request_id': c['request_id'],
-              'operation': action['op'],
-              'revision': 0,
-              'status': 'rejected',
-              'mode': 'memory',
-              'error': 'Local scenes/shows and library reset are unsupported in the offline fallback. Nothing was changed.',
-            }),
-          );
+          _emit({
+            'type': 'local_library_result',
+            'request_id': c['request_id'],
+            'operation': action['op'],
+            'revision': 0,
+            'status': 'rejected',
+            'mode': 'memory',
+            'error': 'Local scenes/shows and library reset are unsupported in the offline fallback. Nothing was changed.',
+          });
         }
         return;
       case 'forget_saved_mixers':
@@ -406,60 +387,48 @@ class FakeSimEngine implements EngineApi {
         // Clearing its empty memory-only map performs no hardware action.
         if (c['request_id'] is String &&
             (c['request_id'] as String).isNotEmpty) {
-          _mailbox.add(
-            jsonEncode({
-              'type': 'device_operation_complete',
-              'request_id': c['request_id'],
-              'operation': 'forget_saved_mixers',
-              'results': [],
-              'error': null,
-            }),
-          );
+          _emit({
+            'type': 'device_operation_complete',
+            'request_id': c['request_id'],
+            'operation': 'forget_saved_mixers',
+            'results': [],
+            'error': null,
+          });
         }
         return;
       case 'refresh_devices':
       case 'discover_devices':
         if (c['cmd'] == 'discover_devices') {
-          _mailbox.add(
-            jsonEncode({
-              'type': 'servers',
-              'request_id': c['request_id'],
-              'list': [],
-              'scanned_at': 0,
-              'error':
-                  'Server discovery is unavailable in the fallback engine.',
-            }),
-          );
-        }
-        _mailbox.add(
-          jsonEncode({'type': 'devices', 'list': [], 'scanned_at': 0}),
-        );
-        _mailbox.add(
-          jsonEncode({
-            'type': 'device_operation_complete',
+          _emit({
+            'type': 'servers',
             'request_id': c['request_id'],
-            'operation': c['cmd'] == 'refresh_devices' ? 'refresh' : 'discover',
-            'results': [
-              if (c['cmd'] == 'refresh_devices')
-                for (final addr in (c['hosts'] as List? ?? const []))
-                  {'addr': addr, 'status': 'unsupported'},
-            ],
-            'error':
-                'Hardware discovery is unavailable in the offline fallback',
-          }),
-        );
+            'list': [],
+            'scanned_at': 0,
+            'error': 'Server discovery is unavailable in the fallback engine.',
+          });
+        }
+        _emit({'type': 'devices', 'list': [], 'scanned_at': 0});
+        _emit({
+          'type': 'device_operation_complete',
+          'request_id': c['request_id'],
+          'operation': c['cmd'] == 'refresh_devices' ? 'refresh' : 'discover',
+          'results': [
+            if (c['cmd'] == 'refresh_devices')
+              for (final addr in (c['hosts'] as List? ?? const []))
+                {'addr': addr, 'status': 'unsupported'},
+          ],
+          'error': 'Hardware discovery is unavailable in the offline fallback',
+        });
         return;
       case 'destination_param':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'destination_control_result',
-            'request_id': c['request_id'],
-            'epoch': c['epoch'],
-            'accepted': false,
-            'message':
-                'Destination controls are unavailable in the offline fallback.',
-          }),
-        );
+        _emit({
+          'type': 'destination_control_result',
+          'request_id': c['request_id'],
+          'epoch': c['epoch'],
+          'accepted': false,
+          'message':
+              'Destination controls are unavailable in the offline fallback.',
+        });
         return;
       case 'input_processor':
         _inputProcessor(c);
@@ -473,13 +442,11 @@ class FakeSimEngine implements EngineApi {
               expected.isEmpty ||
               expected.length > 8 ||
               expected.entries.any((e) => _params[ch][e.key] != e.value)) {
-            _mailbox.add(
-              jsonEncode({
-                'type': 'error',
-                'ch': ch,
-                'message': 'Input source changed; reopen the control.',
-              }),
-            );
+            _emit({
+              'type': 'error',
+              'ch': ch,
+              'message': 'Input source changed; reopen the control.',
+            });
             return;
           }
         }
@@ -517,16 +484,14 @@ class FakeSimEngine implements EngineApi {
           }
           for (final member in [left, right]) {
             _params[member]['link'] = value;
-            _mailbox.add(
-              jsonEncode({
-                'type': 'params',
-                'ch': member,
-                'values': _params[member],
-                'authority': {
-                  for (final id in _params[member].keys) id: 'verified',
-                },
-              }),
-            );
+            _emit({
+              'type': 'params',
+              'ch': member,
+              'values': _params[member],
+              'authority': {
+                for (final id in _params[member].keys) id: 'verified',
+              },
+            });
           }
           return;
         }
@@ -534,14 +499,12 @@ class FakeSimEngine implements EngineApi {
             (value is! String ||
                 value.isEmpty ||
                 utf8.encode(value).length > 16)) {
-          _mailbox.add(
-            jsonEncode({
-              'type': 'error',
-              'ch': ch,
-              'message':
-                  'This channel name is empty or too long. Try a shorter name.',
-            }),
-          );
+          _emit({
+            'type': 'error',
+            'ch': ch,
+            'message':
+                'This channel name is empty or too long. Try a shorter name.',
+          });
           return;
         }
         final current = _params[ch][field];
@@ -555,46 +518,37 @@ class FakeSimEngine implements EngineApi {
           }
           if (field == 'name' && value is String) _strips[ch].name = value;
           if (field == 'mute' && value is bool) _strips[ch].muted = value;
-          _mailbox.add(
-            jsonEncode({
-              'type': 'param',
-              'ch': ch,
-              'field': field,
-              'value': value,
-              'authority': 'verified',
-            }),
-          );
+          _emit({
+            'type': 'param',
+            'ch': ch,
+            'field': field,
+            'value': value,
+            'authority': 'verified',
+          });
         }
         return;
       case 'scan':
-        _mailbox.add(
-          jsonEncode({'type': 'devices', 'list': [], 'scanned_at': 0}),
-        );
+        _emit({'type': 'devices', 'list': [], 'scanned_at': 0});
         return;
       case 'probe':
       case 'connect_device':
-        _mailbox.add(
-          jsonEncode({
-            'type': 'error',
-            'message':
-                'Hardware connections are unavailable in the offline fallback',
-          }),
-        );
+        _emit({
+          'type': 'error',
+          'message':
+              'Hardware connections are unavailable in the offline fallback',
+        });
         return;
       case 'connect':
         if (c['driver'] != null && c['driver'] != 'sim') {
-          _mailbox.add(
-            jsonEncode({
-              'type': 'error',
-              'message': 'Hardware connections are unavailable in the offline fallback',
-            }),
-          );
+          _emit({
+            'type': 'error',
+            'message':
+                'Hardware connections are unavailable in the offline fallback',
+          });
           return;
         }
         _processorEpoch++;
-        _mailbox.add(
-          jsonEncode({'type': 'sync_epoch', 'epoch': _processorEpoch}),
-        );
+        _emit({'type': 'sync_epoch', 'epoch': _processorEpoch});
         _snapshot();
         return;
       case 'main_fader':
@@ -659,44 +613,36 @@ class FakeSimEngine implements EngineApi {
   }
 
   void _echoMain() {
-    _mailbox.add(
-      jsonEncode({'type': 'main', 'fader': _mainFader, 'muted': _mainMuted}),
-    );
+    _emit({'type': 'main', 'fader': _mainFader, 'muted': _mainMuted});
   }
 
   void _echoSolo(int ch) {
-    _mailbox.add(
-      jsonEncode({
-        'type': 'solo',
-        'ch': ch,
-        'key': _strips[ch].key,
-        'soloed': _solos[ch],
-      }),
-    );
+    _emit({
+      'type': 'solo',
+      'ch': ch,
+      'key': _strips[ch].key,
+      'soloed': _solos[ch],
+    });
   }
 
   void _echoSubgroup(int group) {
-    _mailbox.add(
-      jsonEncode({
-        'type': 'subgroup',
-        'group': group,
-        'fader': _subgroupFaders[group],
-        'muted': _subgroupMuted[group],
-        'key': 'subgroup/${(group + 1).toString().padLeft(2, '0')}',
-      }),
-    );
+    _emit({
+      'type': 'subgroup',
+      'group': group,
+      'fader': _subgroupFaders[group],
+      'muted': _subgroupMuted[group],
+      'key': 'subgroup/${(group + 1).toString().padLeft(2, '0')}',
+    });
   }
 
   void _echo(int ch, String field, Object value) {
-    _mailbox.add(
-      jsonEncode({
-        'type': 'param',
-        'ch': ch,
-        'field': field,
-        'value': value,
-        'authority': 'verified',
-      }),
-    );
+    _emit({
+      'type': 'param',
+      'ch': ch,
+      'field': field,
+      'value': value,
+      'authority': 'verified',
+    });
     _snapshot();
   }
 
