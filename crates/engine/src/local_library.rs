@@ -475,61 +475,37 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
         .get("version")
         .and_then(Value::as_u64)
         .ok_or_else(|| "document needs integer \"version\" 1..=10".to_string())?;
-    if !matches!(
-        version,
-        LIBRARY_VERSION_V1
-            | LIBRARY_VERSION_V2
-            | LIBRARY_VERSION_V3
-            | LIBRARY_VERSION_V4
-            | LIBRARY_VERSION_V5
-            | LIBRARY_VERSION_V6
-            | LIBRARY_VERSION_V7
-            | LIBRARY_VERSION_V8
-            | LIBRARY_VERSION_V9
-            | LIBRARY_VERSION_V10
-            | LIBRARY_VERSION
-    ) {
+    if !(LIBRARY_VERSION_V1..=LIBRARY_VERSION).contains(&version) {
         return Err(format!(
             "unsupported library version {version} (engine reads v1..v{LIBRARY_VERSION})"
         ));
     }
-    if version == LIBRARY_VERSION_V1 {
-        for key in obj.keys() {
-            if key != "version" && key != "scenes" {
-                return Err(format!(
-                    "unknown document field {key:?} (v1 holds version+scenes)"
-                ));
-            }
-        }
-        let scenes = obj
-            .get("scenes")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "v1 document needs a \"scenes\" array".to_string())?;
-        if scenes.len() > MAX_NUMBERED_SCENES {
-            return Err(format!(
-                "too many numbered scenes ({} > {MAX_NUMBERED_SCENES})",
-                scenes.len()
-            ));
-        }
-        let numbered = parse_numbered(scenes, version)?;
-        return Ok((numbered, Vec::new()));
-    }
+    let v1 = version == LIBRARY_VERSION_V1;
+    let (shape, fields) = if v1 {
+        ("v1", &["version", "scenes"][..])
+    } else {
+        ("v2", &["version", "scenes", "shows"][..])
+    };
     for key in obj.keys() {
-        if key != "version" && key != "scenes" && key != "shows" {
+        if !fields.contains(&key.as_str()) {
             return Err(format!(
-                "unknown document field {key:?} (v2 holds version+scenes+shows)"
+                "unknown document field {key:?} ({shape} holds {})",
+                fields.join("+")
             ));
         }
     }
     let scenes = obj
         .get("scenes")
         .and_then(Value::as_array)
-        .ok_or_else(|| "v2 document needs a \"scenes\" array".to_string())?;
+        .ok_or_else(|| format!("{shape} document needs a \"scenes\" array"))?;
     if scenes.len() > MAX_NUMBERED_SCENES {
         return Err(format!(
             "too many numbered scenes ({} > {MAX_NUMBERED_SCENES})",
             scenes.len()
         ));
+    }
+    if v1 {
+        return Ok((parse_numbered(scenes, version)?, Vec::new()));
     }
     let named = obj
         .get("shows")
@@ -546,11 +522,8 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
 fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredScene>, String> {
     let mut out = HashMap::new();
     for (i, raw) in scenes.iter().enumerate() {
-        if version < LIBRARY_VERSION_V3
-            && raw
-                .as_object()
-                .is_some_and(|scene| scene.contains_key("mute_groups"))
-        {
+        let has = |key| raw.as_object().is_some_and(|s| s.contains_key(key));
+        if version < LIBRARY_VERSION_V3 && has("mute_groups") {
             return Err(format!(
                 "scenes[{i}]: mute groups require library version 3"
             ));
@@ -565,11 +538,7 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         {
             return Err(format!("scenes[{i}]: FX insert requires library version 3"));
         }
-        if version < LIBRARY_VERSION
-            && raw
-                .as_object()
-                .is_some_and(|s| s.contains_key("native_processors"))
-        {
+        if version < LIBRARY_VERSION && has("native_processors") {
             return Err(format!(
                 "scenes[{i}]: native processors require library version 11"
             ));
@@ -591,36 +560,16 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         if version < LIBRARY_VERSION_V4 && doc.automix.is_some() {
             return Err(format!("scenes[{i}]: automix requires library version 4"));
         }
-        if version < LIBRARY_VERSION_V5
-            && raw
-                .as_object()
-                .is_some_and(|s| s.contains_key("output_taps"))
-        {
-            return Err(format!(
-                "scenes[{i}]: output taps require library version 5"
-            ));
-        }
-        if version < LIBRARY_VERSION_V6
-            && raw.as_object().is_some_and(|s| s.contains_key("monitor"))
-        {
-            return Err(format!("scenes[{i}]: monitor requires library version 6"));
-        }
-        if version < LIBRARY_VERSION_V7 && raw.as_object().is_some_and(|s| s.contains_key("rta")) {
-            return Err(format!("scenes[{i}]: rta requires library version 7"));
-        }
-        if version < LIBRARY_VERSION_V8
-            && raw.as_object().is_some_and(|s| s.contains_key("output_eq"))
-        {
-            return Err(format!("scenes[{i}]: output EQ requires library version 8"));
-        }
-        if version < LIBRARY_VERSION_V9
-            && raw
-                .as_object()
-                .is_some_and(|s| s.contains_key("link_settings"))
-        {
-            return Err(format!(
-                "scenes[{i}]: link settings require library version 9"
-            ));
+        for (min, key, gate) in [
+            (LIBRARY_VERSION_V5, "output_taps", "output taps require"),
+            (LIBRARY_VERSION_V6, "monitor", "monitor requires"),
+            (LIBRARY_VERSION_V7, "rta", "rta requires"),
+            (LIBRARY_VERSION_V8, "output_eq", "output EQ requires"),
+            (LIBRARY_VERSION_V9, "link_settings", "link settings require"),
+        ] {
+            if version < min && has(key) {
+                return Err(format!("scenes[{i}]: {gate} library version {min}"));
+            }
         }
         let link_settings = doc.link_settings.map(|link| StoredLinkSettings {
             provider: link.provider,
@@ -754,12 +703,7 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         for (j, f) in doc.fx.iter().enumerate() {
             let what = format!("scenes[{i}].fx[{j}]");
             if let Some(insert) = &f.insert {
-                check_name(&insert.provider, &format!("{what}.insert.provider"))?;
-                check_name_len(
-                    &insert.provider,
-                    MAX_FX_TYPE_LEN,
-                    &format!("{what}.insert.provider"),
-                )?;
+                check_provider(&insert.provider, &format!("{what}.insert.provider"))?;
             }
             if f.slot == 0 {
                 return Err(format!("{what}: slot 0 invalid (slots start at 1)"));
@@ -1002,6 +946,12 @@ fn check_name_len(raw: &str, max: usize, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Provider identity: a non-empty name within the FX type length cap.
+fn check_provider(provider: &str, what: &str) -> Result<(), String> {
+    check_name(provider, what)?;
+    check_name_len(provider, MAX_FX_TYPE_LEN, what)
+}
+
 fn check_key(key: Option<&str>, what: &str) -> Result<(), String> {
     if let Some(k) = key {
         if k.trim().is_empty() {
@@ -1021,13 +971,11 @@ pub(crate) fn validate_stored_link_settings(
     link: &StoredLinkSettings,
     what: &str,
 ) -> Result<(), String> {
-    check_name(&link.provider, &format!("{what}.provider"))?;
-    check_name_len(&link.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))
+    check_provider(&link.provider, &format!("{what}.provider"))
 }
 
 pub(crate) fn validate_stored_output_eq(eq: &StoredOutputEq, what: &str) -> Result<(), String> {
-    check_name(&eq.provider, &format!("{what}.provider"))?;
-    check_name_len(&eq.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))?;
+    check_provider(&eq.provider, &format!("{what}.provider"))?;
     if eq.targets.is_empty() || eq.targets.len() > 128 {
         return Err(format!("{what}: invalid target count"));
     }
@@ -1048,8 +996,7 @@ pub(crate) fn validate_stored_output_eq(eq: &StoredOutputEq, what: &str) -> Resu
 }
 
 pub(crate) fn validate_stored_rta(rta: &StoredRta, what: &str) -> Result<(), String> {
-    check_name(&rta.provider, &format!("{what}.provider"))?;
-    check_name_len(&rta.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))?;
+    check_provider(&rta.provider, &format!("{what}.provider"))?;
     if !rta.decay.is_finite() {
         return Err(format!("{what}: invalid RTA settings"));
     }
@@ -1057,12 +1004,7 @@ pub(crate) fn validate_stored_rta(rta: &StoredRta, what: &str) -> Result<(), Str
 }
 
 pub(crate) fn validate_stored_monitor(monitor: &StoredMonitor, what: &str) -> Result<(), String> {
-    check_name(&monitor.provider, &format!("{what}.provider"))?;
-    check_name_len(
-        &monitor.provider,
-        MAX_FX_TYPE_LEN,
-        &format!("{what}.provider"),
-    )?;
+    check_provider(&monitor.provider, &format!("{what}.provider"))?;
     if monitor.values.is_empty() || monitor.values.len() > 128 {
         return Err(format!("{what}: monitor roster out of range"));
     }
@@ -1079,8 +1021,7 @@ pub(crate) fn validate_stored_monitor(monitor: &StoredMonitor, what: &str) -> Re
 }
 
 fn validate_output_taps(taps: &StoredOutputTaps, what: &str) -> Result<(), String> {
-    check_name(&taps.provider, &format!("{what}.provider"))?;
-    check_name_len(&taps.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))?;
+    check_provider(&taps.provider, &format!("{what}.provider"))?;
     if taps.values.len() > MAX_ROUTES_PER_SCENE {
         return Err(format!("{what}: too many values"));
     }
@@ -1096,12 +1037,7 @@ fn validate_output_taps(taps: &StoredOutputTaps, what: &str) -> Result<(), Strin
 }
 
 fn validate_mute_groups(groups: &StoredMuteGroups, what: &str) -> Result<(), String> {
-    check_name(&groups.provider, &format!("{what}.provider"))?;
-    check_name_len(
-        &groups.provider,
-        MAX_FX_TYPE_LEN,
-        &format!("{what}.provider"),
-    )?;
+    check_provider(&groups.provider, &format!("{what}.provider"))?;
     let count = groups.masters.len();
     if count == 0 || count > 32 {
         return Err(format!("{what}: group count must be 1..=32"));
@@ -1446,7 +1382,7 @@ pub fn validate_candidate(
     Ok(())
 }
 
-fn param_value_json(pv: &ParamValue) -> Value {
+pub(crate) fn param_value_json(pv: &ParamValue) -> Value {
     match pv {
         ParamValue::Float(v) => serde_json::json!(v),
         ParamValue::Bool(b) => serde_json::json!(b),
