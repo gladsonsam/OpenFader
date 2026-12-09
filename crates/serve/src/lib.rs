@@ -521,55 +521,47 @@ async fn handle_socket(
         let mut job_rx = job_rx;
         tokio::spawn(async move {
             let mut tx = ws_tx;
-            loop {
-                while job_rx.try_recv().is_ok() {
-                    let text = stats_json(&outbox.lock().await.snapshot());
-                    if tx.send(Message::Text(text.into())).await.is_err() {
-                        engine.detach_client(&id).await;
-                        return;
+            // Runs until the socket fails or everything is drained.
+            let _ = async {
+                loop {
+                    while job_rx.try_recv().is_ok() {
+                        let text = stats_json(&outbox.lock().await.snapshot());
+                        tx.send(Message::Text(text.into())).await?;
                     }
-                }
-                let next = outbox.lock().await.take_next(&engine);
-                match next {
-                    Some((msg, kind)) => {
-                        if tx.send(msg).await.is_err() {
-                            engine.detach_client(&id).await;
-                            return;
-                        }
+                    let next = outbox.lock().await.take_next(&engine);
+                    if let Some((msg, kind)) = next {
+                        tx.send(msg).await?;
                         outbox.lock().await.mark_sent(kind);
+                        continue;
                     }
-                    None => {
-                        let drained = {
-                            let o = outbox.lock().await;
-                            o.pump_closed && o.is_empty() && job_rx.is_closed()
-                        };
-                        if drained {
-                            engine.detach_client(&id).await;
-                            return;
+                    let drained = {
+                        let o = outbox.lock().await;
+                        o.pump_closed && o.is_empty() && job_rx.is_closed()
+                    };
+                    if drained {
+                        return Ok::<(), axum::Error>(());
+                    }
+                    // Wait for pump output or a stats request. A job
+                    // received here must be answered, not dropped (the
+                    // top-of-loop drain only sees jobs queued while a
+                    // frame was ready).
+                    let job = if job_rx.is_closed() {
+                        notify.notified().await;
+                        None
+                    } else {
+                        tokio::select! {
+                            _ = notify.notified() => None,
+                            res = job_rx.recv() => res,
                         }
-                        // Wait for pump output or a stats request. A job
-                        // received here must be answered, not dropped (the
-                        // top-of-loop drain only sees jobs queued while a
-                        // frame was ready).
-                        let job = if job_rx.is_closed() {
-                            notify.notified().await;
-                            None
-                        } else {
-                            tokio::select! {
-                                _ = notify.notified() => None,
-                                res = job_rx.recv() => res,
-                            }
-                        };
-                        if job.is_some() {
-                            let text = stats_json(&outbox.lock().await.snapshot());
-                            if tx.send(Message::Text(text.into())).await.is_err() {
-                                engine.detach_client(&id).await;
-                                return;
-                            }
-                        }
+                    };
+                    if job.is_some() {
+                        let text = stats_json(&outbox.lock().await.snapshot());
+                        tx.send(Message::Text(text.into())).await?;
                     }
                 }
             }
+            .await;
+            engine.detach_client(&id).await;
         })
     };
 
