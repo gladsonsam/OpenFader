@@ -174,8 +174,8 @@ mixin _AppStorePoll on _AppStoreContext {
         _receiveAssignmentEvent(e);
         _confirmEcho(e);
         if (e['type'] == 'error') {
-          _errorRevision++;
-          _engineErrorAt = DateTime.now();
+          _engineErrorAt
+ = DateTime.now();
           _stopPresetRecalls(
               'The mixer reported an error during recall: ${e['message'] ?? 'Unknown error'}. '
               'The last setting may have changed; its result is uncertain.');

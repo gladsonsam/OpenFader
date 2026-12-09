@@ -9,7 +9,6 @@ class RecorderCommandGate {
   bool _stopActive = false;
 
   bool get pending => _active > 0;
-  bool get stopActive => _stopActive;
 
   Future<void> run(String action, Future<void> Function() operation) {
     if (action == 'stop') {

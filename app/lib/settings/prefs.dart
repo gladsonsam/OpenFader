@@ -237,8 +237,6 @@ class PrefsService extends ChangeNotifier {
   Future<void> setMixerLayers(List<MixerLayer> layers) =>
       _set(layersKey, MixerLayer.encodeList(layers));
 
-  Future<void> setActiveMixerLayerId(String id) => _set(activeLayerIdKey, id);
-
   // --- selected layer/view (per mixer connection) --------------------------
   static const mixerSelectionPrefix = 'openfader.mixerSelection.v1';
 
