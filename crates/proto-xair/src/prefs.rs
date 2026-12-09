@@ -1,4 +1,4 @@
-//! XR18 single-int `/-prefs/*` device settings: one verified cache shape,
+//! XR18 `/-prefs/*` device settings: verified int and boolean-row caches,
 //! push recording, and the two-choice Safe Levels / USB interface /
 //! clock-rate rows.
 use super::*;
@@ -102,6 +102,85 @@ impl Drop for Pending<'_> {
                 c.invalidate();
             }
             c.pending = false;
+        }
+    }
+}
+
+/// One verified boolean preference row.
+#[derive(Clone, Copy, Default)]
+pub(super) struct BoolRow {
+    pub(super) revision: u64,
+    pub(super) value: Option<bool>,
+    pub(super) observed: Option<Instant>,
+    pub(super) floor: Option<Instant>,
+    pub(super) pending: bool,
+}
+impl BoolRow {
+    pub(super) fn invalidate(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
+        self.value = None;
+        self.observed = None;
+        self.floor = Some(Instant::now());
+    }
+    /// Record a pushed observation unless it is stale or a write is pending.
+    pub(super) fn observe(&mut self, at: Instant, decoded: impl FnOnce() -> anyhow::Result<bool>) {
+        if self.pending
+            || self.floor.is_some_and(|floor| at < floor)
+            || self.observed.is_some_and(|prior| at < prior)
+        {
+            return;
+        }
+        match decoded() {
+            Ok(v) => {
+                if self.value != Some(v) {
+                    self.revision = self.revision.wrapping_add(1);
+                }
+                self.value = Some(v);
+                self.observed = Some(at);
+            }
+            Err(_) => self.invalidate(),
+        }
+    }
+}
+pub(super) struct BoolRows<const N: usize> {
+    pub generation: u64,
+    pub(super) rows: [BoolRow; N],
+}
+impl<const N: usize> Default for BoolRows<N> {
+    fn default() -> Self {
+        Self {
+            generation: 0,
+            rows: [BoolRow::default(); N],
+        }
+    }
+}
+pub(super) fn invalidate_rows<const N: usize>(
+    cache: &std::sync::Mutex<BoolRows<N>>,
+    generation: u64,
+) {
+    let mut c = cache.lock().unwrap();
+    if c.generation == generation {
+        for row in &mut c.rows {
+            row.invalidate();
+        }
+    }
+}
+/// Clears one row's `pending` when a write ends; unconfirmed invalidates.
+pub(super) struct RowPending<'a, const N: usize> {
+    pub(super) cache: &'a std::sync::Mutex<BoolRows<N>>,
+    pub(super) generation: u64,
+    pub(super) index: usize,
+    pub(super) confirmed: bool,
+}
+impl<const N: usize> Drop for RowPending<'_, N> {
+    fn drop(&mut self) {
+        let mut c = self.cache.lock().unwrap();
+        if c.generation == self.generation {
+            let row = &mut c.rows[self.index];
+            if !self.confirmed {
+                row.invalidate();
+            }
+            row.pending = false;
         }
     }
 }
