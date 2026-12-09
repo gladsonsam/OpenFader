@@ -433,22 +433,13 @@ class _DiagnosticsPopover extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _DiagnosticRow(
-              label: 'Dropped',
-              value: _counter(monitor['dropped_frames']),
-            ),
-            _DiagnosticRow(
-              label: 'Underrun',
-              value: _counter(monitor['underrun_frames']),
-            ),
-            _DiagnosticRow(
-              label: 'Clipped',
-              value: _counter(monitor['clipped_frames']),
-            ),
-            _DiagnosticRow(
-              label: 'Queued',
-              value: _counter(monitor['queue_frames']),
-            ),
+            for (final (label, key) in const [
+              ('Dropped', 'dropped_frames'),
+              ('Underrun', 'underrun_frames'),
+              ('Clipped', 'clipped_frames'),
+              ('Queued', 'queue_frames'),
+            ])
+              _DiagnosticRow(label: label, value: _counter(monitor[key])),
             _DiagnosticRow(
               label: 'Clock drift',
               value: _drift(monitor['drift_ppm']),
