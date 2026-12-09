@@ -18,7 +18,10 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("input route requires a current routing selection"))?;
         let check = |members: &[StripId]| -> anyhow::Result<()> {
-            anyhow::ensure!(self.session_live(driver, *generation), "routing session changed");
+            anyhow::ensure!(
+                self.session_live(driver, *generation),
+                "routing session changed"
+            );
             let policy = self.policy_of(writer);
             for member in members {
                 policy.allow_strip(*member)?;
