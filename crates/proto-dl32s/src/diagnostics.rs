@@ -14,25 +14,29 @@ fn value_label(kind: u8, address: u32) -> Option<String> {
     if kind != VALUE_TYPE_PARAM {
         return None;
     }
-    let map = addrs::get_map("dl32s").ok()?;
-    std::iter::once(&map.inputs)
-        .chain(map.blocks.values())
-        .find_map(|block| {
-            let offset = address.checked_sub(block.base)?;
-            if offset >= block.count * block.stride {
-                return None;
-            }
-            let field = block
-                .fields
-                .iter()
-                .find(|field| field.offset == offset % block.stride)?;
-            Some(format!(
-                "{} {} · {}",
-                block.name,
-                offset / block.stride + 1,
-                field.label
-            ))
-        })
+    [
+        addrs::dl32s_inputs(),
+        addrs::dl32s_auxmasters(),
+        addrs::dl32s_main(),
+        addrs::dl32s_subgroups(),
+    ]
+    .into_iter()
+    .find_map(|block| {
+        let offset = address.checked_sub(block.base)?;
+        if offset >= block.count * block.stride {
+            return None;
+        }
+        let field = block
+            .fields
+            .iter()
+            .find(|field| field.offset == offset % block.stride)?;
+        Some(format!(
+            "{} {} · {}",
+            block.name,
+            offset / block.stride + 1,
+            field.label
+        ))
+    })
 }
 
 fn row(key: String, label: Option<String>, value: String, pending: bool) -> Value {
