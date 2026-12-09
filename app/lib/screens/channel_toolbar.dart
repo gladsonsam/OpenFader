@@ -61,11 +61,15 @@ class ChannelToolbar extends StatelessWidget {
         final toolsLeft = box.maxWidth - 16 - toolsWidth;
         final readoutWidth =
             compact ? box.maxWidth - 152 : (toolsLeft - 60) * .63;
+        final palette = ConsolePalette.of(context);
+        final labelStyle =
+            AppDesign.type(compact ? 12 : 14, color: palette.mutedText);
+        final bus = store.stripKey.startsWith('bus/')
+            ? 'Bus ${int.tryParse(store.stripKey.split('/').last) ?? store.channelNumber}'
+            : null;
         final identity = store.stripKey == 'main'
             ? 'Main LR'
-            : store.stripKey.startsWith('bus/')
-                ? 'Bus ${int.tryParse(store.stripKey.split('/').last) ?? store.channelNumber}'
-                : 'channel ${store.channelNumber}';
+            : bus ?? 'channel ${store.channelNumber}';
         final readout = Container(
             padding: embedded
                 ? EdgeInsets.zero
@@ -73,10 +77,9 @@ class ChannelToolbar extends StatelessWidget {
             decoration: embedded
                 ? null
                 : BoxDecoration(
-                    color: ConsolePalette.of(context).panel,
+                    color: palette.panel,
                     borderRadius: AppDesign.radius,
-                    border: Border.all(
-                        color: ConsolePalette.of(context).linePanel)),
+                    border: Border.all(color: palette.linePanel)),
             child: Stack(alignment: Alignment.center, children: [
               if (trailing != null && !compact)
                 Align(
@@ -114,28 +117,17 @@ class ChannelToolbar extends StatelessWidget {
                                             Text(
                                                 store.stripKey == 'main'
                                                     ? 'Main LR'
-                                                    : store.stripKey
-                                                            .startsWith('bus/')
-                                                        ? 'Bus ${int.tryParse(store.stripKey.split('/').last) ?? store.channelNumber}, ${store.displayName}'
-                                                        : 'Ch ${store.channelNumber}, ${store.displayName}',
+                                                    : '${bus ?? 'Ch ${store.channelNumber}'}, ${store.displayName}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: AppDesign.type(
-                                                    compact ? 12 : 14,
-                                                    color: ConsolePalette.of(
-                                                            context)
-                                                        .mutedText)),
+                                                style: labelStyle),
                                             Text(
                                                 focus == null
                                                     ? 'Fader'
                                                     : '${focus.title}, ${focus.label}',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
-                                                style: AppDesign.type(
-                                                    compact ? 12 : 14,
-                                                    color: ConsolePalette.of(
-                                                            context)
-                                                        .mutedText)),
+                                                style: labelStyle),
                                           ]))))))),
               Align(
                   alignment: compact ? Alignment.centerRight : Alignment.center,
@@ -360,26 +352,11 @@ class _ChannelMenuButton extends StatelessWidget {
   const _ChannelMenuButton({required this.onSelected, required this.items});
 
   @override
-  Widget build(BuildContext context) => Semantics(
-      button: true,
+  Widget build(BuildContext context) => _ToolButton(
       label: 'Menu',
-      onTap: () => _open(context),
-      child: Tooltip(
-          message: 'Menu',
-          child: SizedBox(
-              width: 44,
-              height: 44,
-              child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: () => _open(context),
-                  child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                          color: ConsolePalette.of(context).chip,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: ConsolePalette.of(context).linePanel)),
-                      child: const DesignIcon(DesignSymbol.menu))))));
+      semanticTap: true,
+      onPressed: () => _open(context),
+      child: const DesignIcon(DesignSymbol.menu));
 
   Future<void> _open(BuildContext context) async {
     final box = context.findRenderObject() as RenderBox?;
@@ -415,47 +392,40 @@ class _HomeButton extends StatelessWidget {
   const _HomeButton({required this.onHome});
 
   @override
-  Widget build(BuildContext context) => Semantics(
-      button: true,
+  Widget build(BuildContext context) => _ToolButton(
       label: 'Return to Mixer',
-      onTap: onHome,
-      child: Tooltip(
-          message: 'Mixer',
-          child: SizedBox(
-              width: 44,
-              height: 44,
-              child: InkWell(
-                  borderRadius: BorderRadius.circular(10),
-                  onTap: onHome,
-                  child: Container(
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                          color: ConsolePalette.of(context).chip,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: ConsolePalette.of(context).linePanel)),
-                      child: SvgPicture.string(
-                          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/></svg>',
-                          width: 22,
-                          height: 22,
-                          colorFilter: ColorFilter.mode(
-                              ConsolePalette.of(context).mutedText,
-                              BlendMode.srcIn)))))));
+      tooltip: 'Mixer',
+      semanticTap: true,
+      onPressed: onHome,
+      child: SvgPicture.string(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7M5 9v11h5v-6h4v6h5V9"/></svg>',
+          width: 22,
+          height: 22,
+          colorFilter: ColorFilter.mode(
+              ConsolePalette.of(context).mutedText, BlendMode.srcIn)));
 }
 
+/// 44 px chip-styled button; [semanticTap] also exposes the tap action.
 class _ToolButton extends StatelessWidget {
   final String label;
+  final String? tooltip;
+  final bool semanticTap;
   final Widget child;
   final VoidCallback onPressed;
   const _ToolButton(
-      {required this.label, required this.child, required this.onPressed});
+      {required this.label,
+      required this.child,
+      required this.onPressed,
+      this.tooltip,
+      this.semanticTap = false});
 
   @override
   Widget build(BuildContext context) => Semantics(
       button: true,
       label: label,
+      onTap: semanticTap ? onPressed : null,
       child: Tooltip(
-          message: label,
+          message: tooltip ?? label,
           child: SizedBox(
               width: 44,
               height: 44,
