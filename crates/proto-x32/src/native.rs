@@ -1172,6 +1172,28 @@ impl X32Driver {
             .ok_or_else(|| anyhow::anyhow!("x32 native: refresh libraries first"))
     }
 
+    /// Live name leaf of a listed library slot whose name still matches
+    /// `expected`.
+    async fn ensure_live_lib_name(
+        &self,
+        session: &Arc<OscSession>,
+        expected: &Value,
+        bank: &str,
+        slot: u8,
+        check: Check<'_>,
+    ) -> anyhow::Result<String> {
+        let prior = self.expected_lib(expected, bank, slot)?;
+        let prior_name = prior["name"].as_str().unwrap_or("");
+        let leaf = format!("/-libs/{bank}/{slot:03}/name");
+        let live = read_string(session, &leaf).await?;
+        anyhow::ensure!(
+            live == prior_name,
+            "x32 native: library name changed; refresh first"
+        );
+        anyhow::ensure!(check(), "x32 native: session changed");
+        Ok(leaf)
+    }
+
     async fn op_lib_save(
         &self,
         session: &Arc<OscSession>,
@@ -1201,33 +1223,20 @@ impl X32Driver {
             );
         }
         anyhow::ensure!(check(), "x32 native: session changed");
-        let args = match bank {
-            "ch" => {
-                let from = action.get("from").and_then(Value::as_i64).unwrap_or(0);
+        let mut args = vec![
+            OscType::String(dataset.into()),
+            OscType::Int(i32::from(slot - 1)),
+            OscType::String(name.into()),
+        ];
+        if matches!(bank, "ch" | "fx") {
+            let from = action.get("from").and_then(Value::as_i64).unwrap_or(0);
+            if bank == "ch" {
                 anyhow::ensure!((0..71).contains(&from), "x32 native: channel source 0..70");
-                vec![
-                    OscType::String(dataset.into()),
-                    OscType::Int(i32::from(slot - 1)),
-                    OscType::String(name.into()),
-                    OscType::Int(from as i32),
-                ]
-            }
-            "fx" => {
-                let from = action.get("from").and_then(Value::as_i64).unwrap_or(0);
+            } else {
                 anyhow::ensure!((0..8).contains(&from), "x32 native: fx source 0..7");
-                vec![
-                    OscType::String(dataset.into()),
-                    OscType::Int(i32::from(slot - 1)),
-                    OscType::String(name.into()),
-                    OscType::Int(from as i32),
-                ]
             }
-            _ => vec![
-                OscType::String(dataset.into()),
-                OscType::Int(i32::from(slot - 1)),
-                OscType::String(name.into()),
-            ],
-        };
+            args.push(OscType::Int(from as i32));
+        }
         *dispatched = true;
         dataset_op(session, "save", args, dataset, check).await?;
         match read_string(session, &leaf).await {
@@ -1255,14 +1264,8 @@ impl X32Driver {
         let bank = lib_bank(action_str(action, "bank")?)?;
         let slot = lib_slot(action_i64(action, "slot")?)?;
         let dataset = dataset_of(bank);
-        let prior = self.expected_lib(expected, bank, slot)?;
-        let prior_name = prior["name"].as_str().unwrap_or("");
-        let live = read_string(session, &format!("/-libs/{bank}/{slot:03}/name")).await?;
-        anyhow::ensure!(
-            live == prior_name,
-            "x32 native: library name changed; refresh first"
-        );
-        anyhow::ensure!(check(), "x32 native: session changed");
+        self.ensure_live_lib_name(session, expected, bank, slot, check)
+            .await?;
         let idx = i32::from(slot - 1);
         let args = match bank {
             "ch" => {
@@ -1322,15 +1325,9 @@ impl X32Driver {
         let dataset = dataset_of(bank);
         let new_name = action_str(action, "name")?;
         validate_name(new_name)?;
-        let prior = self.expected_lib(expected, bank, slot)?;
-        let prior_name = prior["name"].as_str().unwrap_or("");
-        let leaf = format!("/-libs/{bank}/{slot:03}/name");
-        let live = read_string(session, &leaf).await?;
-        anyhow::ensure!(
-            live == prior_name,
-            "x32 native: library name changed; refresh first"
-        );
-        anyhow::ensure!(check(), "x32 native: session changed");
+        let leaf = self
+            .ensure_live_lib_name(session, expected, bank, slot, check)
+            .await?;
         *dispatched = true;
         let reply = session
             .query_with_args_timeout(
@@ -1369,15 +1366,9 @@ impl X32Driver {
         let bank = lib_bank(action_str(action, "bank")?)?;
         let slot = lib_slot(action_i64(action, "slot")?)?;
         let dataset = dataset_of(bank);
-        let prior = self.expected_lib(expected, bank, slot)?;
-        let prior_name = prior["name"].as_str().unwrap_or("");
-        let leaf = format!("/-libs/{bank}/{slot:03}/name");
-        let live = read_string(session, &leaf).await?;
-        anyhow::ensure!(
-            live == prior_name,
-            "x32 native: library name changed; refresh first"
-        );
-        anyhow::ensure!(check(), "x32 native: session changed");
+        let leaf = self
+            .ensure_live_lib_name(session, expected, bank, slot, check)
+            .await?;
         *dispatched = true;
         dataset_op(
             session,
