@@ -15,20 +15,14 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
 
   Color get arrangementLane => pair(0xff171717, 0xffe9edf0);
   Color get arrangementLaneAlt => pair(0xff191919, 0xffe4e9ed);
-  Color get arrangementTrack => pair(0xff242424, 0xffbfc8d0);
-  Color get arrangementTrackButton => const Color(0xff303030);
-  Color get arrangementTrackButtonBorder => const Color(0xff404040);
   Color get arrangementGrid => pair(0xff1f1f1f, 0xffc5ced6);
   Color get arrangementGold => const Color(0xffe0b75f);
   Color get arrangementBlue => const Color(0xff7fb7c9);
   Color get arrangementOrange => const Color(0xffe08f5f);
   Color get arrangementPurple => const Color(0xffc79ae0);
   Color get arrangementGrey => const Color(0xffb5b5b5);
-  Color get recorderBar => pair(0xff202020, 0xffcbd2d8);
   Color get recorderSurface => pair(0xff181818, 0xffbfc8d0);
-  Color get recorderControl => pair(0xff2a2a2a, 0xffcbd2d8);
   Color get recorderBorder => pair(0xff3a3a3a, 0xff8895a0);
-  Color get recorderClock => pair(0xff0b0b0b, 0xffe9edf0);
   Color get recorderOlive => const Color(0xff262b14);
   Color get recorderOliveBorder => const Color(0xff5d6b1f);
   Color get recorderMuted => pair(0xffb5b5b5, 0xff354350);
@@ -63,11 +57,8 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get solo => const Color(0xfff5c542);
   Color get onDanger => const Color(0xffffffff);
   Color get onSolo => const Color(0xff272000);
-  Color get onTape => const Color(0xff080808);
-  Color get onBus => const Color(0xff061f31);
   Color get bus => pair(0xff4aa8ff, 0xff1372b4);
   Color get over => pair(0xff3d1006, 0xfff7d8d5);
-  Color get amberBack => pair(0xff3a2600, 0xfff1e2bc);
   Color get greenBack => pair(0xff1a2a00, 0xffdbe9cc);
   Color get slot => pair(0xff161616, 0xffbac2ca);
   Color get slotBorder => pair(0xff2a2a2a, 0xff8895a0);
@@ -89,8 +80,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get success => pair(0xffa8e05f, 0xff376b13);
   Color get successContainer => pair(0xff1a2a12, 0xffdfefd1);
   Color get onSuccessContainer => pair(0xffbce996, 0xff2c570e);
-  Color get warningContainer => amberBack;
-  Color get onWarningContainer => pair(0xffffce66, 0xff725000);
   Color get overlay => text.withValues(alpha: .08);
   Color get panKnob => const Color(0xffd8d8d4);
   Color get panGrip => const Color(0xff8e8e8a);
@@ -102,13 +91,11 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get meterAmberBack => const Color(0xff3a2600);
   Color get meterGreenBack => const Color(0xff1a2a00);
   Color get meterReduction => const Color(0xffff4b06);
-  Color get capHighlight => const Color(0xbfffffff);
   Color get capGrip => const Color(0xff151515);
   Color get capGripLight => const Color(0xff585858);
   Color inkOn(Color fill) => fill.computeLuminance() > .179
       ? const Color(0xff080808)
       : const Color(0xffebebeb);
-  Color get shadow => const Color(0x66000000);
 
   // Rubber key surface (ui/controls/console_key.dart). Fills for tones are
   // derived from existing roles; these cover the matte body and pale tone.
@@ -150,7 +137,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get tileBorder => line;
   Color get textSecondary => pair(0xffc8c8c8, 0xff293743);
   Color get textSubtle => pair(0xff808080, 0xff475662);
-  Color get masterLine => selectedLine;
   Color get meterGreen => meter;
   Color get meterAmber => const Color(0xffe0a400);
   Color get meterRed => const Color(0xffd63a2c);
@@ -158,14 +144,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get peakLine => text;
   Color get clipOn => meterRed;
   Color get clipOff => meterClipBack;
-  Color get muteOffBg => control;
-  Color get muteOffTx => text;
-  Color get muteOffBd => line;
-  Color get railBg => well;
-  Color get railRing => line;
   Color get scaleTick => mutedText;
-  Color get panMarker => text;
-  Color get panNotch => lineCtl;
   Color get panFill => mutedText;
 
   @override

@@ -94,20 +94,4 @@ class WifiNet {
       return false;
     }
   }
-
-  /// Discovery guidance; directed connections do not require Location.
-  static Future<String?> permissionHint() async {
-    if (defaultTargetPlatform != TargetPlatform.android) return null;
-    try {
-      final permission = await _scanPermission();
-      if (permission == null || _granted(await permission.status)) return null;
-      final name = permission == Permission.nearbyWifiDevices
-          ? 'Nearby Wi-Fi devices'
-          : 'Location';
-      return 'Allow $name to discover mixers '
-          '(Android Settings → Apps → OpenFader → Permissions).';
-    } catch (_) {
-      return null;
-    }
-  }
 }

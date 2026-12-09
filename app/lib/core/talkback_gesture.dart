@@ -40,7 +40,6 @@ class TalkbackGestureController {
   bool get held => _press != null;
   bool get busy => _busy;
   String? get error => _error;
-  bool get ownsActivation => _owned != null;
   bool get canPress {
     final row = current();
     return !_disposed &&
