@@ -2,17 +2,11 @@
  "app/lib/boot/launch_screen.dart": {
   "numeric-font-size": 1
  },
- "app/lib/mixer/components/banks.dart": {
-  "raw-button": 1
- },
  "app/lib/mixer/components/nameplate.dart": {
   "color-literal": 1
  },
  "app/lib/mixer/components/toggle.dart": {
   "raw-button": 1
- },
- "app/lib/mixer/controller.dart": {
-  "color-literal": 1
  },
  "app/lib/screens/routing.dart": {
   "raw-button": 1

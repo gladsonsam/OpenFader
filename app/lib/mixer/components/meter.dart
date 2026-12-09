@@ -22,13 +22,7 @@ class MixerMeter extends StatefulWidget {
   static const scaleInset = 17.0;
   final ValueListenable<double> level;
   final bool stereo;
-  final double extraTailHeight;
-  const MixerMeter({
-    super.key,
-    required this.level,
-    this.stereo = false,
-    this.extraTailHeight = 0,
-  });
+  const MixerMeter({super.key, required this.level, this.stereo = false});
   @override
   State<MixerMeter> createState() => _MixerMeterState();
 }
@@ -64,7 +58,6 @@ class _MixerMeterState extends State<MixerMeter> {
           ConsolePalette.of(context),
           _signal,
           widget.stereo,
-          widget.extraTailHeight,
         ),
       ),
     ),
@@ -113,13 +106,10 @@ class _MeterSignal extends ChangeNotifier {
 class _MeterPainter extends CustomPainter {
   static final _unity = MixerFaderScale.positionForDb(0);
   static final _warning = MixerFaderScale.positionForDb(-12);
-  static final _lowestMark =
-      MixerFaderScale.positionForDb(MixerFaderScale.lowestFiniteMarkDb);
   final ConsolePalette palette;
   final _MeterSignal signal;
   final bool stereo;
-  final double extraTailHeight;
-  _MeterPainter(this.palette, this.signal, this.stereo, this.extraTailHeight)
+  _MeterPainter(this.palette, this.signal, this.stereo)
     : super(repaint: signal);
   @override
   void paint(Canvas c, Size s) {
@@ -137,13 +127,8 @@ class _MeterPainter extends CustomPainter {
     final clipHeight = 11.0;
     const top = MixerMeter.scaleInset;
     final h = (s.height - top).clamp(1.0, double.infinity);
-    final rulerHeight = (h - extraTailHeight).clamp(1.0, h);
     final floor = top + h;
-    // Extend only the range below the last finite tick. The rest of the
-    // meter shares the fader's ruler even though the meter reaches lower.
-    double yFor(double position) =>
-        top + (1 - position) * rulerHeight +
-        (1 - position / _lowestMark).clamp(0.0, 1.0) * (h - rulerHeight);
+    double yFor(double position) => top + (1 - position) * h;
     final unityY = yFor(_unity);
     final warningY = yFor(_warning);
     final count = stereo ? 2 : 1;
@@ -197,6 +182,5 @@ class _MeterPainter extends CustomPainter {
   bool shouldRepaint(_MeterPainter old) =>
       old.palette != palette ||
       old.signal != signal ||
-      old.stereo != stereo ||
-      old.extraTailHeight != extraTailHeight;
+      old.stereo != stereo;
 }

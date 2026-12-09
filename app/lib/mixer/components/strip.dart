@@ -82,11 +82,7 @@ class _MixerStripState extends State<MixerStrip> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final g = MixerGeometry(
-        phone: compact,
-        width: box.maxWidth,
-        height: box.maxHeight,
-      );
+      final g = MixerGeometry(phone: compact, height: box.maxHeight);
       final layout = PrefsService.instance.stripLayout;
       final ch = channel;
       final shortSurface = box.maxHeight < 800;
@@ -269,9 +265,6 @@ class _MixerStripState extends State<MixerStrip> {
         // then size itself to that child whenever its width is loose (the
         // edit item and the strip's own scroll fallback both do that),
         // collapsing the whole body to zero width.
-        if (!visible.contains(element)) {
-          return const Positioned.fill(child: SizedBox.shrink());
-        }
         final rect = positions[element];
         if (rect == null) {
           return const Positioned.fill(child: SizedBox.shrink());
@@ -447,16 +440,14 @@ class _MixerStripState extends State<MixerStrip> {
     bool isMaster,
     int? chIndex,
   ) {
-    if (isMaster) return null;
     final index = identityChannel ?? chIndex;
-    final target = index == null
-        ? null
-        : controller.store.captureNameTarget(index);
-    if (target == null) return null;
+    if (isMaster ||
+        index == null ||
+        controller.store.captureNameTarget(index) == null) {
+      return null;
+    }
     return (anchor, bounds) {
-      final current = index == null
-          ? null
-          : controller.store.captureNameTarget(index);
+      final current = controller.store.captureNameTarget(index);
       if (current != null) {
         showChannelNameEditor(
           anchor,
