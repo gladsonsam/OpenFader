@@ -25,281 +25,174 @@ pub struct Algorithm {
 }
 
 #[rustfmt::skip]
-const A2: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 1.0, max: 3.0, unit: "s", integer: false, default: 2.0, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
+const fn f(word: usize, id: &'static str, label: &'static str, min: f32, max: f32, unit: &'static str, default: f32) -> Field {
+    Field { word, id, label, min, max, unit, integer: false, default, tap: false }
+}
 #[rustfmt::skip]
-const A3: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 0.1, max: 1.3, unit: "s", integer: false, default: 0.7, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
+const fn int(word: usize, id: &'static str, label: &'static str, min: f32, max: f32, default: f32) -> Field {
+    Field { integer: true, ..f(word, id, label, min, max, "", default) }
+}
+const fn tapped(field: Field) -> Field {
+    Field { tap: true, ..field }
+}
 #[rustfmt::skip]
-const A4: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 0.5, max: 2.0, unit: "s", integer: false, default: 1.25, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
+const fn hf_damping(word: usize, default: f32) -> Field {
+    f(word, "hf_damping", "HF Damping", 500.0, 20000.0, "Hz", default)
+}
+const fn waveform(word: usize, max: f32) -> Field {
+    int(word, "waveform", "Waveform", 0.0, max, 0.0)
+}
+const fn width(word: usize, default: f32) -> Field {
+    f(word, "width", "Width", -1.0, 1.0, "", default)
+}
+const fn rate(min: f32, max: f32, default: f32) -> Field {
+    f(1, "rate", "Rate", min, max, "Hz", default)
+}
+const fn depth(default: f32) -> Field {
+    f(2, "depth", "Depth", 0.0, 1.0, "", default)
+}
+const fn delay_time(word: usize, id: &'static str, label: &'static str) -> Field {
+    tapped(f(word, id, label, 10.0, 1600.0, "ms", 250.0))
+}
+const ATTACK: Field = f(14, "attack", "Attack", 0.0, 1.0, "", 1.0);
+
+/// Reverb rows shared by A2..A10; only the decay range differs.
+macro_rules! reverb {
+    ($min:expr, $max:expr, $default:expr $(, $extra:expr)?) => {
+        &[
+            f(2, "predelay", "Predelay", 0.0, 300.0, "ms", 0.0),
+            f(3, "decay", "Decay", $min, $max, "s", $default),
+            f(4, "diffusion", "Diffusion", 0.0, 10.0, "", 5.0),
+            hf_damping(5, 20000.0),
+            f(6, "lr_rolloff", "LR Rolloff", 500.0, 20000.0, "Hz", 20000.0),
+            f(7, "lr_bass_boost", "LR Bass Boost", -15.0, 15.0, "dB", 0.0),
+            f(8, "er_level", "ER Level", -12.0, 12.0, "dB", 0.0),
+            f(9, "lr_level", "LR Level", -12.0, 12.0, "dB", 0.0),
+            f(10, "mod_depth", "Mod Depth", 0.0, 1.0, "", 0.5),
+            f(11, "er_rolloff", "ER Rolloff", 500.0, 20000.0, "Hz", 20000.0),
+            f(12, "mod_rate", "Mod Rate", 0.0, 20.0, "Hz", 1.0),
+            f(13, "lf_damping", "LF Damping", 20.0, 20000.0, "Hz", 20.0),
+            $($extra,)?
+        ]
+    };
+}
+/// Delay rows shared by A11..A15 after their tap-tempo time rows.
+macro_rules! delay {
+    ($($time:expr),+) => {
+        &[
+            $($time,)+
+            f(4, "feedback", "Feedback", 0.0, 100.0, "", 20.0),
+            hf_damping(5, 20000.0),
+        ]
+    };
+}
+/// Filter rows shared by A23..A25 before their mode-specific rows.
+macro_rules! sweep {
+    ($($extra:expr),+) => {
+        &[
+            int(1, "enable", "Enable", 0.0, 1.0, 1.0),
+            int(3, "sweep_type", "Sweep type", 0.0, 12.0, 8.0),
+            f(4, "upper_frequency", "Upper frequency", 20.0, 20000.0, "Hz", 2700.0),
+            f(5, "lower_frequency", "Lower frequency", 20.0, 20000.0, "Hz", 200.0),
+            f(6, "upper_q", "Upper Q", 0.1, 16.0, "", 4.0),
+            f(7, "lower_q", "Lower Q", 0.1, 16.0, "", 1.0),
+            f(8, "upper_gain", "Upper gain", -15.0, 15.0, "dB", 15.0),
+            f(9, "lower_gain", "Lower gain", -15.0, 15.0, "dB", 8.0),
+            $($extra,)+
+        ]
+    };
+}
+/// Chorus rows for A19/A20; only the default voice count differs.
+macro_rules! chorus {
+    ($voices:expr) => {
+        &[
+            rate(0.05, 5.0, 0.5),
+            depth(0.5),
+            f(3, "delay_time", "Delay time", 0.0, 50.0, "ms", 10.0),
+            waveform(4, 5.0),
+            int(5, "voices", "Voices", 0.0, 3.0, $voices),
+            hf_damping(6, 20000.0),
+        ]
+    };
+}
+
+const A2: &[Field] = reverb!(1.0, 3.0, 2.0);
+const A3: &[Field] = reverb!(0.1, 1.3, 0.7);
+const A4: &[Field] = reverb!(0.5, 2.0, 1.25);
+const A5: &[Field] = reverb!(1.0, 3.0, 2.0);
+const A6: &[Field] = reverb!(2.0, 6.0, 4.0);
+const A7: &[Field] = reverb!(2.0, 6.0, 4.0);
+const A8: &[Field] = reverb!(4.0, 10.0, 7.0);
 #[rustfmt::skip]
-const A5: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 1.0, max: 3.0, unit: "s", integer: false, default: 2.0, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
+const A9: &[Field] = reverb!(
+    2.0,
+    6.0,
+    4.0,
+    f(14, "gate_release", "Gate release", 50.0, 3000.0, "ms", 250.0)
+);
+const A10: &[Field] = reverb!(0.1, 10.0, 5.05);
+const A11: &[Field] = delay!(delay_time(2, "time", "Delay time"));
+const A12: &[Field] = delay!(delay_time(2, "time", "Delay time"));
 #[rustfmt::skip]
-const A6: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 2.0, max: 6.0, unit: "s", integer: false, default: 4.0, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
+const A13: &[Field] = delay!(delay_time(2, "time_l", "Delay L"), delay_time(3, "time_r", "Delay R"));
 #[rustfmt::skip]
-const A7: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 2.0, max: 6.0, unit: "s", integer: false, default: 4.0, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
+const A14: &[Field] = delay!(delay_time(2, "time_l", "Delay L"), delay_time(3, "time_r", "Delay R"));
 #[rustfmt::skip]
-const A8: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 4.0, max: 10.0, unit: "s", integer: false, default: 7.0, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
-#[rustfmt::skip]
-const A9: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 2.0, max: 6.0, unit: "s", integer: false, default: 4.0, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-    Field { word: 14, id: "gate_release", label: "Gate release", min: 50.0, max: 3000.0, unit: "ms", integer: false, default: 250.0, tap: false },
-];
-#[rustfmt::skip]
-const A10: &[Field] = &[
-    Field { word: 2, id: "predelay", label: "Predelay", min: 0.0, max: 300.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 3, id: "decay", label: "Decay", min: 0.1, max: 10.0, unit: "s", integer: false, default: 5.05, tap: false },
-    Field { word: 4, id: "diffusion", label: "Diffusion", min: 0.0, max: 10.0, unit: "", integer: false, default: 5.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 6, id: "lr_rolloff", label: "LR Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "lr_bass_boost", label: "LR Bass Boost", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "er_level", label: "ER Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 9, id: "lr_level", label: "LR Level", min: -12.0, max: 12.0, unit: "dB", integer: false, default: 0.0, tap: false },
-    Field { word: 10, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 11, id: "er_rolloff", label: "ER Rolloff", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 12, id: "mod_rate", label: "Mod Rate", min: 0.0, max: 20.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "lf_damping", label: "LF Damping", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 20.0, tap: false },
-];
-#[rustfmt::skip]
-const A11: &[Field] = &[
-    Field { word: 2, id: "time", label: "Delay time", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 4, id: "feedback", label: "Feedback", min: 0.0, max: 100.0, unit: "", integer: false, default: 20.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
-#[rustfmt::skip]
-const A12: &[Field] = &[
-    Field { word: 2, id: "time", label: "Delay time", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 4, id: "feedback", label: "Feedback", min: 0.0, max: 100.0, unit: "", integer: false, default: 20.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
-#[rustfmt::skip]
-const A13: &[Field] = &[
-    Field { word: 2, id: "time_l", label: "Delay L", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 3, id: "time_r", label: "Delay R", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 4, id: "feedback", label: "Feedback", min: 0.0, max: 100.0, unit: "", integer: false, default: 20.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
-#[rustfmt::skip]
-const A14: &[Field] = &[
-    Field { word: 2, id: "time_l", label: "Delay L", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 3, id: "time_r", label: "Delay R", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 4, id: "feedback", label: "Feedback", min: 0.0, max: 100.0, unit: "", integer: false, default: 20.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
-#[rustfmt::skip]
-const A15: &[Field] = &[
-    Field { word: 2, id: "time_1", label: "Delay 1", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 3, id: "time_2", label: "Delay 2", min: 10.0, max: 1600.0, unit: "ms", integer: false, default: 250.0, tap: true },
-    Field { word: 4, id: "feedback", label: "Feedback", min: 0.0, max: 100.0, unit: "", integer: false, default: 20.0, tap: false },
-    Field { word: 5, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
+const A15: &[Field] = delay!(delay_time(2, "time_1", "Delay 1"), delay_time(3, "time_2", "Delay 2"));
 #[rustfmt::skip]
 const A16: &[Field] = &[
-    Field { word: 1, id: "rate", label: "Rate", min: 0.02, max: 10.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 2, id: "depth", label: "Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 1.0, tap: false },
-    Field { word: 3, id: "waveform", label: "Waveform", min: 0.0, max: 4.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 4, id: "notch_frequency", label: "Notch frequency", min: 500.0, max: 2000.0, unit: "Hz", integer: false, default: 500.0, tap: false },
-    Field { word: 5, id: "filter_number", label: "Filter number", min: 2.0, max: 12.0, unit: "", integer: true, default: 12.0, tap: false },
-    Field { word: 6, id: "feedback", label: "Feedback", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
-    Field { word: 7, id: "width", label: "Width", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
+    rate(0.02, 10.0, 1.0),
+    depth(1.0),
+    waveform(3, 4.0),
+    f(4, "notch_frequency", "Notch frequency", 500.0, 2000.0, "Hz", 500.0),
+    int(5, "filter_number", "Filter number", 2.0, 12.0, 12.0),
+    f(6, "feedback", "Feedback", -1.0, 1.0, "", 0.0),
+    width(7, 0.0),
 ];
 #[rustfmt::skip]
-const A17: &[Field] = &[
-    Field { word: 1, id: "rate", label: "Rate", min: 0.02, max: 10.0, unit: "Hz", integer: false, default: 5.0, tap: false },
-    Field { word: 2, id: "depth", label: "Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.7, tap: false },
-    Field { word: 3, id: "waveform", label: "Waveform", min: 0.0, max: 4.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 4, id: "width", label: "Width", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
-];
-#[rustfmt::skip]
+const A17: &[Field] = &[rate(0.02, 10.0, 5.0), depth(0.7), waveform(3, 4.0), width(4, 0.0)];
 const A18: &[Field] = &[
-    Field { word: 1, id: "mod_depth", label: "Mod Depth", min: 0.0, max: 1.0, unit: "ms", integer: false, default: 0.25, tap: false },
-    Field { word: 2, id: "tremolo_depth", label: "Tremolo depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.7, tap: false },
-    Field { word: 3, id: "acceleration", label: "Acceleration", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.25, tap: false },
-    Field { word: 4, id: "rate_high", label: "Rate high", min: 0.1, max: 10.0, unit: "Hz", integer: false, default: 6.7, tap: false },
-    Field { word: 5, id: "rate_low", label: "Rate low", min: 0.1, max: 10.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 6, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "speed", label: "Speed", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
-    Field { word: 8, id: "width", label: "Width", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.7, tap: false },
+    f(1, "mod_depth", "Mod Depth", 0.0, 1.0, "ms", 0.25),
+    f(2, "tremolo_depth", "Tremolo depth", 0.0, 1.0, "", 0.7),
+    f(3, "acceleration", "Acceleration", 0.0, 1.0, "", 0.25),
+    f(4, "rate_high", "Rate high", 0.1, 10.0, "Hz", 6.7),
+    f(5, "rate_low", "Rate low", 0.1, 10.0, "Hz", 1.0),
+    hf_damping(6, 20000.0),
+    f(7, "speed", "Speed", 0.0, 1.0, "", 0.0),
+    width(8, 0.7),
 ];
-#[rustfmt::skip]
-const A19: &[Field] = &[
-    Field { word: 1, id: "rate", label: "Rate", min: 0.05, max: 5.0, unit: "Hz", integer: false, default: 0.5, tap: false },
-    Field { word: 2, id: "depth", label: "Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 3, id: "delay_time", label: "Delay time", min: 0.0, max: 50.0, unit: "ms", integer: false, default: 10.0, tap: false },
-    Field { word: 4, id: "waveform", label: "Waveform", min: 0.0, max: 5.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 5, id: "voices", label: "Voices", min: 0.0, max: 3.0, unit: "", integer: true, default: 2.0, tap: false },
-    Field { word: 6, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
-#[rustfmt::skip]
-const A20: &[Field] = &[
-    Field { word: 1, id: "rate", label: "Rate", min: 0.05, max: 5.0, unit: "Hz", integer: false, default: 0.5, tap: false },
-    Field { word: 2, id: "depth", label: "Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.5, tap: false },
-    Field { word: 3, id: "delay_time", label: "Delay time", min: 0.0, max: 50.0, unit: "ms", integer: false, default: 10.0, tap: false },
-    Field { word: 4, id: "waveform", label: "Waveform", min: 0.0, max: 5.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 5, id: "voices", label: "Voices", min: 0.0, max: 3.0, unit: "", integer: true, default: 3.0, tap: false },
-    Field { word: 6, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-];
-#[rustfmt::skip]
+const A19: &[Field] = chorus!(2.0);
+const A20: &[Field] = chorus!(3.0);
 const A21: &[Field] = &[
-    Field { word: 1, id: "rate", label: "Rate", min: 0.05, max: 5.0, unit: "Hz", integer: false, default: 0.2, tap: false },
-    Field { word: 2, id: "depth", label: "Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.2, tap: false },
-    Field { word: 3, id: "delay_time", label: "Delay time", min: 0.0, max: 10.0, unit: "ms", integer: false, default: 0.0, tap: false },
-    Field { word: 4, id: "waveform", label: "Waveform", min: 0.0, max: 4.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 5, id: "feedback", label: "Feedback", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.69, tap: false },
-    Field { word: 6, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 20000.0, tap: false },
-    Field { word: 7, id: "width", label: "Width", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
+    rate(0.05, 5.0, 0.2),
+    depth(0.2),
+    f(3, "delay_time", "Delay time", 0.0, 10.0, "ms", 0.0),
+    waveform(4, 4.0),
+    f(5, "feedback", "Feedback", -1.0, 1.0, "", 0.69),
+    hf_damping(6, 20000.0),
+    width(7, 0.0),
 ];
-#[rustfmt::skip]
 const A22: &[Field] = &[
-    Field { word: 1, id: "rate", label: "Rate", min: 0.05, max: 5.0, unit: "Hz", integer: false, default: 0.5, tap: false },
-    Field { word: 2, id: "depth", label: "Depth", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.1, tap: false },
-    Field { word: 3, id: "delay_time", label: "Delay time", min: 60.0, max: 1600.0, unit: "ms", integer: false, default: 500.0, tap: true },
-    Field { word: 4, id: "waveform", label: "Waveform", min: 0.0, max: 4.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 5, id: "feedback", label: "Feedback", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.2, tap: false },
-    Field { word: 6, id: "hf_damping", label: "HF Damping", min: 500.0, max: 20000.0, unit: "Hz", integer: false, default: 4000.0, tap: false },
-    Field { word: 7, id: "width", label: "Width", min: -1.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
+    rate(0.05, 5.0, 0.5),
+    depth(0.1),
+    tapped(f(3, "delay_time", "Delay time", 60.0, 1600.0, "ms", 500.0)),
+    waveform(4, 4.0),
+    f(5, "feedback", "Feedback", 0.0, 1.0, "", 0.2),
+    hf_damping(6, 4000.0),
+    width(7, 0.0),
 ];
+const A23: &[Field] = sweep!(ATTACK, f(15, "position", "Position", 0.0, 1.0, "", 0.0));
 #[rustfmt::skip]
-const A23: &[Field] = &[
-    Field { word: 1, id: "enable", label: "Enable", min: 0.0, max: 1.0, unit: "", integer: true, default: 1.0, tap: false },
-    Field { word: 3, id: "sweep_type", label: "Sweep type", min: 0.0, max: 12.0, unit: "", integer: true, default: 8.0, tap: false },
-    Field { word: 4, id: "upper_frequency", label: "Upper frequency", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 2700.0, tap: false },
-    Field { word: 5, id: "lower_frequency", label: "Lower frequency", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 200.0, tap: false },
-    Field { word: 6, id: "upper_q", label: "Upper Q", min: 0.1, max: 16.0, unit: "", integer: false, default: 4.0, tap: false },
-    Field { word: 7, id: "lower_q", label: "Lower Q", min: 0.1, max: 16.0, unit: "", integer: false, default: 1.0, tap: false },
-    Field { word: 8, id: "upper_gain", label: "Upper gain", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 15.0, tap: false },
-    Field { word: 9, id: "lower_gain", label: "Lower gain", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 8.0, tap: false },
-    Field { word: 14, id: "attack", label: "Attack", min: 0.0, max: 1.0, unit: "", integer: false, default: 1.0, tap: false },
-    Field { word: 15, id: "position", label: "Position", min: 0.0, max: 1.0, unit: "", integer: false, default: 0.0, tap: false },
-];
-#[rustfmt::skip]
-const A24: &[Field] = &[
-    Field { word: 1, id: "enable", label: "Enable", min: 0.0, max: 1.0, unit: "", integer: true, default: 1.0, tap: false },
-    Field { word: 3, id: "sweep_type", label: "Sweep type", min: 0.0, max: 12.0, unit: "", integer: true, default: 8.0, tap: false },
-    Field { word: 4, id: "upper_frequency", label: "Upper frequency", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 2700.0, tap: false },
-    Field { word: 5, id: "lower_frequency", label: "Lower frequency", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 200.0, tap: false },
-    Field { word: 6, id: "upper_q", label: "Upper Q", min: 0.1, max: 16.0, unit: "", integer: false, default: 4.0, tap: false },
-    Field { word: 7, id: "lower_q", label: "Lower Q", min: 0.1, max: 16.0, unit: "", integer: false, default: 1.0, tap: false },
-    Field { word: 8, id: "upper_gain", label: "Upper gain", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 15.0, tap: false },
-    Field { word: 9, id: "lower_gain", label: "Lower gain", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 8.0, tap: false },
-    Field { word: 10, id: "auto_upper_level", label: "Auto upper level", min: -80.0, max: 0.0, unit: "dB", integer: false, default: -21.0, tap: false },
-    Field { word: 11, id: "auto_lower_level", label: "Auto lower level", min: -80.0, max: 0.0, unit: "dB", integer: false, default: -40.0, tap: false },
-    Field { word: 14, id: "attack", label: "Attack", min: 0.0, max: 1.0, unit: "", integer: false, default: 1.0, tap: false },
-];
-#[rustfmt::skip]
-const A25: &[Field] = &[
-    Field { word: 1, id: "enable", label: "Enable", min: 0.0, max: 1.0, unit: "", integer: true, default: 1.0, tap: false },
-    Field { word: 3, id: "sweep_type", label: "Sweep type", min: 0.0, max: 12.0, unit: "", integer: true, default: 8.0, tap: false },
-    Field { word: 4, id: "upper_frequency", label: "Upper frequency", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 2700.0, tap: false },
-    Field { word: 5, id: "lower_frequency", label: "Lower frequency", min: 20.0, max: 20000.0, unit: "Hz", integer: false, default: 200.0, tap: false },
-    Field { word: 6, id: "upper_q", label: "Upper Q", min: 0.1, max: 16.0, unit: "", integer: false, default: 4.0, tap: false },
-    Field { word: 7, id: "lower_q", label: "Lower Q", min: 0.1, max: 16.0, unit: "", integer: false, default: 1.0, tap: false },
-    Field { word: 8, id: "upper_gain", label: "Upper gain", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 15.0, tap: false },
-    Field { word: 9, id: "lower_gain", label: "Lower gain", min: -15.0, max: 15.0, unit: "dB", integer: false, default: 8.0, tap: false },
-    Field { word: 12, id: "rate", label: "Rate", min: 0.02, max: 10.0, unit: "Hz", integer: false, default: 1.0, tap: false },
-    Field { word: 13, id: "waveform", label: "Waveform", min: 0.0, max: 5.0, unit: "", integer: true, default: 0.0, tap: false },
-    Field { word: 14, id: "attack", label: "Attack", min: 0.0, max: 1.0, unit: "", integer: false, default: 1.0, tap: false },
-];
+const A24: &[Field] = sweep!(
+    f(10, "auto_upper_level", "Auto upper level", -80.0, 0.0, "dB", -21.0),
+    f(11, "auto_lower_level", "Auto lower level", -80.0, 0.0, "dB", -40.0),
+    ATTACK
+);
+const A25: &[Field] = sweep!(
+    f(12, "rate", "Rate", 0.02, 10.0, "Hz", 1.0),
+    waveform(13, 5.0),
+    ATTACK
+);
 #[rustfmt::skip]
 pub const ALGORITHMS: &[Algorithm] = &[
     Algorithm { id: 2, label: "Plate Reverb", fields: A2 },
