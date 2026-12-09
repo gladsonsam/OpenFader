@@ -53,9 +53,7 @@ impl Engine {
     ) -> anyhow::Result<Option<NativeProcessorSnapshot>> {
         let native_generation = self.native_control_generation.load(Ordering::Acquire);
         let check = || {
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire)
+            self.session_live(driver, generation)
                 && !self.native_control_in_flight.load(Ordering::Acquire)
                 && self.native_control_generation.load(Ordering::Acquire) == native_generation
         };
@@ -81,9 +79,7 @@ impl Engine {
         snapshot: &NativeProcessorSnapshot,
     ) -> anyhow::Result<()> {
         let check = || {
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire)
+            self.session_live(driver, generation)
                 && !self.native_control_in_flight.load(Ordering::Acquire)
                 && self.native_control_generation.load(Ordering::Acquire) == native_generation
         };
@@ -212,9 +208,7 @@ impl Engine {
             members.insert(index);
         }
         let check = || {
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire)
+            self.session_live(driver, generation)
                 && self.policy_of(writer).allow_recall().is_ok()
                 && members.iter().all(|ch| {
                     self.policy_of(writer).allow_strip(StripId(*ch)).is_ok()
@@ -247,9 +241,7 @@ impl Engine {
         // Hold it until ProcessorAttempt has retired its in-flight marker.
         let _lane = self.native_lane.lock().await;
         anyhow::ensure!(
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
+            self.session_live(driver, generation),
             "native processor recall session changed while waiting"
         );
         let drv = self.drv(driver);
@@ -279,9 +271,7 @@ impl Engine {
             members.insert(index);
         }
         let check = || {
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire)
+            self.session_live(driver, generation)
                 && self.policy_of(writer).allow_recall().is_ok()
                 && members.iter().all(|ch| {
                     self.policy_of(writer).allow_strip(StripId(*ch)).is_ok()

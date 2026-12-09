@@ -7,6 +7,14 @@ impl Engine {
         self.active.read().unwrap().clone()
     }
 
+    /// Whether a write captured against `driver`/`generation` still targets
+    /// the live, readable session.
+    pub(super) fn session_live(&self, driver: &str, generation: u64) -> bool {
+        self.active_driver() == driver
+            && self.connection_gen.load(Ordering::Acquire) == generation
+            && !self.reads_suspended.load(Ordering::Acquire)
+    }
+
     /// Erased driver for a registered name; external names must pass `known` first.
     pub(super) fn drv(&self, name: &str) -> Arc<dyn DynDriver> {
         self.drivers

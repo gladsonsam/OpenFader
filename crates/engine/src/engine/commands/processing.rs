@@ -149,10 +149,8 @@ impl Engine {
             } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
                 policy.allow_strip(StripId(strip))?;
-                if let Some(holder) = self.lock_holder(strip) {
-                    if holder != writer {
-                        return Ok(Some(Self::locked_error(strip, &holder)));
-                    }
+                if let Some(locked) = self.foreign_lock(strip, writer) {
+                    return Ok(Some(locked));
                 }
                 self.guard_routing_write(strip, &target, Some((&group, index)), policy, writer)
                     .await?;
@@ -196,10 +194,8 @@ impl Engine {
             Cmd::PatchClear { strip, key, target } => {
                 let strip = self.resolve_strip(strip, key.as_deref())?;
                 policy.allow_strip(StripId(strip))?;
-                if let Some(holder) = self.lock_holder(strip) {
-                    if holder != writer {
-                        return Ok(Some(Self::locked_error(strip, &holder)));
-                    }
+                if let Some(locked) = self.foreign_lock(strip, writer) {
+                    return Ok(Some(locked));
                 }
                 self.guard_routing_write(strip, &target, None, policy, writer)
                     .await?;

@@ -122,9 +122,7 @@ fn cached_controls(
 impl Engine {
     fn check_link_capture(&self, driver: &str, generation: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
+            self.session_live(driver, generation),
             "desk changed during link settings capture"
         );
         Ok(())

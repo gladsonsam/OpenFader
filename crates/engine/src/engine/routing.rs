@@ -18,18 +18,11 @@ impl Engine {
             .as_ref()
             .ok_or_else(|| anyhow::anyhow!("input route requires a current routing selection"))?;
         let check = |members: &[StripId]| -> anyhow::Result<()> {
-            anyhow::ensure!(
-                self.active_driver() == *driver
-                    && self.connection_gen.load(Ordering::Acquire) == *generation
-                    && !self.reads_suspended.load(Ordering::Acquire),
-                "routing session changed"
-            );
+            anyhow::ensure!(self.session_live(driver, *generation), "routing session changed");
             let policy = self.policy_of(writer);
             for member in members {
                 policy.allow_strip(*member)?;
-                if let Some(holder) = self.lock_holder(member.0) {
-                    anyhow::ensure!(holder == writer, "strip {} locked by {}", member.0, holder);
-                }
+                self.ensure_unlocked(member.0, writer)?;
             }
             Ok(())
         };
@@ -159,9 +152,7 @@ impl Engine {
             .await?
         {
             policy.allow_strip(member)?;
-            if let Some(holder) = self.lock_holder(member.0) {
-                anyhow::ensure!(holder == writer, "strip {} locked by {}", member.0, holder);
-            }
+            self.ensure_unlocked(member.0, writer)?;
         }
         Ok(())
     }
