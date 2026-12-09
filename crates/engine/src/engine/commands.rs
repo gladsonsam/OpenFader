@@ -18,6 +18,18 @@ mod output_routing;
 mod processing;
 
 fn is_routing_mutation(cmd: &Cmd) -> bool {
+    let routing_field = |field: &str| {
+        matches!(
+            field,
+            "source"
+                | "source_a"
+                | "source_b"
+                | "source_select"
+                | "inputsource"
+                | "usbreturn"
+                | "bank"
+        )
+    };
     match cmd {
         Cmd::RoutePatch { .. }
         | Cmd::PatchSet { .. }
@@ -25,18 +37,7 @@ fn is_routing_mutation(cmd: &Cmd) -> bool {
         | Cmd::RecallScene { .. }
         | Cmd::SceneRecall { .. } => true,
         Cmd::ConsoleControlSet { .. } => true,
-        Cmd::Param { field, .. } | Cmd::ParamGuarded { field, .. } => {
-            matches!(
-                field.as_str(),
-                "source"
-                    | "source_a"
-                    | "source_b"
-                    | "source_select"
-                    | "inputsource"
-                    | "usbreturn"
-                    | "bank"
-            )
-        }
+        Cmd::Param { field, .. } | Cmd::ParamGuarded { field, .. } => routing_field(field),
         Cmd::InputProcessor {
             processor,
             field,
@@ -44,27 +45,7 @@ fn is_routing_mutation(cmd: &Cmd) -> bool {
             ..
         } => {
             value.is_some()
-                && (matches!(
-                    processor.as_str(),
-                    "source"
-                        | "source_a"
-                        | "source_b"
-                        | "source_select"
-                        | "inputsource"
-                        | "usbreturn"
-                        | "bank"
-                ) || field.as_deref().is_some_and(|f| {
-                    matches!(
-                        f,
-                        "source"
-                            | "source_a"
-                            | "source_b"
-                            | "source_select"
-                            | "inputsource"
-                            | "usbreturn"
-                            | "bank"
-                    )
-                }))
+                && (routing_field(processor) || field.as_deref().is_some_and(routing_field))
         }
         _ => false,
     }

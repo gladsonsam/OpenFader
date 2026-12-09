@@ -182,46 +182,22 @@ impl Engine {
                 q.push_front((driver.clone(), ch, (*id).clone(), writer.to_string()));
             }
         }
-        for &ch in chs.iter().rev() {
-            if (ch as usize) >= nstrips {
-                continue;
-            }
-            let Some(kind) = kind_of(ch) else {
-                continue;
-            };
-            for id in ["pan", "balance", "name"].iter().rev() {
-                if !ids.iter().any(|s| s == id) {
+        for wave in [&["pan", "balance", "name"][..], &["mute", "fader"]] {
+            for &ch in chs.iter().rev() {
+                if (ch as usize) >= nstrips {
                     continue;
                 }
-                if !reg
-                    .find(id)
-                    .map(|def| params::supports_kind(def, kind))
-                    .unwrap_or(true)
-                {
+                let Some(kind) = kind_of(ch) else {
                     continue;
+                };
+                for id in wave.iter().rev() {
+                    let supported = reg
+                        .find(id)
+                        .is_none_or(|def| params::supports_kind(def, kind));
+                    if supported && ids.iter().any(|s| s == id) {
+                        q.push_front((driver.clone(), ch, id.to_string(), writer.to_string()));
+                    }
                 }
-                q.push_front((driver.clone(), ch, id.to_string(), writer.to_string()));
-            }
-        }
-        for &ch in chs.iter().rev() {
-            if (ch as usize) >= nstrips {
-                continue;
-            }
-            let Some(kind) = kind_of(ch) else {
-                continue;
-            };
-            for id in ["mute", "fader"].iter().rev() {
-                if !ids.iter().any(|s| s == id) {
-                    continue;
-                }
-                if !reg
-                    .find(id)
-                    .map(|def| params::supports_kind(def, kind))
-                    .unwrap_or(true)
-                {
-                    continue;
-                }
-                q.push_front((driver.clone(), ch, id.to_string(), writer.to_string()));
             }
         }
         let max = 4 * nstrips * ids.len().max(1);

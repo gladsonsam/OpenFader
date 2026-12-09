@@ -103,7 +103,6 @@
         "param_kind_ranges",
         "param_label_overrides",
         "param_numeric_display",
-        "param_plane_snapshot",
         "param_presentations",
         "param_range_overrides",
         "param_read_only",
@@ -689,8 +688,7 @@
         "get_fx_param_with_type",
         "reset_fx_guarded",
         "set_fx_control_guarded",
-        "set_fx_insert",
-        "set_fx_param"
+        "set_fx_insert"
       ],
       "required_hooks": [
         "fx_flavor",
@@ -729,8 +727,6 @@
         "capture_param_override",
         "param_recall_group",
         "recall",
-        "recall_scene",
-        "recall_show",
         "scene_input_route_target",
         "scene_input_routes"
       ],
