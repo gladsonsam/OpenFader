@@ -26,9 +26,6 @@ class _DynTab extends StatelessWidget {
             knobMetadata[knob.prop]?['hidden'] != true)
           knob,
     ];
-    final visibleKnobProps = <String>{
-      for (final knob in visibleKnobs) knob.prop,
-    };
     final knobByProp = <String, _KnobDef>{
       for (final knob in visibleKnobs) knob.prop: knob,
     };
@@ -48,16 +45,15 @@ class _DynTab extends StatelessWidget {
         parameterValueLabel(
             store.paramMetadata('${kind.name}_${k.prop}'), k.value) ??
         k.text;
-    Widget choiceControl(_KnobDef k) => _ParameterChoices(
-        store: store,
-        leaf: '${kind.name}_${k.prop}',
-        label: k.label,
-        fallback: controlText(k),
-        compact: compact,
-        onChanged: (v) => apply(k, v));
     Widget control(_KnobDef k) {
       if (parameterChoices(knobMetadata[k.prop]).isNotEmpty) {
-        return choiceControl(k);
+        return _ParameterChoices(
+            store: store,
+            leaf: '${kind.name}_${k.prop}',
+            label: k.label,
+            fallback: controlText(k),
+            compact: compact,
+            onChanged: (v) => apply(k, v));
       }
       return ConsoleSlider(
           label: k.label,
@@ -197,7 +193,7 @@ class _DynTab extends StatelessWidget {
                     compact: compact,
                     enabled: (prop) =>
                         d.ranges[prop] != null &&
-                        visibleKnobProps.contains(prop),
+                        knobByProp.containsKey(prop),
                     onFocus: (prop) {
                       final knob = knobByProp[prop];
                       if (knob != null) focus(knob);
@@ -419,6 +415,19 @@ String _choiceText(ChannelStore store, String leaf, String fallback) {
   return fallback;
 }
 
+/// A menu may outlive a model change or a channel switch; the returned check
+/// accepts a value only for the same strip, connection and choice list.
+bool Function(double) _choiceStillValid(ChannelStore store, String leaf) {
+  final stripKey = store.stripKey;
+  final epoch = store.connectionEpoch;
+  return (value) =>
+      store.stripKey == stripKey &&
+      store.connectionEpoch == epoch &&
+      store.supports(leaf) &&
+      parameterChoices(store.paramMetadata(leaf))
+          .any((c) => (c.value - value).abs() < .0001);
+}
+
 /// Footer key that opens the provider's own choice list for one parameter.
 class _ChoiceKey extends StatelessWidget {
   final ChannelStore store;
@@ -435,8 +444,7 @@ class _ChoiceKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final enabled = store.supports(leaf);
-    final stripKey = store.stripKey;
-    final epoch = store.connectionEpoch;
+    final stillValid = _choiceStillValid(store, leaf);
     final shown = _choiceText(store, leaf, label);
     return Builder(
         builder: (keyContext) => ConsoleKey(
@@ -474,15 +482,7 @@ class _ChoiceKey extends StatelessWidget {
                                     style: consoleTextStyle(keyContext,
                                         ConsoleTextRole.controlLabel))),
                         ]);
-                    // A menu may outlive a model change or a channel switch.
-                    if (value != null &&
-                        store.stripKey == stripKey &&
-                        store.connectionEpoch == epoch &&
-                        store.supports(leaf) &&
-                        parameterChoices(store.paramMetadata(leaf))
-                            .any((c) => (c.value - value).abs() < .0001)) {
-                      onChanged(value);
-                    }
+                    if (value != null && stillValid(value)) onChanged(value);
                   }));
   }
 }
@@ -506,8 +506,7 @@ class _ParameterChoices extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final choices = parameterChoices(store.paramMetadata(leaf));
     final enabled = store.supports(leaf);
-    final stripKey = store.stripKey;
-    final epoch = store.connectionEpoch;
+    final stillValid = _choiceStillValid(store, leaf);
     return Semantics(
         label: label,
         value: _choiceText(store, leaf, fallback),
@@ -519,14 +518,7 @@ class _ParameterChoices extends StatelessWidget {
           tooltip: label,
           color: palette.processingPanel,
           onSelected: (value) {
-            // A menu may outlive a model change or a channel switch.
-            if (store.stripKey == stripKey &&
-                store.connectionEpoch == epoch &&
-                store.supports(leaf) &&
-                parameterChoices(store.paramMetadata(leaf))
-                    .any((c) => (c.value - value).abs() < .0001)) {
-              onChanged(value);
-            }
+            if (stillValid(value)) onChanged(value);
           },
           itemBuilder: (context) => [
             for (final choice in choices)
@@ -656,6 +648,12 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
     super.dispose();
   }
 
+  void _release() {
+    _pointer = null;
+    _drag = null;
+    _held.value = null;
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         final size = box.biggest;
@@ -703,9 +701,7 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                             : U4GraphTouchSurface(
                                 onDown: (event) {
                                   if (_pointer != null) {
-                                    _pointer = null;
-                                    _drag = null;
-                                    _held.value = null;
+                                    _release();
                                     return;
                                   }
                                   _pointer = event.pointer;
@@ -740,17 +736,9 @@ class _DynamicsGraphState extends State<_DynamicsGraph> {
                                   widget.onChanged(prop, _drag!);
                                 },
                                 onUp: (event) {
-                                  if (_pointer == event.pointer) {
-                                    _pointer = null;
-                                    _drag = null;
-                                    _held.value = null;
-                                  }
+                                  if (_pointer == event.pointer) _release();
                                 },
-                                onCancel: (_) {
-                                  _pointer = null;
-                                  _drag = null;
-                                  _held.value = null;
-                                },
+                                onCancel: (_) => _release(),
                                 child: const SizedBox.expand()))),
             ]);
       });
