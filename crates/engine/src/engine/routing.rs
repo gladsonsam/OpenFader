@@ -353,25 +353,15 @@ impl Engine {
                 input_bulk
                     .get(&(dest.strip, dest.target.clone()))
                     .map(|(label, _)| label.clone())
-            } else if dest.target.is_empty() {
-                match &bulk {
-                    Some(map) => map.get(&dest.strip).cloned(),
-                    None => drv
-                        .routing_source(StripId(dest.strip), &dest.target)
-                        .await
-                        .ok(),
-                }
+            } else if let Some(map) = bulk.as_ref().filter(|_| dest.target.is_empty()) {
+                map.get(&dest.strip).cloned()
             } else {
                 drv.routing_source(StripId(dest.strip), &dest.target)
                     .await
                     .ok()
             };
             let Some(label) = label else { continue };
-            let route = if label == "-" {
-                Some((String::new(), 0))
-            } else {
-                parse_source(&label)
-            };
+            let route = parse_route_label(&label);
             if let Some((group, index)) = route {
                 out.push(StoredRoute {
                     target: dest.target,
@@ -416,14 +406,8 @@ impl Engine {
                 input_bulk
                     .get(&(dest.strip, dest.target.clone()))
                     .map(|(label, _)| label.clone())
-            } else if dest.target.is_empty() {
-                match &bulk {
-                    Some(map) => map.get(&dest.strip).cloned(),
-                    None => drv
-                        .routing_source(StripId(dest.strip), &dest.target)
-                        .await
-                        .ok(),
-                }
+            } else if let Some(map) = bulk.as_ref().filter(|_| dest.target.is_empty()) {
+                map.get(&dest.strip).cloned()
             } else {
                 drv.routing_source(StripId(dest.strip), &dest.target)
                     .await
@@ -432,11 +416,7 @@ impl Engine {
             let label = label.ok_or_else(|| {
                 anyhow::anyhow!("snapshot capture incomplete: route {} unavailable", dest.id)
             })?;
-            let route = if label == "-" {
-                Some((String::new(), 0))
-            } else {
-                parse_source(&label)
-            };
+            let route = parse_route_label(&label);
             let (group, index) = route.ok_or_else(|| {
                 anyhow::anyhow!(
                     "snapshot capture incomplete: route {} source {label:?} unsupported",
@@ -521,6 +501,15 @@ impl Engine {
 
 /// Parse a patch label (`Lcl 01`, `Net 12`, `USB 03`) into (group, 1-based
 /// index). The design's unpatched tile (` `) and anything else → `None`.
+/// Route label to `(group, index)`; `-` is the cleared route.
+fn parse_route_label(label: &str) -> Option<(String, u8)> {
+    if label == "-" {
+        Some((String::new(), 0))
+    } else {
+        parse_source(label)
+    }
+}
+
 pub(super) fn parse_source(label: &str) -> Option<(String, u8)> {
     let (group, num) = label.split_once(' ')?;
     if group.is_empty() || group.len() > 64 {
