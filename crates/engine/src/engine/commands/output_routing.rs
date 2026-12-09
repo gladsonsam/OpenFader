@@ -18,12 +18,7 @@ impl Engine {
         else {
             return Ok(false);
         };
-        anyhow::ensure!(
-            *driver == self.active_driver()
-                && *epoch == self.connection_gen.load(Ordering::Acquire)
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "routing session changed"
-        );
+        anyhow::ensure!(self.session_live(driver, *epoch), "routing session changed");
         let drv = self.drv(driver);
         let dest = drv
             .routing_planes()
@@ -58,9 +53,7 @@ impl Engine {
         // The provider repeats the exact guard while holding its write lane,
         // preserving revisions against ABA edits and queued local writers.
         let context = || {
-            *driver == self.active_driver()
-                && *epoch == self.connection_gen.load(Ordering::Acquire)
-                && !self.reads_suspended.load(Ordering::Acquire)
+            self.session_live(driver, *epoch)
                 && self.policy_of(writer).allow_master().is_ok()
         };
         drv.set_output_route(destination, &label, &state, &context)

@@ -20,9 +20,7 @@ impl Engine {
         writer: &str,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.active_driver() == driver
-                && self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
+            self.session_live(driver, generation),
             "snapshot recall interrupted: desk session changed; mixer may be partly changed"
         );
         self.policy_of(writer).allow_recall()
