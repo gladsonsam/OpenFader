@@ -43,17 +43,22 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
     final run = ++_nativeRun;
     final session = engine.session;
     final access = app.controlAccessEpoch;
+    bool current() =>
+        !isDisposed &&
+        run == _nativeRun &&
+        engine.session == session &&
+        app.controlAccessEpoch == access;
+    bool stale() {
+      if (current()) return false;
+      if (!isDisposed && run == _nativeRun) cancelNativeAction();
+      return true;
+    }
+
     _nativeBusy = true;
     _nativeStatus = 'Waiting for a correlated provider result…';
     notifyListeners();
     final result = await app.requestNativeLibrary(this, action, nativeLibrary);
-    if (isDisposed ||
-        run != _nativeRun ||
-        engine.session != session ||
-        app.controlAccessEpoch != access) {
-      if (!isDisposed && run == _nativeRun) cancelNativeAction();
-      return;
-    }
+    if (stale()) return;
     if (result['status'] == 'confirmed') {
       try {
         _nativeArchive ??= await NativeArchiveFiles.latest();
@@ -61,32 +66,13 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
         result['message'] =
             '${result['message']} Preserved ZIP discovery failed: $error';
       }
-      if (isDisposed ||
-          run != _nativeRun ||
-          engine.session != session ||
-          app.controlAccessEpoch != access) {
-        if (!isDisposed && run == _nativeRun) cancelNativeAction();
-        return;
-      }
+      if (stale()) return;
       final raw = result['file_bytes'] ??
           (action['op'] == 'inspect_file' ? action['bytes'] : null);
       if (raw is List) {
         try {
-          final file = await NativeArchiveFiles.preserve(
-            raw,
-            () =>
-                !isDisposed &&
-                run == _nativeRun &&
-                engine.session == session &&
-                app.controlAccessEpoch == access,
-          );
-          if (isDisposed ||
-              run != _nativeRun ||
-              engine.session != session ||
-              app.controlAccessEpoch != access) {
-            if (!isDisposed && run == _nativeRun) cancelNativeAction();
-            return;
-          }
+          final file = await NativeArchiveFiles.preserve(raw, current);
+          if (stale()) return;
           _nativeArchive = file;
           result['message'] =
               '${result['message']} Original ZIP saved on this device; use Export preserved ZIP to share it.';

@@ -31,16 +31,22 @@ class ChannelIconChoice {
   const ChannelIconChoice(this.value, this.label, this.symbol);
 }
 
-List<ChannelIconChoice> channelIconChoices(Map<String, dynamic>? metadata) {
+/// Rows under [key], directly or from the first presentation that has them.
+Object? _presentationRows(Map<String, dynamic>? metadata, String key) {
   final presentations = metadata?['presentations'];
-  final rows = metadata?['symbols'] ??
+
+  return metadata?[key] ??
       (presentations is List
           ? presentations
               .whereType<Map>()
-              .map((p) => p['symbols'])
+              .map((p) => p[key])
               .whereType<List>()
               .firstOrNull
           : null);
+}
+
+List<ChannelIconChoice> channelIconChoices(Map<String, dynamic>? metadata) {
+  final rows = _presentationRows(metadata, 'symbols');
   if (rows is! List) return const [];
   return [
     for (final row in rows)
@@ -56,16 +62,9 @@ List<ChannelIconChoice> channelIconChoices(Map<String, dynamic>? metadata) {
 }
 
 List<ChannelColorChoice> channelColorChoices(Map<String, dynamic>? metadata) {
-  final presentations = metadata?['presentations'];
-  final rows = metadata?['swatches'] ??
-      (presentations is List
-          ? presentations
-              .whereType<Map>()
-              .map((p) => p['swatches'])
-              .whereType<List>()
-              .firstOrNull
-          : null);
+  final rows = _presentationRows(metadata, 'swatches');
   if (rows is! List) return const [];
+
   return [
     for (final row in rows)
       if (row is Map &&
