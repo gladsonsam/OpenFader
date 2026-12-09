@@ -580,17 +580,19 @@ impl Dl32sDriver {
         let observed = session
             .verified_value_snapshot(&addresses)
             .ok_or_else(|| anyhow::anyhow!("Send link state unavailable"))?;
+        let same_relationship = || {
+            self.native_holds(generation, |n| {
+                destination.as_ref().is_none_or(|(target, _)| {
+                    n.output_links.for_target(target, generation).as_ref() == relationship.as_ref()
+                })
+            })
+        };
         let valid = || {
             session.is_alive()
                 && self.generation.load(Ordering::Acquire) == generation
                 && check(&members).is_ok()
                 && session.verified_value_snapshot(&addresses).as_ref() == Some(&observed)
-                && self.native_holds(generation, |n| {
-                    destination.as_ref().is_none_or(|(target, _)| {
-                        n.output_links.for_target(target, generation).as_ref()
-                            == relationship.as_ref()
-                    })
-                })
+                && same_relationship()
         };
         anyhow::ensure!(valid(), "Send scope, relationship or policy changed");
         session
@@ -611,10 +613,7 @@ impl Dl32sDriver {
                         .iter()
                         .zip(&observed)
                         .all(|(now, old)| now.0 == old.0 && now.1 == old.1))
-                && self.native_holds(generation, |n| destination.as_ref().is_none_or(
-                    |(target, _)| n.output_links.for_target(target, generation).as_ref()
-                        == relationship.as_ref()
-                )),
+                && same_relationship(),
             "Send accepted; context changed, result uncertain"
         );
         Ok(())
