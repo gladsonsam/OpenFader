@@ -2,6 +2,16 @@
 use super::*;
 use openfader_transport::mackie::{REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
 
+fn verified_algorithm(snapshot: &[DestinationControl]) -> anyhow::Result<f32> {
+    Ok(snapshot
+        .iter()
+        .find(|r| r.id == "algorithm")
+        .and_then(|r| r.current.as_ref())
+        .filter(|v| v.verified)
+        .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
+        .value)
+}
+
 impl Dl32sDriver {
     pub(crate) async fn write_fx_guarded(
         &self,
@@ -25,13 +35,7 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        let expected = snapshot
-            .iter()
-            .find(|r| r.id == "algorithm")
-            .and_then(|r| r.current.as_ref())
-            .filter(|v| v.verified)
-            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
-            .value;
+        let expected = verified_algorithm(snapshot)?;
         self.write_fx_transaction(
             target,
             "algorithm",
@@ -52,13 +56,7 @@ impl Dl32sDriver {
         snapshot: &[DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        let expected = snapshot
-            .iter()
-            .find(|r| r.id == "algorithm")
-            .and_then(|r| r.current.as_ref())
-            .filter(|v| v.verified)
-            .ok_or_else(|| anyhow::anyhow!("FX source algorithm unavailable"))?
-            .value;
+        let expected = verified_algorithm(snapshot)?;
         self.write_fx_transaction(
             target,
             "algorithm",
