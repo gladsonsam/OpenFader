@@ -208,25 +208,10 @@ fn router(app: AppState) -> Router {
     Router::new()
         .route("/web/connect", get(connect_info).post(connect))
         .route("/web/disconnect", axum::routing::post(disconnect))
-        .route("/ws", get(ws_handler))
-        .route("/api/recorder/v1/state", get(recorder_state))
-        .route("/api/recorder/v1/devices", get(recorder_devices))
-        .route("/api/recorder/v1/takes", get(recorder_takes))
+        .merge(client_routes())
         .route(
             "/api/recorder/v1/devices/refresh",
             axum::routing::post(recorder_refresh_devices),
-        )
-        .route(
-            "/api/recorder/v1/inspect",
-            axum::routing::post(recorder_inspect),
-        )
-        .route(
-            "/api/recorder/v1/waveform",
-            axum::routing::post(recorder_waveform),
-        )
-        .route(
-            "/api/recorder/v1/command",
-            axum::routing::post(recorder_command),
         )
         .route("/", get(root))
         .route("/{*path}", get(file))

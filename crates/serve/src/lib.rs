@@ -1244,10 +1244,9 @@ async fn remote_pair(
         ),
     }
 }
-fn remote_router(app: AppState) -> Router {
+/// Routes every audience shares: the mixer socket and the recorder API.
+fn client_routes() -> Router<AppState> {
     Router::new()
-        .route("/connect", get(remote_connect_info).post(remote_connect))
-        .route("/pair", axum::routing::post(remote_pair))
         .route("/ws", get(ws_handler))
         .route("/api/recorder/v1/state", get(recorder_state))
         .route("/api/recorder/v1/devices", get(recorder_devices))
@@ -1264,6 +1263,12 @@ fn remote_router(app: AppState) -> Router {
             "/api/recorder/v1/command",
             axum::routing::post(recorder_command),
         )
+}
+fn remote_router(app: AppState) -> Router {
+    Router::new()
+        .route("/connect", get(remote_connect_info).post(remote_connect))
+        .route("/pair", axum::routing::post(remote_pair))
+        .merge(client_routes())
         .with_state(app)
 }
 
@@ -1491,7 +1496,7 @@ pub async fn run_with_full(
             "/api/remote/v1/{action}",
             get(remote_admin).post(remote_admin),
         )
-        .route("/ws", get(ws_handler))
+        .merge(client_routes())
         .route("/healthz", get(health))
         .route("/api/automation/v1/state", get(automation::state))
         .route(
@@ -1508,24 +1513,9 @@ pub async fn run_with_full(
             "/api/recorder/v1/shutdown",
             axum::routing::post(desktop_shutdown),
         )
-        .route("/api/recorder/v1/state", get(recorder_state))
-        .route("/api/recorder/v1/devices", get(recorder_devices))
         .route(
             "/api/recorder/v1/devices/refresh",
             axum::routing::post(recorder_refresh_devices),
-        )
-        .route("/api/recorder/v1/takes", get(recorder_takes))
-        .route(
-            "/api/recorder/v1/inspect",
-            axum::routing::post(recorder_inspect),
-        )
-        .route(
-            "/api/recorder/v1/waveform",
-            axum::routing::post(recorder_waveform),
-        )
-        .route(
-            "/api/recorder/v1/command",
-            axum::routing::post(recorder_command),
         )
         .route("/", get(static_root))
         .route("/{*path}", get(static_file));
