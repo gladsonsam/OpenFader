@@ -93,15 +93,13 @@ impl Dl32sDriver {
         let addresses = banks::addresses(slot);
         anyhow::ensure!(context(), "FX authority or session changed");
         let (before, operation, pairs) = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("FX cache unavailable"))?;
+            let mut native = self.native_at(
+                generation,
+                "FX cache unavailable",
+                "FX authority or session changed",
+            )?;
             anyhow::ensure!(
-                session.is_alive()
-                    && native.generation == generation
-                    && native.view.connected
-                    && self.generation.load(Ordering::Acquire) == generation,
+                session.is_alive() && self.generation.load(Ordering::Acquire) == generation,
                 "FX authority or session changed"
             );
             let rows = native.fx.rows(slot, generation);
@@ -255,14 +253,13 @@ impl Dl32sDriver {
             })?;
         anyhow::ensure!(context(), "FX session changed; result uncertain");
         {
-            let mut n = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("FX cache unavailable; result uncertain"))?;
+            let mut n = self.native_at(
+                generation,
+                "FX cache unavailable; result uncertain",
+                "FX session changed; result uncertain",
+            )?;
             anyhow::ensure!(
-                n.generation == generation
-                    && n.view.connected
-                    && self.generation.load(Ordering::Acquire) == generation,
+                self.generation.load(Ordering::Acquire) == generation,
                 "FX session changed; result uncertain"
             );
             // Demand evidence after ACK, including unchanged siblings. ACKs
@@ -285,14 +282,13 @@ impl Dl32sDriver {
                 "FX authority/session changed; result uncertain"
             );
             {
-                let n = self
-                    .native
-                    .lock()
-                    .map_err(|_| anyhow::anyhow!("FX cache unavailable"))?;
+                let n = self.native_at(
+                    generation,
+                    "FX cache unavailable",
+                    "FX reservation changed; result uncertain",
+                )?;
                 anyhow::ensure!(
-                    n.generation == generation
-                        && n.view.connected
-                        && n.fx.slots[slot as usize - 1].operation == operation,
+                    n.fx.slots[slot as usize - 1].operation == operation,
                     "FX reservation changed; result uncertain"
                 );
                 if n.fx.ready(slot) {

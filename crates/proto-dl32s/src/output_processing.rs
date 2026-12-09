@@ -389,15 +389,13 @@ impl Dl32sDriver {
             "Output context changed while writing; result uncertain"
         );
         let readback_revision = {
-            let mut native = self
-                .native
-                .lock()
-                .map_err(|_| anyhow::anyhow!("Output cache unavailable"))?;
+            let mut native = self.native_at(
+                generation,
+                "Output cache unavailable",
+                "Output connection changed while writing; result uncertain",
+            )?;
             anyhow::ensure!(
-                session.is_alive()
-                    && self.generation.load(Ordering::Acquire) == generation
-                    && native.generation == generation
-                    && native.view.connected,
+                session.is_alive() && self.generation.load(Ordering::Acquire) == generation,
                 "Output connection changed while writing; result uncertain"
             );
             let cache = &mut native.output_processing;
@@ -494,15 +492,13 @@ impl Dl32sDriver {
             context(),
             "Output context changed during readback; result uncertain"
         );
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("Output cache unavailable; result uncertain"))?;
+        let native = self.native_at(
+            generation,
+            "Output cache unavailable; result uncertain",
+            "Output connection changed during readback; result uncertain",
+        )?;
         anyhow::ensure!(
-            originating.is_alive()
-                && self.generation.load(Ordering::Acquire) == generation
-                && native.generation == generation
-                && native.view.connected,
+            originating.is_alive() && self.generation.load(Ordering::Acquire) == generation,
             "Output connection changed during readback; result uncertain"
         );
         witness.verify_siblings(&values, spec)?;
