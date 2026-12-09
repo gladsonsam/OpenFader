@@ -13,13 +13,11 @@ impl Engine {
         // live as `params` diffs, no poll-sweep wait. While another driver
         // is active, a driver's updates never touch the cache.
         for name in self.driver_order.clone() {
-            let rx = match self.drv(&name).subscribe_updates() {
-                Some(rx) => rx,
-                None => continue,
+            let Some(mut rx) = self.drv(&name).subscribe_updates() else {
+                continue;
             };
             let weak: Weak<Self> = Arc::downgrade(self);
             tokio::spawn(async move {
-                let mut rx = rx;
                 loop {
                     let update = match rx.recv().await {
                         Ok(u) => u,
@@ -215,37 +213,35 @@ impl Engine {
                         });
                     }
                     had_audio_spectrum = !frames.is_empty();
-                    {
-                        for frame in frames {
-                            let n = frame.bins_db.len();
-                            if n == 0
-                                || n > 1024
-                                || frame.band_edges_hz.len() != n + 1
-                                || frame
-                                    .strip
-                                    .is_some_and(|s| usize::from(s.0) >= drv.strip_count())
-                                || frame.bins_db.iter().any(|v| !v.is_finite())
-                                || frame
-                                    .band_edges_hz
-                                    .iter()
-                                    .any(|v| !v.is_finite() || *v <= 0.0)
-                                || frame.band_edges_hz.windows(2).any(|w| w[0] >= w[1])
-                            {
-                                continue;
-                            }
-                            if let Some(strip) = frame.strip {
-                                supplied.insert(usize::from(strip.0));
-                            }
-                            last_audio_spectrum_epoch = frame.epoch;
-                            engine.broadcast(Event::AudioSpectrum {
-                                ch: frame.strip.map(|s| s.0),
-                                bins_db: frame.bins_db,
-                                band_edges_hz: frame.band_edges_hz,
-                                source: frame.source,
-                                position: frame.position,
-                                epoch: frame.epoch,
-                            });
+                    for frame in frames {
+                        let n = frame.bins_db.len();
+                        if n == 0
+                            || n > 1024
+                            || frame.band_edges_hz.len() != n + 1
+                            || frame
+                                .strip
+                                .is_some_and(|s| usize::from(s.0) >= drv.strip_count())
+                            || frame.bins_db.iter().any(|v| !v.is_finite())
+                            || frame
+                                .band_edges_hz
+                                .iter()
+                                .any(|v| !v.is_finite() || *v <= 0.0)
+                            || frame.band_edges_hz.windows(2).any(|w| w[0] >= w[1])
+                        {
+                            continue;
                         }
+                        if let Some(strip) = frame.strip {
+                            supplied.insert(usize::from(strip.0));
+                        }
+                        last_audio_spectrum_epoch = frame.epoch;
+                        engine.broadcast(Event::AudioSpectrum {
+                            ch: frame.strip.map(|s| s.0),
+                            bins_db: frame.bins_db,
+                            band_edges_hz: frame.band_edges_hz,
+                            source: frame.source,
+                            position: frame.position,
+                            epoch: frame.epoch,
+                        });
                     }
                     // Demo spectra come from the simulator's stable frequency
                     // profile, never an FFT of control-rate meter envelopes.
