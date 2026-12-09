@@ -531,26 +531,19 @@ class _ChannelPageState extends State<ChannelPage> {
             final store = widget.store;
             final wide =
                 MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
-            final selectedTab = _availableTabs(store).contains(store.tab)
-                ? store.tab
-                : ChannelTab.input;
+            final selectedTab = _navigationTab(store);
+            void onFocus(ChannelFocus f) => _focus.value = f;
             final tabContent = switch (selectedTab) {
-              ChannelTab.input => _InputTab(
-                store: store,
-                onFocus: (f) => _focus.value = f,
-              ),
-              ChannelTab.eq => _EqTab(
-                store: store,
-                onFocus: (f) => _focus.value = f,
-              ),
+              ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
+              ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
               ChannelTab.gate => _DynTab(
                 store: store,
-                onFocus: (f) => _focus.value = f,
+                onFocus: onFocus,
                 kind: DynKind.gate,
               ),
               ChannelTab.comp => _DynTab(
                 store: store,
-                onFocus: (f) => _focus.value = f,
+                onFocus: onFocus,
                 kind: DynKind.comp,
               ),
             };
@@ -569,18 +562,15 @@ class _ChannelPageState extends State<ChannelPage> {
                     constraints: BoxConstraints(minHeight: viewport.maxHeight),
                     child: KeyedSubtree(
                       key: ValueKey((store.stripKey, selectedTab)),
-                      child: wide
-                          ? Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: tabContent,
-                            )
-                          : Padding(
-                              padding: const EdgeInsets.symmetric(
+                      child: Padding(
+                        padding: wide
+                            ? const EdgeInsets.all(12)
+                            : const EdgeInsets.symmetric(
                                 horizontal: AppDesign.spaceSm,
                                 vertical: AppDesign.spaceMd,
                               ),
-                              child: tabContent,
-                            ),
+                        child: tabContent,
+                      ),
                     ),
                   ),
                 );
@@ -749,7 +739,7 @@ class _ChannelContentMotionState extends State<_ChannelContentMotion>
 }
 
 List<ChannelTab> _availableTabs(ChannelStore store) => [
-  for (final tab in _tabOrder)
+  for (final tab in ChannelTab.values)
     if (switch (tab) {
       ChannelTab.input => true,
       ChannelTab.gate => store.paramApplies('gate_on'),
@@ -757,13 +747,6 @@ List<ChannelTab> _availableTabs(ChannelStore store) => [
       ChannelTab.eq => store.paramApplies('eq_on'),
     })
       tab,
-];
-
-const _tabOrder = [
-  ChannelTab.input,
-  ChannelTab.gate,
-  ChannelTab.comp,
-  ChannelTab.eq,
 ];
 
 const _tabLabels = {
@@ -792,15 +775,14 @@ class _SideMenu extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return Container(
       width: 178,
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).panel,
+        color: palette.panel,
         borderRadius: BorderRadius.all(Radius.circular(18)),
-        border: Border.fromBorderSide(
-          BorderSide(color: ConsolePalette.of(context).lineHeader),
-        ),
+        border: Border.fromBorderSide(BorderSide(color: palette.lineHeader)),
       ),
       child: LayoutBuilder(
         builder: (context, constraints) {
@@ -853,6 +835,7 @@ class _MenuRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
     final status = switch (tab) {
       ChannelTab.input => null,
@@ -872,14 +855,12 @@ class _MenuRow extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
             decoration: BoxDecoration(
-              color: active
-                  ? ConsolePalette.of(context).selectionFill
-                  : ConsolePalette.of(context).tileBg,
+              color: active ? palette.selectionFill : palette.tileBg,
               borderRadius: AppDesign.radius,
               border: Border.all(
                 color: active
-                    ? ConsolePalette.of(context).accent.withValues(alpha: 0.27)
-                    : ConsolePalette.of(context).tileBorder,
+                    ? palette.accent.withValues(alpha: 0.27)
+                    : palette.tileBorder,
               ),
             ),
             child: Column(
@@ -894,10 +875,10 @@ class _MenuRow extends StatelessWidget {
                     fontSize: AppDesign.entryValue,
                     fontWeight: FontWeight.w600,
                     color: active
-                        ? ConsolePalette.of(context).accent
+                        ? palette.accent
                         : off
-                        ? ConsolePalette.of(context).mutedText
-                        : ConsolePalette.of(context).textSecondary,
+                        ? palette.mutedText
+                        : palette.textSecondary,
                   ),
                 ),
                 if (status != null)
@@ -909,16 +890,14 @@ class _MenuRow extends StatelessWidget {
                         fontFamily: AppDesign.font,
                         fontSize: AppDesign.smallLabel,
                         fontWeight: FontWeight.w600,
-                        color: ConsolePalette.of(context).mutedText,
+                        color: palette.mutedText,
                       ),
                     ),
                   ),
                 const SizedBox(height: 8),
                 Expanded(
                   child: Opacity(
-                    opacity: off && !ConsolePalette.of(context).isLight
-                        ? 0.35
-                        : 1,
+                    opacity: off && !palette.isLight ? 0.35 : 1,
                     child: _NavPreview(store: store, tab: tab),
                   ),
                 ),
@@ -938,6 +917,7 @@ class _NavPreview extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     switch (tab) {
       case ChannelTab.input:
         final gain = (store.paramNum('gain') ?? store.preamp.gain)
@@ -947,7 +927,7 @@ class _NavPreview extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
-            color: ConsolePalette.of(context).panel,
+            color: palette.panel,
             borderRadius: BorderRadius.circular(8),
           ),
           child: Column(
@@ -957,22 +937,17 @@ class _NavPreview extends StatelessWidget {
               Container(
                 height: 12,
                 decoration: BoxDecoration(
-                  color: ConsolePalette.of(context).chip,
+                  color: palette.chip,
                   borderRadius: BorderRadius.circular(3),
-                  border: Border.all(
-                    color: ConsolePalette.of(context).lineCtl,
-                    width: 1.5,
-                  ),
+                  border: Border.all(color: palette.lineCtl, width: 1.5),
                 ),
                 child: FractionallySizedBox(
                   alignment: Alignment.centerLeft,
                   widthFactor: (gain / 60).clamp(0.05, 1.0),
                   child: Container(
                     decoration: BoxDecoration(
-                      color: ConsolePalette.of(context).selectionFill,
-                      border: Border.all(
-                        color: ConsolePalette.of(context).accent,
-                      ),
+                      color: palette.selectionFill,
+                      border: Border.all(color: palette.accent),
                     ),
                   ),
                 ),
@@ -985,9 +960,7 @@ class _NavPreview extends StatelessWidget {
                   fontFamily: AppDesign.font,
                   fontSize: AppDesign.caption,
                   fontWeight: FontWeight.w700,
-                  color: phantom
-                      ? ConsolePalette.of(context).phantom
-                      : ConsolePalette.of(context).textSubtle,
+                  color: phantom ? palette.phantom : palette.textSubtle,
                 ),
               ),
             ],
@@ -998,8 +971,8 @@ class _NavPreview extends StatelessWidget {
         final kind = tab == ChannelTab.gate ? DynKind.gate : DynKind.comp;
         final dyn = kind == DynKind.gate ? store.gate : store.comp;
         final color = kind == DynKind.gate
-            ? ConsolePalette.of(context).accent
-            : ConsolePalette.of(context).processingPurple;
+            ? palette.accent
+            : palette.processingPurple;
         return ListenableBuilder(
           listenable: Listenable.merge([store.levelDb, store.dynamicsMeters]),
           builder: (context, _) {
@@ -1023,9 +996,7 @@ class _NavPreview extends StatelessWidget {
         );
       case ChannelTab.eq:
         return SizedBox.expand(
-          child: CustomPaint(
-            painter: _EqPreviewPainter(store.eq, ConsolePalette.of(context)),
-          ),
+          child: CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
         );
     }
   }
@@ -1043,29 +1014,30 @@ class _BottomNav extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    final tabs = _availableTabs(store);
     return Container(
       height: math.max(
         112,
         MediaQuery.textScalerOf(context).scale(15) * 1.3 + 14 + 8 + 48,
       ),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).panel,
-        border: Border(top: BorderSide(color: ConsolePalette.of(context).line)),
+        color: palette.panel,
+        border: Border(top: BorderSide(color: palette.line)),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          for (var i = 0; i < _availableTabs(store).length; i++) ...[
+          for (var i = 0; i < tabs.length; i++) ...[
             Expanded(
               child: _BottomCell(
                 store: store,
-                tab: _availableTabs(store)[i],
-                active: _availableTabs(store)[i] == tab,
-                onTap: () => onTab(_availableTabs(store)[i]),
+                tab: tabs[i],
+                active: tabs[i] == tab,
+                onTap: () => onTab(tabs[i]),
               ),
             ),
-            if (i < _availableTabs(store).length - 1)
-              Container(width: 1, color: ConsolePalette.of(context).line),
+            if (i < tabs.length - 1) Container(width: 1, color: palette.line),
           ],
         ],
       ),
@@ -1087,6 +1059,7 @@ class _BottomCell extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
     return Semantics(
       button: true,
@@ -1096,9 +1069,7 @@ class _BottomCell extends StatelessWidget {
       child: GestureDetector(
         onTap: onTap,
         child: Container(
-          color: active
-              ? ConsolePalette.of(context).processingSelected
-              : ConsolePalette.of(context).navigationTile,
+          color: active ? palette.processingSelected : palette.navigationTile,
           padding: const EdgeInsets.fromLTRB(7, 9, 7, 5),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -1111,19 +1082,13 @@ class _BottomCell extends StatelessWidget {
                   fontFamily: AppDesign.font,
                   fontSize: AppDesign.body,
                   fontWeight: FontWeight.w600,
-                  color: active
-                      ? ConsolePalette.of(context).accent
-                      : off
-                      ? ConsolePalette.of(context).mutedText
-                      : ConsolePalette.of(context).mutedText,
+                  color: active ? palette.accent : palette.mutedText,
                 ),
               ),
               const SizedBox(height: 7),
               Expanded(
                 child: Opacity(
-                  opacity: off && !ConsolePalette.of(context).isLight
-                      ? 0.35
-                      : 1,
+                  opacity: off && !palette.isLight ? 0.35 : 1,
                   child: _PhoneNavPreview(
                     store: store,
                     tab: tab,

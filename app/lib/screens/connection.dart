@@ -225,7 +225,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     style: TextStyle(
                       fontSize: AppDesign.caption,
                       fontWeight: FontWeight.w700,
-                      color: ConsolePalette.of(context).textSecondary,
+                      color: palette.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -235,7 +235,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                           'Scan this network to find available mixers.',
                       style: TextStyle(
                         fontSize: AppDesign.caption,
-                        color: ConsolePalette.of(context).mutedText,
+                        color: palette.mutedText,
                       ),
                     )
                   else
@@ -268,7 +268,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                     style: TextStyle(
                       fontSize: AppDesign.caption,
                       fontWeight: FontWeight.w700,
-                      color: ConsolePalette.of(context).textSecondary,
+                      color: palette.textSecondary,
                     ),
                   ),
                   const SizedBox(height: 6),
@@ -285,10 +285,8 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           decoration: BoxDecoration(
-                            color: ConsolePalette.of(context).well,
-                            border: Border.all(
-                              color: ConsolePalette.of(context).railBorder,
-                            ),
+                            color: palette.well,
+                            border: Border.all(color: palette.railBorder),
                             borderRadius: AppDesign.radius,
                           ),
                           child: TextField(
@@ -296,7 +294,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                             keyboardType: TextInputType.text,
                             style: TextStyle(
                               fontSize: AppDesign.smallLabel,
-                              color: ConsolePalette.of(context).text,
+                              color: palette.text,
                             ),
                             decoration: InputDecoration(
                               isDense: true,
@@ -304,18 +302,14 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                               enabledBorder: InputBorder.none,
                               disabledBorder: InputBorder.none,
                               focusedBorder: UnderlineInputBorder(
-                                borderSide: BorderSide(
-                                  color: ConsolePalette.of(context).accent,
-                                ),
+                                borderSide: BorderSide(color: palette.accent),
                               ),
                               filled: false,
                               contentPadding: EdgeInsets.symmetric(
                                 vertical: 12,
                               ),
                               hintText: '192.168.1.120',
-                              hintStyle: TextStyle(
-                                color: ConsolePalette.of(context).textSubtle,
-                              ),
+                              hintStyle: TextStyle(color: palette.textSubtle),
                             ),
                             onSubmitted: (v) {
                               final a = v.trim();
@@ -348,7 +342,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                         store.connectionProgress,
                         style: TextStyle(
                           fontSize: AppDesign.caption,
-                          color: ConsolePalette.of(context).textSecondary,
+                          color: palette.textSecondary,
                         ),
                       ),
                     ),
@@ -379,17 +373,14 @@ class _StatusCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dot = store.isConnected
-        ? ConsolePalette.of(context).meterGreen
-        : ConsolePalette.of(context).mute;
+    final palette = ConsolePalette.of(context);
+    final dot = store.isConnected ? palette.meterGreen : palette.mute;
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).panel,
+        color: palette.panel,
         border: Border.all(
-          color: store.isConnected
-              ? ConsolePalette.of(context).accent
-              : ConsolePalette.of(context).mute,
+          color: store.isConnected ? palette.accent : palette.mute,
         ),
         borderRadius: const BorderRadius.all(Radius.circular(10)),
       ),
@@ -410,7 +401,7 @@ class _StatusCard extends StatelessWidget {
                   style: TextStyle(
                     fontSize: AppDesign.body,
                     fontWeight: FontWeight.w700,
-                    color: ConsolePalette.of(context).text,
+                    color: palette.text,
                   ),
                 ),
                 Text(
@@ -421,7 +412,7 @@ class _StatusCard extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: AppDesign.caption,
-                    color: ConsolePalette.of(context).mutedText,
+                    color: palette.mutedText,
                   ),
                 ),
               ],
@@ -446,15 +437,14 @@ class _DeviceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).panel,
+        color: palette.panel,
         border: Border.all(
-          color: device.connected
-              ? ConsolePalette.of(context).accent
-              : ConsolePalette.of(context).tileBorder,
+          color: device.connected ? palette.accent : palette.tileBorder,
         ),
         borderRadius: AppDesign.radius,
       ),
@@ -471,7 +461,7 @@ class _DeviceRow extends StatelessWidget {
                   style: TextStyle(
                     fontSize: AppDesign.body,
                     fontWeight: FontWeight.w700,
-                    color: ConsolePalette.of(context).text,
+                    color: palette.text,
                   ),
                 ),
                 Text(
@@ -480,7 +470,7 @@ class _DeviceRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: AppDesign.minorText,
-                    color: ConsolePalette.of(context).mutedText,
+                    color: palette.mutedText,
                   ),
                 ),
               ],
@@ -499,8 +489,8 @@ class _DeviceRow extends StatelessWidget {
               fontSize: AppDesign.minorText,
               fontWeight: FontWeight.w700,
               color: device.connected
-                  ? ConsolePalette.of(context).meterGreen
-                  : ConsolePalette.of(context).textSecondary,
+                  ? palette.meterGreen
+                  : palette.textSecondary,
             ),
           ),
           const SizedBox(width: AppDesign.spaceSm),
@@ -526,11 +516,12 @@ class _InfoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).panel,
-        border: Border.all(color: ConsolePalette.of(context).tileBorder),
+        color: palette.panel,
+        border: Border.all(color: palette.tileBorder),
         borderRadius: const BorderRadius.all(Radius.circular(10)),
       ),
       child: Column(
@@ -551,7 +542,7 @@ class _InfoCard extends StatelessWidget {
               style: TextStyle(
                 fontSize: AppDesign.minorText,
                 fontWeight: FontWeight.w700,
-                color: ConsolePalette.of(context).accent,
+                color: palette.accent,
               ),
             ),
           ),
@@ -564,7 +555,7 @@ class _InfoCard extends StatelessWidget {
                 style: TextStyle(
                   fontSize: AppDesign.minorText,
                   fontWeight: FontWeight.w700,
-                  color: ConsolePalette.of(context).accent,
+                  color: palette.accent,
                 ),
               ),
             ),
@@ -575,6 +566,7 @@ class _InfoCard extends StatelessWidget {
   }
 
   Widget _line(BuildContext context, String k, String v) {
+    final palette = ConsolePalette.of(context);
     return Padding(
       padding: const EdgeInsets.only(bottom: 2),
       child: Row(
@@ -586,7 +578,7 @@ class _InfoCard extends StatelessWidget {
               k,
               style: TextStyle(
                 fontSize: AppDesign.minorText,
-                color: ConsolePalette.of(context).mutedText,
+                color: palette.mutedText,
               ),
             ),
           ),
@@ -595,7 +587,7 @@ class _InfoCard extends StatelessWidget {
               v.isEmpty ? '-' : v,
               style: TextStyle(
                 fontSize: AppDesign.minorText,
-                color: ConsolePalette.of(context).textSecondary,
+                color: palette.textSecondary,
               ),
             ),
           ),

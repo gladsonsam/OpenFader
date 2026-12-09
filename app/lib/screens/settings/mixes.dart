@@ -187,6 +187,7 @@ class _MixRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     return Padding(
@@ -208,7 +209,7 @@ class _MixRow extends StatelessWidget {
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.rowLabel,
                     fontWeight: FontWeight.w500,
-                    color: ConsolePalette.of(context).text,
+                    color: palette.text,
                   ),
                 ),
                 SizedBox(height: wide ? 7 : 4),
@@ -219,7 +220,7 @@ class _MixRow extends StatelessWidget {
                   style: TextStyle(
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.body,
-                    color: ConsolePalette.of(context).mutedText,
+                    color: palette.mutedText,
                   ),
                 ),
               ],

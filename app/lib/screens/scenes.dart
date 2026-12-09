@@ -99,8 +99,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return Scaffold(
-      backgroundColor: ConsolePalette.of(context).page,
+      backgroundColor: palette.page,
       body: SafeArea(
         child: ListenableBuilder(
           listenable: widget.store,
@@ -123,7 +124,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                         padding: const EdgeInsets.only(top: 8),
                         child: Text(store.status!,
                             style: TextStyle(
-                                color: ConsolePalette.of(context).textSecondary))),
+                                color: palette.textSecondary))),
                   if (store.busy)
                     const Padding(
                         padding: EdgeInsets.only(top: 6),
@@ -151,7 +152,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     Text('No shows yet',
                         style: TextStyle(
                             fontSize: AppDesign.caption,
-                            color: ConsolePalette.of(context).mutedText))
+                            color: palette.mutedText))
                   else ...[
                     ConsoleActionGroup(children: [
                       for (final show in store.shows)
@@ -160,7 +161,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                 ? null
                                 : () => store.selectShow(show),
                             selected: show == store.show,
-                            accent: ConsolePalette.of(context).accent,
+                            accent: palette.accent,
                             label: show),
                     ]),
                     for (final scene in store.showScenes)
@@ -239,7 +240,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                     Text('No snapshots saved',
                         style: TextStyle(
                             fontSize: AppDesign.caption,
-                            color: ConsolePalette.of(context).mutedText))
+                            color: palette.mutedText))
                   else
                     GridView.builder(
                       shrinkWrap: true,
@@ -260,12 +261,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                               horizontal: 10, vertical: 8),
                           decoration: BoxDecoration(
                             color: e.current
-                                ? ConsolePalette.of(context).selected
-                                : ConsolePalette.of(context).panel,
+                                ? palette.selected
+                                : palette.panel,
                             border: Border.all(
                                 color: e.current
-                                    ? ConsolePalette.of(context).meterGreen
-                                    : ConsolePalette.of(context).meterAmber,
+                                    ? palette.meterGreen
+                                    : palette.meterAmber,
                                 width: e.current ? 2 : 1),
                             borderRadius: AppDesign.radius,
                           ),
@@ -278,8 +279,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                         autofocus: true,
                                         style: TextStyle(
                                             fontSize: AppDesign.smallLabel,
-                                            color: ConsolePalette.of(context)
-                                                .text),
+                                            color: palette.text),
                                         decoration: InputDecoration(
                                           isDense: true,
                                           border: InputBorder.none,
@@ -287,16 +287,13 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                           disabledBorder: InputBorder.none,
                                           focusedBorder: UnderlineInputBorder(
                                               borderSide: BorderSide(
-                                                  color:
-                                                      ConsolePalette.of(context)
-                                                          .accent)),
+                                                  color: palette.accent)),
                                           filled: false,
                                           contentPadding: EdgeInsets.symmetric(
                                               vertical: 12),
                                           hintText: 'name…',
                                           hintStyle: TextStyle(
-                                              color: ConsolePalette.of(context)
-                                                  .textSubtle),
+                                              color: palette.textSubtle),
                                         ),
                                         onSubmitted: (_) => _submitRename(),
                                       ),
@@ -307,8 +304,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                       onPressed: _submitRename,
                                       child: Icon(Icons.check,
                                           size: 18,
-                                          color: ConsolePalette.of(context)
-                                              .meterGreen),
+                                          color: palette.meterGreen),
                                     ),
                                   ],
                                 )
@@ -323,8 +319,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                           style: TextStyle(
                                               fontSize: AppDesign.minorText,
                                               fontWeight: FontWeight.w700,
-                                              color: ConsolePalette.of(context)
-                                                  .mutedText),
+                                              color: palette.mutedText),
                                         ),
                                         if (e.current)
                                           Padding(
@@ -353,8 +348,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                           style: TextStyle(
                                               fontSize: AppDesign.body,
                                               fontWeight: FontWeight.w600,
-                                              color: ConsolePalette.of(context)
-                                                  .text),
+                                              color: palette.text),
                                         ),
                                       ),
                                     ),
@@ -524,20 +518,21 @@ class _NameRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return Row(
       children: [
         Expanded(
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10),
             decoration: BoxDecoration(
-              color: ConsolePalette.of(context).well,
-              border: Border.all(color: ConsolePalette.of(context).railBorder),
+              color: palette.well,
+              border: Border.all(color: palette.railBorder),
               borderRadius: AppDesign.radius,
             ),
             child: TextField(
               controller: controller,
               style: TextStyle(
-                  fontSize: AppDesign.smallLabel, color: ConsolePalette.of(context).text),
+                  fontSize: AppDesign.smallLabel, color: palette.text),
               decoration: InputDecoration(
                 isDense: true,
                 border: InputBorder.none,
@@ -545,11 +540,11 @@ class _NameRow extends StatelessWidget {
                 disabledBorder: InputBorder.none,
                 focusedBorder: UnderlineInputBorder(
                     borderSide:
-                        BorderSide(color: ConsolePalette.of(context).accent)),
+                        BorderSide(color: palette.accent)),
                 filled: false,
                 contentPadding: EdgeInsets.symmetric(vertical: 12),
                 hintText: hint,
-                hintStyle: TextStyle(color: ConsolePalette.of(context).textSubtle),
+                hintStyle: TextStyle(color: palette.textSubtle),
               ),
               onSubmitted: onAction == null ? null : (_) => onAction?.call(),
             ),
