@@ -96,21 +96,27 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
     final focus = (points[0] + points[1]) / 2;
     final next = (_pinchZoom * (points[0] - points[1]).distance / _pinchSpan)
         .clamp(1.0, _maxZoom);
-    final revision = ++_gestureRevision;
     setState(() {
       _zoom = next;
       _followRecording = false;
     });
+    _scrollAfterLayout(
+      (position) =>
+          _pinchAnchor *
+              (position.maxScrollExtent + position.viewportDimension) -
+          focus.dx,
+    );
+  }
+
+  /// Scrolls once the new zoom has laid out, unless a newer gesture started.
+  void _scrollAfterLayout(double Function(ScrollPosition position) target) {
+    final revision = ++_gestureRevision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
         return;
       }
       final position = _horizontal.position;
-      final target =
-          _pinchAnchor *
-              (position.maxScrollExtent + position.viewportDimension) -
-          focus.dx;
-      _horizontal.jumpTo(target.clamp(0.0, position.maxScrollExtent));
+      _horizontal.jumpTo(target(position).clamp(0.0, position.maxScrollExtent));
     });
   }
 
@@ -172,7 +178,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
   void _setZoom(double value, {double? focusX}) {
     final next = value.clamp(1.0, _maxZoom);
     if (next == _zoom) return;
-    final revision = ++_gestureRevision;
     final focus =
         focusX ??
         (_horizontal.hasClients
@@ -187,17 +192,12 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
       _zoom = next;
       _followRecording = false;
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
-        return;
-      }
-      final position = _horizontal.position;
-      final target = next == 1
+    _scrollAfterLayout(
+      (position) => next == 1
           ? 0.0
           : anchor * (position.maxScrollExtent + position.viewportDimension) -
-                focus;
-      _horizontal.jumpTo(target.clamp(0.0, position.maxScrollExtent));
-    });
+                focus,
+    );
   }
 
   Widget _wheelSurface(Widget child) =>
@@ -249,7 +249,6 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
 
   void _trackpadUpdate(PointerPanZoomUpdateEvent event) {
     if (!_trackpadNavigation) return;
-    final revision = ++_gestureRevision;
     setState(() => _zoom = (_pinchZoom * event.scale).clamp(1.0, _maxZoom));
     if (_vertical.hasClients) {
       _vertical.jumpTo(
@@ -259,19 +258,13 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
         ),
       );
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_horizontal.hasClients || revision != _gestureRevision) {
-        return;
-      }
-      final position = _horizontal.position;
-      _horizontal.jumpTo(
-        (_pinchAnchor *
-                    (position.maxScrollExtent + position.viewportDimension) -
-                _trackpadFocus.dx -
-                event.pan.dx)
-            .clamp(0.0, position.maxScrollExtent),
-      );
-    });
+    _scrollAfterLayout(
+      (position) =>
+          _pinchAnchor *
+              (position.maxScrollExtent + position.viewportDimension) -
+          _trackpadFocus.dx -
+          event.pan.dx,
+    );
   }
 
   @override
@@ -525,6 +518,12 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                               .clamp(minLane, laneMax)
                               .toDouble();
                       final width = math.max(viewport, viewport * _zoom);
+                      // Gesture navigation owns both axes while it runs.
+                      final scrollPhysics =
+                          _trackpadNavigation ||
+                              _touchNavigation && _touches.isNotEmpty
+                          ? const NeverScrollableScrollPhysics()
+                          : null;
                       _requestVisible(
                         recording
                             ? s['selected_take_id'] as String?
@@ -563,11 +562,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                         children: [
                           SingleChildScrollView(
                             controller: _vertical,
-                            physics:
-                                _trackpadNavigation ||
-                                    _touchNavigation && _touches.isNotEmpty
-                                ? const NeverScrollableScrollPhysics()
-                                : null,
+                            physics: scrollPhysics,
                             scrollDirection: Axis.vertical,
                             child: Row(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -633,12 +628,7 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                                       onPointerCancel: (event) =>
                                           _releaseTouch(event.pointer),
                                       child: SingleChildScrollView(
-                                        physics:
-                                            _trackpadNavigation ||
-                                                _touchNavigation &&
-                                                    _touches.isNotEmpty
-                                            ? const NeverScrollableScrollPhysics()
-                                            : null,
+                                        physics: scrollPhysics,
                                         controller: _horizontal,
                                         scrollDirection: Axis.horizontal,
                                         child: SizedBox(
