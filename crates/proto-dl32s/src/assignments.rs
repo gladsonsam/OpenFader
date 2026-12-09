@@ -114,20 +114,19 @@ impl Dl32sDriver {
     }
 
     pub(super) fn dl_check_subgroup(group: u8) -> anyhow::Result<u32> {
-        let count = addrs::dl32s_subgroups().count;
-        if (group as u32) >= count {
-            anyhow::bail!("dl32s: subgroup {group} out of range 0..{count} (0-based)");
-        }
-        Ok(group as u32 + 1)
+        one_based(group, addrs::dl32s_subgroups().count, "subgroup")
     }
 
     pub(super) fn dl_check_mute_group(group: u8) -> anyhow::Result<u32> {
-        let count = MUTE_GROUP_COUNT;
-        if (group as u32) >= count {
-            anyhow::bail!("dl32s: mute group {group} out of range 0..{count} (0-based)");
-        }
-        Ok(group as u32 + 1)
+        one_based(group, MUTE_GROUP_COUNT, "mute group")
     }
+}
+
+fn one_based(group: u8, count: u32, what: &str) -> anyhow::Result<u32> {
+    if (group as u32) >= count {
+        anyhow::bail!("dl32s: {what} {group} out of range 0..{count} (0-based)");
+    }
+    Ok(group as u32 + 1)
 }
 impl Dl32sDriver {
     pub(super) async fn assignments_control_members(
@@ -205,6 +204,7 @@ impl Dl32sDriver {
         };
         let right = left + 1;
         let peer = if channel == left { right } else { left };
+        let peer_strip = StripId(first + (peer - 1) as u16);
 
         let guard = self.session().await?;
         let session = &*guard;
@@ -262,9 +262,7 @@ impl Dl32sDriver {
                     anyhow::anyhow!("Source name is not available; reopen the control.")
                 })?;
             let old_name = session
-                .name_slot(crate::strips::name_slot(StripId(
-                    first + (peer - 1) as u16,
-                ))?)
+                .name_slot(crate::strips::name_slot(peer_strip)?)
                 .ok_or_else(|| {
                     anyhow::anyhow!("Partner name is not available; reopen the control.")
                 })?;
@@ -281,16 +279,9 @@ impl Dl32sDriver {
             // Validate the entire capture before the first mutation.
             if name != old_name {
                 session
-                    .set_channel_name(
-                        crate::strips::name_slot(StripId(first + (peer - 1) as u16))?,
-                        &name,
-                    )
+                    .set_channel_name(crate::strips::name_slot(peer_strip)?, &name)
                     .await?;
-                changes.push((
-                    StripId(first + (peer - 1) as u16),
-                    "name".to_string(),
-                    ParamValue::Text(name),
-                ));
+                changes.push((peer_strip, "name".to_string(), ParamValue::Text(name)));
             }
             // DL32S firmware can acknowledge multi-address frames without
             // applying every pair. Use the established single-write path;
