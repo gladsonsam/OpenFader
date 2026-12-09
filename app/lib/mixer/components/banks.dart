@@ -82,9 +82,7 @@ Future<void> showMixerBuses(
 
 class MixerBanks extends StatelessWidget {
   final MixerController controller;
-  final bool vertical;
-  const MixerBanks(
-      {super.key, required this.controller, required this.vertical});
+  const MixerBanks({super.key, required this.controller});
   Widget _pager(BuildContext context) =>
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
         Expanded(
@@ -107,306 +105,72 @@ class MixerBanks extends StatelessWidget {
   Widget build(BuildContext context) {
     final banks = controller.store.banks;
     final layers = PrefsService.instance.mixerLayers;
-    final count = controller.muteGroupCount;
     final status = controller.demo
         ? const SizedBox.shrink()
         : Text(controller.connectionLabel.toUpperCase(),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: mixerType(context, 10,
-                color: controller.demo
-                    ? ConsolePalette.of(context).amber
-                    : ConsolePalette.of(context).accent,
+                color: ConsolePalette.of(context).accent,
                 weight: FontWeight.w600));
     return Material(
         color: ConsolePalette.of(context).panel,
-        child: vertical
-            ? LayoutBuilder(builder: (context, box) {
-                final palette = ConsolePalette.of(context);
-                final outputs = controller.store.busRows;
-                final currentMix =
-                    outputs.where((output) => output.active).firstOrNull;
-                final quickOutputs = outputs
-                    .where((output) =>
-                        output.role == MixerBusRole.aux ||
-                        (output.role == MixerBusRole.main && !output.active))
-                    .toList();
-                final hasOtherOutputs =
-                    outputs.any((output) => output.role == MixerBusRole.other);
-                final wantedOutputSlots =
-                    quickOutputs.length + (hasOtherOutputs ? 1 : 0);
-                final hasOutputRows = wantedOutputSlots > 0;
-                final hasGroups = count > 0;
-                final groupRows = (count + 1) ~/ 2;
-                final hasPages = controller.pageCount > 1;
-                final hasSolo = controller.hasSolo;
-                const rowHeight = AppDesign.touchTarget;
-                const mixHeight = rowHeight + AppDesign.spaceLg;
-                const headingHeight = AppDesign.spaceXl;
-                const outputPadding = AppDesign.spaceXs;
-                final headingSpace = headingHeight *
-                    (1 + (hasGroups ? 1 : 0) + (hasOutputRows ? 1 : 0));
-                final fixedSpace = mixHeight +
-                    (hasSolo ? rowHeight : 0) +
-                    (hasPages ? rowHeight * 2 + AppDesign.spaceLg : 0) +
-                    (hasOutputRows ? outputPadding * 2 : 0);
-                final compactRows =
-                    (hasGroups ? 1 : 0) + (hasOutputRows ? 1 : 0);
-                final showHeadings =
-                    fixedSpace + headingSpace + compactRows * rowHeight <=
-                        box.maxHeight;
-                final availableRows = (box.maxHeight -
-                        fixedSpace -
-                        (showHeadings ? headingSpace : 0)) /
-                    rowHeight;
-                final groupSlots =
-                    (availableRows.floor() - (hasOutputRows ? 1 : 0))
-                        .clamp(0, groupRows);
-                final showMoreGroups = groupSlots < groupRows && groupSlots > 0;
-                final visibleGroups =
-                    ((groupSlots - (showMoreGroups ? 1 : 0)) * 2)
-                        .clamp(0, count);
-                final outputSlots = (availableRows.floor() - groupSlots)
-                    .clamp(0, wantedOutputSlots);
-                final showMoreOutputs =
-                    hasOtherOutputs || outputSlots < quickOutputs.length;
-                final visibleOutputs = (outputSlots - (showMoreOutputs ? 1 : 0))
-                    .clamp(0, quickOutputs.length);
-                final railOutputs = quickOutputs.take(visibleOutputs).toList();
-                final railOutputIds =
-                    railOutputs.map((output) => output.id).toSet();
-                final moreOutputs = outputs.where((output) =>
-                    !railOutputIds.contains(output.id) &&
-                    !(output.active && output.role == MixerBusRole.main));
-
-                Widget text(String label, double size,
-                        {Color? color, FontWeight weight = FontWeight.w400}) =>
-                    FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(label,
-                            maxLines: 1,
-                            softWrap: false,
-                            style: mixerType(context, size,
-                                color: color, weight: weight)));
-
-                Widget heading(String label) => SizedBox(
-                    height: headingHeight,
-                    child: Center(child: text(label, AppDesign.body)));
-
-                Widget button(String label, VoidCallback? onTap,
-                        {bool active = false,
-                        double size = AppDesign.controlLabel,
-                        double height = rowHeight,
-                        int maxLines = 1,
-                        Color? color,
-                        FontWeight weight = FontWeight.w400}) =>
-                    SizedBox(
-                      height: height,
-                      width: double.infinity,
-                      child: Semantics(
-                        selected: active,
-                        child: TextButton(
-                          onPressed: onTap,
-                          style: TextButton.styleFrom(
-                            backgroundColor: Colors.transparent,
-                            shape: const RoundedRectangleBorder(),
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: AppDesign.spaceXs),
-                            minimumSize: const Size(rowHeight, rowHeight),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            visualDensity: VisualDensity.standard,
-                          ),
-                          child: Text(label,
-                              maxLines: maxLines,
-                              textAlign: TextAlign.center,
-                              overflow: TextOverflow.ellipsis,
-                              style: mixerType(context, size,
-                                  color: active
-                                      ? palette.accent
-                                      : color ?? palette.mutedText,
-                                  weight: weight)),
-                        ),
-                      ),
-                    );
-
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (groupSlots > 0) ...[
-                      if (showHeadings) heading('MUTE'),
-                      ColoredBox(
-                        color: palette.background,
-                        child: Column(children: [
-                          for (var first = 0; first < visibleGroups; first += 2)
-                            Row(children: [
-                              for (var group = first; group < first + 2; group++)
-                                Expanded(
-                                    child: group >= visibleGroups
-                                        ? const SizedBox.shrink()
-                                        : MixerToggle(
-                                            label: controller.muteGroupLabel(group),
-                                            channelName: 'Mute group ${group + 1}',
-                                            on: controller.store.engine
-                                                    .muteGroups[group] ==
-                                                true,
-                                            visualHeight:
-                                                AppDesign.actionDenseHeight,
-                                            fontSize: AppDesign.smallLabel,
-                                            horizontalInset: AppDesign.spaceXs,
-                                            activeColor: palette.mute,
-                                            activeForeground: palette.onDanger,
-                                            onPressed: () => controller
-                                                .toggleMuteGroup(group))),
-                            ]),
-                          if (showMoreGroups)
-                            Builder(builder: (anchor) => button(
-                                visibleGroups == 0 ? 'Mute groups' : 'More groups',
-                                () => showMixerMuteGroups(anchor, controller),
-                                color: controller.store.engine.muteGroups.values
-                                        .any((on) => on)
-                                    ? palette.mute
-                                    : null,
-                                size: AppDesign.smallLabel)),
-                        ]),
-                      ),
-                    ],
-                    if (showHeadings) heading('MIX'),
-                    ColoredBox(
-                      color: palette.background,
-                      child: Builder(builder: (anchor) => button(
-                          currentMix?.name ?? controller.master.name,
-                          outputs.isNotEmpty
-                              ? () => showMixerBuses(anchor, controller)
-                              : null,
-                          height: mixHeight,
-                          maxLines: 2,
-                          color: palette.text,
-                          size: currentMix?.role == MixerBusRole.main
-                              ? AppDesign.dialogTitle
-                              : AppDesign.controlLabel,
-                          weight: FontWeight.w600)),
-                    ),
-                    if (outputSlots > 0) ...[
-                      if (showHeadings) heading('OUTPUTS'),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: palette.background,
-                          border: Border.all(color: palette.cap),
-                          borderRadius: AppDesign.radius,
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              vertical: outputPadding),
-                          child: Column(children: [
-                            for (final output in railOutputs)
-                              button(output.name,
-                                  () => controller.store.selectBus(output.id),
-                                  active: output.active),
-                            if (showMoreOutputs)
-                              Builder(builder: (anchor) => button(
-                                  'More outputs',
-                                  () => showMixerBuses(anchor, controller,
-                                      entries: moreOutputs),
-                                  size: AppDesign.smallLabel)),
-                          ]),
-                        ),
-                      ),
-                    ],
-                    if (hasPages) ...[
-                      Center(
-                        child: ConsoleIconButton(
-                          label: 'Previous channels',
-                          onPressed: controller.page > 0
-                              ? () => controller.nextPage(-1)
-                              : null,
-                          child: const Icon(Icons.chevron_left),
-                        ),
-                      ),
-                      SizedBox(
-                        height: AppDesign.spaceLg,
-                        child: Center(child: text(
-                            '${controller.page + 1}/${controller.pageCount}',
-                            AppDesign.smallLabel)),
-                      ),
-                      Center(
-                        child: ConsoleIconButton(
-                          label: 'Next channels',
-                          onPressed: controller.page + 1 < controller.pageCount
-                              ? () => controller.nextPage(1)
-                              : null,
-                          child: const Icon(Icons.chevron_right),
-                        ),
-                      ),
-                    ],
-                    const Spacer(),
-                    if (hasSolo)
-                      button(
-                        'Clear solos',
-                        controller.store.canClearSolos
-                            ? controller.store.clearSolos
-                            : null,
-                        size: AppDesign.smallLabel,
-                        color: palette.solo,
-                      ),
-                  ],
-                );
-              })
-            : SizedBox(
-                height: 54,
-                child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(children: [
-                      Expanded(
-                          // Long-press opens the custom layers editor.
-                          child: GestureDetector(
-                              onLongPress: () =>
-                                  showMixerLayers(context, controller),
-                              child: DropdownButtonHideUnderline(
-                                  child: DropdownButton<String>(
-                                      isExpanded: true,
-                                      dropdownColor:
-                                          ConsolePalette.of(context).chip,
-                                      value: controller.isCustomLayerActive
-                                          ? 'layer:${controller.activeLayer.id}'
-                                          : banks.any((b) =>
-                                                  b.key ==
-                                                  controller.store.bank)
-                                              ? controller.store.bank
-                                              : null,
-                                      hint: status,
-                                      style: mixerType(context, 14),
-                                      items: [
-                                        for (final b in banks)
-                                          DropdownMenuItem(
-                                              value: b.key,
-                                              child: Text(b.label,
-                                                  overflow:
-                                                      TextOverflow.ellipsis)),
-                                        for (final layer in layers)
-                                          DropdownMenuItem(
-                                              value: 'layer:${layer.id}',
-                                              child: Text(layer.name,
-                                                  overflow:
-                                                      TextOverflow.ellipsis))
-                                      ],
-                                      onChanged: (key) {
-                                        if (key == null) return;
-                                        if (key.startsWith('layer:')) {
-                                          controller
-                                              .setActiveLayer(key.substring(6));
-                                        } else {
-                                          controller.setBank(key);
-                                        }
-                                      })))),
-                      SizedBox(width: 114, child: _pager(context)),
-                      if (count > 0)
-                        Builder(builder: (anchor) => ConsoleIconButton(
-                            label: 'Mute groups',
-                            child:
-                                const Icon(Icons.volume_off_outlined, size: 20),
-                            onPressed: () =>
-                                showMixerMuteGroups(anchor, controller))),
-                    ]))));
+        child: SizedBox(
+        height: 54,
+        child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            child: Row(children: [
+              Expanded(
+                  // Long-press opens the custom layers editor.
+                  child: GestureDetector(
+                      onLongPress: () =>
+                          showMixerLayers(context, controller),
+                      child: DropdownButtonHideUnderline(
+                          child: DropdownButton<String>(
+                              isExpanded: true,
+                              dropdownColor:
+                                  ConsolePalette.of(context).chip,
+                              value: controller.isCustomLayerActive
+                                  ? 'layer:${controller.activeLayer.id}'
+                                  : banks.any((b) =>
+                                          b.key ==
+                                          controller.store.bank)
+                                      ? controller.store.bank
+                                      : null,
+                              hint: status,
+                              style: mixerType(context, 14),
+                              items: [
+                                for (final b in banks)
+                                  DropdownMenuItem(
+                                      value: b.key,
+                                      child: Text(b.label,
+                                          overflow:
+                                              TextOverflow.ellipsis)),
+                                for (final layer in layers)
+                                  DropdownMenuItem(
+                                      value: 'layer:${layer.id}',
+                                      child: Text(layer.name,
+                                          overflow:
+                                              TextOverflow.ellipsis))
+                              ],
+                              onChanged: (key) {
+                                if (key == null) return;
+                                if (key.startsWith('layer:')) {
+                                  controller
+                                      .setActiveLayer(key.substring(6));
+                                } else {
+                                  controller.setBank(key);
+                                }
+                              })))),
+              SizedBox(width: 114, child: _pager(context)),
+              if (controller.muteGroupCount > 0)
+                Builder(builder: (anchor) => ConsoleIconButton(
+                    label: 'Mute groups',
+                    child:
+                        const Icon(Icons.volume_off_outlined, size: 20),
+                    onPressed: () =>
+                        showMixerMuteGroups(anchor, controller))),
+            ]))));
   }
 }
 

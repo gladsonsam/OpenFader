@@ -556,7 +556,7 @@ class _MixerPageState extends State<MixerPage> {
                               ),
                       ),
                       if (!sideRail && !mobile)
-                        MixerBanks(controller: controller, vertical: false),
+                        MixerBanks(controller: controller),
                     ],
                   ),
                 ),

@@ -142,11 +142,9 @@ class MixerController extends ChangeNotifier {
   }
   bool get demo => store.engine.driver == 'sim';
   bool get connected => store.engine.connected;
-  String get connectionLabel => demo
-      ? 'Demo'
-      : connected
-          ? (store.engine.model.isEmpty ? 'Connected' : store.engine.model)
-          : 'Disconnected';
+  String get connectionLabel => connected
+      ? (store.engine.model.isEmpty ? 'Connected' : store.engine.model)
+      : 'Disconnected';
   String get connectionDisplayName {
     final model = store.engine.model.trim();
     // Use the identity reported by the provider. One protocol can serve
