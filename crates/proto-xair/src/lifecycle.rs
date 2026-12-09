@@ -407,11 +407,11 @@ impl XAirDriver {
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
-                        super::target_solo::invalidate(&target_solo, connection);
+                        super::prefs::invalidate_rows(&target_solo, connection);
                         for cache in [&usb_interface, &safe_levels, &clock_rate, &midi_setup] {
                             super::prefs::invalidate(cache, connection);
                         }
-                        super::mute_behavior::invalidate(&mute_behavior, connection);
+                        super::prefs::invalidate_rows(&mute_behavior, connection);
                         eprintln!(
                             "xair: control receive lagged {n}; requesting bounded reconciliation"
                         );
