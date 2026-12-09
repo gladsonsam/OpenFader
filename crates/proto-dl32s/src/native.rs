@@ -102,6 +102,16 @@ impl Dl32sDriver {
 }
 
 impl NativeCache {
+    /// Drop the stored index and every observed slot position.
+    pub(super) fn forget_library(&mut self) {
+        self.library_index = None;
+        self.view.slots.clear();
+        self.view.current = None;
+        self.view.received = false;
+        self.view.complete = false;
+        self.library_revision += 1;
+    }
+
     pub(super) fn latest_snapshot(&self) -> Option<u32> {
         self.snapshot_ingress
             .as_ref()

@@ -27,13 +27,26 @@ impl Dl32sDriver {
         } else {
             vec![]
         };
+        let mut operations = vec![
+            "inspect",
+            "read_show",
+            "refresh",
+            "export_file",
+            "inspect_file",
+        ];
+        if connected && cache.library_show_info.is_some() {
+            operations.extend(["recall", "rename"]);
+            if cache.library_index.is_some() {
+                operations.extend(["store", "replace", "delete"]);
+            }
+        }
         Some(json!({
             "authority":"mixer", "label":"DL32S current show", "connected":connected,
             "generation":generation, "revision":cache.library_revision,
             "capacity":99, "default_slot":0, "complete":connected && cache.library_index.is_some(),
             "source":if cache.library_index.is_some() {"stored_show"} else {"desk_push"},
             "stored_index":if connected {cache.library_index.clone()} else {None}, "show_identity":if connected {cache.library_show_info.clone()} else {None},
-            "operations":if connected && cache.library_show_info.is_some() {if cache.library_index.is_some() {vec!["inspect","read_show","refresh","export_file","inspect_file","recall","rename","store","replace","delete"]} else {vec!["inspect","read_show","refresh","export_file","inspect_file","recall","rename"]}} else {vec!["inspect","read_show","refresh","export_file","inspect_file"]},
+            "operations":operations,
             "slots":slots,
             "current":if connected {cache.latest_snapshot()} else {None},
             "limitations":"Stored index is complete only after a validated ZIP read. Store captures native current state; readback verifies stored files, not every current edit or safes. Default 0 is protected; delete compacts positions. Firmware restore remains unproved. Export preserves the original stored-show archive; importing inspects a file without writing the mixer. Names use a conservative 63-byte UTF-8 envelope, not an asserted native UI character limit."
@@ -64,6 +77,13 @@ impl Dl32sDriver {
             }
             ok
         };
+        let unconfirmed = || {
+            if dispatched.load(Ordering::Acquire) {
+                "uncertain"
+            } else {
+                "rejected"
+            }
+        };
         match action["op"].as_str() {
             Some("read_show") => {
                 let info = session
@@ -84,13 +104,8 @@ impl Dl32sDriver {
                     if cache.library_show_info.as_ref() != Some(&info.body) {
                         // Previously observed names cannot be reassigned to a
                         // different (or previously unidentified) native show.
-                        cache.library_index = None;
-                        cache.view.slots.clear();
-                        cache.view.current = None;
-                        cache.view.received = false;
-                        cache.view.complete = false;
+                        cache.forget_library();
                         cache.view.error = None;
-                        cache.library_revision += 1;
                     }
                     cache.library_show_info = Some(info.body);
                 }
@@ -191,11 +206,7 @@ impl Dl32sDriver {
                         Value::Null,
                     ),
                     Err(e) => receipt(
-                        if dispatched.load(Ordering::Acquire) {
-                            "uncertain"
-                        } else {
-                            "rejected"
-                        },
+                        unconfirmed(),
                         format!("Show archive unconfirmed: {e}"),
                         Value::Null,
                     ),
@@ -283,13 +294,8 @@ impl Dl32sDriver {
                 .await;
                 // No cached positions survive a failed/compacting mutation.
                 let mut cache = self.native.lock().unwrap();
-                cache.library_index = None;
+                cache.forget_library();
                 cache.library_show_info = None;
-                cache.view.slots.clear();
-                cache.view.current = None;
-                cache.view.received = false;
-                cache.view.complete = false;
-                cache.library_revision += 1;
                 match outcome {
                     Ok((updated, info, name_witness)) => {
                         publish_history_names(session, name_witness.as_ref(), &updated);
@@ -299,11 +305,7 @@ impl Dl32sDriver {
                         Ok(receipt("confirmed", "Stored snapshot index and unchanged snapshot bytes verified by ZIP readback. Native current-edit coverage and firmware restart persistence are not certified. Inspect positions again after delete; no automatic retry.", self.library_inventory().unwrap_or(Value::Null)))
                     }
                     Err(error) => Ok(receipt(
-                        if dispatched.load(Ordering::Acquire) {
-                            "uncertain"
-                        } else {
-                            "rejected"
-                        },
+                        unconfirmed(),
                         format!(
                             "Snapshot change unconfirmed: {error}. Inspect again; do not replay."
                         ),
@@ -359,14 +361,9 @@ impl Dl32sDriver {
                 if identity != &bytes {
                     {
                         let mut cache = self.native.lock().unwrap();
+                        cache.forget_library();
                         cache.library_show_info = None;
-                        cache.library_index = None;
-                        cache.view.slots.clear();
-                        cache.view.current = None;
-                        cache.view.received = false;
-                        cache.view.complete = false;
                         cache.view.error = None;
-                        cache.library_revision += 1;
                     }
                     return Ok(receipt("rejected", "Native show identity changed. Nothing was mutated. Inspect and read identity again.", Value::Null));
                 }
@@ -388,11 +385,7 @@ impl Dl32sDriver {
                 let mut pushes = pushes.into_inner().unwrap();
                 if let Err(e) = result {
                     return Ok(receipt(
-                        if dispatched.load(Ordering::Acquire) {
-                            "uncertain"
-                        } else {
-                            "rejected"
-                        },
+                        unconfirmed(),
                         format!("Recall unconfirmed: {e}"),
                         Value::Null,
                     ));
