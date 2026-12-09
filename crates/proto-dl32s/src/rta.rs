@@ -101,7 +101,7 @@ impl Dl32sDriver {
             Some(StripId(32..=33)) => Some(5000.0),
             _ => None,
         };
-        if selector.is_none() {
+        let Some(selector) = selector else {
             if let Some(old) = lease.take() {
                 // Restore enable first, then source, guarded at each step.
                 for id in ["enable", "source"] {
@@ -120,7 +120,7 @@ impl Dl32sDriver {
                 "Analyzer source is unavailable for this strip"
             );
             return Ok(());
-        }
+        };
         anyhow::ensure!(
             !owner.is_empty(),
             "Analyzer acquisition requires a client owner"
@@ -130,8 +130,7 @@ impl Dl32sDriver {
             .map_or_else(|| rows.clone(), |old| old.original.clone());
         *lease = None;
         // A failed/uncertain write must not grant restoration ownership.
-        self.analyzer_write(&mut rows, "source", selector.expect("checked"))
-            .await?;
+        self.analyzer_write(&mut rows, "source", selector).await?;
         self.analyzer_write(&mut rows, "enable", 1.0).await?;
         *lease = Some(Lease {
             owner: owner.into(),
