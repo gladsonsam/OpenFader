@@ -8,11 +8,6 @@ import '../design.dart';
 import '../mixer_layers.dart';
 import '../store.dart' show CustomMixerView;
 
-/// Channel catalog for the layer editor, from live surface strips. The
-/// master strip is never part of a layer - it stays fixed on the mixer page.
-List<LayerChannelOption> layerChannelOptionsOf(MixerController controller) =>
-    controller.layerChannels;
-
 /// Shared spacing for the mixer layers surface and its persistent bar. Visual
 /// padding stays inside these insets while every control keeps its 44-point
 /// touch target.
@@ -25,8 +20,6 @@ abstract final class MixerLayerMetrics {
       EdgeInsets.symmetric(horizontal: inset, vertical: tightGap);
   static const EdgeInsets headingPadding =
       EdgeInsets.fromLTRB(inset, AppDesign.spaceLg, inset, tightGap);
-  static const EdgeInsets rowPadding =
-      EdgeInsets.symmetric(horizontal: inset, vertical: tightGap);
 }
 
 String _optionName(List<LayerChannelOption> channels, String key) {

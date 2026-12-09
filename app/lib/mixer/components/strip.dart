@@ -82,11 +82,7 @@ class _MixerStripState extends State<MixerStrip> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final g = MixerGeometry(
-        phone: compact,
-        width: box.maxWidth,
-        height: box.maxHeight,
-      );
+      final g = MixerGeometry(phone: compact, height: box.maxHeight);
       final layout = PrefsService.instance.stripLayout;
       final ch = channel;
       final shortSurface = box.maxHeight < 800;

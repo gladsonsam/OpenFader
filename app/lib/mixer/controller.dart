@@ -1,7 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
-import '../palette.dart';
 import '../engine.dart';
 import '../core/channel_name.dart';
 import '../core/mixer_provider_policy.dart';
@@ -235,14 +233,6 @@ class MixerController extends ChangeNotifier {
             ),
       ];
 
-  List<LayerChannelOption> get addableLayerChannels {
-    final present = editableChannelKeys.toSet();
-    return [
-      for (final option in layerChannels)
-        if (!present.contains(option.key)) option,
-    ];
-  }
-
   LayerChannelOption? channelOptionFor(String key) {
     for (final option in layerChannels) {
       if (option.key == key) return option;
@@ -415,14 +405,6 @@ class MixerController extends ChangeNotifier {
       .firstOrNull;
 
   int? get masterIdentityChannel => _masterStrip?.ch;
-
-  /// Resolve the selected destination's native colour with the same fallback
-  /// used by its nameplate, including providers' explicit uncoloured choice.
-  Color masterColor(ConsolePalette palette) {
-    final choice = master.colorChoice;
-    if (choice == null) return palette.bus;
-    return choice.rgb == null ? palette.panel : Color(0xff000000 | choice.rgb!);
-  }
 
   MixerChannel get master {
     final target = store.masterProcessingTarget;
@@ -880,30 +862,6 @@ class MixerController extends ChangeNotifier {
     if (layer.isAll) return;
     await _saveEditableLayer(
         layer.copyWith(channelKeys: List.unmodifiable(clean)));
-  }
-
-  Future<void> addEditableChannel(String key) async {
-    final keys = editableChannelKeys;
-    if (keys.contains(key)) return;
-    await saveEditableChannelKeys([...keys, key]);
-  }
-
-  Future<void> removeEditableChannel(String key) async {
-    final keys = editableChannelKeys;
-    if (!keys.contains(key)) return;
-    await saveEditableChannelKeys([...keys]..remove(key));
-  }
-
-  Future<void> reorderEditableChannel(
-      String key, int oldIndex, int newIndex) async {
-    final visible = channels.map((channel) => channel.key).toList();
-    final from = visible.indexOf(key);
-    if (from < 0) return;
-    final moved = visible.removeAt(from);
-    final target = newIndex.clamp(0, visible.length);
-    visible.insert(target, moved);
-    await saveEditableChannelKeys(
-        mergeVisibleOrder(editableChannelKeys, visible));
   }
 
   Future<void> _saveEditableLayer(MixerLayer layer) async {
