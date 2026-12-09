@@ -8,6 +8,8 @@ import '../core/scenes_store.dart';
 import '../widgets/native_library.dart';
 import '../ui/console.dart';
 
+String _slotNumber(int number) => number.toString().padLeft(3, '0');
+
 class U4ScenesPage extends StatefulWidget {
   final ScenesStore store;
 
@@ -67,7 +69,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
     _confirm(
         title: 'Recall snapshot?',
         body: 'Request recall of OpenFader snapshot '
-            '${entry.number.toString().padLeft(3, '0')} “${entry.name}”? '
+            '${_slotNumber(entry.number)} “${entry.name}”? '
             'This may change mixer settings. Mixer value verification '
             'is unavailable here.',
         label: 'Recall',
@@ -213,7 +215,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                       'numbered snapshots from the OpenFader '
                                       'engine library? This cannot be undone. '
                                       'Named shows are separate.\n\n'
-                                      '${store.entries.map((e) => '${e.number.toString().padLeft(3, '0')} “${e.name}”').join('\n')}',
+                                      '${store.entries.map((e) => '${_slotNumber(e.number)} “${e.name}”').join('\n')}',
                                   label: 'Clear all',
                                   action: store.clearAll),
                         ),
@@ -315,7 +317,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                     Row(
                                       children: [
                                         Text(
-                                          e.number.toString().padLeft(3, '0'),
+                                          _slotNumber(e.number),
                                           style: TextStyle(
                                               fontSize: AppDesign.minorText,
                                               fontWeight: FontWeight.w700,
@@ -330,8 +332,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                                         ConsoleTextRole.micro,
                                                         weight: FontWeight.w700)
                                                     .copyWith(
-                                                        color: ConsolePalette
-                                                                .of(context)
+                                                        color: palette
                                                             .meterGreen)),
                                           ),
                                       ],
@@ -385,7 +386,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                                   title: 'Delete snapshot?',
                                                   body: 'Delete OpenFader '
                                                       'snapshot '
-                                                      '${e.number.toString().padLeft(3, '0')} '
+                                                      '${_slotNumber(e.number)} '
                                                       '“${e.name}”? This '
                                                       'cannot be undone.',
                                                   label: 'Delete',
