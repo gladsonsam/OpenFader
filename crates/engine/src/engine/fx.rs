@@ -413,7 +413,6 @@ impl Engine {
     }
 }
 
-/// Map a sim slot's positional param vector onto design param ids.
 /// Design-rack rows mirrored from the driver's in-memory rack.
 fn design_rows(drv: &dyn DynDriver) -> Vec<FxSlotRt> {
     drv.fx_snapshot()
@@ -442,6 +441,7 @@ fn placeholder_rows(count: usize) -> Vec<FxSlotRt> {
         .collect()
 }
 
+/// Map a sim slot's positional param vector onto design param ids.
 pub(super) fn param_vec_to_map(fx_type: &str, values: &[f32]) -> BTreeMap<String, f32> {
     match openfader_core::fx::fx_type_meta(fx_type) {
         Some(meta) => meta
