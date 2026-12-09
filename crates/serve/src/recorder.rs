@@ -32,18 +32,15 @@ fn matches_interface_name(
     descriptor: &openfader_engine::drivers::RecorderDescriptor,
     device: &openfader_audio::DeviceInfo,
 ) -> bool {
-    let words: Vec<_> = device
-        .name
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .map(str::to_ascii_lowercase)
-        .collect();
-    descriptor.interface_names.iter().any(|name| {
-        let wanted: Vec<_> = name
-            .split(|c: char| !c.is_alphanumeric())
+    fn tokens(name: &str) -> Vec<String> {
+        name.split(|c: char| !c.is_alphanumeric())
             .filter(|s| !s.is_empty())
             .map(str::to_ascii_lowercase)
-            .collect();
+            .collect()
+    }
+    let words = tokens(&device.name);
+    descriptor.interface_names.iter().any(|name| {
+        let wanted = tokens(name);
         !wanted.is_empty() && words.windows(wanted.len()).any(|part| part == wanted)
     })
 }
@@ -128,6 +125,18 @@ pub struct Recorder {
     tx: tokio::sync::mpsc::UnboundedSender<(Value, oneshot::Sender<Value>)>,
 }
 
+/// A symlink, or on Windows any reparse point.
+fn is_linked(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    let linked = {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x400 != 0
+    };
+    #[cfg(not(windows))]
+    let linked = meta.file_type().is_symlink();
+    linked
+}
+
 fn take_storage_bytes(root: &Path, id: &str) -> std::io::Result<u64> {
     let mut components = Path::new(id).components();
     if !matches!(components.next(), Some(std::path::Component::Normal(_)))
@@ -135,15 +144,7 @@ fn take_storage_bytes(root: &Path, id: &str) -> std::io::Result<u64> {
     {
         return Err(std::io::Error::other("Invalid take identity"));
     }
-    let entry = std::fs::symlink_metadata(root.join(id))?;
-    #[cfg(windows)]
-    let linked = {
-        use std::os::windows::fs::MetadataExt;
-        entry.file_attributes() & 0x400 != 0
-    };
-    #[cfg(not(windows))]
-    let linked = entry.file_type().is_symlink();
-    if linked {
+    if is_linked(&std::fs::symlink_metadata(root.join(id))?) {
         return Err(std::io::Error::other("Take storage must not be linked"));
     }
     let base = root.canonicalize()?;
@@ -159,14 +160,7 @@ fn take_storage_bytes(root: &Path, id: &str) -> std::io::Result<u64> {
             return Err(std::io::Error::other("Take metadata scan limit reached"));
         }
         let meta = std::fs::symlink_metadata(&path)?;
-        #[cfg(windows)]
-        let linked = {
-            use std::os::windows::fs::MetadataExt;
-            meta.file_attributes() & 0x400 != 0
-        };
-        #[cfg(not(windows))]
-        let linked = meta.file_type().is_symlink();
-        if linked {
+        if is_linked(&meta) {
             return Err(std::io::Error::other(
                 "Take metadata contains a linked path",
             ));
@@ -313,20 +307,15 @@ fn same_device(a: &openfader_audio::DeviceInfo, b: &openfader_audio::DeviceInfo)
 fn read_device_preference(
     root: &std::path::Path,
 ) -> Result<Option<(openfader_audio::DeviceInfo, Vec<String>)>, String> {
-    use std::io::Read;
-    let mut file = match std::fs::File::open(root.join("audio-device.json")) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("Cannot read saved audio interface: {e}")),
+    let Some(bytes) = read_preference(
+        &root.join("audio-device.json"),
+        131072,
+        "Cannot read saved audio interface",
+        "Saved audio interface preference is too large",
+    )?
+    else {
+        return Ok(None);
     };
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(131073)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > 131072 {
-        return Err("Saved audio interface preference is too large".into());
-    }
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "Saved audio interface preference is invalid".to_string())?;
     let device: openfader_audio::DeviceInfo = serde_json::from_value(value["device"].clone())
@@ -348,11 +337,49 @@ fn write_device_preference(
     device: &openfader_audio::DeviceInfo,
     names: &[String],
 ) -> Result<(), String> {
+    write_preference(
+        root,
+        "audio-device",
+        &json!({"device":device,"channel_names":names}),
+        "Cannot save audio interface",
+    )
+}
+
+/// Read a preference file of at most `limit` bytes; `None` when it is absent.
+fn read_preference(
+    path: &Path,
+    limit: u64,
+    read_error: &str,
+    too_large: &str,
+) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let file = match std::fs::File::open(path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("{read_error}: {e}")),
+    };
+    let mut bytes = Vec::new();
+    file.take(limit + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large.into());
+    }
+    Ok(Some(bytes))
+}
+
+/// Atomically replace `<root>/<name>.json` with `value` and a trailing newline.
+fn write_preference(
+    root: &Path,
+    name: &str,
+    value: &Value,
+    save_error: &str,
+) -> Result<(), String> {
     use std::io::Write;
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
     let temp = root.join(format!(
-        ".audio-device-{}-{}.tmp",
+        ".{name}-{}-{}.tmp",
         std::process::id(),
         NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     ));
@@ -361,11 +388,10 @@ fn write_device_preference(
             .write(true)
             .create_new(true)
             .open(&temp)?;
-        serde_json::to_writer(&mut file, &json!({"device":device,"channel_names":names}))
-            .map_err(std::io::Error::other)?;
+        serde_json::to_writer(&mut file, value).map_err(std::io::Error::other)?;
         file.write_all(b"\n")?;
         file.sync_all()?;
-        std::fs::rename(&temp, root.join("audio-device.json"))?;
+        std::fs::rename(&temp, root.join(format!("{name}.json")))?;
         #[cfg(unix)]
         std::fs::File::open(root)?.sync_all()?;
         Ok(())
@@ -373,7 +399,7 @@ fn write_device_preference(
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
-    result.map_err(|e| format!("Cannot save audio interface: {e}"))
+    result.map_err(|e| format!("{save_error}: {e}"))
 }
 
 // Monitor preferences are one versioned document beside the capture-device
@@ -387,20 +413,15 @@ struct SavedMonitor {
     config: openfader_audio::monitor::MonitorConfig,
 }
 fn read_monitor_preference(root: &Path) -> Result<Option<SavedMonitor>, String> {
-    use std::io::Read;
-    let mut file = match std::fs::File::open(root.join("monitor-config.json")) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("Cannot read saved monitor configuration: {e}")),
+    let Some(bytes) = read_preference(
+        &root.join("monitor-config.json"),
+        262144,
+        "Cannot read saved monitor configuration",
+        "Saved monitor configuration is too large",
+    )?
+    else {
+        return Ok(None);
     };
-    let mut bytes = Vec::new();
-    file.by_ref()
-        .take(262145)
-        .read_to_end(&mut bytes)
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > 262144 {
-        return Err("Saved monitor configuration is too large".into());
-    }
     let value: Value = serde_json::from_slice(&bytes)
         .map_err(|_| "Saved monitor configuration is invalid".to_string())?;
     if value["schema"].as_u64() != Some(u64::from(MONITOR_CONFIG_SCHEMA)) {
@@ -429,39 +450,16 @@ fn write_monitor_preference(
     input: &openfader_audio::DeviceInfo,
     config: &openfader_audio::monitor::MonitorConfig,
 ) -> Result<(), String> {
-    use std::io::Write;
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    std::fs::create_dir_all(root).map_err(|e| e.to_string())?;
-    let temp = root.join(format!(
-        ".monitor-config-{}-{}.tmp",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    let result = (|| -> std::io::Result<()> {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temp)?;
-        serde_json::to_writer(
-            &mut file,
-            &json!({
-                "schema":MONITOR_CONFIG_SCHEMA,
-                "input_device":input,
-                "config":config,
-            }),
-        )
-        .map_err(std::io::Error::other)?;
-        file.write_all(b"\n")?;
-        file.sync_all()?;
-        std::fs::rename(&temp, root.join("monitor-config.json"))?;
-        #[cfg(unix)]
-        std::fs::File::open(root)?.sync_all()?;
-        Ok(())
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result.map_err(|e| format!("Cannot save monitor configuration: {e}"))
+    write_preference(
+        root,
+        "monitor-config",
+        &json!({
+            "schema":MONITOR_CONFIG_SCHEMA,
+            "input_device":input,
+            "config":config,
+        }),
+        "Cannot save monitor configuration",
+    )
 }
 #[cfg(windows)]
 fn list_monitor_outputs(
