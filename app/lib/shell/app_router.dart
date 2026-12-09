@@ -690,13 +690,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  void _leaveTab() {
+    _settings.cancelTalkback();
+    _channelFocus.value = null;
+    _fxReadout.value = null;
+    _fxReadoutSession = null;
+  }
+
   void _go(AppTab t, {bool openLayers = false}) {
-    if (t != _tab) {
-      _settings.cancelTalkback();
-      _channelFocus.value = null;
-      _fxReadout.value = null;
-      _fxReadoutSession = null;
-    }
+    if (t != _tab) _leaveTab();
     if (t == AppTab.scenes) widget.store.refreshLocalLibrary();
     setState(() {
       if (t == AppTab.settings && _tab != AppTab.settings) {
@@ -714,11 +716,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _openConnectionsHome() {
-    _settings.cancelTalkback();
-    _channelFocus.value = null;
-    _fxReadout.value = null;
-    _fxReadoutSession = null;
+    _leaveTab();
     setState(() {
+
       _tab = AppTab.mixer;
       _openLayersOnMixer = false;
       _showStart = true;
