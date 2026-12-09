@@ -58,6 +58,9 @@ pub const SIM_STRIPS: usize = SIM_CHANNELS
     + SIM_DCAS
     + SIM_RETURNS;
 
+/// Global index of the Main LR strip.
+const MAIN_STRIP: usize = 72;
+
 pub const SIM_TOPOLOGY: [StripFamily; 9] = [
     StripFamily {
         key: "ch",
@@ -346,28 +349,27 @@ pub const STUDIO_BUS_FADERS: [f32; 8] = [0.749756, 0.749756, 0.749756, 1.0, 1.0,
 /// Owner's desk-as-found main LR fader (`/lr/mix/fader`, ON/unmuted).
 pub const STUDIO_MAIN: f32 = 0.749756;
 
+fn strip(id: usize, name: String, pan: f32, fader: f32, mute: bool) -> ChannelStrip {
+    let mut s = ChannelStrip::new(id as u16, name);
+    s.pan = pan;
+    s.fader = fader;
+    s.mute = mute;
+    s
+}
+
 fn default_strips_for(preset: SimPreset) -> Vec<ChannelStrip> {
     let mut v = Vec::with_capacity(SIM_STRIPS);
+    let channel_names: &[&str] = match preset {
+        SimPreset::Generic => &[],
+        SimPreset::Demo => &DEMO_CHANNELS,
+        SimPreset::Xr18 => &XR18_CHANNELS,
+        SimPreset::Dl32s => &DL32S_CHANNELS,
+        SimPreset::Studio => &STUDIO_CHANNELS,
+    };
     for i in 0..SIM_CHANNELS {
-        let name = match preset {
-            SimPreset::Generic => format!("CH{:02}", i + 1),
-            SimPreset::Demo => DEMO_CHANNELS
-                .get(i)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("CH{:02}", i + 1)),
-            SimPreset::Xr18 => XR18_CHANNELS
-                .get(i)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("CH{:02}", i + 1)),
-            SimPreset::Dl32s => DL32S_CHANNELS
-                .get(i)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("CH{:02}", i + 1)),
-            SimPreset::Studio => STUDIO_CHANNELS
-                .get(i)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("CH{:02}", i + 1)),
-        };
+        let name = channel_names
+            .get(i)
+            .map_or_else(|| format!("CH{:02}", i + 1), |s| s.to_string());
         let mut s = ChannelStrip::new(i as u16, name);
         // Engineering pan (catalogue `-100..=+100`, `0.0` = centre), not
         // the legacy `0.5`-centre position scale; seeded with a spread so
@@ -395,77 +397,52 @@ fn default_strips_for(preset: SimPreset) -> Vec<ChannelStrip> {
         }
         v.push(s);
     }
+    let bus_names: &[&str] = match preset {
+        SimPreset::Generic => &[],
+        SimPreset::Studio => &STUDIO_BUSES,
+        _ => &PRESET_BUSES,
+    };
     for b in 0..SIM_BUSES {
-        let bus_name = match preset {
-            SimPreset::Generic => format!("BUS{}", b + 1),
-            SimPreset::Studio => STUDIO_BUSES
-                .get(b)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("BUS{}", b + 1)),
-            _ => PRESET_BUSES
-                .get(b)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|| format!("BUS{}", b + 1)),
-        };
-        let mut s = ChannelStrip::new((SIM_CHANNELS + b) as u16, bus_name);
-        s.pan = 0.0;
-        s.fader = match preset {
+        let name = bus_names
+            .get(b)
+            .map_or_else(|| format!("BUS{}", b + 1), |s| s.to_string());
+        let fader = match preset {
             SimPreset::Studio => STUDIO_BUS_FADERS.get(b).copied().unwrap_or(0.75),
             _ => 0.75,
         };
-        s.mute = false;
-        v.push(s);
+        v.push(strip(SIM_CHANNELS + b, name, 0.0, fader, false));
     }
     // Extended families (new in v2; parked spare scene for every preset so
     // indices 0..40 keep their historic meaning and new strips still answer
     // the first poll with plausible values).
     for i in 0..SIM_INPUTS_EXT {
-        let mut s = ChannelStrip::new(
-            (SIM_CHANNELS + SIM_BUSES + i) as u16,
-            format!("CH{:02}", 33 + i),
-        );
-        s.pan = seed_pan(32 + i, &s.name);
-        s.fader = 0.0;
-        s.mute = true;
-        v.push(s);
+        let name = format!("CH{:02}", 33 + i);
+        let pan = seed_pan(32 + i, &name);
+        v.push(strip(SIM_CHANNELS + SIM_BUSES + i, name, pan, 0.0, true));
     }
     for i in 0..SIM_RETS {
-        let mut s = ChannelStrip::new((56 + i) as u16, format!("FXR{}", i + 1));
-        s.pan = 0.0;
-        s.fader = 0.75;
-        s.mute = false;
-        v.push(s);
+        v.push(strip(56 + i, format!("FXR{}", i + 1), 0.0, 0.75, false));
     }
     for i in 0..SIM_FXSNDS {
-        let mut s = ChannelStrip::new((60 + i) as u16, format!("FXS{}", i + 1));
-        s.pan = 0.0;
-        s.fader = 0.75;
-        s.mute = false;
-        v.push(s);
+        v.push(strip(60 + i, format!("FXS{}", i + 1), 0.0, 0.75, false));
     }
     for i in 0..SIM_MTX {
-        let mut s = ChannelStrip::new((64 + i) as u16, format!("MTX{}", i + 1));
-        s.pan = if i % 2 == 0 { -20.0 } else { 20.0 };
-        s.fader = 0.75;
-        s.mute = false;
-        v.push(s);
+        let pan = if i % 2 == 0 { -20.0 } else { 20.0 };
+        v.push(strip(64 + i, format!("MTX{}", i + 1), pan, 0.75, false));
     }
-    {
-        let mut s = ChannelStrip::new(72, "MAIN".to_string());
-        s.pan = 0.0;
-        s.fader = match preset {
-            SimPreset::Studio => STUDIO_MAIN,
-            _ => 0.8,
-        };
-        s.mute = false;
-        v.push(s);
-    }
+    let main_fader = match preset {
+        SimPreset::Studio => STUDIO_MAIN,
+        _ => 0.8,
+    };
+    v.push(strip(
+        MAIN_STRIP,
+        "MAIN".to_string(),
+        0.0,
+        main_fader,
+        false,
+    ));
     for i in 0..SIM_DCAS {
-        let mut s = ChannelStrip::new((73 + i) as u16, format!("VCA{}", i + 1));
-        s.pan = 0.0;
-        s.fader = 0.75;
-        s.mute = false;
-        v.push(s);
+        v.push(strip(73 + i, format!("VCA{}", i + 1), 0.0, 0.75, false));
     }
     for i in 0..SIM_RETURNS {
         v.push(ChannelStrip::new(
@@ -519,6 +496,15 @@ fn seed_pan(idx: usize, name: &str) -> f32 {
     }
 }
 
+/// Catalogue defaults for every id that is not strip-backed.
+fn catalogue_defaults() -> HashMap<String, ParamValue> {
+    openfader_core::params::CATALOGUE
+        .iter()
+        .filter(|def| !matches!(def.id, "fader" | "mute" | "name" | "pan"))
+        .map(|def| (def.id.to_string(), def.default.as_param_value()))
+        .collect()
+}
+
 /// Seeded param-plane state for one strip: every non-strip-backed catalogue
 /// id (`gain` … `fx4_mute`) gets a plausible live-desk value, so
 /// `get_param` answers from the first poll, no "unset optionals skipped".
@@ -526,17 +512,8 @@ fn seed_pan(idx: usize, name: &str) -> f32 {
 /// they live in [`ChannelStrip`]. Writes via `set_param` overwrite these
 /// seeds and read back bit-exact.
 fn seed_params_for(idx: usize, name: &str) -> HashMap<String, ParamValue> {
-    use openfader_core::params::CATALOGUE;
-    let mut m: HashMap<String, ParamValue> = HashMap::new();
     // Catalogue defaults first, then a plausible scene on top.
-    for def in CATALOGUE {
-        match def.id {
-            "fader" | "mute" | "name" | "pan" => {}
-            id => {
-                m.insert(id.to_string(), def.default.as_param_value());
-            }
-        }
-    }
+    let mut m = catalogue_defaults();
     let role = chan_role(name);
     let f = ParamValue::Float;
     let b = ParamValue::Bool;
@@ -714,17 +691,8 @@ fn seed_params_for(idx: usize, name: &str) -> HashMap<String, ParamValue> {
 /// for alternate buses/matrices + main, sends untouched, out of scope).
 /// DCA strips only ever answer fader/mute/name/color (scopes); the extra
 /// seeds are harmless (hidden by the scope check in `get_param`).
-fn seed_params_for_family(idx: usize, name: &str, kind: StripKind) -> HashMap<String, ParamValue> {
-    use openfader_core::params::CATALOGUE;
-    let mut m: HashMap<String, ParamValue> = HashMap::new();
-    for def in CATALOGUE {
-        match def.id {
-            "fader" | "mute" | "name" | "pan" => {}
-            id => {
-                m.insert(id.to_string(), def.default.as_param_value());
-            }
-        }
-    }
+fn seed_params_for_family(idx: usize, kind: StripKind) -> HashMap<String, ParamValue> {
+    let mut m = catalogue_defaults();
     // Extended inputs and returns start unpatched, using the same canonical
     // label as clear_patch so routing and snapshot round trips stay exact.
     if kind == StripKind::In || kind == strip_schema::RETURN_KIND {
@@ -780,7 +748,6 @@ fn seed_params_for_family(idx: usize, name: &str, kind: StripKind) -> HashMap<St
     m.insert("comp_thr".into(), f(if compressed { -20.0 } else { -10.0 }));
     m.insert("comp_ratio".into(), f(if compressed { 4.0 } else { 2.0 }));
     m.insert("comp_makeup".into(), f(if compressed { 3.0 } else { 0.0 }));
-    let _ = name;
     m
 }
 
@@ -872,8 +839,7 @@ fn first_supporting_strip(id: &str) -> Option<StripId> {
     None
 }
 
-fn default_fx_for(preset: SimPreset) -> Vec<SimFxSlot> {
-    let _ = preset;
+fn default_fx() -> Vec<SimFxSlot> {
     openfader_core::fx::DESIGN_FX_DEFAULT_TYPES
         .iter()
         .enumerate()
@@ -985,7 +951,7 @@ impl SimDriver {
                     }
                     values
                 } else {
-                    seed_params_for_family(i, &s.name, kind)
+                    seed_params_for_family(i, kind)
                 }
             })
             .collect();
@@ -1009,7 +975,7 @@ impl SimDriver {
             connected: RwLock::new(false),
             preset,
             native_library: RwLock::new(Default::default()),
-            fx: RwLock::new(default_fx_for(preset)),
+            fx: RwLock::new(default_fx()),
             subgroups: RwLock::new([(0.0, false); SIM_SUBGROUPS]),
             mute_groups: RwLock::new([false; SIM_MUTE_GROUPS]),
             sub_assign: RwLock::new(HashMap::new()),
@@ -1034,6 +1000,23 @@ impl SimDriver {
             anyhow::bail!("sim: pan {v} out of range -100..=100");
         }
         Ok(v)
+    }
+
+    /// Main strips carry `balance`; `pan` follows its catalogue scopes. Both
+    /// are stored in the strip's pan.
+    fn check_pan_scope(param: &str, kind: StripKind) -> anyhow::Result<()> {
+        let supported = if param == "balance" {
+            kind == StripKind::Main
+        } else {
+            strip_schema::supports(
+                openfader_core::params::find("pan").expect("catalogue has pan"),
+                kind,
+            )
+        };
+        if !supported {
+            anyhow::bail!("sim: {param} out of scope for {kind:?} strips");
+        }
+        Ok(())
     }
 
     fn read(&self) -> RwLockReadGuard<'_, Vec<ChannelStrip>> {
@@ -1220,6 +1203,16 @@ impl SimDriver {
         Ok((slot - 1) as usize)
     }
 
+    /// Position of `id` in the parameter table of the slot's FX type.
+    fn fx_param_pos(slot: u8, fx_type: &str, id: &str) -> anyhow::Result<usize> {
+        let meta = openfader_core::fx::fx_type_meta(fx_type)
+            .ok_or_else(|| anyhow::anyhow!("sim: fx slot {slot} has unknown type"))?;
+        meta.params
+            .iter()
+            .position(|p| p.id == id)
+            .ok_or_else(|| anyhow::anyhow!("sim: unknown fx param {id:?} for {}", meta.label))
+    }
+
     pub fn fx_slots(&self) -> Vec<SimFxSlot> {
         self.fx.read().expect("sim fx poisoned").clone()
     }
@@ -1248,12 +1241,7 @@ impl SimDriver {
         }
         let i = self.fx_idx(slot)?;
         let mut fx = self.fx.write().expect("sim fx poisoned");
-        let meta = openfader_core::fx::fx_type_meta(&fx[i].fx_type.clone())
-            .ok_or_else(|| anyhow::anyhow!("sim: fx slot {slot} has unknown type"))?;
-        let pos =
-            meta.params.iter().position(|p| p.id == id).ok_or_else(|| {
-                anyhow::anyhow!("sim: unknown fx param {id:?} for {}", meta.label)
-            })?;
+        let pos = Self::fx_param_pos(slot, &fx[i].fx_type, id)?;
         fx[i].params[pos] = value;
         Ok(())
     }
@@ -1261,12 +1249,7 @@ impl SimDriver {
     pub fn get_fx_param(&self, slot: u8, id: &str) -> anyhow::Result<f32> {
         let i = self.fx_idx(slot)?;
         let fx = self.fx.read().expect("sim fx poisoned");
-        let meta = openfader_core::fx::fx_type_meta(&fx[i].fx_type)
-            .ok_or_else(|| anyhow::anyhow!("sim: fx slot {slot} has unknown type"))?;
-        let pos =
-            meta.params.iter().position(|p| p.id == id).ok_or_else(|| {
-                anyhow::anyhow!("sim: unknown fx param {id:?} for {}", meta.label)
-            })?;
+        let pos = Self::fx_param_pos(slot, &fx[i].fx_type, id)?;
         Ok(fx[i].params[pos])
     }
 
@@ -1292,15 +1275,20 @@ impl SimDriver {
             .ok_or_else(|| anyhow::anyhow!("sim: unknown patch group {group:?} (want Lcl|Net|USB)"))
     }
 
-    /// Patch an input strip to a source socket (`group` Lcl/Net/USB,
-    /// `index` 1-based). Writes the `source` param (`"Lcl 01"` style, the
-    /// design's tile labels); only input strips are patchable.
-    pub fn set_patch(&self, strip: StripId, group: &str, index: u8) -> anyhow::Result<String> {
+    fn patchable(&self, strip: StripId) -> anyhow::Result<usize> {
         let i = self.idx(strip)?;
         let kind = kind_of_strip(i)?;
         if kind != StripKind::In && kind != strip_schema::RETURN_KIND {
             anyhow::bail!("sim: patch only supported on input strips");
         }
+        Ok(i)
+    }
+
+    /// Patch an input strip to a source socket (`group` Lcl/Net/USB,
+    /// `index` 1-based). Writes the `source` param (`"Lcl 01"` style, the
+    /// design's tile labels); only input strips are patchable.
+    pub fn set_patch(&self, strip: StripId, group: &str, index: u8) -> anyhow::Result<String> {
+        let i = self.patchable(strip)?;
         let (key, count) = Self::check_patch_group(group)?;
         if index == 0 || (index as usize) > count {
             anyhow::bail!("sim: patch index {index} out of range 1..={count}");
@@ -1314,11 +1302,7 @@ impl SimDriver {
     /// Clear a strip's patch (source reads back `" "`, the design's
     /// unpatched tile).
     pub fn clear_patch(&self, strip: StripId) -> anyhow::Result<()> {
-        let i = self.idx(strip)?;
-        let kind = kind_of_strip(i)?;
-        if kind != StripKind::In && kind != strip_schema::RETURN_KIND {
-            anyhow::bail!("sim: patch only supported on input strips");
-        }
+        let i = self.patchable(strip)?;
         self.params.write().expect("sim params poisoned")[i]
             .insert("source".to_string(), ParamValue::Text("-".to_string()));
         Ok(())
@@ -1393,6 +1377,13 @@ impl SimDriver {
             anyhow::bail!("sim: filename {filename:?} must not contain path separators");
         }
         Ok(())
+    }
+
+    fn bus_strip(bus: u8) -> anyhow::Result<usize> {
+        if bus as usize >= SIM_BUSES {
+            anyhow::bail!("sim: bus {bus} out of range 0..{}", SIM_BUSES);
+        }
+        Ok(SIM_CHANNELS + bus as usize)
     }
 
     fn sim_check_subgroup(group: u8) -> anyhow::Result<usize> {
@@ -1721,19 +1712,13 @@ impl MixerDriver for SimDriver {
 
     async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
         let v = validate_fader(value)?;
-        if bus as usize >= SIM_BUSES {
-            anyhow::bail!("sim: bus {bus} out of range 0..{}", SIM_BUSES);
-        }
-        let i = SIM_CHANNELS + bus as usize;
+        let i = Self::bus_strip(bus)?;
         self.write()[i].fader = v;
         Ok(())
     }
 
     async fn get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
-        if bus as usize >= SIM_BUSES {
-            anyhow::bail!("sim: bus {bus} out of range 0..{}", SIM_BUSES);
-        }
-        let i = SIM_CHANNELS + bus as usize;
+        let i = Self::bus_strip(bus)?;
         Ok(self.read()[i].fader)
     }
 
@@ -1742,19 +1727,13 @@ impl MixerDriver for SimDriver {
     }
 
     async fn set_bus_mute(&self, bus: u8, muted: bool) -> anyhow::Result<()> {
-        if bus as usize >= SIM_BUSES {
-            anyhow::bail!("sim: bus {bus} out of range 0..{}", SIM_BUSES);
-        }
-        let i = SIM_CHANNELS + bus as usize;
+        let i = Self::bus_strip(bus)?;
         self.write()[i].mute = muted;
         Ok(())
     }
 
     async fn get_bus_mute(&self, bus: u8) -> anyhow::Result<bool> {
-        if bus as usize >= SIM_BUSES {
-            anyhow::bail!("sim: bus {bus} out of range 0..{}", SIM_BUSES);
-        }
-        let i = SIM_CHANNELS + bus as usize;
+        let i = Self::bus_strip(bus)?;
         Ok(self.read()[i].mute)
     }
 
@@ -1876,23 +1855,21 @@ impl MixerDriver for SimDriver {
     async fn set_main_fader(&self, value: f32) -> anyhow::Result<()> {
         // Master commands, strip params, snapshots, recall and meters all
         // address the same LR fader, just as they do for the LR mute.
-        self.set_fader(StripId(SIM_TOPOLOGY[6].first as u16), value)
-            .await
+        self.set_fader(StripId(MAIN_STRIP as u16), value).await
     }
 
     async fn get_main_fader(&self) -> anyhow::Result<f32> {
-        self.get_fader(StripId(SIM_TOPOLOGY[6].first as u16)).await
+        self.get_fader(StripId(MAIN_STRIP as u16)).await
     }
 
     async fn set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
         // Share the Main strip with snapshots, param reads and meters.
         // A separate mute bit lets the next state frame undo the main echo.
-        self.set_mute(StripId(SIM_TOPOLOGY[6].first as u16), muted)
-            .await
+        self.set_mute(StripId(MAIN_STRIP as u16), muted).await
     }
 
     async fn get_main_mute(&self) -> anyhow::Result<bool> {
-        self.get_mute(StripId(SIM_TOPOLOGY[6].first as u16)).await
+        self.get_mute(StripId(MAIN_STRIP as u16)).await
     }
 
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
@@ -1928,22 +1905,9 @@ impl MixerDriver for SimDriver {
             ("fader", ParamValue::Float(v)) => return self.set_fader(strip, *v).await,
             ("mute", ParamValue::Bool(m)) => return self.set_mute(strip, *m).await,
             ("name", ParamValue::Text(n)) => return self.set_name(strip, n).await,
-            ("balance", ParamValue::Float(v)) => {
-                if kind != StripKind::Main {
-                    anyhow::bail!("sim: balance out of scope for {kind:?} strips");
-                }
+            ("balance" | "pan", ParamValue::Float(v)) => {
+                Self::check_pan_scope(param, kind)?;
                 self.write()[i].pan = Self::check_pan(*v)?;
-                return Ok(());
-            }
-            ("pan", ParamValue::Float(v)) => {
-                if !strip_schema::supports(
-                    openfader_core::params::find("pan").expect("catalogue has pan"),
-                    kind,
-                ) {
-                    anyhow::bail!("sim: pan out of scope for {kind:?} strips");
-                }
-                let v = Self::check_pan(*v)?;
-                self.write()[i].pan = v;
                 return Ok(());
             }
             _ => {}
@@ -1977,19 +1941,8 @@ impl MixerDriver for SimDriver {
             "fader" => return self.get_fader(strip).await.map(ParamValue::Float),
             "mute" => return self.get_mute(strip).await.map(ParamValue::Bool),
             "name" => return self.get_name(strip).await.map(ParamValue::Text),
-            "balance" => {
-                if kind != StripKind::Main {
-                    anyhow::bail!("sim: balance out of scope for {kind:?} strips");
-                }
-                return Ok(ParamValue::Float(self.read()[i].pan));
-            }
-            "pan" => {
-                if !strip_schema::supports(
-                    openfader_core::params::find("pan").expect("catalogue has pan"),
-                    kind,
-                ) {
-                    anyhow::bail!("sim: pan out of scope for {kind:?} strips");
-                }
+            "balance" | "pan" => {
+                Self::check_pan_scope(param, kind)?;
                 return Ok(ParamValue::Float(self.read()[i].pan));
             }
             _ => {}
