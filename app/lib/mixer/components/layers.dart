@@ -299,61 +299,55 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
     super.dispose();
   }
 
-  void _beginNewLayer() {
-    final name = 'Layer ${PrefsService.instance.mixerLayers.length + 1}';
-    _layer = MixerLayer(
-        id: MixerLayer.newId(), name: name, channelKeys: const []);
-    _view = null;
-    _draft = const [];
+  void _begin(
+    _LayerMode mode, {
+    MixerLayer? layer,
+    CustomMixerView? view,
+    List<String> draft = const [],
+    required String name,
+    String device = '',
+    int? density,
+  }) {
+    _layer = layer;
+    _view = view;
+    _draft = draft;
     _name.text = name;
-    _device.text = '';
-    _density = MixerLayer.defaultStripsPerPage;
-    _mode = _LayerMode.layer;
+    _device.text = device;
+    if (density != null) _density = density;
+    _mode = mode;
     _adding = false;
     _confirmDelete = false;
     _feedback = null;
+  }
+
+  void _beginNewLayer() {
+    final name = 'Layer ${PrefsService.instance.mixerLayers.length + 1}';
+    _begin(_LayerMode.layer,
+        layer: MixerLayer(
+            id: MixerLayer.newId(), name: name, channelKeys: const []),
+        name: name,
+        density: MixerLayer.defaultStripsPerPage);
   }
 
   void _beginNewView() {
     final name = 'View ${_controller.store.customMixerViews.length + 1}';
-    _view = CustomMixerView(
-        id: DateTime.now().microsecondsSinceEpoch.toString(),
-        name: name,
-        stripKeys: const []);
-    _layer = null;
-    _draft = const [];
-    _name.text = name;
-    _device.text = '';
-    _mode = _LayerMode.view;
-    _adding = false;
-    _confirmDelete = false;
-    _feedback = null;
+    _begin(_LayerMode.view,
+        view: CustomMixerView(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            name: name,
+            stripKeys: const []),
+        name: name);
   }
 
-  void _beginEditLayer(MixerLayer layer) {
-    _layer = layer;
-    _view = null;
-    _draft = [...layer.channelKeys];
-    _name.text = layer.name;
-    _device.text = layer.deviceHint ?? '';
-    _density = layer.effectiveStripsPerPage;
-    _mode = _LayerMode.layer;
-    _adding = false;
-    _confirmDelete = false;
-    _feedback = null;
-  }
+  void _beginEditLayer(MixerLayer layer) => _begin(_LayerMode.layer,
+      layer: layer,
+      draft: [...layer.channelKeys],
+      name: layer.name,
+      device: layer.deviceHint ?? '',
+      density: layer.effectiveStripsPerPage);
 
-  void _beginEditView(CustomMixerView view) {
-    _view = view;
-    _layer = null;
-    _draft = [...view.stripKeys];
-    _name.text = view.name;
-    _device.text = '';
-    _mode = _LayerMode.view;
-    _adding = false;
-    _confirmDelete = false;
-    _feedback = null;
-  }
+  void _beginEditView(CustomMixerView view) => _begin(_LayerMode.view,
+      view: view, draft: [...view.stripKeys], name: view.name);
 
   void _beginEditActive() {
     if (!_controller.activeLayer.isAll) {
@@ -498,11 +492,6 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
     await _controller.setActiveLayer(layer.id);
   }
 
-  Future<void> _selectView(CustomMixerView view) async {
-    Navigator.pop(context);
-    await _controller.setBank('custom:${view.id}');
-  }
-
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
@@ -566,17 +555,35 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
                 style: mixerType(context, 12, color: palette.mutedText)),
           ]),
         );
+    Widget muted(String text) =>
+        Text(text, style: mixerType(context, 13, color: palette.mutedText));
     Widget note(String text) => Padding(
           padding: const EdgeInsets.fromLTRB(
               MixerLayerMetrics.inset, 0, MixerLayerMetrics.inset, MixerLayerMetrics.gap),
-          child:
-              Text(text, style: mixerType(context, 13, color: palette.mutedText)),
+          child: muted(text),
+        );
+    Widget subheading(String text) => Padding(
+          padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset,
+              MixerLayerMetrics.gap, MixerLayerMetrics.inset, 0),
+          child: Text(text, style: mixerType(context, 15)),
         );
     Widget action(String label, VoidCallback onPressed) => ListTile(
           leading: Icon(Icons.add, color: palette.accent),
           title: Text(label, style: mixerType(context, 17)),
           onTap: onPressed,
         );
+    Widget name(String text) => Text(text,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: mixerType(context, 17));
+    Widget savedTrailing(bool active, String label, VoidCallback onEdit) =>
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          if (active) Icon(Icons.check, color: palette.accent),
+          ConsoleIconButton(
+              label: 'Edit $label',
+              onPressed: onEdit,
+              child: Icon(Icons.edit_outlined, color: palette.mutedText)),
+        ]);
     return ListView(
         padding: const EdgeInsets.only(bottom: MixerLayerMetrics.inset),
         children: [
@@ -599,8 +606,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
         ),
       ListTile(
         title: Text('All', style: mixerType(context, 17)),
-        subtitle: Text('All channels',
-            style: mixerType(context, 13, color: palette.mutedText)),
+        subtitle: muted('All channels'),
         trailing: selection == 'view:all'
             ? Icon(Icons.check, color: palette.accent)
             : null,
@@ -612,10 +618,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
       else
         for (final bank in nativeViews)
           ListTile(
-            title: Text(bank.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mixerType(context, 17)),
+            title: name(bank.label),
             trailing: !_controller.isCustomLayerActive &&
                     _controller.store.bank == bank.key
                 ? Icon(Icons.check, color: palette.accent)
@@ -623,61 +626,32 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
             onTap: () => _selectBank(bank.key),
           ),
       heading('Saved in OpenFader', 'Layers and custom views'),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset,
-            MixerLayerMetrics.gap, MixerLayerMetrics.inset, 0),
-        child: Text('Custom views', style: mixerType(context, 15)),
-      ),
+      subheading('Custom views'),
       action('New view', () => setState(_beginNewView)),
       if (views.isEmpty)
         note('No custom views yet.')
       else
         for (final view in views)
           ListTile(
-            title: Text(view.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mixerType(context, 17)),
-            subtitle: Text(mixerChannelCount(view.stripKeys.length),
-                style: mixerType(context, 13, color: palette.mutedText)),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (selection == 'custom:${view.id}')
-                Icon(Icons.check, color: palette.accent),
-              ConsoleIconButton(
-                  label: 'Edit ${view.name}',
-                  onPressed: () => setState(() => _beginEditView(view)),
-                  child: Icon(Icons.edit_outlined, color: palette.mutedText)),
-            ]),
-            onTap: () => _selectView(view),
+            title: name(view.name),
+            subtitle: muted(mixerChannelCount(view.stripKeys.length)),
+            trailing: savedTrailing(selection == 'custom:${view.id}', view.name,
+                () => setState(() => _beginEditView(view))),
+            onTap: () => _selectBank('custom:${view.id}'),
           ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset,
-            MixerLayerMetrics.gap, MixerLayerMetrics.inset, 0),
-        child: Text('Layers', style: mixerType(context, 15)),
-      ),
+      subheading('Layers'),
       action('New layer', () => setState(_beginNewLayer)),
       if (layers.isEmpty)
         note('No layers yet.')
       else
         for (final layer in layers)
           ListTile(
-            title: Text(layer.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: mixerType(context, 17)),
-            subtitle: Text(
-                '${mixerChannelCount(layer.channelKeys.length)}, '
+            title: name(layer.name),
+            subtitle: muted('${mixerChannelCount(layer.channelKeys.length)}, '
                 '${layer.effectiveStripsPerPage} per page'
-                '${layer.deviceHint == null ? '' : ', ${layer.deviceHint}'}',
-                style: mixerType(context, 13, color: palette.mutedText)),
-            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-              if (activeLayer.id == layer.id)
-                Icon(Icons.check, color: palette.accent),
-              ConsoleIconButton(
-                  label: 'Edit ${layer.name}',
-                  onPressed: () => setState(() => _beginEditLayer(layer)),
-                  child: Icon(Icons.edit_outlined, color: palette.mutedText)),
-            ]),
+                '${layer.deviceHint == null ? '' : ', ${layer.deviceHint}'}'),
+            trailing: savedTrailing(activeLayer.id == layer.id, layer.name,
+                () => setState(() => _beginEditLayer(layer))),
             onTap: () => _selectLayer(layer),
           ),
       Padding(
@@ -690,8 +664,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
         ListTile(
           leading: Icon(Icons.layers_outlined, color: palette.mutedText),
           title: Text(template.name, style: mixerType(context, 17)),
-          subtitle: Text('From channel names',
-              style: mixerType(context, 13, color: palette.mutedText)),
+          subtitle: muted('From channel names'),
           onTap: () {
             final layer = template.resolve(_controller.layerChannels);
             setState(() => _beginEditLayer(layer));
@@ -701,15 +674,13 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
       ListTile(
         leading: Icon(Icons.ios_share, color: palette.mutedText),
         title: Text('Share layers', style: mixerType(context, 17)),
-        subtitle: Text('Copy layers JSON to clipboard',
-            style: mixerType(context, 13, color: palette.mutedText)),
+        subtitle: muted('Copy layers JSON to clipboard'),
         onTap: () => shareMixerLayers(context),
       ),
       ListTile(
         leading: Icon(Icons.file_download_outlined, color: palette.mutedText),
         title: Text('Import layers', style: mixerType(context, 17)),
-        subtitle: Text('Paste layers JSON',
-            style: mixerType(context, 13, color: palette.mutedText)),
+        subtitle: muted('Paste layers JSON'),
         onTap: () => showMixerLayerImport(context),
       ),
     ]);
@@ -893,13 +864,15 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
     final existing = _mode == _LayerMode.layer
         ? PrefsService.instance.mixerLayers.any((l) => l.id == _layer!.id)
         : _controller.store.customMixerViews.any((v) => v.id == _view!.id);
+    Widget bar(Widget child) => Container(
+          padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset,
+              MixerLayerMetrics.gap, MixerLayerMetrics.inset, 12),
+          decoration: BoxDecoration(
+              border: Border(top: BorderSide(color: palette.line))),
+          child: child,
+        );
     if (_confirmDelete) {
-      return Container(
-        padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset,
-            MixerLayerMetrics.gap, MixerLayerMetrics.inset, 12),
-        decoration:
-            BoxDecoration(border: Border(top: BorderSide(color: palette.line))),
-        child: Row(children: [
+      return bar(Row(children: [
           Expanded(
               child: Text(
                   'Delete this ${_mode == _LayerMode.layer ? 'layer' : 'view'}?',
@@ -917,15 +890,9 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
               variant: ConsoleButtonVariant.danger,
               size: ConsoleButtonSize.compact,
               onPressed: _busy ? null : _delete),
-        ]),
-      );
+        ]));
     }
-    return Container(
-      padding: const EdgeInsets.fromLTRB(MixerLayerMetrics.inset,
-          MixerLayerMetrics.gap, MixerLayerMetrics.inset, 12),
-      decoration:
-          BoxDecoration(border: Border(top: BorderSide(color: palette.line))),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
+    return bar(Column(mainAxisSize: MainAxisSize.min, children: [
         if (_feedback != null)
           Padding(
             padding: const EdgeInsets.only(bottom: MixerLayerMetrics.gap),
@@ -955,8 +922,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
               size: ConsoleButtonSize.compact,
               onPressed: _busy ? null : _saveAndUse),
         ]),
-      ]),
-    );
+      ]));
   }
 }
 
@@ -1086,7 +1052,6 @@ Future<void> showMixerLayerEditor(
   BuildContext context, {
   required MixerLayer layer,
   required List<LayerChannelOption> channels,
-  Future<void> Function(MixerLayer layer)? onSaveAndUse,
 }) =>
     showModalBottomSheet<void>(
       sheetAnimationStyle: AnimationStyle.noAnimation,
@@ -1104,7 +1069,6 @@ Future<void> showMixerLayerEditor(
             layerId: layer.id,
             channels: channels,
             scroll: scroll,
-            onSaveAndUse: onSaveAndUse,
           ),
         ),
       ),
@@ -1114,12 +1078,8 @@ class _LayerEditor extends StatefulWidget {
   final String layerId;
   final List<LayerChannelOption> channels;
   final ScrollController scroll;
-  final Future<void> Function(MixerLayer layer)? onSaveAndUse;
   const _LayerEditor(
-      {required this.layerId,
-      required this.channels,
-      required this.scroll,
-      this.onSaveAndUse});
+      {required this.layerId, required this.channels, required this.scroll});
 
   @override
   State<_LayerEditor> createState() => _LayerEditorState();
@@ -1151,8 +1111,8 @@ class _LayerEditorState extends State<_LayerEditor> {
   }
 
   /// Commit the fields that are only written on submit (name, device hint),
-  /// then either use the layer or close the editor.
-  Future<void> _save({required bool use}) async {
+  /// then close the editor.
+  Future<void> _save() async {
     final layer = _layer;
     if (layer == null) return;
     var next = layer;
@@ -1169,9 +1129,6 @@ class _LayerEditorState extends State<_LayerEditor> {
       );
     }
     await saveMixerLayer(next);
-    if (use && widget.onSaveAndUse != null) {
-      await widget.onSaveAndUse!(next);
-    }
     if (mounted) Navigator.pop(context);
   }
 
@@ -1192,6 +1149,7 @@ class _LayerEditorState extends State<_LayerEditor> {
             _deviceHint.text = hintText;
           }
           final inLayer = layer.channelKeys.toSet();
+          final muted = ConsolePalette.of(context).mutedText;
           return ListView(
             controller: widget.scroll,
             children: [
@@ -1238,8 +1196,7 @@ class _LayerEditorState extends State<_LayerEditor> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
                 child: Text('Strips per page',
-                    style: mixerType(context, 15,
-                        color: ConsolePalette.of(context).mutedText)),
+                    style: mixerType(context, 15, color: muted)),
               ),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -1259,8 +1216,7 @@ class _LayerEditorState extends State<_LayerEditor> {
                 padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
                 child: Text(
                   'Channels (${inLayer.length} of ${widget.channels.length})',
-                  style: mixerType(context, 15,
-                      color: ConsolePalette.of(context).mutedText),
+                  style: mixerType(context, 15, color: muted),
                 ),
               ),
               for (final option in widget.channels)
@@ -1268,8 +1224,7 @@ class _LayerEditorState extends State<_LayerEditor> {
                   dense: true,
                   title: Text(option.name, style: mixerType(context, 16)),
                   subtitle: Text(option.key,
-                      style: mixerType(context, 12,
-                          color: ConsolePalette.of(context).mutedText)),
+                      style: mixerType(context, 12, color: muted)),
                   value: inLayer.contains(option.key),
                   onChanged: (on) async {
                     final keys = [...layer.channelKeys];
@@ -1287,8 +1242,7 @@ class _LayerEditorState extends State<_LayerEditor> {
                 Padding(
                   padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
                   child: Text('Order (drag to reorder)',
-                      style: mixerType(context, 15,
-                          color: ConsolePalette.of(context).mutedText)),
+                      style: mixerType(context, 15, color: muted)),
                 ),
                 ReorderableListView.builder(
                   shrinkWrap: true,
@@ -1347,11 +1301,10 @@ class _LayerEditorState extends State<_LayerEditor> {
                     ),
                     const SizedBox(width: AppDesign.spaceSm),
                     ConsoleButton(
-                      label:
-                          widget.onSaveAndUse == null ? 'Save' : 'Save & use',
+                      label: 'Save',
                       variant: ConsoleButtonVariant.primary,
                       size: ConsoleButtonSize.regular,
-                      onPressed: () => _save(use: widget.onSaveAndUse != null),
+                      onPressed: _save,
                     ),
                   ],
                 ),
