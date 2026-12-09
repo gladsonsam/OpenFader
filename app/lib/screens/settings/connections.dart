@@ -27,9 +27,7 @@ class _ConnectionsDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Find mixers automatically',
                 value: prefs.autoFind,
-                onChanged: (v) async {
-                  await prefs.setAutoFind(v);
-                },
+                onChanged: prefs.setAutoFind,
               ),
             ),
             _PrefRow(
@@ -37,9 +35,7 @@ class _ConnectionsDetail extends StatelessWidget {
               trailing: _Toggle(
                 label: 'Reconnect to the last mixer',
                 value: prefs.reconnectLast,
-                onChanged: (v) async {
-                  await prefs.setReconnectLast(v);
-                },
+                onChanged: prefs.setReconnectLast,
               ),
             ),
             _PrefRow(
@@ -51,9 +47,7 @@ class _ConnectionsDetail extends StatelessWidget {
                   ('connections', 'Connections'),
                   ('last', 'Last mixer'),
                 ],
-                onChanged: (v) async {
-                  await prefs.setStartupDest(v);
-                },
+                onChanged: prefs.setStartupDest,
               ),
             ),
           ],
