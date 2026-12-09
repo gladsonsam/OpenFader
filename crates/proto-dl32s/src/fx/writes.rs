@@ -216,11 +216,8 @@ impl Dl32sDriver {
             {
                 return false;
             }
-            self.native.lock().is_ok_and(|mut n| {
-                if n.generation != generation
-                    || !n.view.connected
-                    || n.fx.slots[slot as usize - 1].operation != operation
-                {
+            self.native_holds(generation, |n| {
+                if n.fx.slots[slot as usize - 1].operation != operation {
                     return false;
                 }
                 let Some(now) = n.fx.observed(slot) else {
