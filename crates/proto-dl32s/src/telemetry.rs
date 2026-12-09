@@ -48,17 +48,15 @@ pub(super) struct MeterState {
 /// phantom aux slots out; nothing here multiplies by fader state, so no
 /// post-fader level is ever inferred.
 pub(super) fn decode_input_meters(push: &PushEvent) -> Option<Vec<f32>> {
-    let (start, raws) = match push {
-        PushEvent::Values {
-            value_type,
-            start,
-            raws,
-        } if *value_type == VALUE_TYPE_METERS => (*start, raws),
-        _ => return None,
+    let PushEvent::Values {
+        value_type: VALUE_TYPE_METERS,
+        start: METER_START,
+        raws,
+    } = push
+    else {
+        return None;
     };
-    if start != METER_START
-        || !(layout::is_explicit_shape(raws.len()) || raws.len() == layout::LEGACY_FRAME_LEN)
-    {
+    if !(layout::is_explicit_shape(raws.len()) || raws.len() == layout::LEGACY_FRAME_LEN) {
         return None;
     }
     let mut out = Vec::with_capacity(INPUT_COUNT as usize);
@@ -214,20 +212,18 @@ pub(super) struct SpectrumState {
 /// when the shape is not an exact RTA/dynamics list, any bin is non-finite, or
 /// all bins sit at the [`RTA_SENTINEL_DB`] transition sentinel.
 pub(super) fn decode_rta_bins(push: &PushEvent) -> Option<Vec<f32>> {
-    let (start, raws) = match push {
-        PushEvent::Values {
-            value_type,
-            start,
-            raws,
-        } if *value_type == VALUE_TYPE_METERS => (*start, raws),
-        _ => return None,
+    let PushEvent::Values {
+        value_type: VALUE_TYPE_METERS,
+        start: METER_START,
+        raws,
+    } = push
+    else {
+        return None;
     };
-    if start != METER_START
-        || !matches!(
-            raws.len(),
-            RTA_FRAME_LEN | DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN | RETURN_COMP_FRAME_LEN
-        )
-    {
+    if !matches!(
+        raws.len(),
+        RTA_FRAME_LEN | DYNAMICS_FRAME_LEN | OUTPUT_GR_FRAME_LEN | RETURN_COMP_FRAME_LEN
+    ) {
         return None;
     }
     let mut out = Vec::with_capacity(RTA_BIN_COUNT);
@@ -261,15 +257,15 @@ pub(super) fn rta_enable_from_push(push: &PushEvent) -> Option<u32> {
 }
 
 fn rta_word_from_push(push: &PushEvent, address: u32) -> Option<u32> {
-    let (start, raws) = match push {
-        PushEvent::Values {
-            value_type,
-            start,
-            raws,
-        } if *value_type == VALUE_TYPE_MUTE_GROUP => (*start, raws),
-        _ => return None,
+    let PushEvent::Values {
+        value_type: VALUE_TYPE_MUTE_GROUP,
+        start,
+        raws,
+    } = push
+    else {
+        return None;
     };
-    crate::native::pushed_word(start, raws, address)
+    crate::native::pushed_word(*start, raws, address)
 }
 
 impl Dl32sDriver {
@@ -282,20 +278,19 @@ impl Dl32sDriver {
     /// the only meter clock.
     pub(super) fn telemetry_poll_meters(&self) -> MeterFrame {
         let current = self.generation.load(Ordering::Acquire);
-        let fresh = self.meters.lock().ok().and_then(|m| {
-            if m.generation != current || m.levels.len() != INPUT_COUNT as usize {
-                return None;
-            }
-            let at = m.updated_at?;
-            if at.elapsed() > METER_STALE_AFTER {
-                return None;
-            }
-            Some(m.levels.clone())
-        });
-        match fresh {
-            Some(levels) => MeterFrame { levels },
-            None => MeterFrame { levels: Vec::new() },
-        }
+        let levels = self
+            .meters
+            .lock()
+            .ok()
+            .filter(|m| {
+                m.generation == current
+                    && m.levels.len() == INPUT_COUNT as usize
+                    && m.updated_at
+                        .is_some_and(|at| at.elapsed() <= METER_STALE_AFTER)
+            })
+            .map(|m| m.levels.clone())
+            .unwrap_or_default();
+        MeterFrame { levels }
     }
 
     pub(super) fn telemetry_poll_dynamics_meters(
@@ -331,44 +326,27 @@ impl Dl32sDriver {
     /// a later slice.
     pub(super) fn telemetry_poll_spectrum(&self) -> Vec<AudioSpectrum> {
         let current = self.generation.load(Ordering::Acquire);
-        let (selector, epoch, bins_db) = match self.spectrum.lock() {
-            Ok(s) => {
-                if s.generation != current || s.enabled != Some(true) {
-                    return Vec::new();
-                }
-                match s.selector {
-                    Some(v)
-                        if v == RTA_SOURCE_RETURN_12
-                            || (RTA_SOURCE_INPUT_FIRST..=RTA_SOURCE_INPUT_LAST).contains(&v) => {}
-                    _ => return Vec::new(),
-                }
-                if s.switched_at.is_some_and(|t| t.elapsed() < RTA_SETTLE) {
-                    return Vec::new();
-                }
-                let at = match s.updated_at {
-                    Some(t) => t,
-                    None => return Vec::new(),
-                };
-                if at.elapsed() > METER_STALE_AFTER {
-                    return Vec::new();
-                }
-                if s.bins_db.len() != RTA_BIN_COUNT {
-                    return Vec::new();
-                }
-                (s.selector, s.epoch, s.bins_db.clone())
-            }
-            Err(_) => return Vec::new(),
+        let Some((selector, epoch, bins_db)) = self
+            .spectrum
+            .lock()
+            .ok()
+            .filter(|s| {
+                s.generation == current
+                    && s.enabled == Some(true)
+                    && !s.switched_at.is_some_and(|t| t.elapsed() < RTA_SETTLE)
+                    && s.updated_at
+                        .is_some_and(|t| t.elapsed() <= METER_STALE_AFTER)
+                    && s.bins_db.len() == RTA_BIN_COUNT
+            })
+            .map(|s| (s.selector, s.epoch, s.bins_db.clone()))
+        else {
+            return Vec::new();
         };
-        let (strip, source, position) = match selector {
-            Some(v) if v == RTA_SOURCE_RETURN_12 => (
-                None,
-                "DL32S Return 1–2 (shared)".to_string(),
-                "shared".to_string(),
-            ),
-            Some(v) if (RTA_SOURCE_INPUT_FIRST..=RTA_SOURCE_INPUT_LAST).contains(&v) => (
+        let (strip, source) = match selector {
+            Some(RTA_SOURCE_RETURN_12) => (None, "DL32S Return 1–2 (shared)".to_string()),
+            Some(v @ RTA_SOURCE_INPUT_FIRST..=RTA_SOURCE_INPUT_LAST) => (
                 Some(StripId((v - RTA_SOURCE_INPUT_FIRST) as u16)),
                 format!("DL32S CH{} (shared)", v - RTA_SOURCE_INPUT_FIRST + 1),
-                "shared".to_string(),
             ),
             _ => return Vec::new(),
         };
@@ -377,7 +355,7 @@ impl Dl32sDriver {
             bins_db,
             band_edges_hz: rta_band_edges_hz(),
             source,
-            position,
+            position: "shared".to_string(),
             epoch,
         }]
     }
