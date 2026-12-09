@@ -368,9 +368,24 @@ impl XAirDriver {
         let generation = self
             .connection_generation
             .load(std::sync::atomic::Ordering::Acquire);
-        self.refresh_output_geq(session.clone(), generation);
-        self.refresh_automix_settings(session.clone(), generation);
-        self.refresh_output_misc(session.clone(), generation);
+        self.refresh_blocks(
+            &super::output_geq::SPEC,
+            &self.output_geq,
+            session.clone(),
+            generation,
+        );
+        self.refresh_blocks(
+            &super::automix_settings::SPEC,
+            &self.automix_settings,
+            session.clone(),
+            generation,
+        );
+        self.refresh_blocks(
+            &super::output_misc::SPEC,
+            &self.output_misc,
+            session.clone(),
+            generation,
+        );
         self.refresh_bus_links(session.clone(), generation);
         self.refresh_output_routing(session, generation);
         Ok(())
