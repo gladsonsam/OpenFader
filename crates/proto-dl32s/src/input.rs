@@ -598,13 +598,11 @@ impl Dl32sDriver {
                 && self.generation.load(Ordering::Acquire) == generation
                 && check(&members).is_ok()
                 && session.verified_value_snapshot(&addresses).as_ref() == Some(&observed)
-                && self.native.lock().is_ok_and(|n| {
-                    n.generation == generation
-                        && n.view.connected
-                        && destination.as_ref().is_none_or(|(target, _)| {
-                            n.output_links.for_target(target, generation).as_ref()
-                                == relationship.as_ref()
-                        })
+                && self.native_holds(generation, |n| {
+                    destination.as_ref().is_none_or(|(target, _)| {
+                        n.output_links.for_target(target, generation).as_ref()
+                            == relationship.as_ref()
+                    })
                 })
         };
         anyhow::ensure!(valid(), "Send scope, relationship or policy changed");
@@ -626,13 +624,10 @@ impl Dl32sDriver {
                         .iter()
                         .zip(&observed)
                         .all(|(now, old)| now.0 == old.0 && now.1 == old.1))
-                && self.native.lock().is_ok_and(|n| n.generation == generation
-                    && n.view.connected
-                    && destination.as_ref().is_none_or(|(target, _)| n
-                        .output_links
-                        .for_target(target, generation)
-                        .as_ref()
-                        == relationship.as_ref())),
+                && self.native_holds(generation, |n| destination.as_ref().is_none_or(
+                    |(target, _)| n.output_links.for_target(target, generation).as_ref()
+                        == relationship.as_ref()
+                )),
             "Send accepted; context changed, result uncertain"
         );
         Ok(())

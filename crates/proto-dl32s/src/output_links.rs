@@ -309,10 +309,8 @@ impl Dl32sDriver {
             {
                 return false;
             }
-            self.native.lock().is_ok_and(|n| {
-                n.generation == generation
-                    && n.view.connected
-                    && snapshot.len() == 1
+            self.native_holds(generation, |n| {
+                snapshot.len() == 1
                     && n.output_links.controls(generation).iter().any(|row| {
                         snapshot.contains(row)
                             && row.target == target

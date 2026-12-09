@@ -169,10 +169,8 @@ impl Dl32sDriver {
                 && flags
                     .as_ref()
                     .is_none_or(|(a, v)| session.verified_value_snapshot(a).as_ref() == Some(v))
-                && self.native.lock().is_ok_and(|n| {
-                    n.generation == generation
-                        && n.view.connected
-                        && n.output_links.for_target(target, generation).as_ref() == relationship
+                && self.native_holds(generation, |n| {
+                    n.output_links.for_target(target, generation).as_ref() == relationship
                 })
         };
         anyhow::ensure!(valid(), "Output master context changed");
@@ -189,9 +187,9 @@ impl Dl32sDriver {
                         .iter()
                         .zip(before)
                         .all(|(now, old)| now.0 == old.0 && now.1 == old.1)))
-                && self.native.lock().is_ok_and(|n| n.generation == generation
-                    && n.view.connected
-                    && n.output_links.for_target(target, generation).as_ref() == relationship),
+                && self.native_holds(generation, |n| {
+                    n.output_links.for_target(target, generation).as_ref() == relationship
+                }),
             "Output master accepted; context changed, result uncertain"
         );
         Ok(())

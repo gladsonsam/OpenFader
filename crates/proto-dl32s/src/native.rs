@@ -51,6 +51,17 @@ impl Dl32sDriver {
         Ok(native)
     }
 
+    /// Whether the connected cache of `generation` satisfies `check`.
+    pub(super) fn native_holds(
+        &self,
+        generation: u64,
+        check: impl FnOnce(&mut NativeCache) -> bool,
+    ) -> bool {
+        self.native
+            .lock()
+            .is_ok_and(|mut n| n.generation == generation && n.view.connected && check(&mut n))
+    }
+
     /// The connected native cache of the current generation, if any.
     pub(super) fn native_current(&self) -> Option<MutexGuard<'_, NativeCache>> {
         let generation = self.generation.load(Ordering::Acquire);

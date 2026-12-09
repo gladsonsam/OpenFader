@@ -137,12 +137,10 @@ impl Dl32sDriver {
                 && session.is_alive()
                 && self.generation.load(Ordering::Acquire) == generation
                 && values.verified_snapshot(&addresses).as_ref() == Some(&before)
-                && self.native.lock().is_ok_and(|n| {
-                    n.generation == generation
-                        && n.view.connected
-                        && n.output_links
-                            .for_target(target, generation)
-                            .is_some_and(|r| r.canonical_target(target, "tap") == Some(target))
+                && self.native_holds(generation, |n| {
+                    n.output_links
+                        .for_target(target, generation)
+                        .is_some_and(|r| r.canonical_target(target, "tap") == Some(target))
                         && n.destinations
                             .controls(generation)
                             .into_iter()
