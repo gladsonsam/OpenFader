@@ -14,13 +14,14 @@ class _Sidebar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     return Container(
       width: 260,
       padding: const EdgeInsets.all(AppDesign.spaceMd),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).headerBg,
+        color: palette.headerBg,
         border: Border(
-          right: BorderSide(color: ConsolePalette.of(context).line),
+          right: BorderSide(color: palette.line),
         ),
       ),
       child: Column(
@@ -46,7 +47,7 @@ class _Sidebar extends StatelessWidget {
                             painter: s == active
                                 ? RubberKeyPainter(
                                     skin: RubberKeySkin.resolve(
-                                      ConsolePalette.of(context),
+                                      palette,
                                       tone: ConsoleKeyTone.accent,
                                       on: true,
                                     ),
@@ -64,8 +65,8 @@ class _Sidebar extends StatelessWidget {
                                     s.icon,
                                     size: 22,
                                     color: s == active
-                                        ? ConsolePalette.of(context).onAccent
-                                        : ConsolePalette.of(context).mutedText,
+                                        ? palette.onAccent
+                                        : palette.mutedText,
                                   ),
                                   const SizedBox(width: AppDesign.spaceLg),
                                   Expanded(
@@ -76,9 +77,9 @@ class _Sidebar extends StatelessWidget {
                                         fontSize: AppDesign.controlLabel,
                                         fontWeight: FontWeight.w500,
                                         color: s == active
-                                            ? ConsolePalette.of(context)
+                                            ? palette
                                                   .onAccent
-                                            : ConsolePalette.of(context)
+                                            : palette
                                                   .mutedText,
                                       ),
                                     ),

@@ -617,6 +617,7 @@ class _DeviceRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final animationsOff = MediaQuery.disableAnimationsOf(context);
     final ms = (120 + index * 40).clamp(120, 200);
     final primary = row.connected || row.reachable;
@@ -648,7 +649,7 @@ class _DeviceRow extends StatelessWidget {
                   style: AppDesign.type(
                     wide ? 27 : 21,
                     weight: FontWeight.w500,
-                    color: ConsolePalette.of(context).text,
+                    color: palette.text,
                   ),
                 ),
                 SizedBox(height: wide ? 8 : 7),
@@ -662,7 +663,7 @@ class _DeviceRow extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.type(
                     wide ? 23 : 17,
-                    color: ConsolePalette.of(context).mutedText,
+                    color: palette.mutedText,
                   ),
                 ),
               ],

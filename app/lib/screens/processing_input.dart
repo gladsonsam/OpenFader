@@ -1052,6 +1052,7 @@ class _InputPreampControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final metadata = store.paramMetadata(leaf);
     final range = _inputRange(metadata);
     final value = store.paramNum(leaf);
@@ -1087,9 +1088,7 @@ class _InputPreampControl extends StatelessWidget {
       compact: true,
       inline: inlineLabel,
       showLabel: inlineLabel,
-      color: leaf == 'gain'
-          ? ConsolePalette.of(context).mute
-          : ConsolePalette.of(context).success,
+      color: leaf == 'gain' ? palette.mute : palette.success,
       fillFromStart: true,
       solidFill: true,
       value: value ?? range?.min ?? 0,

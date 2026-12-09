@@ -11,6 +11,7 @@ class _LayersSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
     final prefs = store.prefs;
     return ListenableBuilder(
       listenable: prefs,
@@ -39,11 +40,11 @@ class _LayersSection extends StatelessWidget {
                 style: TextStyle(
                   fontFamily: AppDesign.font,
                   fontSize: AppDesign.rowLabel,
-                  color: ConsolePalette.of(context).text,
+                  color: palette.text,
                 ),
               ),
               trailing: allActive
-                  ? Icon(Icons.check, color: ConsolePalette.of(context).accent)
+                  ? Icon(Icons.check, color: palette.accent)
                   : null,
               onTap: () => _runSettingsAction(context, () async {
                 await activate(MixerLayer.allLayerId);
@@ -57,7 +58,7 @@ class _LayersSection extends StatelessWidget {
                   style: TextStyle(
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.rowLabel,
-                    color: ConsolePalette.of(context).text,
+                    color: palette.text,
                   ),
                 ),
                 subtitle: Text(
@@ -67,19 +68,19 @@ class _LayersSection extends StatelessWidget {
                   style: TextStyle(
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.body,
-                    color: ConsolePalette.of(context).mutedText,
+                    color: palette.mutedText,
                   ),
                 ),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     if (layer.id == activeLayerId)
-                      Icon(Icons.check, color: ConsolePalette.of(context).accent),
+                      Icon(Icons.check, color: palette.accent),
                     PopupMenuButton<String>(
                       popUpAnimationStyle: AnimationStyle.noAnimation,
                       tooltip: 'Layer actions',
                       icon: Icon(Icons.more_vert,
-                          color: ConsolePalette.of(context).mutedText),
+                          color: palette.mutedText),
                       onSelected: (action) =>
                           _runSettingsAction(context, () async {
                         switch (action) {

@@ -240,7 +240,7 @@ class _DynTab extends StatelessWidget {
             if (visibleKnobs.isNotEmpty)
               Container(
                   decoration: BoxDecoration(
-                      color: ConsolePalette.of(context).processingPanel,
+                      color: p.processingPanel,
                       borderRadius: AppDesign.radius),
                   padding: AppDesign.panelPadding,
                   // Inline rows (name, track) flow into as many columns as keep
