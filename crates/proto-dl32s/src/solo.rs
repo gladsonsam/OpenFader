@@ -171,48 +171,44 @@ impl Dl32sDriver {
             {
                 return false;
             }
-            let Ok(mut native) = self.native.lock() else {
-                return false;
-            };
-            if native.generation != generation || !native.view.connected {
-                return false;
-            }
-            let rows = native.solos.controls(generation);
-            let block: Vec<_> = rows
-                .iter()
-                .filter(|r| r.target == target)
-                .cloned()
-                .collect();
-            let valid = snapshot == block
-                && rows[i]
-                    .current
-                    .as_ref()
-                    .is_some_and(|v| v.verified && v.value == expected)
-                && session.cached_type2_verified(23 + i as u32) == Some(expected as u32)
-                && native
-                    .solos
-                    .configuration
+            self.native_holds(generation, |native| {
+                let rows = native.solos.controls(generation);
+                let block: Vec<_> = rows
                     .iter()
-                    .enumerate()
-                    .all(|(n, raw)| {
-                        raw.is_some_and(|v| v <= 2)
-                            && session.cached_type2_verified(n as u32 + 1) == *raw
-                    })
-                && pair(i).is_none_or(|(left, a)| {
-                    a.iter().all(|a| {
-                        session.cached_verified(*a).is_some_and(|v| v <= 1)
-                            && native.solos.links.get(a) == Some(&session.cached_verified(*a))
-                    }) && [left, left + 1].iter().all(|peer| {
-                        native.solos.values[*peer].is_some()
-                            && session.cached_type2_verified(23 + *peer as u32)
-                                == native.solos.values[*peer]
-                    })
-                });
-            if valid && invalidate {
-                native.solos.values[i] = None;
-                native.solos.revisions[i] = native.solos.revisions[i].wrapping_add(1);
-            }
-            valid
+                    .filter(|r| r.target == target)
+                    .cloned()
+                    .collect();
+                let valid = snapshot == block
+                    && rows[i]
+                        .current
+                        .as_ref()
+                        .is_some_and(|v| v.verified && v.value == expected)
+                    && session.cached_type2_verified(23 + i as u32) == Some(expected as u32)
+                    && native
+                        .solos
+                        .configuration
+                        .iter()
+                        .enumerate()
+                        .all(|(n, raw)| {
+                            raw.is_some_and(|v| v <= 2)
+                                && session.cached_type2_verified(n as u32 + 1) == *raw
+                        })
+                    && pair(i).is_none_or(|(left, a)| {
+                        a.iter().all(|a| {
+                            session.cached_verified(*a).is_some_and(|v| v <= 1)
+                                && native.solos.links.get(a) == Some(&session.cached_verified(*a))
+                        }) && [left, left + 1].iter().all(|peer| {
+                            native.solos.values[*peer].is_some()
+                                && session.cached_type2_verified(23 + *peer as u32)
+                                    == native.solos.values[*peer]
+                        })
+                    });
+                if valid && invalidate {
+                    native.solos.values[i] = None;
+                    native.solos.revisions[i] = native.solos.revisions[i].wrapping_add(1);
+                }
+                valid
+            })
         };
         anyhow::ensure!(
             validate(false),

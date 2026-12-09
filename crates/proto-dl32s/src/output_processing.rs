@@ -367,16 +367,14 @@ impl Dl32sDriver {
                     {
                         return false;
                     }
-                    self.native.lock().is_ok_and(|native| {
-                        native.generation == generation
-                            && native.view.connected
-                            && native
-                                .output_processing
-                                .controls(generation)
-                                .into_iter()
-                                .filter(|row| row.target == target && row.surface == spec.surface)
-                                .collect::<Vec<_>>()
-                                == dispatch_rows
+                    self.native_holds(generation, |native| {
+                        native
+                            .output_processing
+                            .controls(generation)
+                            .into_iter()
+                            .filter(|row| row.target == target && row.surface == spec.surface)
+                            .collect::<Vec<_>>()
+                            == dispatch_rows
                     })
                 },
             )
