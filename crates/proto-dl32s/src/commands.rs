@@ -119,8 +119,7 @@ impl Dl32sDriver {
         use std::sync::atomic::Ordering;
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
-        let guard = self.session().await?;
-        let session = &*guard;
+        let session = self.session().await?;
         let (resolved, flags) = {
             let native = self
                 .native
