@@ -15,6 +15,7 @@ mod automix_settings;
 mod cell_blocks;
 pub mod codec;
 pub mod comp;
+mod desk_settings;
 pub mod dyn_gr;
 pub mod eq;
 pub mod fx;
@@ -34,7 +35,6 @@ mod preamp;
 mod prefs;
 mod presentations;
 pub mod rta;
-mod rta_settings;
 pub mod solo;
 pub mod soundcheck_profile;
 pub mod soundcheck_readback;
@@ -54,7 +54,6 @@ mod mapping;
 mod metadata;
 mod midi_setup;
 mod monitor;
-mod monitor_settings;
 mod mute_behavior;
 mod param_read;
 mod param_write;
@@ -113,9 +112,9 @@ pub struct XAirDriver {
     automix_settings_write: tokio::sync::Mutex<()>,
     output_misc: cell_blocks::Shared,
     output_misc_write: tokio::sync::Mutex<()>,
-    monitor_settings: std::sync::Arc<std::sync::Mutex<monitor_settings::Cache>>,
+    monitor_settings: std::sync::Arc<std::sync::Mutex<desk_settings::Cache>>,
     monitor_settings_write: tokio::sync::Mutex<()>,
-    rta_settings: std::sync::Arc<std::sync::Mutex<rta_settings::Cache>>,
+    rta_settings: std::sync::Arc<std::sync::Mutex<desk_settings::Cache>>,
     rta_settings_write: tokio::sync::Mutex<()>,
     rta: std::sync::Mutex<Option<std::sync::Arc<rta::RtaStream>>>,
     native: std::sync::Mutex<native_library::Inventory>,
@@ -200,12 +199,12 @@ impl XAirDriver {
             output_route_write: tokio::sync::Mutex::new(()),
             output_geq: Default::default(),
             monitor_settings: std::sync::Arc::new(std::sync::Mutex::new(
-                monitor_settings::Cache::default(),
+                desk_settings::Cache::new(&desk_settings::MONITOR),
             )),
             monitor_settings_write: tokio::sync::Mutex::new(()),
-            rta_settings: std::sync::Arc::new(
-                std::sync::Mutex::new(rta_settings::Cache::default()),
-            ),
+            rta_settings: std::sync::Arc::new(std::sync::Mutex::new(desk_settings::Cache::new(
+                &desk_settings::RTA,
+            ))),
             rta_settings_write: tokio::sync::Mutex::new(()),
             output_geq_write: tokio::sync::Mutex::new(()),
             automix_settings: Default::default(),
@@ -278,8 +277,8 @@ impl MixerDriver for XAirDriver {
         let mut controls = self.routing_controls();
         controls.extend(self.block_controls(&output_geq::SPEC, &self.output_geq));
         controls.extend(self.block_controls(&automix_settings::SPEC, &self.automix_settings));
-        controls.extend(self.rta_setting_controls());
-        controls.extend(self.monitor_setting_controls());
+        controls.extend(self.setting_controls(&desk_settings::RTA));
+        controls.extend(self.setting_controls(&desk_settings::MONITOR));
         controls.extend(self.block_controls(&output_misc::SPEC, &self.output_misc));
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
@@ -343,7 +342,9 @@ impl MixerDriver for XAirDriver {
         if self.model != addrs::XAirModel::Xr18 {
             return Ok(None);
         }
-        self.read_monitor_snapshot().await.map(Some)
+        self.read_settings_snapshot(&desk_settings::MONITOR)
+            .await
+            .map(Some)
     }
 
     async fn read_rta_settings(
@@ -352,7 +353,9 @@ impl MixerDriver for XAirDriver {
         if self.model != addrs::XAirModel::Xr18 {
             return Ok(None);
         }
-        self.read_rta_snapshot().await.map(Some)
+        self.read_settings_snapshot(&desk_settings::RTA)
+            .await
+            .map(Some)
     }
 
     async fn set_output_processor_guarded(
@@ -425,13 +428,29 @@ impl MixerDriver for XAirDriver {
             .await
             .map(Some)
         } else if target == "monitor" {
-            self.set_monitor_setting(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_setting(
+                &desk_settings::MONITOR,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if target == "rta" {
-            self.set_rta_setting(target, control, value, expected, snapshot, context)
-                .await
-                .map(Some)
+            self.set_setting(
+                &desk_settings::RTA,
+                target,
+                control,
+                value,
+                expected,
+                snapshot,
+                context,
+            )
+            .await
+            .map(Some)
         } else if snapshot
             .first()
             .is_some_and(|row| matches!(row.surface.as_str(), "output_controls" | "input_insert"))

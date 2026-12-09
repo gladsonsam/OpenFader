@@ -509,8 +509,8 @@ impl XAirDriver {
             session.clone(),
             connection,
         );
-        self.start_rta_settings(session.clone(), connection);
-        self.start_monitor_settings(session.clone(), connection);
+        self.start_settings(&super::desk_settings::RTA, session.clone(), connection);
+        self.start_settings(&super::desk_settings::MONITOR, session.clone(), connection);
         self.start_blocks(
             &super::output_misc::SPEC,
             &self.output_misc,
