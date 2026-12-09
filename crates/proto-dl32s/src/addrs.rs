@@ -9,19 +9,12 @@
 //! verified here and stay unimplemented — see [`model_status`].
 
 use openfader_core::FaderScale;
-use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 /// DL32S input strip geometry.
 pub const INPUT_BASE: u32 = 1;
 pub const INPUT_STRIDE: u32 = 106;
 pub const INPUT_COUNT: u32 = 32;
-
-/// DL16S geometry (inherited, unverified): 16 inputs, 6 aux sends.
-pub const DL16S_STRIDE: u32 = 100;
-/// DL32R geometry (inherited, unverified): 32 inputs on a different base.
-pub const DL32R_BASE: u32 = 41;
-pub const DL32R_STRIDE: u32 = 132;
 
 /// Fader curve in dB, matching the mixer's own scale.
 pub const DB_POINTS: &[f32] = &[
@@ -467,38 +460,6 @@ pub fn dl32s_auxmasters() -> &'static ChannelBlock {
             ),
         ],
     })
-}
-
-/// Declarative map of the Mackie DL value space (mirrors the Python
-/// `addressmap.MixerMap`). Only the verified DL32S map is served.
-#[derive(Clone, Debug)]
-pub struct MixerMap {
-    pub model: &'static str,
-    pub inputs: ChannelBlock,
-    pub blocks: BTreeMap<&'static str, ChannelBlock>,
-    pub notes: &'static str,
-}
-
-pub fn get_map(model: &str) -> anyhow::Result<&'static MixerMap> {
-    match model.trim().to_lowercase().as_str() {
-        "dl32s" | "auto" | "" => Ok(DL32S_MAP.get_or_init(build_dl32s_map)),
-        _ => anyhow::bail!("no address map for mixer model {model:?}"),
-    }
-}
-
-static DL32S_MAP: OnceLock<MixerMap> = OnceLock::new();
-
-fn build_dl32s_map() -> MixerMap {
-    let mut blocks = BTreeMap::new();
-    blocks.insert("subgroup", dl32s_subgroups().clone());
-    blocks.insert("main", dl32s_main().clone());
-    blocks.insert("auxmaster", dl32s_auxmasters().clone());
-    MixerMap {
-        model: "dl32s",
-        inputs: dl32s_inputs().clone(),
-        blocks,
-        notes: "verified DL32S map",
-    }
 }
 
 /// Desk-verified snapshot table layout.
