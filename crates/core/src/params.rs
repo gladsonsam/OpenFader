@@ -13,9 +13,9 @@
 //! to). The poller/snapshot iterate topology families and only query
 //! (strip, id) pairs where the id's scopes contain the strip's kind, so e.g.
 //! DCA strips (fader/mute/name/color only) never get EQ queries. The legacy
-//! single `scope` field is kept for back-compat in the JSON `caps` frame
-//! (`channel|bus|main`): `channel` when scopes contain `in`, else `bus` when
-//! they contain `bus`, else `main`.
+//! single `scope` field is kept for back-compat in the JSON `caps` frame: it
+//! is `main` for monitoring globals and `channel` for every other row, so
+//! read `scopes` for applicability.
 //!
 //! ## Send naming migration
 //!
