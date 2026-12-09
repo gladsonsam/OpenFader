@@ -944,7 +944,7 @@ pub trait MixerDriver: Send + Sync {
     where
         Self: Sync,
     {
-        crate::show::recall_scene(self, scene, fade_ms).await
+        scene.recall_to(self, fade_ms).await
     }
 
     async fn query_info(&self) -> anyhow::Result<MixerInfo> {
