@@ -26,6 +26,15 @@ impl Engine {
         self.policy_of(writer).allow_recall()
     }
 
+    fn ensure_capture_session(&self, generation: u64) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.connection_gen.load(Ordering::Acquire) == generation
+                && !self.reads_suspended.load(Ordering::Acquire),
+            "desk changed during snapshot capture"
+        );
+        Ok(())
+    }
+
     /// Pinned full-plane capture (r58 P2(2)): every driver read binds to
     /// `pin_driver` + `generation` — strips, routing and main alike — so a
     /// mid-capture connect cannot commit a mixed document. Per-strip
@@ -206,22 +215,14 @@ impl Engine {
                             })?;
                         params.insert(format!("par{:02}", index + 1), value);
                     }
-                    anyhow::ensure!(
-                        self.connection_gen.load(Ordering::Acquire) == generation
-                            && !self.reads_suspended.load(Ordering::Acquire),
-                        "desk changed during snapshot capture"
-                    );
+                    self.ensure_capture_session(generation)?;
                     let insert = if drv.fx_insert_supported() {
                         let enabled = drv.get_fx_insert(slot).await.map_err(|error| {
                             anyhow::anyhow!(
                                 "snapshot capture incomplete: FX {slot} insert: {error}"
                             )
                         })?;
-                        anyhow::ensure!(
-                            self.connection_gen.load(Ordering::Acquire) == generation
-                                && !self.reads_suspended.load(Ordering::Acquire),
-                            "desk changed during snapshot capture"
-                        );
+                        self.ensure_capture_session(generation)?;
                         Some(StoredFxInsert {
                             provider: driver.clone(),
                             enabled,
@@ -233,11 +234,7 @@ impl Engine {
                         drv.fx_type_index(slot).await == Some(effect),
                         "snapshot capture incomplete: FX {slot} type changed or became unavailable"
                     );
-                    anyhow::ensure!(
-                        self.connection_gen.load(Ordering::Acquire) == generation
-                            && !self.reads_suspended.load(Ordering::Acquire),
-                        "desk changed during snapshot capture"
-                    );
+                    self.ensure_capture_session(generation)?;
                     // Numbered racks advertise type/params, with no on/bypass controls.
                     rows.push(StoredFx {
                         slot,
@@ -253,17 +250,9 @@ impl Engine {
             _ => Vec::new(),
         };
         let output_taps = drv.read_output_taps().await?;
-        anyhow::ensure!(
-            self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "desk changed during snapshot capture"
-        );
+        self.ensure_capture_session(generation)?;
         let routing = self.capture_routing_on(&driver).await?;
-        anyhow::ensure!(
-            self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "desk changed during snapshot capture"
-        );
+        self.ensure_capture_session(generation)?;
         if let Some(values) = &output_taps {
             validate_scene_output_taps(values, values, &routing, drv.as_ref())?;
         }
@@ -281,11 +270,7 @@ impl Engine {
                         group + 1
                     )
                 })?;
-                anyhow::ensure!(
-                    self.connection_gen.load(Ordering::Acquire) == generation
-                        && !self.reads_suspended.load(Ordering::Acquire),
-                    "desk changed during snapshot capture"
-                );
+                self.ensure_capture_session(generation)?;
                 masters.push(muted);
             }
             let mut memberships = Vec::new();
@@ -298,11 +283,7 @@ impl Engine {
                     let mask = drv.snapshot_mute_group_mask(strip).await.map_err(|error| {
                         anyhow::anyhow!("snapshot capture incomplete: strip {index} mute-group membership: {error}")
                     })?;
-                    anyhow::ensure!(
-                        self.connection_gen.load(Ordering::Acquire) == generation
-                            && !self.reads_suspended.load(Ordering::Acquire),
-                        "desk changed during snapshot capture"
-                    );
+                    self.ensure_capture_session(generation)?;
                     let key =
                         openfader_core::strip_key_for_index(&topo, index).ok_or_else(|| {
                             anyhow::anyhow!(
@@ -342,11 +323,7 @@ impl Engine {
                 provider: driver.clone(),
                 values,
             });
-        anyhow::ensure!(
-            self.connection_gen.load(Ordering::Acquire) == generation
-                && !self.reads_suspended.load(Ordering::Acquire),
-            "desk changed during snapshot capture"
-        );
+        self.ensure_capture_session(generation)?;
         let main_fader = self.main_fader_on(&driver).await;
         anyhow::ensure!(
             main_fader.is_some()
@@ -425,13 +402,7 @@ impl Engine {
             .rta
             .as_ref()
             .filter(|r| r.provider == driver)
-            .filter(|_| {
-                scope.is_none_or(|sc| {
-                    sc.globals
-                        .as_ref()
-                        .is_some_and(|globals| globals.iter().any(|g| g == "rta"))
-                })
-            });
+            .filter(|_| scope.is_none_or(|sc| sc.names_global("rta")));
         if let Some(saved) = rta {
             check()?;
             let block = drv
@@ -445,13 +416,7 @@ impl Engine {
             .monitor
             .as_ref()
             .filter(|m| m.provider == driver)
-            .filter(|_| {
-                scope.is_none_or(|sc| {
-                    sc.globals
-                        .as_ref()
-                        .is_some_and(|globals| globals.iter().any(|g| g == "monitor"))
-                })
-            });
+            .filter(|_| scope.is_none_or(|sc| sc.names_global("monitor")));
         if let Some(saved) = monitor {
             check()?;
             let block = drv
@@ -519,11 +484,7 @@ impl Engine {
         // recalls whose linked partner lies outside the selected scope.
         let mut affected_bus = std::collections::BTreeSet::new();
         for (scene_strip, strip) in &strips {
-            let is_bus = topo.iter().any(|family| {
-                family.kind == openfader_core::StripKind::Bus
-                    && usize::from(*strip) >= family.first
-                    && usize::from(*strip) < family.first + family.count
-            });
+            let is_bus = strip_is_kind(&topo, StripKind::Bus, usize::from(*strip));
             let writes = scope.is_none_or(|sc| sc.allows_param("fader") || sc.allows_param("mute"))
                 || scene_strip
                     .params
@@ -804,11 +765,7 @@ impl Engine {
                     "Guarded scene send dispatch unavailable"
                 );
                 let bus_send = !send_members.is_empty() || stable_send;
-                let bus_param = topo.iter().any(|family| {
-                    family.kind == openfader_core::StripKind::Bus
-                        && usize::from(*r) >= family.first
-                        && usize::from(*r) < family.first + family.count
-                });
+                let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
                 affected_bus.extend(send_members.into_iter().map(|m| m.0));
                 let rr = if (drv.guarded_preamp_writes()
                     && matches!(id.as_str(), "gain" | "phantom")

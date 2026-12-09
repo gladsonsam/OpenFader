@@ -46,11 +46,9 @@ impl Engine {
         for pair in selected {
             anyhow::ensure!(
                 pair[0] != pair[1]
-                    && pair.iter().all(|i| topo
+                    && pair
                         .iter()
-                        .any(|f| f.kind == openfader_core::StripKind::In
-                            && usize::from(*i) >= f.first
-                            && usize::from(*i) < f.first + f.count)),
+                        .all(|i| strip_is_kind(topo, StripKind::In, usize::from(*i))),
                 "invalid snapshot input link pair"
             );
             let mut wanted = None;

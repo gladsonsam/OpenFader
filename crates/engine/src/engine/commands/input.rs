@@ -13,11 +13,11 @@ impl Engine {
         writer: &str,
     ) -> anyhow::Result<bool> {
         if !self.drv(driver).guarded_bus_writes()
-            || !self.driver_topology(driver).iter().any(|family| {
-                family.kind == openfader_core::StripKind::Bus
-                    && usize::from(ch) >= family.first
-                    && usize::from(ch) < family.first + family.count
-            })
+            || !strip_is_kind(
+                &self.driver_topology(driver),
+                StripKind::Bus,
+                usize::from(ch),
+            )
         {
             return Ok(false);
         }
@@ -635,11 +635,11 @@ impl Engine {
                     }
                 }
                 let is_guarded_bus = self.drv(&driver).guarded_bus_writes()
-                    && self.driver_topology(&driver).iter().any(|family| {
-                        family.kind == openfader_core::StripKind::Bus
-                            && usize::from(ch) >= family.first
-                            && usize::from(ch) < family.first + family.count
-                    });
+                    && strip_is_kind(
+                        &self.driver_topology(&driver),
+                        StripKind::Bus,
+                        usize::from(ch),
+                    );
                 anyhow::ensure!(
                     !stable_send || self.drv(&driver).guarded_send_writes(),
                     "Guarded output send dispatch unavailable"
