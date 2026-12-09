@@ -1,6 +1,6 @@
 //! Channel-name and show-snapshot payload codecs.
 
-use super::word_swap;
+use super::{swap_padded, word_swap};
 
 // ---------------------------------------------------------------------------
 // Names + snapshots
@@ -32,12 +32,19 @@ pub fn parse_name_table(body: &[u8]) -> Option<Vec<(u32, String)>> {
     } else {
         count.min(chunks.len())
     };
-    let mut out = Vec::with_capacity(n);
-    for (i, chunk) in chunks.iter().take(n).enumerate() {
-        let name = String::from_utf8_lossy(chunk).trim().to_string();
-        out.push((start + i as u32, name));
-    }
-    Some(out)
+    Some(
+        chunks
+            .iter()
+            .take(n)
+            .enumerate()
+            .map(|(i, chunk)| {
+                (
+                    start + i as u32,
+                    String::from_utf8_lossy(chunk).trim().to_string(),
+                )
+            })
+            .collect(),
+    )
 }
 
 /// A snapshot event relayed by the mixer (`SHOW_SNAPSHOT` op 1/5 pushes).
@@ -80,26 +87,17 @@ pub fn parse_snapshot_push(body: &[u8]) -> Option<SnapshotEvent> {
 /// Recall body pair, the way the mixer app does it: REQUEST `[1, snapshot]`
 /// followed by RESPONSE `[1]`.
 pub fn build_snapshot_recall_request(snapshot: u32) -> Vec<u8> {
-    let mut out = Vec::with_capacity(8);
-    out.extend_from_slice(&1u32.to_be_bytes());
-    out.extend_from_slice(&snapshot.to_be_bytes());
-    out
+    [1, snapshot].map(u32::to_be_bytes).concat()
 }
 
 /// Historical codec name: op 5 is native snapshot naming, not storing state.
 pub fn build_snapshot_save(snapshot: u32, epoch_secs: u64, name: &str) -> Vec<u8> {
     let text = name.as_bytes();
     let clipped = &text[..text.len().min(63)];
-    let mut padded = clipped.to_vec();
-    padded.push(0);
-    while !padded.len().is_multiple_of(4) {
-        padded.push(0);
-    }
-    let mut out = Vec::with_capacity(12 + padded.len());
-    out.extend_from_slice(&5u32.to_be_bytes());
-    out.extend_from_slice(&snapshot.to_be_bytes());
-    out.extend_from_slice(&(epoch_secs as u32).to_be_bytes());
-    out.extend_from_slice(&word_swap(&padded));
+    let mut out = [5, snapshot, epoch_secs as u32]
+        .map(u32::to_be_bytes)
+        .concat();
+    out.extend_from_slice(&swap_padded(&[clipped, &[0]].concat()));
     out
 }
 
@@ -117,10 +115,5 @@ fn snapshot_mutation(operation: u32, slot: u32, timestamp: u32) -> anyhow::Resul
         (1..=99).contains(&slot),
         "Default 0 is protected; native user position must be 1..99"
     );
-    Ok([
-        operation.to_be_bytes(),
-        slot.to_be_bytes(),
-        timestamp.to_be_bytes(),
-    ]
-    .concat())
+    Ok([operation, slot, timestamp].map(u32::to_be_bytes).concat())
 }

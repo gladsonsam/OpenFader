@@ -47,13 +47,7 @@ pub(super) async fn rx_loop(
             Err(_) => break,
         }
     }
-    let senders: Vec<oneshot::Sender<PendingResult>> = pending
-        .lock()
-        .map(|mut p| p.drain().map(|(_, request)| request.tx).collect())
-        .unwrap_or_default();
-    for tx in senders {
-        let _ = tx.send(Err(RequestFailed("connection lost".into())));
-    }
+    super::fail_pending(&pending, "connection lost");
 }
 
 fn consume_ingress(
@@ -201,19 +195,11 @@ async fn dispatch(
             .expect("snapshot names poisoned");
         if (16..=4096).contains(&msg.body.len()) && msg.body.len().is_multiple_of(4) {
             if names.observe_identity(msg.body.clone()) {
-                caches
-                    .snapshot_names_pushed
-                    .lock()
-                    .expect("snapshot names poisoned")
-                    .clear();
+                caches.clear_pushed_snapshot_names();
             }
         } else {
             names.invalidate();
-            caches
-                .snapshot_names_pushed
-                .lock()
-                .expect("snapshot names poisoned")
-                .clear();
+            caches.clear_pushed_snapshot_names();
         }
     }
     // Only a correlated range GET can promote a ShowStatus response into
@@ -248,12 +234,7 @@ async fn dispatch(
             let blocks = vec![ValueBlock {
                 start: read.start,
                 value_type: read.value_type,
-                raws: msg.body[8..]
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .map(|word| u32::from_be_bytes(*word))
-                    .collect(),
+                raws: be_words(&msg.body[8..]),
             }];
             if !admit_and_dispatch(caches, blocks) {
                 complete_pending(
@@ -290,11 +271,7 @@ async fn dispatch(
                     .expect("snapshot names poisoned")
                     .invalidate();
                 if msg.body.get(..4) != Some(5u32.to_be_bytes().as_slice()) {
-                    caches
-                        .snapshot_names_pushed
-                        .lock()
-                        .expect("snapshot names poisoned")
-                        .clear();
+                    caches.clear_pushed_snapshot_names();
                 }
             }
             ingest_snapshot(caches, &msg.body, observed_at);
@@ -305,8 +282,9 @@ async fn dispatch(
             let reply_body: Vec<u8> = match msg.command {
                 Command::ClientHandshake => HANDSHAKE_REPLY.to_vec(),
                 Command::GeneralInfo => GENERAL_INFO_REPLY.to_vec(),
-                Command::ChannelInfoControl => msg.body.get(..4).unwrap_or(&[]).to_vec(),
-                Command::ShowSnapshot => msg.body.get(..4).unwrap_or(&[]).to_vec(),
+                Command::ChannelInfoControl | Command::ShowSnapshot => {
+                    msg.body.get(..4).unwrap_or(&[]).to_vec()
+                }
                 _ => Vec::new(),
             };
             let _ = send_frame(
@@ -319,17 +297,12 @@ async fn dispatch(
             .await;
         }
         MessageType::Broadcast => {}
-        MessageType::Response | MessageType::Error => {
-            if msg.msg_type == MessageType::Error {
-                complete_pending(
-                    pending,
-                    msg.seq,
-                    Err(RequestFailed("mixer returned ERROR".into())),
-                );
-            } else {
-                complete_pending(pending, msg.seq, Ok(msg));
-            }
-        }
+        MessageType::Response => complete_pending(pending, msg.seq, Ok(msg)),
+        MessageType::Error => complete_pending(
+            pending,
+            msg.seq,
+            Err(RequestFailed("mixer returned ERROR".into())),
+        ),
     }
 }
 
@@ -367,10 +340,6 @@ fn ingest_snapshot(
                     .send_replace(history.cursor().sequence);
             }
             drop(history);
-            *caches
-                .current_snapshot
-                .lock()
-                .expect("snapshot cache poisoned") = Some(slot);
             *caches
                 .current_snapshot_pushed
                 .lock()

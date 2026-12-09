@@ -32,30 +32,27 @@ pub const VALUE_TYPE_MUTE_GROUP: u8 = 2;
 /// meters (rig-verified; decoded in `proto-dl32s`, not here). Transport
 /// stays encoding-agnostic and forwards every block via `PushEvent::Values`.
 pub const VALUE_TYPE_METERS: u8 = 1;
-/// Show-parameter address space (set_show_parameter uses type 3).
-pub const VALUE_TYPE_SHOW: u8 = 3;
-/// File-CRC address space (set_file_crc uses type 4).
-pub const VALUE_TYPE_FILE: u8 = 4;
 
 pub const MUTE_GROUP_COUNT: u32 = 6;
 /// Mute group N master mute, verified for all six on a DL32S.
 pub const MUTE_GROUP_BASE_ADDRESS: u32 = 10;
 pub const MUTE_GROUP_NAME_SLOT_BASE: u32 = 63;
 
-/// Mute group N (1-based) master-mute address.
-pub fn mute_group_master_address(group_1_based: u32) -> anyhow::Result<u32> {
+fn mute_group_offset(base: u32, group_1_based: u32) -> anyhow::Result<u32> {
     if !(1..=MUTE_GROUP_COUNT).contains(&group_1_based) {
         anyhow::bail!("mute group must be 1..={MUTE_GROUP_COUNT}");
     }
-    Ok(MUTE_GROUP_BASE_ADDRESS + group_1_based)
+    Ok(base + group_1_based)
+}
+
+/// Mute group N (1-based) master-mute address.
+pub fn mute_group_master_address(group_1_based: u32) -> anyhow::Result<u32> {
+    mute_group_offset(MUTE_GROUP_BASE_ADDRESS, group_1_based)
 }
 
 /// Mute group N (1-based) name slot.
 pub fn mute_group_name_slot(group_1_based: u32) -> anyhow::Result<u32> {
-    if !(1..=MUTE_GROUP_COUNT).contains(&group_1_based) {
-        anyhow::bail!("mute group must be 1..={MUTE_GROUP_COUNT}");
-    }
-    Ok(MUTE_GROUP_NAME_SLOT_BASE + group_1_based)
+    mute_group_offset(MUTE_GROUP_NAME_SLOT_BASE, group_1_based)
 }
 
 // ---------------------------------------------------------------------------
@@ -66,24 +63,14 @@ pub fn mute_group_name_slot(group_1_based: u32) -> anyhow::Result<u32> {
 /// other models. Its output aliases are NOT DL32S geometry; the DL32S driver
 /// explicitly replaces it with its native list after handshake.
 pub fn dl32_family_meter_addresses() -> Vec<i32> {
-    let mut addrs = Vec::with_capacity(62);
-    for z in 0..32 {
-        addrs.push(34 + z * 7);
-    }
-    for z in 0..4 {
-        addrs.push(258 + z * 4 + 1);
-    }
-    for z in 0..4 {
-        addrs.push(274 + z);
-    }
-    for z in 0..14 {
-        addrs.push(318 + z * 4);
-    }
-    for z in 0..4 {
-        addrs.push(278 + z * 2);
-    }
-    addrs.extend_from_slice(&[310, 311]);
-    addrs
+    (0..32)
+        .map(|z| 34 + z * 7)
+        .chain((0..4).map(|z| 258 + z * 4 + 1))
+        .chain(274..278)
+        .chain((0..14).map(|z| 318 + z * 4))
+        .chain((0..4).map(|z| 278 + z * 2))
+        .chain([310, 311])
+        .collect()
 }
 
 /// DL32S strip prefix plus passive RTA (93 words).
@@ -122,11 +109,8 @@ pub fn dl32s_return_comp_meter_addresses() -> Vec<i32> {
 
 /// METER_LAYOUT body: a flag word with byte 3 set, then each address as BE i32.
 pub fn build_meter_layout(addresses: &[i32]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(4 + addresses.len() * 4);
-    out.extend_from_slice(&[0, 0, 0, 1]);
-    for a in addresses {
-        out.extend_from_slice(&a.to_be_bytes());
-    }
+    let mut out = vec![0, 0, 0, 1];
+    out.extend(addresses.iter().flat_map(|a| a.to_be_bytes()));
     out
 }
 
