@@ -173,23 +173,7 @@ impl Dl32sDriver {
                                         == Some(cache.library_revision),
                                 "Native session/inventory changed during publication"
                             );
-                            cache.view.slots = index["slots"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|row| {
-                                    Some(openfader_core::NativeSnapshotSlot {
-                                        slot: u32::try_from(row["slot"].as_u64()?).ok()?,
-                                        name: row["name"].as_str()?.to_owned(),
-                                    })
-                                })
-                                .collect();
-                            cache.view.received = true;
-                            cache.view.complete = true;
-                            cache.view.error = None;
-                            cache.library_show_info = Some(before.body);
-                            cache.library_index = Some(index.clone());
-                            cache.library_revision += 1;
+                            store_catalogue(&mut cache, before.body, index.clone());
                         }
                         publish_history_names(session, name_witness.as_ref(), &index);
                         let inventory = self.library_inventory().unwrap_or(Value::Null);
@@ -675,6 +659,12 @@ fn publish_catalogue(
     if c.generation != generation || !c.view.connected || c.library_revision != revision {
         return false;
     }
+    store_catalogue(c, identity, index);
+    true
+}
+
+/// Publish a validated stored-show index as the complete slot view.
+fn store_catalogue(c: &mut crate::native::NativeCache, identity: Vec<u8>, index: Value) {
     c.view.slots = index["slots"]
         .as_array()
         .into_iter()
@@ -692,7 +682,6 @@ fn publish_catalogue(
     c.library_show_info = Some(identity);
     c.library_index = Some(index);
     c.library_revision += 1;
-    true
 }
 #[cfg(test)]
 mod catalogue_tests {
