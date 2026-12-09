@@ -41,20 +41,14 @@ impl MackieSession {
             self.caches
                 .type2_values
                 .lock()
-                .map(|mut s| {
-                    s.values.insert(address, value);
-                    s.pending.insert(address);
-                })
-                .expect("type2 cache poisoned");
+                .expect("type2 cache poisoned")
+                .record_own_write(address, value);
         } else {
             self.caches
                 .values
                 .lock()
-                .map(|mut s| {
-                    s.values.insert(address, value);
-                    s.pending.insert(address);
-                })
-                .expect("value cache poisoned");
+                .expect("value cache poisoned")
+                .record_own_write(address, value);
         }
         Ok(())
     }
@@ -68,18 +62,9 @@ impl MackieSession {
         self.caches
             .values
             .lock()
-            .map(|mut s| {
-                s.values.insert(address, value.to_bits());
-                s.pending.insert(address);
-            })
-            .expect("value cache poisoned");
+            .expect("value cache poisoned")
+            .record_own_write(address, value.to_bits());
         Ok(())
-    }
-
-    /// Multi-address write of raw u32 pairs.
-    /// Same accepted-but-unverified provenance as [`write_int`](Self::write_int).
-    pub async fn write_multi(&self, pairs: &[(u32, u32)], value_type: u8) -> anyhow::Result<()> {
-        self.write_multi_guarded(pairs, value_type, &|| true).await
     }
 
     /// Atomic source/bank action with final socket-lane authority.
@@ -93,17 +78,14 @@ impl MackieSession {
         let body = build_multi_set(pairs, value_type)?;
         self.send_request_guarded(Command::ChannelValues, body, REQUEST_TIMEOUT, authorize)
             .await?;
-        if value_type == VALUE_TYPE_MUTE_GROUP {
-            if let Ok(mut s) = self.caches.type2_values.lock() {
-                for (addr, raw) in pairs {
-                    s.values.insert(*addr, *raw);
-                    s.pending.insert(*addr);
-                }
-            }
-        } else if let Ok(mut s) = self.caches.values.lock() {
+        let store = if value_type == VALUE_TYPE_MUTE_GROUP {
+            &self.caches.type2_values
+        } else {
+            &self.caches.values
+        };
+        if let Ok(mut s) = store.lock() {
             for (addr, raw) in pairs {
-                s.values.insert(*addr, *raw);
-                s.pending.insert(*addr);
+                s.record_own_write(*addr, *raw);
             }
         }
         Ok(())
@@ -158,12 +140,7 @@ impl MackieSession {
             .validate(&response),
             "Invalid correlated value GET response"
         );
-        Ok(response.body[8..]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|word| u32::from_be_bytes(*word))
-            .collect())
+        Ok(be_words(&response.body[8..]))
     }
 
     /// Read one global word through the same validated range GET lane.
@@ -171,19 +148,6 @@ impl MackieSession {
         self.request_value_range(address, 1, VALUE_TYPE_MUTE_GROUP)
             .await?;
         Ok(())
-    }
-
-    /// Probe read (the mixer answers reads with an empty body; the live
-    /// value space only arrives via pushes). Noncontiguous sparse replies
-    /// are withheld because this API has no way to return their addresses.
-    pub async fn read_values(&self, start: u32, count: u32) -> anyhow::Result<Vec<u32>> {
-        let body = build_read_request(start, count, VALUE_TYPE_PARAM);
-        let resp = self
-            .send_request(Command::ChannelValues, body, REQUEST_TIMEOUT)
-            .await?;
-        Ok(parse_value_block(&resp.body)
-            .map(|b| b.raws)
-            .unwrap_or_default())
     }
 
     /// Cached type-5 word, if a push (or our own write) has populated it.
@@ -218,17 +182,7 @@ impl MackieSession {
     /// and receipt sequence. Own ACK/cache writes never advance this evidence.
     /// Revisions detect only transitions received by this transport session.
     pub fn verified_value_snapshot(&self, addresses: &[u32]) -> Option<Vec<(u32, u64, u64)>> {
-        let s = self.caches.values.lock().ok()?;
-        addresses
-            .iter()
-            .map(|a| {
-                if s.pending.contains(a) {
-                    None
-                } else {
-                    s.observed.get(a).copied()
-                }
-            })
-            .collect()
+        self.caches.values.lock().ok()?.verified_snapshot(addresses)
     }
 
     /// Cached type-5 word with desk provenance: `Some` only when a desk push
@@ -239,11 +193,7 @@ impl MackieSession {
     /// instead of evicting the param. Atomic with [`cached`](Self::cached):
     /// one lock covers the pending check and the value read.
     pub fn cached_verified(&self, address: u32) -> Option<u32> {
-        let s = self.caches.values.lock().ok()?;
-        if s.pending.contains(&address) {
-            return None;
-        }
-        s.values.get(&address).copied()
+        self.caches.values.lock().ok()?.verified_raw(address)
     }
 
     /// Cached type-2 word (mute-group masters). See [`cached`](Self::cached)
@@ -261,11 +211,7 @@ impl MackieSession {
     /// Desk-proven type-2 word (see [`cached_verified`](Self::cached_verified)).
     /// One lock covers the pending check and the value read.
     pub fn cached_type2_verified(&self, address: u32) -> Option<u32> {
-        let s = self.caches.type2_values.lock().ok()?;
-        if s.pending.contains(&address) {
-            return None;
-        }
-        s.values.get(&address).copied()
+        self.caches.type2_values.lock().ok()?.verified_raw(address)
     }
 
     /// Cached channel name slot (empty/unknown slots report `None`).
@@ -277,13 +223,6 @@ impl MackieSession {
     /// None means no value has arrived. Own writes remain display-only.
     pub fn name_slot(&self, slot: u32) -> Option<String> {
         self.caches.names.lock().ok()?.names.get(&slot).cloned()
-    }
-
-    /// Desk-proven channel name (withholds own-write-pending renames).
-    /// One lock covers the pending check and the value read.
-    pub fn name_verified(&self, slot: u32) -> Option<String> {
-        self.name_slot_verified(slot)
-            .filter(|name| !name.is_empty())
     }
 
     /// Desk-proven slot value, preserving known blanks and withholding own
@@ -304,10 +243,6 @@ impl MackieSession {
             .unwrap_or_default()
     }
 
-    pub fn current_snapshot(&self) -> Option<u32> {
-        self.caches.current_snapshot.lock().ok().and_then(|g| *g)
-    }
-
     /// Push-evidenced snapshot names: ONLY genuine desk snapshot pushes
     /// populate this (see the `snapshot_names_pushed` store docs). Own
     /// `save_show_snapshot` optimism and `delete_snapshot` removals never
@@ -324,11 +259,7 @@ impl MackieSession {
     /// relay sets this. `None` means no recall observed, never a slot-0
     /// default. Passive read (no wire traffic).
     pub fn current_snapshot_pushed(&self) -> Option<u32> {
-        self.caches
-            .current_snapshot_pushed
-            .lock()
-            .ok()
-            .and_then(|g| *g)
+        self.value_cache().current_snapshot_pushed()
     }
 
     // ---- mute groups (fixed protocol addresses) ----
@@ -349,9 +280,7 @@ impl MackieSession {
         let address = mute_group_master_address(group_1_based).ok()?;
         self.cached_type2_verified(address).map(|v| v != 0)
     }
-}
 
-impl MackieSession {
     pub fn snapshot_history(
         &self,
         cursor: Option<&openfader_core::snapshot_history::SnapshotCursor>,
@@ -365,9 +294,7 @@ impl MackieSession {
     pub fn subscribe_snapshot_history(&self) -> tokio::sync::watch::Receiver<u64> {
         self.caches.snapshot_history_tx.subscribe()
     }
-}
 
-impl MackieSession {
     pub fn snapshot_name_witness(
         &self,
     ) -> Option<openfader_core::snapshot_history::SnapshotNameWitness> {
@@ -394,11 +321,7 @@ impl MackieSession {
             .lock()
             .expect("snapshot names poisoned")
             .invalidate();
-        self.caches
-            .snapshot_names_pushed
-            .lock()
-            .expect("snapshot names poisoned")
-            .clear();
+        self.caches.clear_pushed_snapshot_names();
     }
 }
 impl super::MackieValueCache {

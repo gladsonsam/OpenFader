@@ -43,10 +43,7 @@ fn decode_slashless_meters(buf: &[u8]) -> Option<OscPacket> {
     let mut fixed = Vec::with_capacity(buf.len() + 4);
     fixed.push(b'/');
     fixed.extend_from_slice(&buf[..end]);
-    fixed.push(0);
-    while fixed.len() % 4 != 0 {
-        fixed.push(0);
-    }
+    fixed.resize((end + 2).next_multiple_of(4), 0);
     let rest = (end + 4) & !3;
     fixed.extend_from_slice(buf.get(rest..)?);
     decoder::decode_udp(&fixed).ok().map(|(_, p)| p)
