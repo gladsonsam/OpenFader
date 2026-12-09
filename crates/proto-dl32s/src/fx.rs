@@ -137,13 +137,7 @@ impl FxState {
                     debug_assert_eq!(legacy.algorithm_address, bank[0]);
                     row.target_name = Some(legacy.algorithm_name.to_string());
                     row.label = legacy.label.to_string();
-                    row.range = Some(openfader_core::destinations::DestinationRange {
-                        min: legacy.min,
-                        max: legacy.max,
-                        unit: legacy.unit.to_string(),
-                        decimals: legacy.decimals,
-                        step: None,
-                    });
+                    row.range = Some(legacy.range());
                 }
                 row.preset = true;
                 rows.push(row);
@@ -175,44 +169,22 @@ impl FxState {
                     });
             }
             if spec.is_binary() {
-                row.choices = [
-                    (
-                        0.0,
-                        if spec.id == "send_source" {
-                            "Post Fader"
-                        } else if spec.id == "mute" {
-                            "Unmuted"
-                        } else {
-                            "Off"
+                let (off, on) = match spec.id {
+                    "send_source" => ("Post Fader", "Pre Fader"),
+                    "mute" => ("Unmuted", "Muted"),
+                    _ => ("Off", "On"),
+                };
+                row.choices = [(0.0, off), (1.0, on)]
+                    .into_iter()
+                    .map(
+                        |(value, label)| openfader_core::destinations::DestinationChoice {
+                            value,
+                            label: label.to_string(),
                         },
-                    ),
-                    (
-                        1.0,
-                        if spec.id == "send_source" {
-                            "Pre Fader"
-                        } else if spec.id == "mute" {
-                            "Muted"
-                        } else {
-                            "On"
-                        },
-                    ),
-                ]
-                .into_iter()
-                .map(
-                    |(value, label)| openfader_core::destinations::DestinationChoice {
-                        value,
-                        label: label.to_string(),
-                    },
-                )
-                .collect();
+                    )
+                    .collect();
             } else {
-                row.range = Some(openfader_core::destinations::DestinationRange {
-                    min: spec.min,
-                    max: spec.max,
-                    unit: spec.unit.to_string(),
-                    decimals: spec.decimals,
-                    step: None,
-                });
+                row.range = Some(spec.range());
             }
             rows.push(row);
         }
