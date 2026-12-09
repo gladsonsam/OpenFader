@@ -356,7 +356,7 @@ async fn main() {
             if machine {
                 println!(
                     "{}",
-                    json!({"version":1,"ok":false,"status":match failure.code {4=>"uncertain",3=>"unavailable",_=>"rejected"},"error":failure.message})
+                    json!({"version":1,"ok":false,"status":failure.status(),"error":failure.message})
                 );
             } else {
                 eprintln!("{}", failure.message);

@@ -30,6 +30,14 @@ impl Failure {
             message: message.into(),
         }
     }
+    /// The receipt status a failure reports to machine-readable callers.
+    pub fn status(&self) -> &'static str {
+        match self.code {
+            4 => "uncertain",
+            3 => "unavailable",
+            _ => "rejected",
+        }
+    }
     fn uncertain() -> Self {
         Self { code: 4, message: "Command outcome uncertain; no retry was sent. Inspect state before retrying, or reuse the same request ID with this host.".into() }
     }
