@@ -101,45 +101,24 @@ class MixerToolbar extends StatelessWidget {
                                     onNavigate(MixerDestination.channel);
                                   },
                             behavior: HitTestBehavior.opaque,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  channel == null
-                                      ? controller.connected
-                                            ? 'No channel selected'
-                                            : 'Connecting…'
-                                      : _targetLabel(channel),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(
-                                    context,
-                                    compact ? 12 : 14,
-                                    color: ConsolePalette.of(context).mutedText,
-                                  ),
-                                ),
-                                Text(
-                                  _controlLabel(
-                                    focus.control,
-                                    sendMix: channel?.master == false
-                                        ? controller.sendsOnFadersBusName
-                                        : null,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(
-                                    context,
-                                    compact ? 12 : 14,
-                                    color: ConsolePalette.of(context).mutedText,
-                                  ),
-                                ),
-                              ],
+                            child: _readoutLabels(
+                              context,
+                              channel == null
+                                  ? controller.connected
+                                        ? 'No channel selected'
+                                        : 'Connecting…'
+                                  : _targetLabel(channel),
+                              _controlLabel(
+                                focus.control,
+                                sendMix: channel?.master == false
+                                    ? controller.sendsOnFadersBusName
+                                    : null,
+                              ),
+                              compact,
                             ),
                           ),
                         ),
                         Expanded(
-                          flex: 1,
                           child: Center(
                             child: _SelectedLevel(
                               controller: controller,
@@ -250,9 +229,10 @@ class MixerToolbar extends StatelessWidget {
                   ),
           ),
           const SizedBox(width: AppDesign.spaceSm),
-          MixerToolButton(
+          ConsoleIconButton(
             label: 'Effects',
-            active: pageTitle == 'FX',
+            selected: pageTitle == 'FX',
+            filled: true,
             onPressed: () => onNavigate(MixerDestination.fx),
             child: Text(
               'FX',
@@ -265,9 +245,10 @@ class MixerToolbar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppDesign.spaceSm),
-          MixerToolButton(
+          ConsoleIconButton(
             label: 'Settings',
-            active: pageTitle == 'Settings',
+            selected: pageTitle == 'Settings',
+            filled: true,
             onPressed: () => onNavigate(MixerDestination.settings),
             child: Icon(
               Icons.settings_outlined,
@@ -339,6 +320,36 @@ class _MixerConnectionStatus extends StatelessWidget {
     );
   }
 }
+
+/// Target and control names stacked in the readout's left lane.
+Widget _readoutLabels(
+  BuildContext context,
+  String target,
+  String control,
+  bool compact,
+) {
+  final style = mixerType(
+    context,
+    compact ? 12 : 14,
+    color: ConsolePalette.of(context).mutedText,
+  );
+  return Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(target, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+      Text(control, maxLines: 1, overflow: TextOverflow.ellipsis, style: style),
+    ],
+  );
+}
+
+/// Accent numeric value shown in the readout's centre lane.
+TextStyle _valueStyle(BuildContext context, bool compact) => mixerType(
+  context,
+  compact ? AppDesign.compactParameterValue : AppDesign.parameterValue,
+  color: ConsolePalette.of(context).accent,
+  weight: FontWeight.w700,
+);
 
 String _targetLabel(MixerChannel channel) =>
     channel.master && channel.name == 'Main' ? 'Main LR' : channel.name;
@@ -553,14 +564,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           inputFormatters: [
             FilteringTextInputFormatter.allow(RegExp(r'[-+0-9.,infIN∞−]')),
           ],
-          style: mixerType(
-            context,
-            compact
-                ? AppDesign.compactParameterValue
-                : AppDesign.parameterValue,
-            color: ConsolePalette.of(context).accent,
-            weight: FontWeight.w700,
-          ),
+          style: _valueStyle(context, compact),
           decoration: InputDecoration(
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(
@@ -602,14 +606,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
               child: Text(
                 text,
                 maxLines: 1,
-                style: mixerType(
-                  context,
-                  compact
-                      ? AppDesign.compactParameterValue
-                      : AppDesign.parameterValue,
-                  color: ConsolePalette.of(context).accent,
-                  weight: FontWeight.w700,
-                ),
+                style: _valueStyle(context, compact),
               ),
             ),
           ),
@@ -617,30 +614,6 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       ),
     );
   }
-}
-
-/// Approved 44px toolbar button: charcoal fill, hairline edge, 10px radius,
-/// 22px icon or FX text in #b5b5b5.
-class MixerToolButton extends StatelessWidget {
-  final String label;
-  final Widget child;
-  final VoidCallback onPressed;
-  final bool active;
-  const MixerToolButton({
-    super.key,
-    required this.label,
-    required this.child,
-    required this.onPressed,
-    this.active = false,
-  });
-  @override
-  Widget build(BuildContext context) => ConsoleIconButton(
-    label: label,
-    onPressed: onPressed,
-    selected: active,
-    filled: true,
-    child: child,
-  );
 }
 
 /// Persistent logo navigation using the shell-provided destination.
@@ -712,35 +685,9 @@ class SelectedControlReadout extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     children: [
       Expanded(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              data.target,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: mixerType(
-                context,
-                compact ? 12 : 14,
-                color: ConsolePalette.of(context).mutedText,
-              ),
-            ),
-            Text(
-              data.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: mixerType(
-                context,
-                compact ? 12 : 14,
-                color: ConsolePalette.of(context).mutedText,
-              ),
-            ),
-          ],
-        ),
+        child: _readoutLabels(context, data.target, data.label, compact),
       ),
       Expanded(
-        flex: 1,
         child: Semantics(
           button: data.onEdit != null,
           label: '${data.target}, ${data.label}, ${data.value}',
@@ -754,14 +701,7 @@ class SelectedControlReadout extends StatelessWidget {
                     fit: BoxFit.scaleDown,
                     child: Text(
                       data.value,
-                      style: mixerType(
-                        context,
-                        compact
-                            ? AppDesign.compactParameterValue
-                            : AppDesign.parameterValue,
-                        color: ConsolePalette.of(context).accent,
-                        weight: FontWeight.w700,
-                      ),
+                      style: _valueStyle(context, compact),
                     ),
                   ),
                   if (data.unconfirmed)
@@ -792,7 +732,7 @@ class SelectedControlReadout extends StatelessWidget {
                   maxLines: 1,
                   style: mixerType(
                     context,
-                    compact ? 11 : 13,
+                    13,
                     color: ConsolePalette.of(context).text,
                   ),
                 ),
