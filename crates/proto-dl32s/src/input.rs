@@ -311,8 +311,9 @@ impl Dl32sDriver {
     /// words. Display/health paths use the inclusive
     /// [`MixerDriver::get_fader`] instead (continuity, no proof claimed).
     pub(super) async fn verified_fader(&self, addr: u32) -> anyhow::Result<f32> {
-        let guard = self.session().await?;
-        let raw = guard
+        let raw = self
+            .session()
+            .await?
             .cached_verified(addr)
             .ok_or_else(|| anyhow::anyhow!("fader: no desk-confirmed value yet"))?;
         Ok(addrs::DL32S_FADER_SCALE.inverse(f32::from_bits(raw)))
@@ -320,8 +321,8 @@ impl Dl32sDriver {
 
     /// Desk-proven mute read (verification path — see [`verified_fader`](Self::verified_fader)).
     pub(super) async fn verified_mute(&self, addr: u32) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .cached_verified(addr)
             .map(|v| v != 0)
             .ok_or_else(|| anyhow::anyhow!("mute: no desk-confirmed value yet"))
@@ -329,8 +330,8 @@ impl Dl32sDriver {
 
     /// Desk-proven name read (verification path — see [`verified_fader`](Self::verified_fader)).
     pub(super) async fn verified_name(&self, ch: u32) -> anyhow::Result<String> {
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .name_slot_verified(ch)
             .ok_or_else(|| anyhow::anyhow!("name: no desk-confirmed value yet"))
     }

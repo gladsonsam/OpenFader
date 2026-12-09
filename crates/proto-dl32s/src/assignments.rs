@@ -59,8 +59,8 @@ impl Dl32sDriver {
     /// Desk-proven input Solo; pending own writes are withheld from polling.
     pub async fn get_solo_verified(&self, strip: StripId) -> anyhow::Result<bool> {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .cached_type2_verified(address)
             .filter(|raw| *raw <= 1)
             .map(|raw| raw != 0)
@@ -69,16 +69,18 @@ impl Dl32sDriver {
 
     /// Mute/unmute a mute group master (fixed protocol address, no table needed).
     pub async fn set_mute_group(&self, group_1_based: u32, muted: bool) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard.set_mute_group(group_1_based, muted).await
+        self.session()
+            .await?
+            .set_mute_group(group_1_based, muted)
+            .await
     }
 
     /// Mute-group master state for DISPLAY continuity (attach/snapshot/health):
     /// inclusive read — own-write-pending words included, no proof claimed.
     /// Verification paths must use [`get_mute_group_verified`](Self::get_mute_group_verified).
     pub async fn get_mute_group(&self, group_1_based: u32) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .cached_mute_group(group_1_based)
             .ok_or_else(|| anyhow::anyhow!("mute group {group_1_based}: no value pushed yet"))
     }
@@ -86,8 +88,8 @@ impl Dl32sDriver {
     /// Desk-proven mute-group master (withholds own-write-pending values).
     /// Verification/poll/readback paths must use this, never [`get_mute_group`](Self::get_mute_group).
     pub async fn get_mute_group_verified(&self, group_1_based: u32) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        guard
+        self.session()
+            .await?
             .cached_mute_group_verified(group_1_based)
             .ok_or_else(|| {
                 anyhow::anyhow!("mute group {group_1_based}: no desk-confirmed value yet")
