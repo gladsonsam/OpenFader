@@ -3,12 +3,7 @@ part of '../settings.dart';
 class _MixesDetail extends StatelessWidget {
   final SettingsStore store;
   final void Function(String) toast;
-  final Future<void> Function({
-    required String title,
-    required String body,
-    required String action,
-    required Future<void> Function() onConfirm,
-  }) confirm;
+  final _SettingsConfirm confirm;
   final VoidCallback onOpenMixer;
 
   const _MixesDetail({

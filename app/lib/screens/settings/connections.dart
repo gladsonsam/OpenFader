@@ -3,12 +3,7 @@ part of '../settings.dart';
 class _ConnectionsDetail extends StatelessWidget {
   final SettingsStore store;
   final void Function(String) toast;
-  final Future<void> Function({
-    required String title,
-    required String body,
-    required String action,
-    required Future<void> Function() onConfirm,
-  }) confirm;
+  final _SettingsConfirm confirm;
 
   const _ConnectionsDetail({
     required this.store,
