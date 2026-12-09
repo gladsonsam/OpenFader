@@ -612,6 +612,12 @@ class _InputGridState extends State<_InputGrid> {
               ),
           ],
         );
+        void paintDrag(DragGestureRecognizer r) => r
+          ..dragStartBehavior = DragStartBehavior.down
+          ..onStart = ((d) => _paintStart(d.localPosition))
+          ..onUpdate = ((d) => _paintUpdate(d.localPosition))
+          ..onEnd = ((_) => _paintEnd())
+          ..onCancel = _paintEnd;
         return MouseRegion(
           cursor: canEdit ? SystemMouseCursors.click : MouseCursor.defer,
           child: RawGestureDetector(
@@ -644,12 +650,7 @@ class _InputGridState extends State<_InputGrid> {
                     () => PanGestureRecognizer(
                       supportedDevices: {PointerDeviceKind.mouse},
                     ),
-                    (r) => r
-                      ..dragStartBehavior = DragStartBehavior.down
-                      ..onStart = ((d) => _paintStart(d.localPosition))
-                      ..onUpdate = ((d) => _paintUpdate(d.localPosition))
-                      ..onEnd = ((_) => _paintEnd())
-                      ..onCancel = _paintEnd,
+                    paintDrag,
                   ),
               // Touch paints on a horizontal drag; vertical drags scroll.
               HorizontalDragGestureRecognizer:
@@ -662,12 +663,7 @@ class _InputGridState extends State<_InputGrid> {
                           if (kind != PointerDeviceKind.mouse) kind,
                       },
                     ),
-                    (r) => r
-                      ..dragStartBehavior = DragStartBehavior.down
-                      ..onStart = ((d) => _paintStart(d.localPosition))
-                      ..onUpdate = ((d) => _paintUpdate(d.localPosition))
-                      ..onEnd = ((_) => _paintEnd())
-                      ..onCancel = _paintEnd,
+                    paintDrag,
                   ),
             },
             child: grid,
