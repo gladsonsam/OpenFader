@@ -368,7 +368,7 @@ class RecorderStatusBar extends StatelessWidget {
             label: 'Audio dropouts $dropouts',
             excludeSemantics: true,
             child: ConsoleText(
-              dropouts == 0 ? 'Dropouts 0' : 'Dropouts $dropouts',
+              'Dropouts $dropouts',
               role: ConsoleTextRole.body,
               tone: dropouts == 0
                   ? ConsoleTextTone.muted
