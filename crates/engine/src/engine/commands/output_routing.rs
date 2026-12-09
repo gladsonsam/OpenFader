@@ -52,10 +52,8 @@ impl Engine {
         };
         // The provider repeats the exact guard while holding its write lane,
         // preserving revisions against ABA edits and queued local writers.
-        let context = || {
-            self.session_live(driver, *epoch)
-                && self.policy_of(writer).allow_master().is_ok()
-        };
+        let context =
+            || self.session_live(driver, *epoch) && self.policy_of(writer).allow_master().is_ok();
         drv.set_output_route(destination, &label, &state, &context)
             .await?;
         anyhow::ensure!(

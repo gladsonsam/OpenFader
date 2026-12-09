@@ -193,7 +193,11 @@ impl Engine {
         if let Some(locked) = self.foreign_lock(ch, writer) {
             return Ok(Some(locked));
         }
-        for member in self.active_drv().control_members(StripId(ch), field).await? {
+        for member in self
+            .active_drv()
+            .control_members(StripId(ch), field)
+            .await?
+        {
             allow(member)?;
             if let Some(locked) = self.foreign_lock(member.0, writer) {
                 return Ok(Some(locked));
@@ -620,7 +624,10 @@ impl Engine {
                 let send_members = self.send_bus_members(&driver, &field).await?;
                 self.check_send_output_scope(&driver, &send_scope, writer)?;
                 let stable_send = send_scope.as_ref().is_some_and(|(_, r, _)| r.is_some());
-                anyhow::ensure!(self.session_live(&driver, generation), "mixer session changed");
+                anyhow::ensure!(
+                    self.session_live(&driver, generation),
+                    "mixer session changed"
+                );
                 for member in &send_members {
                     self.policy_of(writer).allow_strip(*member)?;
                     if let Some(locked) = self.foreign_lock(member.0, writer) {

@@ -479,9 +479,8 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<serde_json::Value>;
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl>;
     /// Explicit output relationships; empty means this provider has not opted in.
-    fn output_relationships(
-        &self,
-    ) -> Vec<openfader_core::output_relationships::OutputRelationship>;
+    fn output_relationships(&self)
+        -> Vec<openfader_core::output_relationships::OutputRelationship>;
 
     /// Link writes require provider-local relationship and session guards.
     async fn set_output_link_guarded(
@@ -1615,7 +1614,10 @@ fn soundcheck_guard(
 ) -> anyhow::Result<()> {
     if !state.is_null() {
         let expected = &state["expected"][channel.to_string()];
-        anyhow::ensure!(*expected == route_json(route), "routing conflict: input/{channel}");
+        anyhow::ensure!(
+            *expected == route_json(route),
+            "routing conflict: input/{channel}"
+        );
     }
     Ok(())
 }
@@ -2834,7 +2836,11 @@ fn xair_route_from_json(
     error: &str,
 ) -> anyhow::Result<openfader_proto_xair::input_routing::InputRoute> {
     let field = |key: &str| -> anyhow::Result<i32> {
-        Ok(i32::try_from(value[key].as_i64().ok_or_else(|| anyhow::anyhow!("{error}"))?)?)
+        Ok(i32::try_from(
+            value[key]
+                .as_i64()
+                .ok_or_else(|| anyhow::anyhow!("{error}"))?,
+        )?)
     };
     Ok(openfader_proto_xair::input_routing::InputRoute {
         analog: field("analog")?,
@@ -2861,7 +2867,10 @@ async fn xair_expect(
     message: &str,
 ) -> anyhow::Result<()> {
     for (id, wanted) in expected {
-        anyhow::ensure!(MixerDriver::get_param(driver, strip, id).await? == *wanted, "{message}");
+        anyhow::ensure!(
+            MixerDriver::get_param(driver, strip, id).await? == *wanted,
+            "{message}"
+        );
     }
     Ok(())
 }
