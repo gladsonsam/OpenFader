@@ -553,21 +553,10 @@ async fn execute_inner(
                 "Engine connect requires an explicit driver"
             );
         }
-        if sim_only {
-            let blocked = match &parsed {
-                Cmd::Connect { driver, .. } => driver != "sim",
-                Cmd::Scan
-                | Cmd::Probe { .. }
-                | Cmd::ConnectDevice { .. }
-                | Cmd::RefreshDevices { .. }
-                | Cmd::DiscoverDevices { .. } => true,
-                _ => false,
-            };
-            anyhow::ensure!(
-                !blocked,
-                "Simulation only: hardware connections and discovery are disabled"
-            );
-        }
+        anyhow::ensure!(
+            !(sim_only && crate::sim_only_blocks(&parsed)),
+            "Simulation only: hardware connections and discovery are disabled"
+        );
         let scene_recall = matches!(parsed, Cmd::SceneRecall { .. } | Cmd::RecallScene { .. });
         *dispatched = true;
         let frames = send(engine, &mut client, command.clone(), epoch).await?;
