@@ -52,7 +52,10 @@ async fn main() -> anyhow::Result<()> {
     let mut port: u16 = if desktop_host { 0 } else { 8080 };
     let mut bind = if desktop_host { "127.0.0.1" } else { "0.0.0.0" }.to_string();
     let mut poll_ms: u64 = 50;
-    let mut opts = ServeOptions::default();
+    let mut opts = ServeOptions {
+        hydrate_on_connect: desktop_host,
+        ..ServeOptions::default()
+    };
     let mut i = 0;
     while i < argv.len() {
         match argv[i].as_str() {

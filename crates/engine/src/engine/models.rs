@@ -555,6 +555,9 @@ pub struct EngineConfig {
     pub lock_ttl: Duration,
     /// Param-plane poll tick (production: [`PARAM_POLL_INTERVAL`]).
     pub poll_interval: Duration,
+    /// Interactive hosts need a full parameter view on startup and session
+    /// switches, including local sources that otherwise fill on demand.
+    pub hydrate_on_connect: bool,
     /// Optional sim desk preset (hardware drivers ignore it).
     pub preset: Option<openfader_sim::SimPreset>,
     /// R2 scene library directory: the combined numbered+named library
@@ -578,6 +581,7 @@ impl Default for EngineConfig {
         Self {
             lock_ttl: LOCK_TTL,
             poll_interval: PARAM_POLL_INTERVAL,
+            hydrate_on_connect: false,
             preset: None,
             data_dir: None,
             poll_inflight: None,

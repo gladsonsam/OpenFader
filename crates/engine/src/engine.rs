@@ -213,6 +213,7 @@ pub struct Engine {
     focus_queue: RwLock<VecDeque<(String, u16, String, String)>>,
     lock_ttl: Duration,
     poll_interval: Duration,
+    hydrate_on_connect: bool,
     tasks_started: AtomicBool,
     /// R2 devices: last discovery result (`scan` refreshes; `scanned_at`
     /// is unix seconds, 0 = never scanned).
@@ -436,6 +437,7 @@ impl Engine {
             focus_queue: RwLock::new(VecDeque::new()),
             lock_ttl: config.lock_ttl,
             poll_interval: config.poll_interval,
+            hydrate_on_connect: config.hydrate_on_connect,
             tasks_started: AtomicBool::new(false),
             devices: RwLock::new(Vec::new()),
             scanned_at: AtomicU64::new(0),

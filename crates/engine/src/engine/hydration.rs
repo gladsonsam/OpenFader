@@ -52,7 +52,10 @@ impl Engine {
         // Push-cache drivers need the same ordered publication as query
         // drivers: reading their initial cache is cheap, but the normal
         // background sweep would otherwise take minutes to expose DSP.
-        if self.active_drv().needs_hydration() || self.active_drv().is_hardware() {
+        if self.hydrate_on_connect
+            || self.active_drv().needs_hydration()
+            || self.active_drv().is_hardware()
+        {
             self.hydrating.store(
                 self.connection_gen.load(Ordering::Acquire),
                 Ordering::Release,

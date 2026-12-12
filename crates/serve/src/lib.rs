@@ -68,6 +68,8 @@ pub use openfader_engine::{LOCK_TTL, PARAM_POLL_INTERVAL};
 
 #[derive(Clone, Debug)]
 pub struct ServeOptions {
+    /// Load the full mixer surface for an interactive app on connection.
+    pub hydrate_on_connect: bool,
     /// Restrict this relay to in-memory simulation; disable LAN discovery.
     pub sim_only: bool,
     /// Initial driver: `sim` (default), `xair`, `dl32s`.
@@ -94,6 +96,7 @@ pub struct ServeOptions {
 impl Default for ServeOptions {
     fn default() -> Self {
         Self {
+            hydrate_on_connect: false,
             sim_only: false,
             driver: "sim".to_string(),
             addr: None,
@@ -1500,6 +1503,7 @@ pub async fn run_with_full(
     let engine = Engine::new(EngineConfig {
         lock_ttl,
         poll_interval,
+        hydrate_on_connect: opts.hydrate_on_connect,
         preset,
         data_dir: data_dir.or(opts.data_dir),
         poll_inflight: poll_inflight.or(opts.poll_inflight),
