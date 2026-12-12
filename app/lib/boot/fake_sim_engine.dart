@@ -16,6 +16,44 @@ part 'fake_sim_input_processors.dart';
 
 class FakeSimEngine implements EngineApi {
   static const _stripCount = 20;
+  // Small fallback fixture. Separate masters have no synthetic strip IDs.
+  static const _buses = 6;
+  static const _effects = 4;
+  static const _assignableStrips = 14;
+  static const _tapNames = [
+    'Input',
+    'Pre EQ',
+    'Post EQ',
+    'Pre fader',
+    'Post fader',
+    'Group',
+  ];
+  static const _filterNames = [
+    'Low cut',
+    'Low shelf',
+    'Bell',
+    'VEQ',
+    'High shelf',
+    'High cut',
+  ];
+  static List<String>? _choices(String id) {
+    if (id.endsWith('_tap')) return _tapNames;
+    if (id.endsWith('_type')) return _filterNames;
+    return null;
+  }
+
+  static Map<String, Object> _sendDestination(String id) {
+    final slot = int.parse(id.substring(4, id.indexOf('_')));
+    final bus = slot <= _buses;
+    final index = bus ? slot : slot - _buses;
+    return {
+      'key': '${bus ? "bus" : "fx"}/${index.toString().padLeft(2, "0")}',
+      'label': '${bus ? "Bus" : "FX"} $index',
+      'allow_self': true,
+      'stereo': false,
+    };
+  }
+
   static String _family(int ch) => ch < 8
       ? 'ch'
       : ch < 10
@@ -72,7 +110,7 @@ class FakeSimEngine implements EngineApi {
         final slot = int.tryParse(
           RegExp(r'^send(\d+)_').firstMatch(id)?[1] ?? '',
         );
-        return ch >= 10 && slot != null && slot > 6;
+        return ch >= 10 && slot != null && slot > _buses;
       });
     }
   }
@@ -127,7 +165,7 @@ class FakeSimEngine implements EngineApi {
         'eq${band}_q': 1.0,
         'eq${band}_type': [1, 2, 2, 4][band - 1],
       },
-      for (var slot = 1; slot <= 10; slot++) ...{
+      for (var slot = 1; slot <= _buses + _effects; slot++) ...{
         'send${slot}_level': -90.0,
         'send${slot}_pan': 0.0,
         'send${slot}_tap': 4,
@@ -135,6 +173,11 @@ class FakeSimEngine implements EngineApi {
       },
     },
   );
+  final _busFaders = List.filled(_buses, 0.75);
+  final _busMuted = List.filled(_buses, false);
+  final _muteGroups = List.filled(6, false);
+  final _subMembers = <(int, int)>{};
+  final _muteMembers = <(int, int)>{};
   double _mainFader = 0.8;
   bool _mainMuted = false;
   final List<bool> _solos = List.filled(_stripCount, false);
@@ -197,7 +240,11 @@ class FakeSimEngine implements EngineApi {
         'stereo_pairs': [
           for (var i = 0; i < 10; i += 2) [i, i + 1],
         ],
-        'groups': {'subgroups': _subgroupFaders.length},
+        'groups': {
+          'subgroups': _subgroupFaders.length,
+          'buses': _busFaders.length,
+          'mute_groups': _muteGroups.length,
+        },
         'params': [
           for (final id in _params.first.keys)
             {
@@ -226,20 +273,26 @@ class FakeSimEngine implements EngineApi {
                         id == 'usbreturn'
                   ? 'enum'
                   : 'float',
-              if (RegExp(r'^eq[1-4]_type$').hasMatch(id)) ...{
+              if (_choices(id) case final labels?) ...{
                 'min': 0,
-                'max': 5,
+                'max': labels.length - 1,
                 'unit': '',
+                'presentations': [
+                  {
+                    'choices': [
+                      for (final (index, label) in labels.indexed)
+                        {'value': index, 'label': label},
+                    ],
+                  },
+                ],
               },
               if (RegExp(r'^send\d+_level$').hasMatch(id)) ...{
                 'min': -90,
                 'max': 10,
                 'unit': 'dB',
-                'destination': {
-                  'key': int.parse(id.substring(4, id.indexOf('_'))) <= 6
-                      ? 'bus/${int.parse(id.substring(4, id.indexOf('_'))).toString().padLeft(2, '0')}'
-                      : 'fx/${(int.parse(id.substring(4, id.indexOf('_'))) - 6).toString().padLeft(2, '0')}',
-                },
+                'presentations': [
+                  {'destination': _sendDestination(id)},
+                ],
               },
               if (RegExp(r'^send\d+_pan$').hasMatch(id)) ...{
                 'min': -100,
@@ -265,6 +318,20 @@ class FakeSimEngine implements EngineApi {
       }),
     );
     _echoMain();
+    for (var bus = 0; bus < _busFaders.length; bus++) {
+      _echoBus(bus);
+    }
+    for (var group = 0; group < _muteGroups.length; group++) {
+      _echoMuteGroup(group);
+    }
+    for (var ch = 0; ch < _assignableStrips; ch++) {
+      for (var group = 0; group < _subgroupFaders.length; group++) {
+        _echoMembership(ch, group, false);
+      }
+      for (var group = 0; group < _muteGroups.length; group++) {
+        _echoMembership(ch, group, true);
+      }
+    }
     for (var group = 0; group < _subgroupFaders.length; group++) {
       _echoSubgroup(group);
     }
@@ -545,10 +612,20 @@ class FakeSimEngine implements EngineApi {
           return;
         }
         final current = _params[ch][field];
-        if (current != value) _processorRevision++;
+        if (value is num && !_validNumber(field, value)) {
+          _mailbox.add(
+            jsonEncode({
+              'type': 'error',
+              'ch': ch,
+              'message': 'Value is outside the simulation range.',
+            }),
+          );
+          return;
+        }
         if ((current is num && value is num && value.isFinite) ||
             (current is bool && value is bool) ||
             (current is String && value is String)) {
+          if (current != value) _processorRevision++;
           _params[ch][field] = value as Object;
           if (field == 'fader' && value is num) {
             _strips[ch].fader = value.toDouble();
@@ -597,6 +674,57 @@ class FakeSimEngine implements EngineApi {
         );
         _snapshot();
         return;
+      case 'bus_fader':
+      case 'bus_mute':
+        final bus = c['bus'];
+        if (bus is! int || bus < 0 || bus >= _busFaders.length) return;
+        if (c['cmd'] == 'bus_fader') {
+          final level = c['value'];
+          if (level is! num || !level.isFinite || level < 0 || level > 1) {
+            return;
+          }
+          _busFaders[bus] = level.toDouble();
+        } else {
+          final muted = c['muted'];
+          if (muted is! bool) return;
+          _busMuted[bus] = muted;
+        }
+        _echoBus(bus);
+        return;
+      case 'mute_group':
+        final group = c['group'];
+        final muted = c['muted'];
+        if (group is! int ||
+            group < 0 ||
+            group >= _muteGroups.length ||
+            muted is! bool) {
+          return;
+        }
+        _muteGroups[group] = muted;
+        _echoMuteGroup(group);
+        return;
+      case 'subgroup_assign':
+      case 'mute_group_assign':
+        final group = c['group'];
+        final member = c['member'];
+        final mute = c['cmd'] == 'mute_group_assign';
+        final count = mute ? _muteGroups.length : _subgroupFaders.length;
+        if (ch == null ||
+            ch >= _assignableStrips ||
+            group is! int ||
+            group < 0 ||
+            group >= count ||
+            member is! bool) {
+          return;
+        }
+        final members = mute ? _muteMembers : _subMembers;
+        if (member) {
+          members.add((ch, group));
+        } else {
+          members.remove((ch, group));
+        }
+        _echoMembership(ch, group, mute);
+        return;
       case 'main_fader':
         final value = c['value'];
         if (value is! num || !value.isFinite || value < 0 || value > 1) {
@@ -644,18 +772,73 @@ class FakeSimEngine implements EngineApi {
         _echoSubgroup(group);
         return;
       case 'fader':
-        final ch = (c['ch'] as num).toInt();
-        _strips[ch].fader = ((c['value'] as num)).toDouble();
+        final value = c['value'];
+        if (ch == null || value is! num || !_validNumber('fader', value)) {
+          return;
+        }
+        _strips[ch].fader = value.toDouble();
         _params[ch]['fader'] = _strips[ch].fader;
         _echo(ch, 'fader', _strips[ch].fader);
         return;
       case 'mute':
-        final ch = (c['ch'] as num).toInt();
-        _strips[ch].muted = c['muted'] as bool;
+        final muted = c['muted'];
+        if (ch == null || muted is! bool) return;
+        _strips[ch].muted = muted;
         _params[ch]['mute'] = _strips[ch].muted;
         _echo(ch, 'mute', _strips[ch].muted);
         return;
     }
+  }
+
+  bool _validNumber(String field, num value) {
+    if (!value.isFinite) return false;
+    final choices = _choices(field);
+    if (choices != null) {
+      return value == value.roundToDouble() &&
+          value >= 0 &&
+          value < choices.length;
+    }
+    if (field == 'fader') return value >= 0 && value <= 1;
+    if (field == 'pan' || field.endsWith('_pan')) return value.abs() <= 100;
+    if (field.endsWith('_level')) return value >= -90 && value <= 10;
+    if (field == 'usbreturn') {
+      return value == value.roundToDouble() && value >= 0 && value <= 17;
+    }
+    final range = canonicalSimDspRange(field);
+    return range != null && value >= range.first && value <= range.last;
+  }
+
+  void _echoBus(int bus) {
+    _mailbox.add(
+      jsonEncode({
+        'type': 'bus',
+        'bus': bus,
+        'fader': _busFaders[bus],
+        'muted': _busMuted[bus],
+        'key': 'bus/${(bus + 1).toString().padLeft(2, '0')}',
+      }),
+    );
+  }
+
+  void _echoMuteGroup(int group) {
+    _mailbox.add(
+      jsonEncode({
+        'type': 'mute_group',
+        'group': group,
+        'muted': _muteGroups[group],
+      }),
+    );
+  }
+
+  void _echoMembership(int ch, int group, bool mute) {
+    _mailbox.add(
+      jsonEncode({
+        'type': mute ? 'mute_group_assign' : 'subgroup_assign',
+        'ch': ch,
+        'group': group,
+        'member': (mute ? _muteMembers : _subMembers).contains((ch, group)),
+      }),
+    );
   }
 
   void _echoMain() {
@@ -687,6 +870,8 @@ class FakeSimEngine implements EngineApi {
     );
   }
 
+  // The verified delta updates the strip without re-sending the full
+  // catalogue and all assignments on every drag.
   void _echo(int ch, String field, Object value) {
     _mailbox.add(
       jsonEncode({
@@ -697,7 +882,6 @@ class FakeSimEngine implements EngineApi {
         'authority': 'verified',
       }),
     );
-    _snapshot();
   }
 
   // Latest-only 20 Hz source sampled by the existing shell poll loop.

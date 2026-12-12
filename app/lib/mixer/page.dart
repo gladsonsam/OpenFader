@@ -26,6 +26,8 @@ class MixerPage extends StatefulWidget {
   /// Return to the Mixer workspace home.
   final VoidCallback? onHome;
   final bool embedded;
+  final bool personalMix;
+  final bool Function()? personalMixValid;
   final bool openLayersOnStart;
   const MixerPage({
     super.key,
@@ -33,6 +35,8 @@ class MixerPage extends StatefulWidget {
     required this.onNavigate,
     this.onHome,
     this.embedded = false,
+    this.personalMix = false,
+    this.personalMixValid,
     this.openLayersOnStart = false,
   });
   @override
@@ -60,14 +64,16 @@ class _MixerPageState extends State<MixerPage> {
     // Retain horizontal scroll across tab switches (channel home returns
     // to the same mixer state).
     _scroll = ScrollController(
-      initialScrollOffset: widget.controller.scrollOffset,
+      initialScrollOffset: widget.personalMix
+          ? 0
+          : widget.controller.scrollOffset,
     );
     // The first frame is a return to the retained bank/page, not a change
     // of bank/page that should reset its saved horizontal position.
     _bank = widget.controller.store.bank;
     _layerId = widget.controller.activeLayer.id;
     _page = widget.controller.page;
-    if (widget.openLayersOnStart) {
+    if (widget.openLayersOnStart && !widget.personalMix) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final controller = widget.controller;
@@ -84,14 +90,16 @@ class _MixerPageState extends State<MixerPage> {
 
   @override
   void dispose() {
-    widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
+    if (!widget.personalMix) {
+      widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
+    }
     _scroll.dispose();
     _focus.dispose();
     super.dispose();
   }
 
   void _startLayoutEdit(MixerController controller) {
-    if (!controller.canEditLayout) return;
+    if (widget.personalMix || !controller.canEditLayout) return;
     setState(() {
       _draftKeys = controller.editableChannelKeys;
       _draftChannels = controller.channelsForKeys(_draftKeys!);
@@ -167,14 +175,18 @@ class _MixerPageState extends State<MixerPage> {
         builder: (context, constraints) {
           final controller = widget.controller;
           final mobile = constraints.maxWidth < AppDesign.narrowBreakpoint;
-          final sideRail = !mobile;
+          final sideRail = !mobile && !widget.personalMix;
           return ListenableBuilder(
             // Rebuild on prefs too so large-targets/interface changes
             // apply without reopening the screen (rare notifications).
             listenable: Listenable.merge([controller, PrefsService.instance]),
             builder: (context, _) {
+              if (widget.personalMix &&
+                  widget.personalMixValid?.call() != true) {
+                return const ConsoleStatus(label: 'Monitor mix unavailable');
+              }
               final pageSize = controller.store.strips.length.clamp(16, 9999);
-              if (_configuredSize != pageSize) {
+              if (!widget.personalMix && _configuredSize != pageSize) {
                 _configuredSize = pageSize;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
                   if (mounted && _configuredSize == pageSize) {
@@ -202,20 +214,55 @@ class _MixerPageState extends State<MixerPage> {
                   if (mounted && _draftKeys != null) _cancelLayoutEdit();
                 });
               }
-              final channels = editing
+              final pageChannels = widget.personalMix
+                  ? controller.personalChannels
+                  : editing
                   ? (_draftChannels ?? const <MixerChannel>[])
                   : controller.channels;
               final railWidth = sideRail
                   ? MixerGeometry.mixerRailWidth(constraints.maxWidth)
                   : 0.0;
-              final stripWidth = MixerGeometry.stripWidth(
+              final layout = PrefsService.instance.surface(
+                controller.mixerScope,
+              );
+              final autoWidth = MixerGeometry.stripWidth(
                 constraints.maxWidth,
                 mobile,
-                controller.isCustomLayerActive
+                !widget.personalMix && controller.isCustomLayerActive
                     ? controller.effectivePageSize
                     : 8,
                 sideRail ? railWidth : null,
               );
+              final usable = constraints.maxWidth - railWidth;
+              final stripWidth =
+                  (layout.width == 0 ? autoWidth : layout.width.toDouble())
+                      .clamp(
+                        AppDesign.touchTarget + 2 * AppDesign.spaceXs,
+                        math.max(
+                          AppDesign.touchTarget + 2 * AppDesign.spaceXs,
+                          usable / 2,
+                        ),
+                      )
+                      .toDouble();
+              // Reserve a scrollable channel and the master before pinning.
+              // Extra pins follow normal paging when this window is narrow.
+              final pinCount = math.max(0, (usable / stripWidth).floor() - 2);
+              final pinned = editing || pinCount == 0 || layout.pins.isEmpty
+                  ? const <MixerChannel>[]
+                  : widget.personalMix
+                  ? [
+                      for (final key in layout.pins)
+                        for (final channel in pageChannels)
+                          if (channel.key == key) channel,
+                    ].take(pinCount).toList()
+                  : controller
+                        .pinnedChannels(layout.pins)
+                        .take(pinCount)
+                        .toList();
+              final keys = pinned.map((c) => c.key).toSet();
+              final channels = pinned.isEmpty
+                  ? pageChannels
+                  : pageChannels.where((c) => !keys.contains(c.key)).toList();
               // Edit mode carries a drag handle, the strip name and the
               // options control. Two touch targets plus an inset hold all
               // three; a third target only consumed width on short windows.
@@ -228,6 +275,9 @@ class _MixerPageState extends State<MixerPage> {
                 key: ValueKey(ch.key),
                 channel: ch,
                 controller: controller,
+                personalMixValid: widget.personalMix
+                    ? widget.personalMixValid
+                    : null,
                 identityChannel: ch.master
                     ? controller.masterIdentityChannel
                     : null,
@@ -248,6 +298,7 @@ class _MixerPageState extends State<MixerPage> {
                     ? (anchor) => showMixerBuses(anchor, controller)
                     : null,
                 onOpen: () {
+                  if (widget.personalMix) return;
                   controller.select(ch);
                   if (ch.master) {
                     showMixerBuses(context, controller);
@@ -436,6 +487,9 @@ class _MixerPageState extends State<MixerPage> {
                 },
               );
               Widget emptyState() {
+                if (widget.personalMix) {
+                  return const ConsoleStatus(label: 'No sources for this mix');
+                }
                 final view = controller.activeCustomView;
                 if (controller.isCustomLayerActive || view != null) {
                   return ConsoleStatus(
@@ -462,31 +516,50 @@ class _MixerPageState extends State<MixerPage> {
                 );
               }
 
+              Widget master() => SizedBox(
+                key: const ValueKey('fixed-master'),
+                width: stripWidth,
+                child: strip(controller.master),
+              );
+              Widget rail() => SizedBox(
+                key: const ValueKey('mixer-sidebar'),
+                width: railWidth,
+                child: MixerRail(controller: controller),
+              );
+
               return CallbackShortcuts(
-                bindings: {
-                  const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-                      controller.nudgeSelected(.01),
-                  const SingleActivator(LogicalKeyboardKey.arrowDown): () =>
-                      controller.nudgeSelected(-.01),
-                  const SingleActivator(LogicalKeyboardKey.arrowLeft): () =>
-                      controller.moveSelection(-1),
-                  const SingleActivator(LogicalKeyboardKey.arrowRight): () =>
-                      controller.moveSelection(1),
-                  const SingleActivator(LogicalKeyboardKey.keyM): () {
-                    final ch = controller.selected;
-                    if (ch != null) controller.toggleMute(ch);
-                  },
-                  const SingleActivator(LogicalKeyboardKey.keyS): () {
-                    final ch = controller.selected;
-                    if (ch != null) controller.toggleSolo(ch);
-                  },
-                },
+                bindings: widget.personalMix
+                    ? const {}
+                    : {
+                        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
+                            controller.nudgeSelected(.01),
+                        const SingleActivator(
+                          LogicalKeyboardKey.arrowDown,
+                        ): () =>
+                            controller.nudgeSelected(-.01),
+                        const SingleActivator(
+                          LogicalKeyboardKey.arrowLeft,
+                        ): () =>
+                            controller.moveSelection(-1),
+                        const SingleActivator(
+                          LogicalKeyboardKey.arrowRight,
+                        ): () =>
+                            controller.moveSelection(1),
+                        const SingleActivator(LogicalKeyboardKey.keyM): () {
+                          final ch = controller.selected;
+                          if (ch != null) controller.toggleMute(ch);
+                        },
+                        const SingleActivator(LogicalKeyboardKey.keyS): () {
+                          final ch = controller.selected;
+                          if (ch != null) controller.toggleSolo(ch);
+                        },
+                      },
                 child: Focus(
                   focusNode: _focus,
                   autofocus: true,
                   child: Column(
                     children: [
-                      if (!widget.embedded)
+                      if (!widget.embedded && !widget.personalMix)
                         MixerToolbar(
                           controller: controller,
                           onNavigate: widget.onNavigate,
@@ -502,13 +575,26 @@ class _MixerPageState extends State<MixerPage> {
                           onSave: () => _saveLayoutEdit(controller),
                         ),
                       Expanded(
-                        child: controller.store.strips.isEmpty && !editing
+                        child:
+                            pageChannels.isEmpty && pinned.isEmpty && !editing
                             ? emptyState()
                             : Row(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
+                                  if (sideRail && layout.railLeft) rail(),
+                                  if (!widget.personalMix && layout.masterLeft)
+                                    master(),
+                                  for (final ch in pinned)
+                                    SizedBox(
+                                      key: ValueKey('pin:${ch.key}'),
+                                      width: stripWidth,
+                                      child: strip(ch),
+                                    ),
                                   Expanded(
-                                    child: channels.isEmpty && !editing
+                                    child:
+                                        channels.isEmpty &&
+                                            pinned.isEmpty &&
+                                            !editing
                                         ? emptyState()
                                         : editing
                                         ? editableStripList()
@@ -543,19 +629,13 @@ class _MixerPageState extends State<MixerPage> {
                                             ),
                                           ),
                                   ),
-                                  SizedBox(
-                                    width: stripWidth,
-                                    child: strip(controller.master),
-                                  ),
-                                  if (sideRail)
-                                    SizedBox(
-                                      width: railWidth,
-                                      child: MixerRail(controller: controller),
-                                    ),
+                                  if (!widget.personalMix && !layout.masterLeft)
+                                    master(),
+                                  if (sideRail && !layout.railLeft) rail(),
                                 ],
                               ),
                       ),
-                      if (!sideRail && !mobile)
+                      if (!widget.personalMix && !sideRail && !mobile)
                         MixerBanks(controller: controller, vertical: false),
                     ],
                   ),

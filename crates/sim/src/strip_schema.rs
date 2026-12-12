@@ -4,7 +4,18 @@ use openfader_core::{
     StripKind,
 };
 pub const RETURN_KIND: StripKind = StripKind::Custom("return");
+/// Keep the original six bus and four FX slot identities in saved scenes.
+/// Two formerly unbound slots complete the simulated monitor bank.
+pub fn bus_send(id: &str) -> bool {
+    id.strip_prefix("send")
+        .and_then(|rest| rest.split_once('_'))
+        .is_some_and(|(slot, _)| matches!(slot, "1" | "2" | "3" | "4" | "5" | "6" | "11" | "12"))
+}
+
 pub fn supports(def: &ParamDef, kind: StripKind) -> bool {
+    if kind == StripKind::Ret && bus_send(def.id) {
+        return true;
+    }
     if kind == RETURN_KIND {
         params::supports_kind(def, StripKind::In)
             && !def.id.starts_with("gate_")
@@ -23,6 +34,9 @@ pub fn scopes() -> Vec<(&'static str, &'static [StripKind])> {
             .map(|d| {
                 let mut kinds = d.scopes.to_vec();
                 kinds.push(RETURN_KIND);
+                if bus_send(d.id) {
+                    kinds.push(StripKind::Ret);
+                }
                 (d.id, &*Box::leak(kinds.into_boxed_slice()))
             })
             .collect()

@@ -29,7 +29,7 @@ import '../core/selected_control_readout.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../state/app_store.dart';
-import '../u4law.dart' show panText;
+import '../u4law.dart' show fmtDb, panText;
 import 'shell.dart';
 import 'marketing_fixture.dart';
 import 'workspace_home.dart';
@@ -45,6 +45,8 @@ import '../screens/console_controls.dart';
 import '../screens/fx.dart';
 import '../screens/meters.dart';
 import '../screens/start.dart';
+import '../screens/personal_mix.dart';
+import 'personal_mix_store.dart';
 import '../mixer/controller.dart';
 import '../mixer/page.dart';
 import '../screens/routing.dart';
@@ -133,6 +135,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late bool _showStart;
 
   late final MixerController _mixer;
+  late final ShellPersonalMixStore _personalMix;
+  int? _frontOfHouseRun;
   late final ShellConnectionStore _conn;
   late final ShellRoutingStore _routing;
   late final ShellScenesStore _scenes;
@@ -177,6 +181,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         widget.api is! RemoteHost &&
         PrefsService.instance.startupDest != 'last';
     _mixer = MixerController(widget.store);
+    _personalMix = ShellPersonalMixStore(widget.store);
     _conn = ShellConnectionStore(widget.store);
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
@@ -691,6 +696,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _go(AppTab t, {bool openLayers = false}) {
+    if (_personalMix.active) return;
     if (t != _tab) {
       _settings.cancelTalkback();
       _channelFocus.value = null;
@@ -714,6 +720,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   void _openConnectionsHome() {
+    _frontOfHouseRun = null;
     _settings.cancelTalkback();
     _channelFocus.value = null;
     _fxReadout.value = null;
@@ -771,9 +778,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final store = widget.store;
-    // Front door first: start screen replaces shell chrome until the user enters.
-
-    if (_showStart && _tab != AppTab.settings) {
+    // Front-door settings must not mount the mixer's FX, tools and
+    // recorder shortcuts before a role is chosen.
+    if (_showStart && _tab == AppTab.settings) return _pageFor(_tab, store);
+    if (_showStart) {
       return ListenableBuilder(
         listenable: store,
         builder: (context, _) => ConnectionsStartScreen(
@@ -800,6 +808,40 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return ListenableBuilder(
       listenable: store,
       builder: (context, _) {
+        // Choose a role once per opening, not on every return from a
+        // processor or tool. A personal mix never mounts the FOH toolbar.
+        if (_personalMix.active ||
+            (_tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun)) {
+          return U4Shell(
+            header: const SizedBox.shrink(),
+            child: _personalMix.active
+                ? PersonalMixPage(
+                    store: _personalMix,
+                    onLeave: () => setState(_personalMix.leave),
+                    readout: _monitorReadout(),
+                    child: MixerPage(
+                      controller: _mixer,
+                      embedded: true,
+                      personalMix: true,
+                      personalMixValid: () => _personalMix.valid,
+                      onNavigate: (_) {},
+                    ),
+                  )
+                : MixerEntry(
+                    store: _personalMix,
+                    onEngineer: () =>
+                        setState(() => _frontOfHouseRun = _conn.connectionRun),
+                    onMonitor: (choice) {
+                      if (!_personalMix.enter(choice)) return false;
+                      setState(() {});
+                      return true;
+                    },
+                    onBack: widget.api is RemoteHost
+                        ? _leaveServer
+                        : _openConnectionsHome,
+                  ),
+          );
+        }
         final narrow =
             MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
         return U4Shell(
@@ -818,6 +860,42 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       },
     );
   }
+
+  Widget _monitorReadout() => ListenableBuilder(
+    listenable: _mixer,
+    builder: (context, _) {
+      if (!_personalMix.valid) return const SizedBox.shrink();
+      final selected = _mixer.monitorSelection;
+      final ch = selected?.channel;
+      final mix = _personalMix.name;
+      if (selected == null || selected.master || ch == null) {
+        return ConsoleText(
+          'My mix · $mix',
+          role: ConsoleTextRole.sectionTitle,
+          tone: ConsoleTextTone.accent,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        );
+      }
+      final level = _mixer.faderNoteOf(ch, false);
+      final ready = widget.store.controlReadyNote(ch);
+      return ListenableBuilder(
+        listenable: Listenable.merge([level, ready]),
+        builder: (context, _) => SelectedControlReadout(
+          compact:
+              MediaQuery.sizeOf(context).width <
+              AppDesign.compactToolbarBreakpoint,
+          data: SelectedControlReadoutData(
+            target: 'My mix · $mix',
+            label: selected.name,
+            value: ready.value & 1 != 0 && level.value.isFinite
+                ? '${fmtDb(level.value)} dB'
+                : 'Unavailable',
+          ),
+        ),
+      );
+    },
+  );
 
   Widget _recorderBanner() => ListenableBuilder(
     listenable: _recorder,
@@ -1110,11 +1188,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.settings => U4SettingsPage(
         desktop: widget.desktop,
         initialSection: _settingsSection,
-        embedded: true,
+        embedded: !_showStart,
         store: _settings,
         onClose: () {
           _settingsSection = null;
-          _go(_prevTab);
+          if (_showStart) {
+            _openConnectionsHome();
+          } else {
+            _go(_prevTab);
+          }
         },
         onHome: () {
           _settingsSection = null;
@@ -1122,6 +1204,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
         onOpenMixer: () {
           _showStart = false;
+          _frontOfHouseRun = null;
           _conn.connectSim();
           _go(AppTab.mixer);
         },

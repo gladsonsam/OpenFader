@@ -227,7 +227,7 @@
     },
     "sends": {
       "state": "partial",
-      "reason": "Provider send controls and destination choices are wired. Stable output relationship witnesses now guard source and destination members, native canonical linked Aux sends and scene dispatch. Representative Aux7/8 native and firmware-only captures establish left active level/mute and independent pan with Use LR Pan disabled. Full family/endpoint and queued-access acceptance remains incomplete.",
+      "reason": "Provider send controls and destination choices are wired. Stable output relationship witnesses now guard source and destination members, native canonical linked Aux sends and scene dispatch. Representative Aux7/8 native and firmware-only captures establish left active level/mute and independent pan with Use LR Pan disabled. Full family/endpoint and queued-access acceptance remains incomplete. Personal mix uses advertised send levels, switches and stereo pan where available. Per-model monitor isolation and readback still need verification.",
       "public_note": "Send controls use the mixer\u2019s destination list.",
       "references": [
         "app/lib/screens/processing_assignments.dart",

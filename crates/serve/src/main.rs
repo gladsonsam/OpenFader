@@ -15,7 +15,7 @@ use openfader_serve::ServeOptions;
 
 const HELP: &str = "\
 Usage: openfader-serve [--port PORT] [--bind ADDR] [--driver sim|xair|x32|dl32s|wing]
-                     [--preset generic|xr18|dl32s|studio] [--addr IP] [--static-dir DIR]
+                     [--preset generic|demo|xr18|dl32s|studio] [--addr IP] [--static-dir DIR]
                      [--data-dir DIR] [--poll-inflight N]
 
 Options:
@@ -23,7 +23,7 @@ Options:
   --port <n>       HTTP+WS port (default 8080)
   --bind <addr>    bind address (default 0.0.0.0, reachable over LAN)
   --driver <name>  sim (default), xair, x32, dl32s, wing
-  --preset <name>  sim desk preset: generic (default), xr18, dl32s, studio
+  --preset <name>  sim desk preset: generic (default), demo, xr18, dl32s, studio
                    (hardware drivers ignore it)
   --addr <ip>      hardware mixer address (sim ignores it)
   --static-dir <d> UI directory (default: auto-detect ui/)
@@ -54,6 +54,7 @@ async fn main() -> anyhow::Result<()> {
     let mut poll_ms: u64 = 50;
     let mut opts = ServeOptions {
         hydrate_on_connect: desktop_host,
+        preset: desktop_host.then(|| "demo".to_owned()),
         ..ServeOptions::default()
     };
     let mut i = 0;

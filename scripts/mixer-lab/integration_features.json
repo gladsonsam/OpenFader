@@ -194,7 +194,16 @@
         "crates/engine/src/engine/commands.rs",
         "crates/engine/src/engine/broadcast.rs",
         "crates/engine/src/engine/commands/native_library.rs",
-        "crates/engine/src/engine/conditional_controls.rs"
+        "crates/engine/src/engine/conditional_controls.rs",
+        "app/lib/mixer/page.dart",
+        "app/lib/mixer/surface_layout.dart",
+        "app/lib/mixer/strip_layout.dart",
+        "app/lib/mixer/components/rail.dart",
+        "app/lib/mixer/components/strip_sizing.dart",
+        "app/lib/settings/prefs.dart",
+        "app/lib/screens/settings/surface.dart",
+        "app/lib/screens/settings/strip_layout.dart",
+        "app/lib/shell/settings_store.dart"
       ],
       "engine_contracts": [
         "get_bus_fader",
@@ -218,7 +227,8 @@
         "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
         "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
         "rendering": "During continuous fader drags, retain the static rail and tick-label painting while the cap and live meter update independently. Move the cap and its padded hit target together without requesting fader-well layout for position-only updates; verify release, a second grab at the moved position and end stops at both densities. Verify theme, density and window-size changes still repaint the scale, and horizontal swipes outside caps retain lazy strip rendering. Alternating moves from two held caps must not reselect channels or rebuild the mixer globally; accessibility level adjustments still select explicitly. Compare drag/scroll frame timings on the target Android tablet; Linux visual checks do not establish Android performance or exact-model hardware acceptance.",
-        "local_motion": "Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput."
+        "local_motion": "Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput.",
+        "layout_recall": "Resize faders and rows at short and tall window sizes. Verify strip width, pinned channels across banks, rail and master placement, undo and named layout recall respect provider identity and access limits without changing audio."
       },
       "required_evidence": [
         "unit",
@@ -236,12 +246,14 @@
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
         "app/lib/mixer/components/strip.dart",
-        "app/lib/mixer/components/pan.dart"
+        "app/lib/mixer/components/pan.dart",
+        "app/lib/state/app_store_strips.dart"
       ],
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
-        "pan": "Use actual mono pan/stereo balance ranges, units and linked-member behaviour with independent readback."
+        "pan": "Use actual mono pan/stereo balance ranges, units and linked-member behaviour with independent readback.",
+        "monitor_pan": "Only offer send pan for a verified stereo destination with an editable pan range. Check both ends and centre against native readback while main pan remains unchanged."
       },
       "required_evidence": [
         "unit",
@@ -282,7 +294,10 @@
         "app/lib/mixer/components/strip.dart",
         "app/lib/widgets/channel/eq_graph.dart",
         "app/lib/widgets/channel/graph_touch_surface.dart",
-        "app/lib/mixer/controller.dart"
+        "app/lib/mixer/controller.dart",
+        "app/lib/mixer/strip_layout.dart",
+        "app/lib/mixer/components/strip_sizing.dart",
+        "app/lib/screens/settings/strip_layout.dart"
       ],
       "engine_contracts": [
         "automix_gain_param",
@@ -292,7 +307,8 @@
       "acceptance": {
         "processing": "Read/write every advertised input EQ, filter, delay, gate and compressor option with correct units, scopes and guard behaviour; expose missing domains.",
         "navigation": "Horizontal swipes step through the current provider bank/layer channel order; vertical flicks advance Input/Gate/Comp/EQ, skipping unsupported processors and stopping at boundaries. Fast vertical flicks work inside scrollable pages; slow drags retain scrolling. Blank EQ graph areas permit navigation while node drags and two-finger Q edits retain ownership. Verify short flicks, rapid alternating/repeated swipes, cancellation, reconnect/strip changes, reduced motion and no unintended parameter writes using differing provider descriptors; perform manual pointer checks without frontend suites.",
-        "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate."
+        "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate.",
+        "previews": "Toggle gain, EQ and dynamics independently and verify supported values, tap targets and remaining fader travel at both target densities."
       },
       "required_evidence": [
         "unit",
@@ -477,7 +493,19 @@
         "crates/engine/src/drivers.rs",
         "app/lib/mixer/store.dart",
         "app/lib/mixer/components/banks.dart",
-        "app/lib/screens/processing_assignments.dart"
+        "app/lib/screens/processing_assignments.dart",
+        "app/lib/screens/personal_mix.dart",
+        "app/lib/shell/app_router.dart",
+        "app/lib/shell/personal_mix_store.dart",
+        "app/lib/state/app_store_access.dart",
+        "app/lib/state/app_store_strips.dart",
+        "app/lib/mixer/controller.dart",
+        "app/lib/mixer/page.dart",
+        "app/lib/mixer/components/strip.dart",
+        "app/lib/mixer/components/fader.dart",
+        "app/lib/mixer/components/toggle.dart",
+        "app/lib/mixer/components/pan.dart",
+        "crates/engine/src/engine/commands/input.rs"
       ],
       "engine_contracts": [
         "canonical_send_field",
@@ -492,7 +520,8 @@
       ],
       "acceptance": {
         "destinations": "Expose every advertised bus/aux/matrix/main send with actual destination labels, ranges, tap choices and stereo behaviour. Choice-based shared destination controls use compact per-send dropdowns, inline where fader travel fits and wrapped below otherwise. Preserve provider choice values, all-input scope, guarded readback, stale-menu rejection and visible errors; unavailable values must not inherit defaults.",
-        "mix_selector": "Show the selected mix name at full rail width and keep quick rows for the primary main and advertised aux mixes. Put remaining accessible outputs under More and preserve selection at short viewport heights."
+        "mix_selector": "Show the selected mix name at full rail width and keep quick rows for the primary main and advertised aux mixes. Put remaining accessible outputs under More and preserve selection at short viewport heights.",
+        "personal_mix": "Choose a role on each mixer opening. Check monitor selection against actual routable destinations and local access. Verify read-only names, send levels, supported send mutes and stereo pans on normal strips with no processing or global shortcuts. Confirm independent readback, unchanged main and other mixes, stale gesture rejection after relationship or session changes, and confirmed exit."
       },
       "required_evidence": [
         "unit",

@@ -50,26 +50,37 @@
       }
     },
     "catalogue": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
+      "state": "partial",
+      "reason": "The desktop host and embedded app use the live-band demo preset. Explicit CLI and relay fixtures keep their own starting state. End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
       "references": [
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
-        "crates/cli/src/operations.rs"
+        "crates/cli/src/operations.rs",
+        "crates/sim/src/lib.rs",
+        "crates/serve/src/main.rs",
+        "crates/flutter_bridge/src/api.rs"
       ],
       "acceptance": {
-        "local_automation": "CLI/MCP list and parameter targets use the current provider strip roster, stable keys, actual counts, ranges, laws and advertised option sets. Reject absent targets, unsupported fields/options and missing capability/authority; do not inherit another mixer layout or ranges. Compare differing provider descriptors, short/large rosters, stale epochs and disconnected retained state. A completed engine receipt is not independent hardware readback."
+        "local_automation": "CLI/MCP list and parameter targets use the current provider strip roster, stable keys, actual counts, ranges, laws and advertised option sets. Reject absent targets, unsupported fields/options and missing capability/authority; do not inherit another mixer layout or ranges. Compare differing provider descriptors, short/large rosters, stale epochs and disconnected retained state. A completed engine receipt is not independent hardware readback.",
+        "offline_controls": "Open the desktop and embedded demo and compare named strips, independent channels, preset levels, colors and icons. Recheck standalone Generic and Studio fixtures without inheriting demo state."
       }
     },
     "channel_names": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Native simulation advertises editable color swatches and icon symbols. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "references": [
+        "crates/sim/src/lib.rs",
+        "crates/sim/src/metadata.rs"
+      ],
+      "acceptance": {
+        "offline_controls": "Check a simulated strip name, icon and color edit and resync, including the no-icon choice and an over-length name."
+      }
     },
     "levels": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
+      "state": "partial",
+      "reason": "The fallback publishes verified fader and mute deltas without replaying its catalogue on each gesture. End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Shared fader pointer/width updates require fresh iPad/iPhone gesture checks; hardware and simulator verification does not transfer between providers. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
       "references": [
         "app/lib/mixer/components/fader.dart",
         "app/lib/mixer/geometry.dart",
@@ -80,12 +91,14 @@
         "crates/cli/src/operations.rs",
         "crates/engine/src/engine/conditional_controls.rs",
         "app/lib/state/app_store_output_relationships.dart",
-        "app/lib/mixer/controller.dart"
+        "app/lib/mixer/controller.dart",
+        "app/lib/boot/fake_sim_engine.dart"
       ],
       "acceptance": {
         "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
         "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
-        "local_motion": "Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput."
+        "local_motion": "Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput.",
+        "offline_controls": "Check rapid level and mute updates, reject invalid values, and confirm the resulting values on a new snapshot."
       }
     },
     "fader_law": {
@@ -93,8 +106,16 @@
       "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
     },
     "processing": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Simulated editor choices cover EQ filter types, compressor and gate modes, insert targets and send taps. These are control values and do not implement audio processing. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "references": [
+        "crates/sim/src/lib.rs",
+        "crates/sim/src/metadata.rs",
+        "app/lib/boot/fake_sim_engine.dart"
+      ],
+      "acceptance": {
+        "offline_controls": "Inspect available choices for each strip family, change a supported option and resync. Unmodelled graph responses must remain unavailable."
+      }
     },
     "preamps": {
       "state": "unreviewed",
@@ -113,8 +134,8 @@
       "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
     },
     "sends": {
-      "state": "unreviewed",
-      "reason": "Interactive hosts hydrate send levels on startup and offline selection before the background sweep. Shared destination-choice dropdown UI is implemented, but this simulator does not advertise the DL32S auxiliary source descriptors. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "state": "partial",
+      "reason": "Native simulation preserves the six bus and four FX slots and binds slots 11 and 12 to buses 7 and 8. FX returns support bus sends. The smaller Dart fallback separately supplies six bus masters. Interactive hosts hydrate send levels on startup and offline selection before the background sweep. Shared destination-choice dropdown UI is implemented, but this simulator does not advertise the DL32S auxiliary source descriptors. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
       "references": [
         "app/lib/screens/processing_assignments.dart",
         "app/lib/shell/connection_store.dart",
@@ -122,26 +143,34 @@
         "crates/flutter_bridge/src/api.rs",
         "crates/serve/src/main.rs",
         "crates/engine/src/engine/session.rs",
-        "crates/engine/src/engine/hydration.rs"
+        "crates/engine/src/engine/hydration.rs",
+        "crates/sim/src/lib.rs",
+        "crates/sim/src/strip_schema.rs",
+        "crates/sim/src/metadata.rs",
+        "crates/engine/src/drivers.rs",
+        "app/lib/boot/fake_sim_engine.dart"
       ],
       "acceptance": {
-        "offline_sends": "On each fixture enter offline mode and select a bus without opening channels. Verify supported send levels across banks, change a send and switch away and back. Main levels must be unchanged and unavailable sends must stay unavailable."
+        "offline_sends": "On each fixture enter offline mode and select a bus without opening channels. Verify supported send levels across banks, change a send and switch away and back. Main levels must be unchanged and unavailable sends must stay unavailable.",
+        "offline_controls": "Verify main and FX sends remain independent when changing the seventh and eighth bus sends. Check input, return and FX return scope and bus-only scene recall. On the fallback, check every supported bus level, mute, send tap and resync."
       }
     },
     "groups": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
+      "state": "partial",
+      "reason": "The Dart fallback publishes subgroup and mute group memberships for input and return channels, and their master states. End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
       "references": [
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
         "crates/cli/src/operations.rs",
-        "crates/engine/src/engine/conditional_controls.rs"
+        "crates/engine/src/engine/conditional_controls.rs",
+        "app/lib/boot/fake_sim_engine.dart"
       ],
       "acceptance": {
         "local_automation": "CLI/MCP mute-group operations use explicit boolean state and one-based caller numbering validated against the provider actual mute-group count before engine conversion. Reject zero, unavailable/out-of-range groups and stale/disconnected writes; do not substitute DCA/VCA/subgroup domains. Replayed request IDs must not repeat dispatch. Validate differing group counts and independent native group state for this exact model.",
-        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
+        "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
+        "offline_controls": "Assign and unassign supported members, change master mute and resync. Reject out-of-scope groups and control-group strips."
       }
     },
     "solo": {
@@ -160,17 +189,20 @@
       "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. The new complete-block native FX preset/clipboard and reset hooks are not opted in by this provider; default hooks reject them and no DL32S schemas, factory data or reset templates transfer."
     },
     "local_scenes": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
+      "state": "partial",
+      "reason": "The simulated recall scope classifies additional bus send slots and legacy aux/FX families by their actual target. End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; named-fixture automation acceptance remains unreviewed and establishes no hardware support.",
       "references": [
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
-        "crates/cli/src/operations.rs"
+        "crates/cli/src/operations.rs",
+        "crates/engine/src/drivers.rs",
+        "crates/sim/src/strip_schema.rs"
       ],
       "acceptance": {
-        "local_automation": "CLI/MCP numbered and show/name scene requests remain local scenes, distinct from native snapshot slots. Saves require the current library revision and durable committed/rejected receipt; recall preserves provider scope, routing/output relationship guards, bounded fade and partial/uncertain results. Reject ambiguous names/indices and stale-session writes. Disconnected capture must identify retained/unknown provenance rather than fresh hardware state. Identical request IDs must not duplicate capture/save/recall; engine completion never certifies exact-model hardware recall."
+        "local_automation": "CLI/MCP numbered and show/name scene requests remain local scenes, distinct from native snapshot slots. Saves require the current library revision and durable committed/rejected receipt; recall preserves provider scope, routing/output relationship guards, bounded fade and partial/uncertain results. Reject ambiguous names/indices and stale-session writes. Disconnected capture must identify retained/unknown provenance rather than fresh hardware state. Identical request IDs must not duplicate capture/save/recall; engine completion never certifies exact-model hardware recall.",
+        "offline_controls": "Recall bus and FX groups separately including both additional bus sends. Check that unrelated sends remain unchanged."
       }
     },
     "native_library": {

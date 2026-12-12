@@ -233,6 +233,10 @@ def main():
         help="click Work offline and capture the mixer instead of Connections",
     )
     parser.add_argument(
+        "--role-picker", action="store_true",
+        help="with --offline, stop at role selection before optional clicks",
+    )
+    parser.add_argument(
         "--click",
         action="append",
         default=[],
@@ -377,6 +381,10 @@ def main():
                 round(geometry["height"] * 0.93),
             )
             time.sleep(args.settle * 2)
+            if not args.role_picker:
+                click(display, window_id, geometry["width"] // 2,
+                      geometry["height"] // 2 - 44)
+                time.sleep(args.settle)
             park_mouse(display, screen_width - 5, screen_height - 5)
 
         if args.click:

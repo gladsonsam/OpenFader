@@ -18,6 +18,7 @@
 //! Total [`SIM_STRIPS`] = 81. DCA strips carry fader/mute/name/color only
 //! (catalogue scopes); every other family answers its full scoped set from
 //! the first poll (seeded state, no silent gaps).
+mod metadata;
 pub mod strip_schema;
 
 use openfader_core::{
@@ -398,6 +399,10 @@ fn default_strips_for(preset: SimPreset) -> Vec<ChannelStrip> {
     for b in 0..SIM_BUSES {
         let bus_name = match preset {
             SimPreset::Generic => format!("BUS{}", b + 1),
+            SimPreset::Demo => [
+                "Vocals", "Guitars", "Keys", "Drums", "Bass", "Playback", "Stage L", "Stage R",
+            ][b]
+                .to_owned(),
             SimPreset::Studio => STUDIO_BUSES
                 .get(b)
                 .map(|s| s.to_string())
@@ -982,6 +987,32 @@ impl SimDriver {
                     if preset == SimPreset::Demo {
                         values.insert("link".into(), ParamValue::Bool(false));
                         values.insert("icon".into(), ParamValue::Float(demo_icon(&s.name)));
+                        // Preserve a recognisable band layout across desktop and mobile.
+                        let source_role = chan_role(&s.name);
+                        let color = match source_role {
+                            "kick" | "snare" | "drum" | "tom" | "oh" => 1.0,
+                            "bass" => 8.0,
+                            "gtr" => 2.0,
+                            "keys" => 10.0,
+                            "vox" => 3.0,
+                            "playback" => 5.0,
+                            _ => 13.0,
+                        };
+                        values.insert("color".into(), ParamValue::Float(color));
+                        if i < DEMO_CHANNELS.len() {
+                            for (slot, role) in [
+                                (3, "keys"),
+                                (4, "kick"),
+                                (5, "bass"),
+                                (6, "playback"),
+                                (11, "vox"),
+                                (12, "gtr"),
+                            ] {
+                                let level = if source_role == role { -8.0 } else { -24.0 };
+                                values
+                                    .insert(format!("send{slot}_level"), ParamValue::Float(level));
+                            }
+                        }
                     }
                     values
                 } else {
@@ -1640,6 +1671,18 @@ impl MixerDriver for SimDriver {
                 .chain(self.param_defs().iter().map(|d| d.id))
                 .collect()
         })
+    }
+
+    fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
+        metadata::presentations()
+    }
+
+    fn param_swatches(&self, param: &str) -> &'static [openfader_core::params::ParamSwatch] {
+        if param == "color" {
+            metadata::swatches()
+        } else {
+            &[]
+        }
     }
 
     fn param_symbols(&self, param: &str) -> &'static [openfader_core::params::ParamSymbol] {

@@ -34,6 +34,7 @@ class MixerStrip extends StatefulWidget {
   final int? identityChannel;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
   final bool compact;
+  final bool Function()? personalMixValid;
 
   final double bottomInset;
   const MixerStrip({
@@ -42,6 +43,7 @@ class MixerStrip extends StatefulWidget {
     required this.controller,
     this.onControlFocus,
     this.compact = false,
+    this.personalMixValid,
     this.bottomInset = 0,
     required this.onOpen,
     this.onOpenProcessing,
@@ -80,26 +82,45 @@ class _MixerStripState extends State<MixerStrip> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
+  Widget build(BuildContext context) => ValueListenableBuilder<int>(
+    valueListenable: controller.store.controlReadyNote(channel.channel ?? -1),
+    builder: (context, ready, _) => _buildStrip(ready),
+  );
+
+  Widget _buildStrip(int ready) => LayoutBuilder(
     builder: (context, box) {
       final g = MixerGeometry(
         phone: compact,
         width: box.maxWidth,
         height: box.maxHeight,
       );
-      final layout = PrefsService.instance.stripLayout;
+      final saved = PrefsService.instance.stripLayout;
+      final personal = widget.personalMixValid != null;
+      final layout = personal
+          ? saved.copyWith(
+              visible: {
+                StripElement.fader,
+                StripElement.nameplate,
+                StripElement.mute,
+                if (saved.showMeter) StripElement.meter,
+                if (saved.shows(StripElement.pan) && ready & 4 != 0)
+                  StripElement.pan,
+              },
+              showArtwork: false,
+              showNumber: false,
+            )
+          : saved;
       final ch = channel;
       final shortSurface = box.maxHeight < 800;
       final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
-      var processingMode = layout.compactProcessing
-          ? MixerProcessingMode.eq
-          : MixerProcessingMode.full;
+      final previews = {...layout.previews};
       final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
           .clamp(MixerProcessingRack.fullMinHeight, 120.0);
       final heights = <StripElement, double>{
-        StripElement.processing: layout.compactProcessing
-            ? AppDesign.touchTarget
-            : fullRackHeight,
+        StripElement.processing:
+            previews.length == StripLayout.fullPreview.length
+            ? fullRackHeight
+            : MixerProcessingRack.minimumHeight(previews),
         StripElement.pan: AppDesign.touchTarget,
         StripElement.mute: AppDesign.touchTarget,
         StripElement.solo: AppDesign.touchTarget,
@@ -143,14 +164,14 @@ class _MixerStripState extends State<MixerStrip> {
           box.maxHeight - fixedHeight() - rowSpacing() - reserved <
           minimumFaderHeight;
       if (visible.contains(StripElement.processing)) {
-        if (faderNeedsSpace() && processingMode == MixerProcessingMode.full) {
-          processingMode = MixerProcessingMode.dynamics;
-          heights[StripElement.processing] =
-              MixerProcessingRack.dynamicsMinHeight;
-        }
-        if (faderNeedsSpace()) {
-          processingMode = MixerProcessingMode.eq;
-          heights[StripElement.processing] = AppDesign.touchTarget;
+        // Remove only previews the operator actually enabled. Never
+        // substitute an unrequested EQ when a dynamics-only strip shrinks.
+        for (final part in [StripPreview.gain, StripPreview.dynamics]) {
+          if (!faderNeedsSpace() || previews.length == 1) break;
+          if (previews.remove(part)) {
+            heights[StripElement.processing] =
+                MixerProcessingRack.minimumHeight(previews);
+          }
         }
         if (faderNeedsSpace()) visible.remove(StripElement.processing);
       }
@@ -194,14 +215,14 @@ class _MixerStripState extends State<MixerStrip> {
       // minimum EQ target. Use them around the artwork on wider strips.
       final extraArtworkPadding =
           roomy &&
-              processingMode == MixerProcessingMode.full &&
+              previews.length == StripLayout.fullPreview.length &&
               visible.contains(StripElement.processing)
           ? AppDesign.spaceXs
           : 0.0;
       final artworkSpace = extraArtworkPadding * 2;
-      final identityHeight = baseIdentityHeight + artworkSpace;
+      var identityHeight = baseIdentityHeight + artworkSpace;
       // Tape grows by the system bottom inset so names clear the nav bar.
-      final nameHeight = tapeHeight + bottomInset;
+      var nameHeight = tapeHeight + bottomInset;
       if (roomy) {
         heights[StripElement.processing] =
             heights[StripElement.processing]! - artworkSpace;
@@ -220,13 +241,13 @@ class _MixerStripState extends State<MixerStrip> {
       final sharesMeterLane =
           panIndex > 0 &&
           visible[panIndex - 1] == StripElement.processing &&
-          processingMode != MixerProcessingMode.eq;
+          previews.contains(StripPreview.dynamics);
       const extraPanHeight = AppDesign.space2xl - AppDesign.spaceXl;
       final tallerPan =
           roomy &&
           panIndex >= 0 &&
           !faderNeedsSpace(sharesMeterLane ? extraPanHeight : 0);
-      final panHeight = tallerPan ? AppDesign.space2xl : AppDesign.spaceXl;
+      var panHeight = tallerPan ? AppDesign.space2xl : AppDesign.spaceXl;
       final panOverhang = sharesMeterLane
           ? AppDesign.touchTarget - AppDesign.spaceXl - AppDesign.spaceXs
           : 0.0;
@@ -237,6 +258,101 @@ class _MixerStripState extends State<MixerStrip> {
             AppDesign.touchTarget -
             panOverhang +
             (tallerPan ? extraPanHeight : 0);
+      }
+      // Rebalance the actual available height, including on strips that
+      // hide processing. Preserve every target and reserve minimum fader
+      // travel before proportionally fitting any requested growth.
+      final faces = {
+        StripElement.mute: toggleHeight,
+        StripElement.solo: toggleHeight,
+      };
+      if (!layout.showArtwork) {
+        identityHeight = layout.showNumber ? AppDesign.spaceXl : 0;
+        nameHeight =
+            math.max(tapeHeight, AppDesign.touchTarget - identityHeight) +
+            bottomInset;
+        heights[StripElement.nameplate] = identityHeight + nameHeight;
+      }
+      if (layout.sizes.isNotEmpty) {
+        final minIdentity = layout.showArtwork
+            ? AppDesign.spaceXl
+            : layout.showNumber
+            ? AppDesign.spaceLg
+            : 0.0;
+        final minName =
+            math.max(AppDesign.touchTarget, minIdentity + AppDesign.spaceXl) +
+            bottomInset;
+        final minimum = {
+          StripElement.nameplate: minName,
+          StripElement.processing:
+              MixerProcessingRack.minimumHeight(previews) + panOverhang,
+          StripElement.pan: AppDesign.touchTarget - panOverhang,
+          StripElement.mute: AppDesign.touchTarget,
+          StripElement.solo: AppDesign.touchTarget,
+        };
+        final maximum = {
+          StripElement.nameplate:
+              AppDesign.controlHeight * (layout.showArtwork ? 3 : 2) +
+              bottomInset,
+          StripElement.processing:
+              AppDesign.controlHeight * (previews.length + 2),
+          StripElement.pan: AppDesign.settingsRowHeight - panOverhang,
+          StripElement.mute: AppDesign.settingsRowHeight,
+          StripElement.solo: AppDesign.settingsRowHeight,
+        };
+        double adjust(StripElement el, double current, double lo, double hi) {
+          final amount =
+              (layout.adjustment(el) - layout.adjustment(StripElement.fader))
+                  .clamp(-1.0, 1.0);
+          return current + ((amount < 0 ? lo : hi) - current) * amount.abs();
+        }
+
+        final growth = <StripElement, double>{};
+        for (final el in visible.where(heights.containsKey)) {
+          final base = heights[el]!;
+          final requested = adjust(el, base, minimum[el]!, maximum[el]!);
+          heights[el] = math.min(base, requested);
+          if (requested > base) growth[el] = requested - base;
+        }
+        final available = math.max(
+          0.0,
+          box.maxHeight - fixedHeight() - rowSpacing() - minimumFaderHeight,
+        );
+        final total = growth.values.fold<double>(0, (a, b) => a + b);
+        if (total > 0) {
+          final scale = math.min(1.0, available / total);
+          for (final entry in growth.entries) {
+            heights[entry.key] = heights[entry.key]! + entry.value * scale;
+          }
+        }
+        final nameRoom = heights[StripElement.nameplate]! - bottomInset;
+        final delta = nameRoom - nameHeight + bottomInset - identityHeight;
+        final iconShare = layout.showArtwork ? .6 : 0.0;
+        identityHeight = (identityHeight + delta * iconShare).clamp(
+          minIdentity,
+          nameRoom - AppDesign.spaceXl,
+        );
+        nameHeight = nameRoom - identityHeight + bottomInset;
+        for (final el in faces.keys) {
+          faces[el] = math.min(
+            heights[el]! - AppDesign.spaceSm,
+            adjust(
+              el,
+              toggleHeight,
+              AppDesign.actionDenseHeight,
+              AppDesign.settingsRowHeight - AppDesign.spaceSm,
+            ),
+          );
+        }
+        panHeight = math.min(
+          heights[StripElement.pan]! - AppDesign.spaceXs,
+          adjust(
+            StripElement.pan,
+            panHeight,
+            AppDesign.spaceLg,
+            AppDesign.controlHeight,
+          ),
+        );
       }
       // Keep the shared processing and pan sizing aligned with the input
       // strips. Give the missing main Solo row to the fader instead.
@@ -288,114 +404,117 @@ class _MixerStripState extends State<MixerStrip> {
 
       final isMaster = ch.master;
       final chIndex = ch.channel;
-      final content = ValueListenableBuilder<int>(
-        valueListenable: controller.store.controlReadyNote(
-          isMaster ? -1 : chIndex ?? -1,
-        ),
-        builder: (context, ready, _) => ColoredBox(
-          // The master strip sits on a lighter neutral surface; no hue.
-          color: isMaster
-              ? ConsolePalette.of(context).processingPanel
-              : ConsolePalette.of(context).background,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(
-                right: BorderSide(
-                  color: ConsolePalette.of(context).stripDivider,
+      final content = ColoredBox(
+        // The master strip sits on a lighter neutral surface; no hue.
+        color: isMaster
+            ? ConsolePalette.of(context).processingPanel
+            : ConsolePalette.of(context).background,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            border: Border(
+              right: BorderSide(color: ConsolePalette.of(context).stripDivider),
+            ),
+          ),
+          child: Stack(
+            children: [
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: barHeight,
+                child: ColoredBox(
+                  color: mixerTapeColor(ConsolePalette.of(context), ch),
                 ),
               ),
-            ),
-            child: Stack(
-              children: [
+              place(
+                StripElement.processing,
+                MixerProcessingCell(
+                  channel: ch,
+                  controller: controller,
+                  previews: previews,
+                  showPhantom: layout.showPhantom,
+                  roomy: roomy,
+                  dynamicsExtraHeight: panOverhang,
+                  onOpen: _openProcessing,
+                ),
+              ),
+              place(
+                StripElement.pan,
+                MixerPanCell(
+                  personalMixValid: widget.personalMixValid,
+                  channel: ch,
+                  controller: controller,
+                  ready: ready,
+                  faceHeight: panHeight,
+                  leadingHitInset: panOverhang,
+                  onMeterTap: panOverhang > 0 ? _openProcessing : null,
+                  onControlFocus: onControlFocus,
+                ),
+                leadingHitInset: panOverhang,
+              ),
+              place(
+                StripElement.mute,
+                MixerToggleCell(
+                  personalMixValid: widget.personalMixValid,
+                  channel: ch,
+                  controller: controller,
+                  kind: MixerToggleKind.mute,
+                  ready: ready,
+                  visualHeight: faces[StripElement.mute]!,
+                ),
+              ),
+              place(
+                StripElement.fader,
+                MixerFaderCell(
+                  personalMixValid: widget.personalMixValid,
+                  channel: ch,
+                  controller: controller,
+                  ready: ready,
+                  compact: compact,
+                  showMeter: layout.showMeter,
+                  showScale: layout.showScale,
+                  onControlFocus: onControlFocus,
+                ),
+              ),
+              place(
+                StripElement.solo,
+                MixerToggleCell(
+                  personalMixValid: widget.personalMixValid,
+                  channel: ch,
+                  controller: controller,
+                  kind: MixerToggleKind.solo,
+                  ready: ready,
+                  visualHeight: faces[StripElement.solo]!,
+                ),
+              ),
+              if (visible.contains(StripElement.nameplate))
                 Positioned(
                   left: 0,
                   right: 0,
-                  top: 0,
-                  height: barHeight,
-                  child: ColoredBox(
-                    color: mixerTapeColor(ConsolePalette.of(context), ch),
-                  ),
-                ),
-                place(
-                  StripElement.processing,
-                  MixerProcessingCell(
+                  top: positions[StripElement.nameplate]?.top ?? 0,
+                  height: positions[StripElement.nameplate]?.height ?? 0,
+                  child: MixerNameplate(
                     channel: ch,
-                    controller: controller,
-                    mode: processingMode,
-                    roomy: roomy,
-                    dynamicsExtraHeight: panOverhang,
-                    onOpen: _openProcessing,
-                  ),
-                ),
-                place(
-                  StripElement.pan,
-                  MixerPanCell(
-                    channel: ch,
-                    controller: controller,
-                    ready: ready,
-                    faceHeight: panHeight,
-                    leadingHitInset: panOverhang,
-                    onMeterTap: panOverhang > 0 ? _openProcessing : null,
-                    onControlFocus: onControlFocus,
-                  ),
-                  leadingHitInset: panOverhang,
-                ),
-                place(
-                  StripElement.mute,
-                  MixerToggleCell(
-                    channel: ch,
-                    controller: controller,
-                    kind: MixerToggleKind.mute,
-                    ready: ready,
-                    visualHeight: toggleHeight,
-                  ),
-                ),
-                place(
-                  StripElement.fader,
-                  MixerFaderCell(
-                    channel: ch,
-                    controller: controller,
-                    ready: ready,
+                    showArtwork: layout.showArtwork && ch.showsArtwork,
+                    showNumber: layout.showNumber,
+                    iconHeight: identityHeight,
+                    artworkPadding: AppDesign.spaceXs + extraArtworkPadding,
+                    nameHeight: nameHeight,
+                    bottomInset: bottomInset,
+                    nameOffset: identityHeight,
+                    fontSize: nameFontSize,
+                    allowNameWrap: layout.wrapName && roomy,
                     compact: compact,
-                    showMeter: layout.showMeter,
-                    onControlFocus: onControlFocus,
+                    onSelect: () => controller.select(ch),
+                    onOpen: onOpen,
+                    onOpenAt: onOpenAt,
+                    readOnly: personal,
+                    onRename: personal
+                        ? null
+                        : _nameplateRename(isMaster, chIndex),
                   ),
                 ),
-                place(
-                  StripElement.solo,
-                  MixerToggleCell(
-                    channel: ch,
-                    controller: controller,
-                    kind: MixerToggleKind.solo,
-                    ready: ready,
-                    visualHeight: toggleHeight,
-                  ),
-                ),
-                if (visible.contains(StripElement.nameplate))
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: positions[StripElement.nameplate]?.top ?? 0,
-                    height: positions[StripElement.nameplate]?.height ?? 0,
-                    child: MixerNameplate(
-                      channel: ch,
-                      showArtwork: ch.showsArtwork,
-                      iconHeight: identityHeight,
-                      artworkPadding: AppDesign.spaceXs + extraArtworkPadding,
-                      nameHeight: nameHeight,
-                      bottomInset: bottomInset,
-                      nameOffset: identityHeight,
-                      fontSize: nameFontSize,
-                      allowNameWrap: roomy,
-                      compact: compact,
-                      onSelect: () => controller.select(ch),
-                      onOpen: onOpen,
-                      onOpenAt: onOpenAt,
-                      onRename: _nameplateRename(isMaster, chIndex),
-                    ),
-                  ),
-              ],
-            ),
+            ],
           ),
         ),
       );

@@ -19,6 +19,7 @@ class MixerFader extends StatefulWidget {
   final MixerChannel channel;
   final bool compact;
   final bool showMeter;
+  final bool showScale;
   final ValueChanged<double> onPosition;
   final ValueChanged<double> Function() beginPositionEdit;
   final VoidCallback onSelect;
@@ -30,6 +31,7 @@ class MixerFader extends StatefulWidget {
     required this.channel,
     this.compact = false,
     this.showMeter = true,
+    this.showScale = true,
     required this.onPosition,
     required this.beginPositionEdit,
     required this.onSelect,
@@ -263,7 +265,7 @@ class _MixerFaderState extends State<MixerFader> {
                     painter: _ScalePainter(
                       ConsolePalette.of(context),
                       geometry,
-                      ch.number,
+                      widget.showScale,
                     ),
                   ),
                 ),
@@ -350,16 +352,20 @@ class MixerFaderCell extends StatelessWidget {
   final MixerChannel channel;
   final MixerController controller;
   final int ready;
+  final bool Function()? personalMixValid;
   final bool compact;
   final bool showMeter;
+  final bool showScale;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
   const MixerFaderCell({
     super.key,
     required this.channel,
     required this.controller,
     required this.ready,
+    this.personalMixValid,
     this.compact = false,
     this.showMeter = true,
+    this.showScale = true,
     this.onControlFocus,
   });
 
@@ -393,11 +399,12 @@ class MixerFaderCell extends StatelessWidget {
                         channel: _withFader(ch, fader),
                         compact: compact,
                         showMeter: showMeter,
+                        showScale: showScale,
                         beginPositionEdit: () {
                           final write = controller.beginPositionEdit(ch);
                           return (value) {
                             onControlFocus?.call(MixerReadoutControl.volume);
-                            write(value);
+                            if (personalMixValid?.call() != false) write(value);
                           };
                         },
                         onHeldChanged: controller.setFaderHeld,
@@ -408,13 +415,19 @@ class MixerFaderCell extends StatelessWidget {
                           // Pointer-down and accessibility actions select
                           // explicitly. Moving two held caps must not alternate
                           // global selection and rebuild the entire mixer.
-                          controller.setPosition(ch, v, selectChannel: false);
+                          if (personalMixValid?.call() != false) {
+                            controller.setPosition(ch, v, selectChannel: false);
+                          }
                         },
                         onSelect: () {
                           onControlFocus?.call(MixerReadoutControl.volume);
-                          controller.select(ch);
+                          if (personalMixValid == null) {
+                            controller.select(ch);
+                          } else if (personalMixValid!()) {
+                            controller.selectMonitorSource(ch);
+                          }
                         },
-                        onUnity: controller.canUnity(ch)
+                        onUnity: personalMixValid == null && controller.canUnity(ch)
                             ? () {
                                 onControlFocus?.call(
                                   MixerReadoutControl.volume,
@@ -510,8 +523,8 @@ class _FaderGeometry {
 class _ScalePainter extends CustomPainter {
   final ConsolePalette palette;
   final _FaderGeometry g;
-  final String number;
-  const _ScalePainter(this.palette, this.g, this.number);
+  final bool showScale;
+  const _ScalePainter(this.palette, this.g, this.showScale);
   @override
   void paint(Canvas c, Size s) {
     mixerBox(
@@ -521,6 +534,7 @@ class _ScalePainter extends CustomPainter {
       radius: 3,
       border: palette.faderSlotBorder,
     );
+    if (!showScale) return;
     for (final mark in MixerFaderScale.marks) {
       // Silence shares the meter floor and minimum cap position.
       final y =
@@ -566,7 +580,7 @@ class _ScalePainter extends CustomPainter {
       old.g.size != g.size ||
       old.g.compact != g.compact ||
       old.g.largeTargets != g.largeTargets ||
-      old.number != number;
+      old.showScale != showScale;
 }
 
 class _CapPainter extends CustomPainter {

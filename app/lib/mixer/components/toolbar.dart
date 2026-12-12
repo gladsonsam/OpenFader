@@ -1,4 +1,5 @@
 import '../design.dart';
+import 'strip_sizing.dart';
 import '../../core/selected_control_readout.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -265,16 +266,28 @@ class MixerToolbar extends StatelessWidget {
             ),
           ),
           const SizedBox(width: AppDesign.spaceSm),
-          MixerToolButton(
-            label: 'Settings',
-            active: pageTitle == 'Settings',
-            onPressed: () => onNavigate(MixerDestination.settings),
-            child: Icon(
-              Icons.settings_outlined,
-              size: AppDesign.iconSize,
-              color: ConsolePalette.of(context).mutedText,
-            ),
-          ),
+          Builder(builder: (anchor) {
+            final settings = MixerToolButton(
+              label: 'Settings',
+              active: pageTitle == 'Settings',
+              onPressed: () => onNavigate(MixerDestination.settings),
+              child: Icon(
+                Icons.settings_outlined,
+                size: AppDesign.iconSize,
+                color: ConsolePalette.of(context).mutedText,
+              ),
+            );
+            if (pageTitle != null || readoutContent != null) return settings;
+            return Tooltip(
+              message: 'Settings · Hold to resize strips',
+              triggerMode: TooltipTriggerMode.manual,
+              child: GestureDetector(
+                onLongPress: () => showStripSizing(anchor),
+                onSecondaryTap: () => showStripSizing(anchor),
+                child: TooltipVisibility(visible: false, child: settings),
+              ),
+            );
+          }),
           const SizedBox(width: AppDesign.spaceSm),
           SizedBox(
             width: compact ? 56 : 80,
