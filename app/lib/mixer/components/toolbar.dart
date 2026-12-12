@@ -40,242 +40,201 @@ class MixerToolbar extends StatelessWidget {
       valueListenable: controller.readoutFocus,
       builder: (context, focus, _) {
         final channel = controller.readoutChannel;
-        return Container(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 10),
-          height: AppDesign.touchTarget,
-          decoration: BoxDecoration(
-            color: ConsolePalette.of(context).panel,
-            borderRadius: AppDesign.radius,
-            border: Border.all(color: ConsolePalette.of(context).line),
-          ),
-          child:
-              readoutContent ??
-              (pageTitle != null
-                  ? Row(
-                      children: [
+        return readoutContent ??
+            (pageTitle != null
+                ? Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            pageTitle!,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: mixerType(
+                              context,
+                              compact
+                                  ? AppDesign.compactParameterValue
+                                  : AppDesign.parameterValue,
+                              weight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (!compact && !controller.demo)
                         Expanded(
                           child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              pageTitle!,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: mixerType(
-                                context,
-                                compact
-                                    ? AppDesign.compactParameterValue
-                                    : AppDesign.parameterValue,
-                                weight: FontWeight.w600,
-                              ),
+                            alignment: Alignment.centerRight,
+                            child: ConsoleButton(
+                              variant: ConsoleButtonVariant.quiet,
+                              accent: ConsolePalette.of(context).mutedText,
+                              alignment: MainAxisAlignment.end,
+                              padding: ConsoleButtonPadding.none,
+                              onPressed: () =>
+                                  onNavigate(MixerDestination.connect),
+                              label: controller.connected
+                                  ? controller.connectionDisplayName
+                                  : 'Disconnected',
                             ),
                           ),
                         ),
-                        if (!compact && !controller.demo)
-                          Expanded(
-                            child: Align(
-                              alignment: Alignment.centerRight,
-                              child: ConsoleButton(
-                                variant: ConsoleButtonVariant.quiet,
-                                accent: ConsolePalette.of(context).mutedText,
-                                alignment: MainAxisAlignment.end,
-                                padding: ConsoleButtonPadding.none,
-                                onPressed: () =>
-                                    onNavigate(MixerDestination.connect),
-                                label: controller.connected
-                                    ? controller.connectionDisplayName
-                                    : 'Disconnected',
+                    ],
+                  )
+                : Row(
+                    children: [
+                      // Equal constrained side lanes keep the numeric value centered
+                      // in the box on both layouts. Long names stay in the left lane.
+                      Expanded(
+                        child: GestureDetector(
+                          onTap: channel == null || channel.master
+                              ? null
+                              : () {
+                                  controller.select(channel);
+                                  onNavigate(MixerDestination.channel);
+                                },
+                          behavior: HitTestBehavior.opaque,
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                channel == null
+                                    ? controller.connected
+                                          ? 'No channel selected'
+                                          : 'Connecting…'
+                                    : _targetLabel(channel),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: mixerType(
+                                  context,
+                                  compact ? 12 : 14,
+                                  color: ConsolePalette.of(context).mutedText,
+                                ),
                               ),
-                            ),
+                              Text(
+                                _controlLabel(
+                                  focus.control,
+                                  sendMix: channel?.master == false
+                                      ? controller.sendsOnFadersBusName
+                                      : null,
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: mixerType(
+                                  context,
+                                  compact ? 12 : 14,
+                                  color: ConsolePalette.of(context).mutedText,
+                                ),
+                              ),
+                            ],
                           ),
-                      ],
-                    )
-                  : Row(
-                      children: [
-                        // Equal constrained side lanes keep the numeric value centered
-                        // in the box on both layouts. Long names stay in the left lane.
-                        Expanded(
-                          child: GestureDetector(
-                            onTap: channel == null || channel.master
-                                ? null
-                                : () {
-                                    controller.select(channel);
-                                    onNavigate(MixerDestination.channel);
+                        ),
+                      ),
+                      Expanded(
+                        flex: 1,
+                        child: Center(
+                          child: _SelectedLevel(
+                            controller: controller,
+                            channel: channel,
+                            control: focus.control,
+                            compact: compact,
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: controller.error.isNotEmpty
+                            ? Align(
+                                alignment: Alignment.centerRight,
+                                child: ConsoleIconButton(
+                                  label: 'Connection issue',
+                                  onPressed: () async {
+                                    final openConnections =
+                                        await showConsoleChoice<bool>(
+                                          context,
+                                          title: 'Connection issue',
+                                          message: controller.error,
+                                          actions: const [
+                                            ConsoleDialogAction(
+                                              label: 'Close',
+                                              value: false,
+                                              variant:
+                                                  ConsoleButtonVariant.quiet,
+                                            ),
+                                            ConsoleDialogAction(
+                                              label: 'Connections',
+                                              value: true,
+                                              variant:
+                                                  ConsoleButtonVariant.primary,
+                                            ),
+                                          ],
+                                        );
+                                    if (context.mounted &&
+                                        openConnections == true) {
+                                      onNavigate(MixerDestination.connect);
+                                    }
                                   },
-                            behavior: HitTestBehavior.opaque,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  channel == null
-                                      ? controller.connected
-                                            ? 'No channel selected'
-                                            : 'Connecting…'
-                                      : _targetLabel(channel),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(
-                                    context,
-                                    compact ? 12 : 14,
-                                    color: ConsolePalette.of(context).mutedText,
+                                  child: Icon(
+                                    Icons.info_outline,
+                                    color: ConsolePalette.of(context).over,
                                   ),
                                 ),
-                                Text(
-                                  _controlLabel(
-                                    focus.control,
-                                    sendMix: channel?.master == false
-                                        ? controller.sendsOnFadersBusName
-                                        : null,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(
-                                    context,
-                                    compact ? 12 : 14,
-                                    color: ConsolePalette.of(context).mutedText,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          flex: 1,
-                          child: Center(
-                            child: _SelectedLevel(
-                              controller: controller,
-                              channel: channel,
-                              control: focus.control,
-                              compact: compact,
-                            ),
-                          ),
-                        ),
-                        Expanded(
-                          child: controller.error.isNotEmpty
-                              ? Align(
-                                  alignment: Alignment.centerRight,
-                                  child: ConsoleIconButton(
-                                    label: 'Connection issue',
-                                    onPressed: () async {
-                                      final openConnections =
-                                          await showConsoleChoice<bool>(
-                                            context,
-                                            title: 'Connection issue',
-                                            message: controller.error,
-                                            actions: const [
-                                              ConsoleDialogAction(
-                                                label: 'Close',
-                                                value: false,
-                                                variant:
-                                                    ConsoleButtonVariant.quiet,
-                                              ),
-                                              ConsoleDialogAction(
-                                                label: 'Connections',
-                                                value: true,
-                                                variant: ConsoleButtonVariant
-                                                    .primary,
-                                              ),
-                                            ],
-                                          );
-                                      if (context.mounted &&
-                                          openConnections == true) {
-                                        onNavigate(MixerDestination.connect);
-                                      }
-                                    },
-                                    child: Icon(
-                                      Icons.info_outline,
-                                      color: ConsolePalette.of(context).over,
-                                    ),
-                                  ),
-                                )
-                              : !compact &&
-                                    controller.connected &&
-                                    !controller.demo
-                              ? Semantics(
-                                  button: true,
-                                  label:
-                                      'Connected to ${controller.connectionDisplayName}',
-                                  child: Tooltip(
-                                    message: controller.connectionDisplayName,
-                                    child: InkWell(
-                                      onTap: () =>
-                                          onNavigate(MixerDestination.connect),
-                                      child: Align(
-                                        alignment: Alignment.centerRight,
-                                        child: FittedBox(
-                                          fit: BoxFit.scaleDown,
-                                          child: _MixerConnectionStatus(
-                                            controller: controller,
-                                            compact: compact,
-                                          ),
+                              )
+                            : !compact &&
+                                  controller.connected &&
+                                  !controller.demo
+                            ? Semantics(
+                                button: true,
+                                label:
+                                    'Connected to ${controller.connectionDisplayName}',
+                                child: Tooltip(
+                                  message: controller.connectionDisplayName,
+                                  child: InkWell(
+                                    onTap: () =>
+                                        onNavigate(MixerDestination.connect),
+                                    child: Align(
+                                      alignment: Alignment.centerRight,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: _MixerConnectionStatus(
+                                          controller: controller,
+                                          compact: compact,
                                         ),
                                       ),
                                     ),
                                   ),
-                                )
-                              : const SizedBox.shrink(),
-                        ),
-                      ],
-                    )),
-        );
+                                ),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ));
       },
     );
-    return ConsoleControlBar(
-      verticalPadding: AppDesign.toolbarVerticalPadding,
-      minHeight: compact
-          ? AppDesign.toolbarCompactHeight
-          : AppDesign.toolbarHeight,
-      horizontalPadding: compact ? 6 : 10,
-      decoration: BoxDecoration(
-        color: ConsolePalette.of(context).background,
-        border: Border(
-          bottom: BorderSide(color: ConsolePalette.of(context).line),
-        ),
-      ),
-      child: Row(
-        children: [
-          // The shell supplies the next destination in its navigation chain.
-          _BrandButton(
-            compact: compact,
-            onHome: onHome,
-            label: homeLabel,
-            trailingGap: compact ? 6.0 : 0.0,
-          ),
-          Expanded(
-            child: compact
-                ? readout
-                : Padding(
-                    // Keep the readout aligned with the two navigation controls.
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: readout,
-                  ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          MixerToolButton(
-            label: 'Effects',
-            active: pageTitle == 'FX',
-            onPressed: () => onNavigate(MixerDestination.fx),
-            child: Text(
-              'FX',
-              style: mixerType(
-                context,
-                17,
-                color: ConsolePalette.of(context).mutedText,
-                weight: FontWeight.w600,
-              ),
+    return MixerBarFrame(
+      compact: compact,
+      leading: _BrandButton(onHome: onHome, label: homeLabel),
+      readout: readout,
+      actions: [
+        MixerToolButton(
+          label: 'Effects',
+          active: pageTitle == 'FX',
+          onPressed: () => onNavigate(MixerDestination.fx),
+          child: Text(
+            'FX',
+            style: mixerType(
+              context,
+              17,
+              color: ConsolePalette.of(context).mutedText,
+              weight: FontWeight.w600,
             ),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
-          Builder(builder: (anchor) {
-            final settings = MixerToolButton(
-              label: 'Settings',
+        ),
+        const SizedBox(width: AppDesign.spaceSm),
+        Builder(
+          builder: (anchor) {
+            final settings = MixerSettingsButton(
               active: pageTitle == 'Settings',
-              onPressed: () => onNavigate(MixerDestination.settings),
-              child: Icon(
-                Icons.settings_outlined,
-                size: AppDesign.iconSize,
-                color: ConsolePalette.of(context).mutedText,
-              ),
+              onPressed: (_) => onNavigate(MixerDestination.settings),
             );
             if (pageTitle != null || readoutContent != null) return settings;
             return Tooltip(
@@ -287,18 +246,93 @@ class MixerToolbar extends StatelessWidget {
                 child: TooltipVisibility(visible: false, child: settings),
               ),
             );
-          }),
+          },
+        ),
+        const SizedBox(width: AppDesign.spaceSm),
+        SizedBox(
+          width: compact ? 56 : 80,
+          height: AppDesign.touchTarget,
+          child: ConsoleButton(
+            label: pageTitle == 'Tools' ? 'Mixer' : 'Tools',
+            onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
+            size: ConsoleButtonSize.regular,
+            padding: ConsoleButtonPadding.none,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class MixerSettingsButton extends StatelessWidget {
+  const MixerSettingsButton({
+    super.key,
+    required this.onPressed,
+    this.active = false,
+  });
+  final ValueChanged<BuildContext> onPressed;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => MixerToolButton(
+    label: 'Settings',
+    active: active,
+    onPressed: () => onPressed(context),
+    child: Icon(
+      Icons.settings_outlined,
+      size: AppDesign.iconSize,
+      color: ConsolePalette.of(context).mutedText,
+    ),
+  );
+}
+
+/// Shared geometry keeps the readout centred between the available controls.
+class MixerBarFrame extends StatelessWidget {
+  const MixerBarFrame({
+    super.key,
+    required this.compact,
+    required this.leading,
+    required this.readout,
+    required this.actions,
+  });
+  final bool compact;
+  final Widget leading;
+  final Widget readout;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return ConsoleControlBar(
+      verticalPadding: AppDesign.toolbarVerticalPadding,
+      minHeight: compact
+          ? AppDesign.toolbarCompactHeight
+          : AppDesign.toolbarHeight,
+      horizontalPadding: AppDesign.spaceSm,
+      decoration: BoxDecoration(
+        color: palette.background,
+        border: Border(bottom: BorderSide(color: palette.line)),
+      ),
+      child: Row(
+        children: [
+          leading,
           const SizedBox(width: AppDesign.spaceSm),
-          SizedBox(
-            width: compact ? 56 : 80,
-            height: AppDesign.touchTarget,
-            child: ConsoleButton(
-              label: pageTitle == 'Tools' ? 'Mixer' : 'Tools',
-              onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
-              size: ConsoleButtonSize.regular,
-              padding: ConsoleButtonPadding.none,
+          Expanded(
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppDesign.spaceSm,
+              ),
+              height: AppDesign.touchTarget,
+              decoration: BoxDecoration(
+                color: palette.panel,
+                borderRadius: AppDesign.radius,
+                border: Border.all(color: palette.line),
+              ),
+              child: readout,
             ),
           ),
+          const SizedBox(width: AppDesign.spaceSm),
+          ...actions,
         ],
       ),
     );
@@ -658,16 +692,9 @@ class MixerToolButton extends StatelessWidget {
 
 /// Persistent logo navigation using the shell-provided destination.
 class _BrandButton extends StatelessWidget {
-  final bool compact;
   final VoidCallback? onHome;
-  final double trailingGap;
   final String label;
-  const _BrandButton({
-    required this.compact,
-    required this.onHome,
-    required this.trailingGap,
-    required this.label,
-  });
+  const _BrandButton({required this.onHome, required this.label});
   @override
   Widget build(BuildContext context) {
     final logo = SizedBox(
@@ -700,7 +727,6 @@ class _BrandButton extends StatelessWidget {
             ),
           ),
         ),
-        SizedBox(width: trailingGap),
       ],
     );
   }
@@ -792,27 +818,28 @@ class SelectedControlReadout extends StatelessWidget {
           ),
         ),
       ),
-      if (!compact && connectionName.isNotEmpty)
-        Expanded(
-          child: InkWell(
-            onTap: onConnection,
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  connectionName,
-                  maxLines: 1,
-                  style: mixerType(
-                    context,
-                    compact ? 11 : 13,
-                    color: ConsolePalette.of(context).text,
+      Expanded(
+        child: compact || connectionName.isEmpty
+            ? const SizedBox.shrink()
+            : InkWell(
+                onTap: onConnection,
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      connectionName,
+                      maxLines: 1,
+                      style: mixerType(
+                        context,
+                        compact ? 11 : 13,
+                        color: ConsolePalette.of(context).text,
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-          ),
-        ),
+      ),
     ],
   );
 }

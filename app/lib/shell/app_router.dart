@@ -817,6 +817,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             child: _personalMix.active
                 ? PersonalMixPage(
                     store: _personalMix,
+                    onSettings: (anchor) =>
+                        showMixPreferences(anchor, _settings.prefs),
                     onLeave: () => setState(_personalMix.leave),
                     readout: _monitorReadout(),
                     child: MixerPage(
@@ -829,6 +831,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   )
                 : MixerEntry(
                     store: _personalMix,
+                    onSettings: (anchor) =>
+                        showMixPreferences(anchor, _settings.prefs),
                     onEngineer: () =>
                         setState(() => _frontOfHouseRun = _conn.connectionRun),
                     onMonitor: (choice) {
