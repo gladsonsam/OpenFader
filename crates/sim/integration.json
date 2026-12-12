@@ -114,10 +114,19 @@
     },
     "sends": {
       "state": "unreviewed",
-      "reason": "Shared destination-choice dropdown UI is implemented, but this simulator does not advertise the DL32S auxiliary source descriptors. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "reason": "Interactive hosts hydrate send levels on startup and offline selection before the background sweep. Shared destination-choice dropdown UI is implemented, but this simulator does not advertise the DL32S auxiliary source descriptors. End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
       "references": [
-        "app/lib/screens/processing_assignments.dart"
-      ]
+        "app/lib/screens/processing_assignments.dart",
+        "app/lib/shell/connection_store.dart",
+        "crates/serve/src/lib.rs",
+        "crates/flutter_bridge/src/api.rs",
+        "crates/serve/src/main.rs",
+        "crates/engine/src/engine/session.rs",
+        "crates/engine/src/engine/hydration.rs"
+      ],
+      "acceptance": {
+        "offline_sends": "On each fixture enter offline mode and select a bus without opening channels. Verify supported send levels across banks, change a send and switch away and back. Main levels must be unchanged and unavailable sends must stay unavailable."
+      }
     },
     "groups": {
       "state": "unreviewed",

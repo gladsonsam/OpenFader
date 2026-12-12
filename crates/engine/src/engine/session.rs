@@ -56,7 +56,7 @@ impl Engine {
         let drv = self.drv(driver);
         let was_suspended = self.reads_suspended.swap(true, Ordering::AcqRel);
         let generation = self.invalidate_connection();
-        if drv.needs_hydration() {
+        if drv.needs_hydration() || (self.hydrate_on_connect && !drv.is_hardware()) {
             self.hydrating.store(generation, Ordering::Release);
         }
         if let Err(e) = drv.connect(&target).await {
