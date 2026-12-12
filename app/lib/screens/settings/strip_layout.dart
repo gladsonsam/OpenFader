@@ -26,7 +26,9 @@ class _StripLayoutSection extends StatelessWidget {
           children: [
             Padding(
               padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceLg, vertical: AppDesign.spaceMd),
+                horizontal: AppDesign.spaceLg,
+                vertical: AppDesign.spaceMd,
+              ),
               child: ConsoleActionGroup(
                 children: [
                   for (final preset in const [
@@ -37,7 +39,8 @@ class _StripLayoutSection extends StatelessWidget {
                   ])
                     _PresetChip(
                       label: preset.$2,
-                      selected: layout ==
+                      selected:
+                          layout ==
                           switch (preset.$1) {
                             'essential' => StripLayout.essential,
                             'full' => StripLayout.full,
@@ -55,8 +58,25 @@ class _StripLayoutSection extends StatelessWidget {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(AppDesign.spaceLg,
-                  AppDesign.spaceMd, AppDesign.spaceLg, AppDesign.spaceXs),
+              padding: AppDesign.panelPadding,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ConsoleText(
+                    'Hold or right-click Settings on the mixer to resize strips live.',
+                    tone: ConsoleTextTone.muted,
+                  ),
+                  StripSizingControls(prefs: prefs),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppDesign.spaceLg,
+                AppDesign.spaceMd,
+                AppDesign.spaceLg,
+                AppDesign.spaceXs,
+              ),
               child: Text(
                 'Rows (drag to reorder)',
                 style: AppDesign.type(AppDesign.body, color: palette.mutedText),
@@ -81,37 +101,44 @@ class _StripLayoutSection extends StatelessWidget {
                     label: element.label,
                     description: element.mandatory ? 'Always shown' : null,
                     foreground: shown ? null : palette.mutedText,
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      if (!element.mandatory)
-                        _Toggle(
-                          label: '${element.label} visible',
-                          value: shown,
-                          onChanged: (v) =>
-                              apply(layout.withVisibility(element, v)),
-                        ),
-                      const SizedBox(width: AppDesign.spaceSm),
-                      ReorderableDragStartListener(
-                        index: index,
-                        child: Semantics(
-                          label: 'Reorder ${element.label}',
-                          onDecrease: index == 0
-                              ? null
-                              : () => apply(
-                                  layout.withOrder(_moveRow(rows, index, -1))),
-                          onIncrease: index == rows.length - 1
-                              ? null
-                              : () => apply(
-                                  layout.withOrder(_moveRow(rows, index, 1))),
-                          child: SizedBox(
-                            width: AppDesign.touchTarget,
-                            height: AppDesign.touchTarget,
-                            child: Icon(Icons.drag_handle,
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!element.mandatory)
+                          _Toggle(
+                            label: '${element.label} visible',
+                            value: shown,
+                            onChanged: (v) =>
+                                apply(layout.withVisibility(element, v)),
+                          ),
+                        const SizedBox(width: AppDesign.spaceSm),
+                        ReorderableDragStartListener(
+                          index: index,
+                          child: Semantics(
+                            label: 'Reorder ${element.label}',
+                            onDecrease: index == 0
+                                ? null
+                                : () => apply(
+                                    layout.withOrder(_moveRow(rows, index, -1)),
+                                  ),
+                            onIncrease: index == rows.length - 1
+                                ? null
+                                : () => apply(
+                                    layout.withOrder(_moveRow(rows, index, 1)),
+                                  ),
+                            child: SizedBox(
+                              width: AppDesign.touchTarget,
+                              height: AppDesign.touchTarget,
+                              child: Icon(
+                                Icons.drag_handle,
                                 size: AppDesign.iconSize,
-                                color: palette.mutedText),
+                                color: palette.mutedText,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ]),
+                      ],
+                    ),
                   ),
                 );
               },
@@ -124,6 +151,7 @@ class _StripLayoutSection extends StatelessWidget {
             ),
             _PrefRow(
               label: 'Meter',
+              desc: 'Show levels beside the fader',
               trailing: _Toggle(
                 label: 'Meter visible',
                 value: layout.shows(StripElement.meter),
@@ -131,31 +159,41 @@ class _StripLayoutSection extends StatelessWidget {
                     apply(layout.withVisibility(StripElement.meter, v)),
               ),
             ),
-            _PrefRow(
-              label: 'Fader size',
-              trailing: SizedBox(
-                width: AppDesign.compactSelectMaxWidth,
-                child: Slider(
-                  value: layout.faderWeight,
-                  min: 1,
-                  max: 6,
-                  divisions: 10,
-                  label: layout.faderWeight.toStringAsFixed(1),
-                  onChanged: (v) => prefs
-                      .setStripLayoutDebounced(layout.copyWith(faderWeight: v)),
+            for (final option in <(String, bool, StripLayout Function(bool))>[
+              (
+                'Fader scale',
+                layout.showScale,
+                (v) => layout.copyWith(showScale: v),
+              ),
+              (
+                'Channel icon',
+                layout.showArtwork,
+                (v) => layout.copyWith(showArtwork: v),
+              ),
+              (
+                'Channel number',
+                layout.showNumber,
+                (v) => layout.copyWith(showNumber: v),
+              ),
+              (
+                'Wrap long names',
+                layout.wrapName,
+                (v) => layout.copyWith(wrapName: v),
+              ),
+              (
+                'Phantom indicator',
+                layout.showPhantom,
+                (v) => layout.copyWith(showPhantom: v),
+              ),
+            ])
+              _PrefRow(
+                label: option.$1,
+                trailing: _Toggle(
+                  label: option.$1,
+                  value: option.$2,
+                  onChanged: (v) => apply(option.$3(v)),
                 ),
               ),
-            ),
-            _PrefRow(
-              label: 'Compact processing',
-              desc: 'EQ-only preview on all strips',
-              trailing: _Toggle(
-                label: 'Compact processing',
-                value: layout.compactProcessing,
-                onChanged: (v) =>
-                    apply(layout.copyWith(compactProcessing: v)),
-              ),
-            ),
             const SizedBox(height: AppDesign.spaceSm),
           ],
         );
@@ -176,43 +214,46 @@ class _PresetChip extends StatelessWidget {
   final String label;
   final bool selected;
   final FutureOr<void> Function() onTap;
-  const _PresetChip(
-      {required this.label, required this.selected, required this.onTap});
+  const _PresetChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
 
   @override
   Widget build(BuildContext context) => Semantics(
-        button: true,
-        label: '$label preset${selected ? ', selected' : ''}',
-        onTap: () => _runSettingsAction(context, onTap),
-        child: GestureDetector(
-          onTap: () => _runSettingsAction(context, onTap),
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            decoration: BoxDecoration(
-              color: selected
-                  ? ConsolePalette.of(context).accent
-                  : ConsolePalette.of(context).control,
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                color: selected
-                    ? ConsolePalette.of(context).accent
-                    : ConsolePalette.of(context).lineCtl,
-              ),
-            ),
-            child: Text(
-              label,
-              style: TextStyle(
-                fontFamily: AppDesign.font,
-                fontSize: AppDesign.rowLabel,
-                fontWeight: FontWeight.w500,
-                color: selected
-                    ? ConsolePalette.of(context).onAccent
-                    : ConsolePalette.of(context).text,
-              ),
-            ),
+    button: true,
+    label: '$label preset${selected ? ', selected' : ''}',
+    onTap: () => _runSettingsAction(context, onTap),
+    child: GestureDetector(
+      onTap: () => _runSettingsAction(context, onTap),
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected
+              ? ConsolePalette.of(context).accent
+              : ConsolePalette.of(context).control,
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(
+            color: selected
+                ? ConsolePalette.of(context).accent
+                : ConsolePalette.of(context).lineCtl,
           ),
         ),
-      );
+        child: Text(
+          label,
+          style: TextStyle(
+            fontFamily: AppDesign.font,
+            fontSize: AppDesign.rowLabel,
+            fontWeight: FontWeight.w500,
+            color: selected
+                ? ConsolePalette.of(context).onAccent
+                : ConsolePalette.of(context).text,
+          ),
+        ),
+      ),
+    ),
+  );
 }

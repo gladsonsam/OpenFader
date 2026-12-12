@@ -1910,8 +1910,18 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         self.set_output_route_guarded(id, source, expected, context)
     }
 
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        if openfader_sim::strip_schema::bus_send(param) || param.starts_with("aux") {
+            return Some("sends_bus");
+        }
+        if param.starts_with("fx") { return Some("sends_fx"); }
+        None
+    }
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
-        send_destinations::legacy_send_destination(slot, 6, 4)
+        match slot {
+            11 | 12 => send_destinations::legacy_send_destination(slot - 4, 8, 0),
+            _ => send_destinations::legacy_send_destination(slot, 6, 4),
+        }
     }
 
 

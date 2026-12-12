@@ -63,7 +63,7 @@ impl Engine {
         let Some((slot, suffix)) = rest.split_once('_') else {
             return Ok(Vec::new());
         };
-        if !matches!(suffix, "level" | "mute" | "tap" | "pan" | "grpon") {
+        if !matches!(suffix, "level" | "mute" | "on" | "tap" | "pan" | "grpon") {
             return Ok(Vec::new());
         }
         let Ok(slot) = slot.parse::<u16>() else {
@@ -124,7 +124,7 @@ impl Engine {
         else {
             return Ok(None);
         };
-        if !matches!(suffix, "level" | "mute" | "tap" | "pan" | "grpon") {
+        if !matches!(suffix, "level" | "mute" | "on" | "tap" | "pan" | "grpon") {
             return Ok(None);
         }
         let Ok(slot) = slot.parse::<u16>() else {

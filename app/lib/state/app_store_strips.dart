@@ -77,14 +77,23 @@ mixin _AppStoreStrips on _AppStoreContext {
                 engine.valueKnown(ch, field)));
   }
 
-  int _controlReady(int ch) => ch < 0
-      ? ((masterControlKnown('fader') ? 1 : 0) |
-            (masterControlKnown('mute') ? 2 : 0) |
-            (_targetSoloReady(-1) ? 8 : 0))
-      : (canEditMixerFader(ch) ? 1 : 0) |
-            (canEditControl(ch, 'mute') ? 2 : 0) |
-            (canEditControl(ch, 'pan') ? 4 : 0) |
-            (canEditControl(ch, 'solo') ? 8 : 0);
+  int _controlReady(int ch) {
+    if (ch >= 0 && _busId.startsWith('bus')) {
+      final field = _mixerSendLevel(ch);
+      return (field != null && _sendReady(ch, field) ? 1 : 0) |
+          (_surfaceMute(ch, field) != null ? 2 : 0) |
+          (_surfacePan(ch, field) != null ? 4 : 0) |
+          (canEditControl(ch, 'solo') ? 8 : 0);
+    }
+    return ch < 0
+        ? ((masterControlKnown('fader') ? 1 : 0) |
+              (masterControlKnown('mute') ? 2 : 0) |
+              (_targetSoloReady(-1) ? 8 : 0))
+        : (canEditMixerFader(ch) ? 1 : 0) |
+              (canEditControl(ch, 'mute') ? 2 : 0) |
+              (canEditControl(ch, 'pan') ? 4 : 0) |
+              (canEditControl(ch, 'solo') ? 8 : 0);
+  }
 
   ValueNotifier<int> controlReadyNote(int ch) => _controlReadyNotes.putIfAbsent(
     ch,
@@ -95,35 +104,128 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   // The surface follows the selected destination, while the channel editor
   // retains its independent LR fader and explicit per-send controls.
+  static final _levelField = RegExp(r'^send[1-9][0-9]*_level$');
+
   String? _mixerSendLevel(int ch) {
     if (!_busId.startsWith('bus')) return null;
     final selected = _processingTargetForAccessBus(_busId);
     final target = _canonicalOutput(selected, 'send') ?? selected;
     for (final field in engine.supportedParams) {
-      if (!RegExp(r'^send[1-9][0-9]*_level$').hasMatch(field) ||
-          !_stripParamApplies(ch, field)) {
+      if (!_levelField.hasMatch(field) || !_stripParamApplies(ch, field)) {
         continue;
       }
-      final metadata = parameterPresentation(engine.parameterMetadata[field], (
-        leaf,
-      ) {
-        final value = ps.optimisticValue(_maps, ch, leaf);
-        return value is num ? value.toDouble() : null;
-      });
+      final metadata = _surfaceMetadata(ch, field);
+      if (metadata?['hidden'] == true || metadata?['available'] == false) {
+        continue;
+      }
       final destination = metadata?['destination'];
       if (destination is Map && destination['key'] == target) return field;
     }
     return null;
   }
 
+  Map<String, dynamic>? _surfaceMetadata(int ch, String field) =>
+      parameterPresentation(engine.parameterMetadata[field], (leaf) {
+        final raw = ps.optimisticValue(_maps, ch, leaf);
+        return raw is num ? raw.toDouble() : null;
+      }, stripKind: _presetFamily(ch)?['kind'] as String?);
+
+  bool _sendReady(int ch, String field) {
+    if (!engine.connected ||
+        !engine.capsReady ||
+        engine.locks.containsKey(ch) ||
+        !engine.valueKnown(ch, field) ||
+        !_stripParamApplies(ch, field) ||
+        !_accessParamAllowed(ch, field)) {
+      return false;
+    }
+    final metadata = _surfaceMetadata(ch, field);
+    if (metadata == null ||
+        metadata['hidden'] == true ||
+        metadata['available'] == false) {
+      return false;
+    }
+    final context = _paramOutputContext(ch, field);
+    return context != null &&
+        context.target ==
+            _canonicalOutput(_processingTargetForAccessBus(_busId), 'send') &&
+        (field.endsWith('_on') || parameterRange(metadata) != null);
+  }
+
   bool canEditMixerFader(int ch) {
     if (!_busId.startsWith('bus')) return canEditControl(ch, 'fader');
     final field = _mixerSendLevel(ch);
-    return field != null &&
-        engine.connected &&
-        engine.capsReady &&
-        _accessParamAllowed(ch, field) &&
-        engine.valueKnown(ch, field);
+    return field != null && _sendReady(ch, field);
+  }
+
+  // Send controls share one advertised slot. A missing send switch or
+  // stereo pan must never fall through to the input's global mute or pan.
+  bool? _surfaceMute(int ch, String? level) {
+    if (level == null) return null;
+    final field = level.replaceFirst('_level', '_on');
+    if (!_sendReady(ch, field)) return null;
+    final on = ps.optimisticValue(_maps, ch, field);
+    return on is bool ? !on : null;
+  }
+
+  double? _surfacePan(int ch, String? level) {
+    if (level == null) return null;
+    final field = level.replaceFirst('_level', '_pan');
+    if (!_sendReady(ch, field)) return null;
+    final destination = _surfaceMetadata(ch, level)?['destination'];
+    if (destination is! Map) return null;
+    final key = destination['key'];
+    if (key is! String) return null;
+    final output = engine.strips.where((s) => s.key == key).firstOrNull;
+    if (destination['stereo'] != true &&
+        !(output != null &&
+            engine.valueKnown(output.ch, 'link') &&
+            engine.params[output.ch]?['link'] == true) &&
+        _outputRelationship(key)?.state != OutputRelationshipState.linked) {
+      return null;
+    }
+    final range = parameterRange(_surfaceMetadata(ch, field))!;
+    final value = ps.optimisticValue(_maps, ch, field);
+    if (value is! num || !value.isFinite) return null;
+    return (2 * (value - range.first) / (range.last - range.first) - 1).clamp(
+      -1.0,
+      1.0,
+    );
+  }
+
+  void _writeSurfaceSend(int ch, String field, Object value) {
+    final context = _paramOutputContext(ch, field);
+    final source = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
+    if (context == null || source == null || !_sendReady(ch, field)) return;
+    final bus = _busId;
+    final level = _mixerSendLevel(ch);
+    final access = controlAccessEpoch;
+    ps.noteOptimistic(_maps, ch, field, value, _nowMs());
+    if (field == level) {
+      mixerFaderOf(ch).value = dbToPos((value as num).toDouble());
+    } else if (field.endsWith('_on')) {
+      muteOf(ch).value = !(value as bool);
+    } else {
+      panNoteOf(ch).value = _surfacePan(ch, level) ?? 0;
+    }
+    _syncSendParamNotes();
+    _invalidateDerived();
+    _coalescer.offer('param:$ch:$field', () {
+      if (_maps.pending[ps.pendingKey(ch, field)]?.value != value) return;
+      if (_busId != bus ||
+          controlAccessEpoch != access ||
+          !_outputEditCurrent(context) ||
+          !engine.strips.any((s) => s.ch == ch && s.key == source) ||
+          level != _mixerSendLevel(ch) ||
+          !_sendReady(ch, field) ||
+          (field.endsWith('_pan') && _surfacePan(ch, level) == null)) {
+        _maps.pending.remove(ps.pendingKey(ch, field));
+        _pushStripNote(ch);
+        _syncSendParamNotes();
+        return;
+      }
+      _send(Cmds.param(ch, field, value, relationship: context.relationship));
+    });
   }
 
   double _mixerFaderValue(int ch) {
@@ -147,36 +249,13 @@ mixin _AppStoreStrips on _AppStoreContext {
       setFader(ch, value);
       return;
     }
-    if (!canEditMixerFader(ch)) return;
-    final field = _mixerSendLevel(ch)!;
-    final level = value.clamp(0.0, 1.0);
-    final metadata = parameterPresentation(engine.parameterMetadata[field], (
-      leaf,
-    ) {
-      final value = ps.optimisticValue(_maps, ch, leaf);
-      return value is num ? value.toDouble() : null;
-    });
-    final floor = (metadata?['min'] as num?)?.toDouble();
-    final db = posToDb(level);
-    if (!db.isFinite && floor == null) return;
-    final protocolValue = db.isFinite ? db : floor!;
-    final context = _paramOutputContext(ch, field);
-    if (context == null) return;
-    ps.noteOptimistic(_maps, ch, field, protocolValue, _nowMs());
-    mixerFaderOf(ch).value = level;
-    _coalescer.offer('param:$ch:$field', () {
-      if (_outputEditCurrent(context)) {
-        _send(
-          Cmds.param(
-            ch,
-            field,
-            protocolValue,
-            relationship: context.relationship,
-          ),
-        );
-      }
-    });
-    _invalidateDerived();
+    if (!value.isFinite) return;
+    final field = _mixerSendLevel(ch);
+    if (field == null) return;
+    final range = parameterRange(_surfaceMetadata(ch, field));
+    if (range == null) return;
+    final db = posToDb(value.clamp(0.0, 1.0));
+    _writeSurfaceSend(ch, field, db.clamp(range.first, range.last));
   }
 
   int? get _selectedSubgroup => _busId.startsWith('subgroup')
@@ -400,6 +479,9 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   double panOf(int ch) {
+    if (_busId.startsWith('bus')) {
+      return _surfacePan(ch, _mixerSendLevel(ch)) ?? 0;
+    }
     final canonical = _canonicalParamChannel(ch, 'pan');
     if (canonical == null) return double.nan;
     final v = ps.optimisticValue(_maps, canonical, 'pan');
@@ -428,7 +510,11 @@ mixin _AppStoreStrips on _AppStoreContext {
       for (final s in engine.strips) {
         if (s.ch == ch) m = s.muted;
       }
-      return ValueNotifier(_stripMuteValue(ch, m));
+      return ValueNotifier(
+        _busId.startsWith('bus')
+            ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
+            : _stripMuteValue(ch, m),
+      );
     });
     _panNotes.putIfAbsent(ch, () => ValueNotifier(panOf(ch)));
     _soloNotes.putIfAbsent(ch, () => ValueNotifier(soloOf(ch)));
@@ -475,7 +561,9 @@ mixin _AppStoreStrips on _AppStoreContext {
         f.value = uiFader;
       }
       final m = _muteNotes[ch]!;
-      final muted = _stripMuteValue(ch, s.muted);
+      final muted = _busId.startsWith('bus')
+          ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
+          : _stripMuteValue(ch, s.muted);
       if (m.value != muted) m.value = muted;
     }
     final surface = _mixerFaderNotes[ch];
@@ -705,21 +793,34 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   bool _masterRowActive(String id) {
-    final target = _canonicalOutput(_processingTargetForAccessBus(id), 'master');
-    return target == null ? _busId == id :
-        target == _canonicalOutput(_processingTargetForAccessBus(_busId), 'master');
+    final target = _canonicalOutput(
+      _processingTargetForAccessBus(id),
+      'master',
+    );
+    return target == null
+        ? _busId == id
+        : target ==
+              _canonicalOutput(_processingTargetForAccessBus(_busId), 'master');
   }
 
   String _masterRowLabel(String id, String fallback) {
     final target = _processingTargetForAccessBus(id);
     final relationship = _outputRelationship(target);
-    return relationship != null && relationship.state == OutputRelationshipState.linked &&
-        _canonicalOutput(target, 'master') != null ? relationship.label : fallback;
+    return relationship != null &&
+            relationship.state == OutputRelationshipState.linked &&
+            _canonicalOutput(target, 'master') != null
+        ? relationship.label
+        : fallback;
   }
 
   String _masterRowStatus(String id, bool? muted) =>
       _canonicalOutput(_processingTargetForAccessBus(id), 'master') == null
-          ? 'Unavailable' : muted == null ? 'Awaiting desk values' : muted ? 'muted' : 'open';
+      ? 'Unavailable'
+      : muted == null
+      ? 'Awaiting desk values'
+      : muted
+      ? 'muted'
+      : 'open';
 
   @override
   List<MixerBusRow> get busRows {
@@ -745,7 +846,10 @@ mixin _AppStoreStrips on _AppStoreContext {
             sub: _masterRowStatus('bus$b', engine.busMuted[b]),
             muted: engine.busMuted[b] ?? false,
             active: _masterRowActive('bus$b'),
-            meter: _busMeters.putIfAbsent('bus$b', () => ValueNotifier(double.nan)),
+            meter: _busMeters.putIfAbsent(
+              'bus$b',
+              () => ValueNotifier(double.nan),
+            ),
             role: MixerBusRole.aux,
           ),
       if (engine.capsReady)
@@ -754,10 +858,16 @@ mixin _AppStoreStrips on _AppStoreContext {
             MixerBusRow(
               id: 'subgroup$group',
               name: _masterRowLabel('subgroup$group', 'SUBGROUP ${group + 1}'),
-              sub: _masterRowStatus('subgroup$group', engine.subgroupMuted[group]),
+              sub: _masterRowStatus(
+                'subgroup$group',
+                engine.subgroupMuted[group],
+              ),
               muted: engine.subgroupMuted[group] ?? false,
               active: _masterRowActive('subgroup$group'),
-              meter: _busMeters.putIfAbsent('subgroup$group', () => ValueNotifier(double.nan)),
+              meter: _busMeters.putIfAbsent(
+                'subgroup$group',
+                () => ValueNotifier(double.nan),
+              ),
             ),
       ..._soloBusRows,
     ]);
@@ -786,6 +896,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _ensureStripNotes(ch);
     final n = _faderNotes[ch]!;
     if (n.value != nv) n.value = nv;
+    if (!_busId.startsWith('bus')) _mixerFaderNotes[ch]?.value = nv;
     _coalescer.offer('fader:$ch', () {
       if (context == null || _outputEditCurrent(context)) {
         _send(Cmds.fader(ch, protocolValue, null, context?.relationship));
@@ -799,6 +910,13 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void setMute(int ch, bool muted) {
+    if (_busId.startsWith('bus')) {
+      final field = _mixerSendLevel(ch);
+      if (field != null && _surfaceMute(ch, field) != null) {
+        _writeSurfaceSend(ch, field.replaceFirst('_level', '_on'), !muted);
+      }
+      return;
+    }
     if (!canEditControl(ch, 'mute')) return;
     final context = _paramOutputContext(ch, 'mute');
     final canonicalChannel = _canonicalParamChannel(ch, 'mute');
@@ -874,6 +992,20 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void setPan(int ch, double v) {
+    if (!v.isFinite) return;
+    if (_busId.startsWith('bus')) {
+      final level = _mixerSendLevel(ch);
+      if (level == null || _surfacePan(ch, level) == null) return;
+      final field = level.replaceFirst('_level', '_pan');
+      final range = parameterRange(_surfaceMetadata(ch, field))!;
+      final fraction = (v.clamp(-1.0, 1.0) + 1) / 2;
+      _writeSurfaceSend(
+        ch,
+        field,
+        range.first + fraction * (range.last - range.first),
+      );
+      return;
+    }
     if (!canEditControl(ch, 'pan')) return;
     final context = _paramOutputContext(ch, 'pan');
     final canonicalChannel = _canonicalParamChannel(ch, 'pan');

@@ -15,6 +15,7 @@ import '../core/access_policy.dart';
 import '../core/talkback_gesture.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/strip_layout.dart';
+import '../mixer/surface_layout.dart';
 import 'channel_icons.dart';
 
 class PrefsService extends ChangeNotifier {
@@ -217,6 +218,18 @@ class PrefsService extends ChangeNotifier {
     });
   }
 
+  static const _surfaceKey = 'openfader.surface.v1';
+  static const _savedSurfacesKey = 'openfader.savedSurfaces.v1';
+
+  SurfaceLayout surface(String scope) =>
+      SurfaceLayout.decode(_prefs?.getString('$_surfaceKey.$scope'));
+  Future<void> setSurface(String scope, SurfaceLayout layout) =>
+      _set('$_surfaceKey.$scope', jsonEncode(layout.toJson()));
+  List<SavedSurface> savedSurfaces(String scope) =>
+      SavedSurface.decode(_prefs?.getString('$_savedSurfacesKey.$scope'));
+  Future<void> saveSurfaces(String scope, List<SavedSurface> layouts) =>
+      _set('$_savedSurfacesKey.$scope', SavedSurface.encode(layouts));
+
   // --- mixer layers ---------------------------------------------------------
   static const layersKey = 'openfader.layers.v1';
   static const activeLayerIdKey = 'openfader.activeLayerId';
@@ -371,6 +384,8 @@ class PrefsService extends ChangeNotifier {
   Future<void> resetToDefaults() async {
     final p = _prefs ?? await SharedPreferences.getInstance();
     _prefs ??= p;
+    _stripLayoutTimer?.cancel();
+    _pendingStripLayout = null;
     for (final key in [
       'openfader.talkbackMode',
       'openfader.autoFind',
@@ -391,7 +406,8 @@ class PrefsService extends ChangeNotifier {
       layersKey,
       activeLayerIdKey,
       for (final key in p.getKeys().where(
-        (key) => key.startsWith('$mixerSelectionPrefix.'),
+        (key) => key.startsWith('$mixerSelectionPrefix.') ||
+            key.startsWith('$_surfaceKey.') || key.startsWith('$_savedSurfacesKey.'),
       ))
         key,
     ]) {

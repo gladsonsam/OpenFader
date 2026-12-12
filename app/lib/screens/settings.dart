@@ -24,7 +24,9 @@ import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../mixer/components/layers.dart';
+import '../mixer/components/strip_sizing.dart';
 import '../mixer/mixer_layers.dart';
+import '../mixer/surface_layout.dart';
 import '../mixer/strip_layout.dart';
 import '../ui/console.dart';
 import '../desktop/desktop_integration.dart';
@@ -38,6 +40,7 @@ part 'settings/talkback.dart';
 part 'settings/mixes.dart';
 part 'settings/data.dart';
 part 'settings/appearance.dart';
+part 'settings/surface.dart';
 part 'settings/strip_layout.dart';
 part 'settings/layers.dart';
 part 'settings/about.dart';
@@ -79,6 +82,7 @@ abstract class SettingsStore extends ChangeNotifier {
 
   /// Selected layer/view for the connected mixer (`layer:<id>` or a bank key).
   String get mixerSelectionKey;
+  String get mixerScope;
   Future<void> activateMixerLayer(String id);
   Future<int> appStorageBytes();
 

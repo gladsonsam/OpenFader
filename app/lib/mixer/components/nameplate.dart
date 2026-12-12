@@ -27,7 +27,9 @@ class MixerNameplate extends StatelessWidget {
   final double iconHeight, bottomInset, nameHeight, nameOffset, fontSize;
   final double artworkPadding;
   final bool compact;
+  final bool readOnly;
   final bool showArtwork;
+  final bool showNumber;
   final bool allowNameWrap;
   final VoidCallback onSelect, onOpen;
   final void Function(BuildContext, Rect)? onRename;
@@ -38,7 +40,9 @@ class MixerNameplate extends StatelessWidget {
       required this.iconHeight,
       this.artworkPadding = AppDesign.spaceXs,
       this.compact = false,
+      this.readOnly = false,
       this.showArtwork = true,
+      this.showNumber = true,
       this.allowNameWrap = false,
       this.bottomInset = 0,
       this.nameHeight = 36,
@@ -50,7 +54,7 @@ class MixerNameplate extends StatelessWidget {
       this.onOpenAt});
   @override
   Widget build(BuildContext context) => Semantics(
-      button: true,
+      button: !readOnly,
       selected: channel.selected,
       customSemanticsActions: onRename == null
           ? null
@@ -60,7 +64,7 @@ class MixerNameplate extends StatelessWidget {
             },
       label: '${channel.name}, channel ${channel.number}',
       child: GestureDetector(
-          onTap: () {
+          onTap: readOnly ? null : () {
             onSelect();
             if (onOpenAt != null) {
               onOpenAt!(context);
@@ -80,6 +84,7 @@ class MixerNameplate extends StatelessWidget {
             final identityHeight = math.min(iconHeight, nameOffset);
             final numberHeight =
                 math.min(identityHeight, (compact ? 20 : 26) * sx);
+            final tabHeight = math.min(identityHeight, (compact ? 18 : 26) * sx);
             final artworkSize = math.min((compact ? 48 : 86) * sx,
                 math.max(0.0, identityHeight - artworkPadding * 2));
             const wrappedLineHeight = 1.1;
@@ -88,7 +93,7 @@ class MixerNameplate extends StatelessWidget {
                         wrappedLineHeight * 2 <=
                     nameHeight - bottomInset;
             return Stack(clipBehavior: Clip.none, children: [
-              if (!channel.master)
+              if (showNumber && !channel.master)
                 Positioned(
                     left: (compact ? 10 : 12) * sx,
                     right: (compact ? 10 : 12) * sx,
@@ -141,16 +146,16 @@ class MixerNameplate extends StatelessWidget {
                                           .inkOn(tape),
                                       weight: FontWeight.w600).copyWith(
                                           height: wrapName ? wrappedLineHeight : null)))))),
-              if (channel.master)
+              if (showNumber && channel.master)
                 Positioned(
                     right: 0,
-                    top: nameOffset - (compact ? 18 : 26) * sx,
+                    top: nameOffset - tabHeight,
                     child: ClipPath(
                         clipper: _BusTabClipper(),
                         child: Container(
                             color: tape,
                             padding: EdgeInsets.fromLTRB(18 * sx, 0, 9 * sx, 0),
-                            height: (compact ? 18 : 26) * sx,
+                            height: tabHeight,
                             alignment: Alignment.center,
                             child: Text(channel.number,
                                 style: mixerType(

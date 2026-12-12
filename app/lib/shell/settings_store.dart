@@ -152,6 +152,9 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
       ];
 
   @override
+  String get mixerScope => app.mixerScope;
+
+  @override
   String get mixerSelectionKey =>
       prefs.mixerSelection(app.mixerScope) ?? 'view:all';
 

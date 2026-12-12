@@ -34,7 +34,8 @@ class _MixerRailState extends State<MixerRail> {
     return Material(
         color: palette.processingPanel,
         child: LayoutBuilder(builder: (context, box) {
-          final groups = controller.muteGroupCount;
+          final layout = PrefsService.instance.surface(controller.mixerScope);
+          final groups = layout.groups ? controller.muteGroupCount : 0;
           final layers = _layerEntries();
           // Short labels (A, B, 1, 2) pair up; real bank and layer names
           // keep a full-width row so they stay readable.
@@ -64,7 +65,7 @@ class _MixerRailState extends State<MixerRail> {
           final sectionsMin = (groups > 0 ? headingHeight + rowHeight : 0) +
               (layers.isNotEmpty ? headingHeight + rowHeight : 0);
           // The filter only appears when it leaves the minimum list.
-          final showFilter = filterHeight > 0 &&
+          final showFilter = layout.filters && filterHeight > 0 &&
               box.maxHeight - footer - listMin - sectionsMin >= filterHeight;
           final outputsMin = listMin + (showFilter ? filterHeight : 0);
           final spare = box.maxHeight -
@@ -239,14 +240,18 @@ class _MixerRailState extends State<MixerRail> {
   /// controller's current selection, so a layer and a bank never both light.
   List<_LayerEntry> _layerEntries() {
     final selection = controller.selectionKey;
-    return [
+    final banks = [
       for (final bank in controller.store.banks)
         _LayerEntry(bank.label, bank.key == selection,
             () => controller.setBank(bank.key)),
+    ];
+    final layers = [
       for (final layer in PrefsService.instance.mixerLayers)
         _LayerEntry(layer.name, selection == 'layer:${layer.id}',
             () => controller.setActiveLayer(layer.id)),
     ];
+    return PrefsService.instance.surface(controller.mixerScope).layersFirst
+        ? [...layers, ...banks] : [...banks, ...layers];
   }
 
   /// Two columns when every label is short enough to fit a half-width key.

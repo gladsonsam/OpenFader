@@ -135,6 +135,7 @@ class _AppearanceDetail extends StatelessWidget {
             ),
           ],
         ),
+        _SurfaceSection(store: store, toast: toast),
         _StripLayoutSection(store: store),
         _LayersSection(store: store, toast: toast),
       ],

@@ -381,6 +381,30 @@ mixin _AppStoreAccess on _AppStoreContext {
     return List.unmodifiable(options);
   }
 
+  /// Local monitor selection carries the exact send authority, not just
+  /// the displayed bus name. A linked pair can have distinct master and
+  /// send targets. Do not offer an output with no advertised send level.
+  Object? personalMixAuthority(String id) {
+    if (!engine.connected || !engine.capsReady || _transportError.isNotEmpty ||
+        !busRows.any((row) => row.id == id && row.role == MixerBusRole.aux)) {
+      return null;
+    }
+    final context = _captureOutputEdit(_processingTargetForAccessBus(id), 'send');
+    if (context == null) return null;
+    for (final field in engine.supportedParams) {
+      if (!field.startsWith('send') || !field.endsWith('_level')) continue;
+      final metadata = parameterPresentation(
+        engine.parameterMetadata[field],
+        (_) => null,
+      );
+      final destination = metadata?['destination'];
+      if (destination is Map && destination['key'] == context.target) {
+        return (engine.session, context.target, context.relationship, field);
+      }
+    }
+    return null;
+  }
+
   @override
   String _processingTargetForAccessBus(String id) => id.startsWith('solo:')
       ? id.split(':')[1]
