@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
+import '../mixer/components/toolbar.dart';
 
 typedef MonitorChoice = ({String id, String name, Object authority});
 
@@ -17,12 +18,14 @@ class MixerEntry extends StatelessWidget {
   const MixerEntry({
     super.key,
     required this.store,
+    required this.onSettings,
     required this.onEngineer,
     required this.onMonitor,
     required this.onBack,
   });
 
   final PersonalMixStore store;
+  final ValueChanged<BuildContext> onSettings;
   final VoidCallback onEngineer;
   final bool Function(MonitorChoice) onMonitor;
   final VoidCallback onBack;
@@ -71,56 +74,72 @@ class MixerEntry extends StatelessWidget {
       ),
     );
 
-    return Center(
-      child: SingleChildScrollView(
-        padding: AppDesign.pagePadding,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const ConsoleText(
-                'How are you mixing?',
-                role: ConsoleTextRole.pageTitle,
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: AppDesign.spaceXl),
-              ConsoleNavigationTile(
-                label: 'Front of house',
-                detail: 'Mix the room and monitors',
-                leading: symbol(Icons.tune, palette.accent),
-                outlined: true,
-                onTap: onEngineer,
-              ),
-              const SizedBox(height: AppDesign.spaceMd),
-              Builder(
-                builder: (anchor) => Semantics(
-                  hint: reason ?? 'Choose your monitor mix',
-                  child: ConsoleNavigationTile(
-                    label: 'Musician',
-                    detail: reason ?? 'Choose your monitor mix',
-                    leading: symbol(
-                      Icons.headphones,
-                      reason == null ? palette.bus : palette.mutedText,
-                    ),
-                    trailing: const Icon(Icons.arrow_drop_down),
-                    outlined: true,
-                    onTap: reason == null ? () => _pick(anchor) : null,
-                  ),
-                ),
-              ),
-              const SizedBox(height: AppDesign.spaceSm),
-              ConsoleButton(
-                label: 'Back',
-                variant: ConsoleButtonVariant.quiet,
-                size: ConsoleButtonSize.regular,
-                onPressed: onBack,
-              ),
-            ],
+    return Column(
+      children: [
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesign.spaceSm),
+            child: MixerSettingsButton(onPressed: onSettings),
           ),
         ),
-      ),
+        Expanded(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: AppDesign.pagePadding,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: AppDesign.dialogMaxWidth,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const ConsoleText(
+                      'How are you mixing?',
+                      role: ConsoleTextRole.pageTitle,
+                      textAlign: TextAlign.center,
+                    ),
+                    const SizedBox(height: AppDesign.spaceXl),
+                    ConsoleNavigationTile(
+                      label: 'Front of house',
+                      detail: 'Mix the room and monitors',
+                      leading: symbol(Icons.tune, palette.accent),
+                      outlined: true,
+                      onTap: onEngineer,
+                    ),
+                    const SizedBox(height: AppDesign.spaceMd),
+                    Builder(
+                      builder: (anchor) => Semantics(
+                        hint: reason ?? 'Choose your monitor mix',
+                        child: ConsoleNavigationTile(
+                          label: 'Musician',
+                          detail: reason ?? 'Choose your monitor mix',
+                          leading: symbol(
+                            Icons.headphones,
+                            reason == null ? palette.bus : palette.mutedText,
+                          ),
+                          trailing: const Icon(Icons.arrow_drop_down),
+                          outlined: true,
+                          onTap: reason == null ? () => _pick(anchor) : null,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppDesign.spaceSm),
+                    ConsoleButton(
+                      label: 'Back',
+                      variant: ConsoleButtonVariant.quiet,
+                      size: ConsoleButtonSize.regular,
+                      onPressed: onBack,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppDesign.controlBarMinHeight),
+      ],
     );
   }
 }
@@ -129,12 +148,14 @@ class PersonalMixPage extends StatefulWidget {
   const PersonalMixPage({
     super.key,
     required this.store,
+    required this.onSettings,
     required this.onLeave,
     required this.readout,
     required this.child,
   });
 
   final PersonalMixStore store;
+  final ValueChanged<BuildContext> onSettings;
   final VoidCallback onLeave;
   final Widget readout;
   final Widget child;
@@ -179,25 +200,17 @@ class _PersonalMixPageState extends State<PersonalMixPage> {
     }
     return Column(
       children: [
-        ConsoleControlBar(
-          verticalPadding: AppDesign.toolbarVerticalPadding,
-          minHeight: AppDesign.toolbarCompactHeight,
-          child: Row(
-            children: [
-              ConsoleIconButton(
-                label: 'Leave mix',
-                onPressed: _leave,
-                child: const Icon(Icons.arrow_back),
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
-              Expanded(
-                child: SizedBox(
-                  height: AppDesign.touchTarget,
-                  child: widget.readout,
-                ),
-              ),
-            ],
+        MixerBarFrame(
+          compact:
+              MediaQuery.sizeOf(context).width <
+              AppDesign.compactToolbarBreakpoint,
+          leading: ConsoleIconButton(
+            label: 'Leave mix',
+            onPressed: _leave,
+            child: const Icon(Icons.arrow_back),
           ),
+          readout: widget.readout,
+          actions: [MixerSettingsButton(onPressed: widget.onSettings)],
         ),
         if (store.error.isNotEmpty)
           ConsoleText(
