@@ -38,11 +38,18 @@ class MixerProcessingCell extends StatelessWidget {
     final phantomLabelSize = roomy
         ? AppDesign.caption
         : _compactPhantomLabelSize;
+    final phantom = showPhantom && controller.hasPhantomOf(channel)
+        ? switch (channel.params['phantom']) {
+            true || 1 => true,
+            false || 0 => false,
+            _ => null,
+          }
+        : null;
     return previews.length == 1 && previews.contains(StripPreview.eq)
         ? MixerEqPreview(
             channel: channel,
             compact: true,
-            showPhantom: showPhantom && controller.hasPhantomOf(channel),
+            phantom: phantom,
             phantomLabelSize: phantomLabelSize,
             onOpen: onOpen,
           )
@@ -51,7 +58,7 @@ class MixerProcessingCell extends StatelessWidget {
             dynamicsExtraHeight: dynamicsExtraHeight,
             previews: previews,
             gainRange: controller.gainRangeOf(channel),
-            showPhantom: showPhantom && controller.hasPhantomOf(channel),
+            phantom: phantom,
             phantomLabelSize: phantomLabelSize,
             demo: controller.demo,
             onOpen: onOpen,
@@ -89,7 +96,7 @@ class MixerProcessingRack extends StatefulWidget {
   bool get showDynamics => previews.contains(StripPreview.dynamics);
   final double dynamicsExtraHeight;
   final List<double>? gainRange;
-  final bool showPhantom;
+  final bool? phantom;
   final double phantomLabelSize;
   final VoidCallback onOpen;
   final ValueChanged<double> onGain;
@@ -100,7 +107,7 @@ class MixerProcessingRack extends StatefulWidget {
     required this.previews,
     required this.dynamicsExtraHeight,
     this.gainRange,
-    this.showPhantom = false,
+    this.phantom,
     required this.phantomLabelSize,
     required this.onOpen,
     required this.onGain,
@@ -125,6 +132,17 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
       const insetY = MixerProcessingRack._inset;
+      // Keep the row height shared across strips, even when it paints nothing.
+      final gain = widget.channel.params['gain'];
+      final range = widget.gainRange;
+      final hasGain =
+          range != null &&
+          gain is num &&
+          gain.isFinite &&
+          range.last > range.first;
+      final amount = hasGain
+          ? ((gain - range.first) / (range.last - range.first)).clamp(0.0, 1.0)
+          : null;
       final gainHeight = !widget.showGain
           ? 0.0
           : widget.showEq
@@ -179,7 +197,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                     MixerEqPreview(
                       channel: widget.channel,
                       compact: !widget.showGain,
-                      showPhantom: widget.showPhantom,
+                      phantom: widget.phantom,
                       phantomLabelSize: widget.phantomLabelSize,
                       onOpen: widget.onOpen,
                     ),
@@ -202,58 +220,38 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                       ),
                     ),
                   ),
-                if (widget.showGain)
+                if (widget.showGain && (hasGain || widget.phantom != null))
                   place(
                     insetY,
                     gainHeight,
-                    widget.channel.master || widget.gainRange == null
-                        ? Center(
-                            child: Text(
-                              widget.channel.name.toUpperCase(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: mixerType(
-                                context,
-                                AppDesign.caption,
-                                color: palette.mutedText,
-                                weight: FontWeight.w700,
-                              ),
-                            ),
-                          )
-                        : CustomPaint(
-                            painter: _GainPainter(
-                              palette,
-                              widget.channel.params,
-                              widget.demo,
-                              widget.gainRange,
-                              widget.showPhantom,
-                              widget.phantomLabelSize,
-                            ),
-                          ),
+                    CustomPaint(
+                      painter: _GainPainter(
+                        palette,
+                        amount,
+                        widget.phantom,
+                        widget.phantomLabelSize,
+                      ),
+                    ),
                     horizontalInset: AppDesign.spaceXs,
                   ),
                 // Gain has a full-height drag target even when its painted
                 // track is compact. A tap still opens the channel editor.
-                if (widget.showGain &&
-                    !widget.channel.master &&
-                    widget.gainRange != null &&
-                    widget.channel.params['gain'] is num)
+                if (widget.showGain && hasGain)
                   place(
                     0,
                     math.max(AppDesign.touchTarget, gainHeight + insetY),
                     Semantics(
                       container: true,
                       label: '${widget.channel.name} gain',
-                      value: '${widget.channel.params['gain']} dB',
+                      value: '$gain dB',
                       slider: true,
                       child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
-                        onHorizontalDragStart: (_) => _gainDrag =
-                            (widget.channel.params['gain'] as num?)?.toDouble(),
+                        onHorizontalDragStart: (_) =>
+                            _gainDrag = gain.toDouble(),
                         onHorizontalDragUpdate: (d) {
                           final current = _gainDrag;
-                          final range = widget.gainRange;
-                          if (current == null || range == null) return;
+                          if (current == null) return;
                           final next =
                               (current +
                                       d.delta.dx /
@@ -283,7 +281,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
 class MixerEqPreview extends StatelessWidget {
   final MixerChannel channel;
   final bool compact;
-  final bool showPhantom;
+  final bool? phantom;
   final double phantomLabelSize;
   final VoidCallback onOpen;
   const MixerEqPreview({
@@ -291,7 +289,7 @@ class MixerEqPreview extends StatelessWidget {
     required this.channel,
     required this.onOpen,
     this.compact = false,
-    this.showPhantom = false,
+    this.phantom,
     required this.phantomLabelSize,
   });
 
@@ -312,7 +310,7 @@ class MixerEqPreview extends StatelessWidget {
                 channel.eqBands,
               ),
             ),
-            if (compact && showPhantom)
+            if (compact && phantom != null)
               Positioned(
                 top: 3,
                 right: 5,
@@ -324,9 +322,7 @@ class MixerEqPreview extends StatelessWidget {
                           mixerType(
                             context,
                             phantomLabelSize,
-                            color:
-                                (channel.params['phantom'] == true ||
-                                    channel.params['phantom'] == 1)
+                            color: phantom == true
                                 ? ConsolePalette.of(context).phantom
                                 : ConsolePalette.of(context).mutedText,
                             weight: FontWeight.w700,
@@ -357,31 +353,21 @@ class MixerEqPreview extends StatelessWidget {
 
 class _GainPainter extends CustomPainter {
   final ConsolePalette palette;
-  final Map<String, Object> params;
-  final bool demo;
-  final List<double>? gainRange;
-  final bool showPhantom;
+  final double? amount;
+  final bool? phantom;
   final double phantomLabelSize;
-  _GainPainter(
-    this.palette,
-    this.params,
-    this.demo,
-    this.gainRange,
-    this.showPhantom,
-    this.phantomLabelSize,
-  );
+  _GainPainter(this.palette, this.amount, this.phantom, this.phantomLabelSize);
   @override
   void paint(Canvas c, Size s) {
     mixerBox(c, Offset.zero & s, palette.panel, radius: 6);
     const inset = AppDesign.spaceXs;
-    final phantom = params['phantom'] == true || params['phantom'] == 1;
-    final label = showPhantom
+    final label = phantom != null
         ? (TextPainter(
             text: TextSpan(
               text: '48V',
               style: AppDesign.type(
                 phantomLabelSize,
-                color: phantom ? palette.phantom : palette.mutedText,
+                color: phantom == true ? palette.phantom : palette.mutedText,
                 weight: FontWeight.w700,
               ),
             ),
@@ -402,7 +388,8 @@ class _GainPainter extends CustomPainter {
       );
       label.dispose();
     }
-    if (width < 3) return;
+    final level = amount;
+    if (level == null || width < 3) return;
     mixerBox(
       c,
       Rect.fromLTWH(inset, trackY, width, 6),
@@ -410,22 +397,16 @@ class _GainPainter extends CustomPainter {
       radius: 3,
       border: palette.lineCtl,
     );
-    final amount = gainRange == null
-        ? 0.0
-        : ((((params['gain'] as num?)?.toDouble() ?? gainRange!.first) -
-                      gainRange!.first) /
-                  (gainRange!.last - gainRange!.first))
-              .clamp(0.0, 1.0);
     final travel = math.max(0.0, width - 5);
     mixerBox(
       c,
-      Rect.fromLTWH(inset, trackY + 1, travel * amount, 4),
+      Rect.fromLTWH(inset, trackY + 1, travel * level, 4),
       palette.meterCover,
       radius: 2,
     );
     mixerBox(
       c,
-      Rect.fromLTWH(inset + travel * amount, trackY, 3, 6),
+      Rect.fromLTWH(inset + travel * level, trackY, 3, 6),
       palette.textSecondary,
       radius: 1,
     );
@@ -434,11 +415,9 @@ class _GainPainter extends CustomPainter {
   @override
   bool shouldRepaint(_GainPainter old) =>
       old.palette != palette ||
-      old.demo != demo ||
-      old.showPhantom != showPhantom ||
-      old.phantomLabelSize != phantomLabelSize ||
-      !listEquals(old.gainRange, gainRange) ||
-      !mapEquals(old.params, params);
+      old.amount != amount ||
+      old.phantom != phantom ||
+      old.phantomLabelSize != phantomLabelSize;
 }
 
 class _DynamicsPainter extends CustomPainter {
