@@ -905,6 +905,7 @@
       "acceptance": {
         "console": "Browse advertised native control descriptors with correct enum/range/type and guarded verified writes.",
         "settings_navigation": "Open Mixer setup from the overview and return via the header or system Back. Verify mirrored horizontal motion, restored overview scroll, stationary wide sidebar, reduced motion and no interaction with outgoing controls.",
+        "setup_controls": "Keep each talkback target with its source, level and native assignments. Check selected, inactive and unavailable routes, differing choice encodings, anchored global choices, stale menus and access changes. Retain the editor for high-impact changes.",
         "shared_globals": "Every advertised shared global destination control is reachable in Mixer setup, grouped by provider target. Show unavailable readback, preserve access/session/revision guards and await independent write confirmation. Verify providers with differing or absent global controls. Browser JSON round-trips may encode 2.0 as 2; identical numeric values must pass while changed values, metadata, revisions and generations still fail, including integers beyond the JavaScript exact range. For provider-opted-in talkback gestures, verify local Momentary/Latch/Auto modes, release and interruption cleanup of exact owned receipts, peer changes, and no replay after reconnect; preserve source, level and assignments."
       },
       "required_evidence": [

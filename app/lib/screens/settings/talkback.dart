@@ -101,11 +101,6 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          ConsoleText(
-            control.destinationName,
-            role: ConsoleTextRole.body,
-          ),
-          const SizedBox(height: AppDesign.spaceSm),
           Wrap(
             spacing: AppDesign.spaceSm,
             runSpacing: AppDesign.spaceXs,
@@ -127,11 +122,6 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
             ],
           ),
           const SizedBox(height: AppDesign.spaceSm),
-          ConsoleText(
-            'Mode is saved on this device. $hint',
-            role: ConsoleTextRole.body,
-          ),
-          const SizedBox(height: AppDesign.spaceSm),
           Focus(
             focusNode: _focus,
             onKeyEvent: _key,
@@ -144,7 +134,7 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
               enabled: enabled,
               focusable: true,
               focused: _focus.hasFocus,
-              label: '${control.label}, ${control.destinationName}',
+              label: control.destinationName,
               value: state,
               hint: enabled ? hint : unavailable,
               onTap: enabled
@@ -190,8 +180,21 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
                               minHeight: AppDesign.touchTarget,
                             ),
                             child: ConsoleButton(
-                              label: 'Talkback · $state',
-                              icon: Icons.mic,
+                              label: state == 'Off'
+                                  ? switch (mode) {
+                                      TalkbackModePreference.momentary =>
+                                        'Hold to talk',
+                                      TalkbackModePreference.latch =>
+                                        'Tap to talk',
+                                      TalkbackModePreference.auto =>
+                                        'Tap or hold',
+                                    }
+                                  : state == 'On'
+                                  ? 'Live'
+                                  : state,
+                              icon: state == 'On'
+                                  ? Icons.mic
+                                  : Icons.mic_off_outlined,
                               selected: state == 'On',
                               size: ConsoleButtonSize.regular,
                               onPressed: enabled ? () {} : null,
