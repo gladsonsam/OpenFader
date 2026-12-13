@@ -124,7 +124,12 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
         1 => pair(0xff59b0c4, 0xff995000),
         2 => pair(0xff6f8be0, 0xff7c6400),
         3 => pair(0xffa285d6, 0xff00758a),
-        _ => pair(0xffc779c0, 0xff7545b7),
+        4 => pair(0xffe083c5, 0xff7545b7),
+        5 => pair(0xffff946e, 0xffad390d),
+        6 => pair(0xfff3cc59, 0xff795900),
+        7 => pair(0xff52dc9c, 0xff006944),
+        8 => pair(0xffff7388, 0xffa92251),
+        _ => tapes[(band - 1) % tapes.length],
       };
   List<Color> get tapes => const [
         Color(0xffcc7e5b),

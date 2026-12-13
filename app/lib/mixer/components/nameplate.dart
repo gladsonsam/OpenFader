@@ -25,7 +25,7 @@ Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;
   final double iconHeight, nameHeight, nameOffset, fontSize;
-  final double artworkPadding;
+  final double artworkLift;
   final bool compact;
   final bool readOnly;
   final bool showArtwork;
@@ -38,7 +38,7 @@ class MixerNameplate extends StatelessWidget {
       {super.key,
       required this.channel,
       required this.iconHeight,
-      this.artworkPadding = AppDesign.spaceXs,
+      this.artworkLift = 0,
       this.compact = false,
       this.readOnly = false,
       this.showArtwork = true,
@@ -85,7 +85,7 @@ class MixerNameplate extends StatelessWidget {
                 math.min(identityHeight, (compact ? 20 : 26) * sx);
             final tabHeight = math.min(identityHeight, (compact ? 18 : 26) * sx);
             final artworkSize = math.min((compact ? 48 : 86) * sx,
-                math.max(0.0, identityHeight - artworkPadding * 2));
+                math.max(0.0, identityHeight - AppDesign.spaceXs * 2));
             const wrappedLineHeight = 1.1;
             final wrapName = allowNameWrap &&
                 MediaQuery.textScalerOf(context).scale(fontSize) *
@@ -112,8 +112,8 @@ class MixerNameplate extends StatelessWidget {
                 Positioned(
                     left: 0,
                     right: 0,
-                    top: artworkPadding,
-                    height: math.max(0, identityHeight - artworkPadding * 2),
+                    top: AppDesign.spaceXs - artworkLift,
+                    height: math.max(0, identityHeight - AppDesign.spaceXs * 2),
                     child: Center(
                         child: SizedBox.square(
                             dimension: artworkSize,

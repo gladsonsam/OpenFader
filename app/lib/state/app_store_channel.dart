@@ -563,6 +563,16 @@ mixin _AppStoreChannel on _AppStoreContext {
   void setCompSoftKnee(bool soft) =>
       cmdParam('comp_knee', mixerProviderPolicy(engine.driver).compKnee(soft));
 
+  bool stripHasProcessor(int channel, ChannelTab tab) {
+    final leaf = switch (tab) {
+      ChannelTab.eq => 'eq_on',
+      ChannelTab.gate => 'gate_on',
+      ChannelTab.comp => 'comp_on',
+      ChannelTab.input => null,
+    };
+    return leaf == null || _stripParamApplies(channel, _providerLeaf(engine, leaf));
+  }
+
   List<double>? eqPreviewFor(int channel) {
     final eq = _eqPreviewVm(channel);
     return eq == null ? null : eqResponseDb(eq);
@@ -571,7 +581,7 @@ mixin _AppStoreChannel on _AppStoreContext {
   /// Per-band contributions behind [eqPreviewFor], keyed like the channel EQ
   /// graph (0 = high-pass, then the provider band number). Null when the
   /// preview itself is unavailable; empty while EQ is off.
-  List<({int band, List<double> response})>? eqPreviewBandsFor(int channel) {
+  List<EqPreviewBand>? eqPreviewBandsFor(int channel) {
     final eq = _eqPreviewVm(channel);
     if (eq == null) return null;
     if (!eq.on) return const [];
@@ -579,11 +589,12 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (eq.hpfOn && eq.hpfInResponse)
         (
           band: 0,
+          frequency: eq.hpfF,
           response: eqResponseDb(ChannelEqVm(
               hpfOn: true, hpfF: eq.hpfF, hpfSlope: eq.hpfSlope))
         ),
       for (final band in eq.bands.where((b) => b.on))
-        (band: band.band, response: eqResponseDb(ChannelEqVm(bands: [band]))),
+        (band: band.band, frequency: band.f, response: eqResponseDb(ChannelEqVm(bands: [band]))),
     ];
   }
 

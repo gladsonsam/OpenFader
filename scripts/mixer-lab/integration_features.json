@@ -200,6 +200,8 @@
         "crates/engine/src/engine/conditional_controls.rs",
         "app/lib/mixer/page.dart",
         "app/lib/mixer/surface_layout.dart",
+        "app/lib/mixer/components/nameplate.dart",
+        "app/lib/core/channel_icon.dart",
         "app/lib/mixer/strip_layout.dart",
         "app/lib/mixer/components/rail.dart",
         "app/lib/mixer/components/banks.dart",
@@ -231,7 +233,7 @@
       "acceptance": {
         "drag_updates": "Check immediate local movement, independent 50 ms latest-value windows per continuous control, trailing delivery and cancellation on session or access changes. Discrete actions remain separate.",
         "controls": "Read/write input, destination and main levels/mutes with independent native readback and provider ranges.",
-        "fader_space": "At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout.",
+        "fader_space": "Centre channel artwork between the visible key and name tape. At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout.",
         "touch": "On both required simulators verify immediate cap-only pointer capture, independent simultaneous input/destination/main fader touches, stable held enlargement/highlight until the owning pointer ends or cancels, preserved horizontal scrolling outside caps, no selection churn during multi-fader moves, and no jump or delayed write on touch-down. Verify narrower strip widths and unchanged provider fader conversions/ranges with differing descriptors; desktop mouse, keyboard semantics and deliberate double-tap unity remain usable.",
         "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
         "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
@@ -307,6 +309,11 @@
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
         "app/lib/mixer/components/processing.dart",
+        "app/lib/core/channel_views.dart",
+        "app/lib/palette.dart",
+        "app/lib/mixer/page.dart",
+        "app/lib/shell/app_router.dart",
+        "app/lib/screens/output_processing.dart",
         "app/lib/mixer/components/strip.dart",
         "app/lib/widgets/channel/eq_graph.dart",
         "app/lib/widgets/channel/graph_touch_surface.dart",
@@ -325,6 +332,7 @@
         "processing": "Read/write every advertised input EQ, filter, delay, gate and compressor option with correct units, scopes and guard behaviour; expose missing domains.",
         "navigation": "Horizontal swipes step through the current provider bank/layer channel order; vertical flicks advance Input/Gate/Comp/EQ, skipping unsupported processors and stopping at boundaries. Fast vertical flicks work inside scrollable pages; slow drags retain scrolling. Blank EQ graph areas permit navigation while node drags and two-finger Q edits retain ownership. Verify short flicks, rapid alternating/repeated swipes, cancellation, reconnect/strip changes, reduced motion and no unintended parameter writes using differing provider descriptors; perform manual pointer checks without frontend suites.",
         "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate.",
+        "strip_shortcuts": "Tap input, EQ, gate and compressor from different starting tabs. Check the correct channel and supported output processor, blank unavailable rows, gain and pan drags, and independent targets. Match active EQ point colours to the editor at actual frequencies, including flat bands, cuts and bypass.",
         "previews": "Keep the gain row aligned and blank when both gain and phantom are unavailable. Show only supported indicators with known values, without a duplicate channel name or unavailable gain gesture. Toggle gain, EQ and dynamics independently and verify supported values, tap targets and remaining fader travel at both target densities."
       },
       "required_evidence": [

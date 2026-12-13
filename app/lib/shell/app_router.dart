@@ -1166,6 +1166,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.channel =>
         store.outputProcessingTarget != null
             ? OutputProcessingPage(
+                initialSurface: _mixer.outputSurfaceFor(store.tab),
                 store: store,
                 onClose: () => _go(AppTab.mixer),
                 embedded: true,
@@ -1270,6 +1271,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                     : null;
               },
               compact: !wide,
+              onOpenProcessing: (tab) {
+                _channelFocus.value = null;
+                _mixer.store.setTab(tab);
+                return null;
+              },
               onOpen: () {},
             );
           }
