@@ -244,49 +244,35 @@ class AppStore extends _AppStoreContext
     _interruptAssignmentEdit('The connection was closed.');
     _failNameEdits('The connection was closed.');
     _coalescer.clear();
-    for (final m in _meters) {
-      m.dispose();
-    }
-    _masterMeter.dispose();
-    for (final meter in _outputMeters.values) {
-      meter.dispose();
-    }
-    for (final n in _controlGroupNotes.values) {
-      n.dispose();
-    }
-    for (final n in _faderNotes.values) {
-      n.dispose();
-    }
-    for (final n in _muteNotes.values) {
-      n.dispose();
-    }
-    for (final n in _panNotes.values) {
-      n.dispose();
-    }
-    for (final n in _soloNotes.values) {
-      n.dispose();
-    }
-    for (final n in _sendParamNotes.values) {
-      n.dispose();
-    }
-    for (final note in _mixerFaderNotes.values) {
+    for (final note in <ChangeNotifier>[
+      ..._meters,
+      _masterMeter,
+      ..._outputMeters.values,
+      ..._controlGroupNotes.values,
+      ..._faderNotes.values,
+      ..._muteNotes.values,
+      ..._panNotes.values,
+      ..._soloNotes.values,
+      ..._sendParamNotes.values,
+      ..._mixerFaderNotes.values,
+      _masterFaderNote,
+      _masterMutedNote,
+    ]) {
       note.dispose();
     }
-    _masterFaderNote.dispose();
-    _masterMutedNote.dispose();
     for (final t in _taps.values) {
       t.dispose();
     }
-    for (final b in _busMeters.values) {
-      b.dispose();
-    }
-    _automixGain.dispose();
-    _dynamicsMeters.dispose();
-    _levelDb.dispose();
-    _spectrum.dispose();
-    _audioSpectrum.dispose();
-    _audioSpectrumPeaks.dispose();
-    for (final note in _controlReadyNotes.values) {
+    for (final note in <ChangeNotifier>[
+      ..._busMeters.values,
+      _automixGain,
+      _dynamicsMeters,
+      _levelDb,
+      _spectrum,
+      _audioSpectrum,
+      _audioSpectrumPeaks,
+      ..._controlReadyNotes.values,
+    ]) {
       note.dispose();
     }
     super.dispose();

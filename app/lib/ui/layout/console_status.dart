@@ -13,12 +13,20 @@ class ConsoleStatus extends StatelessWidget {
   final bool loading;
   final Widget? action;
 
+  /// Optional reason or next step under the label.
+  final String? detail;
+
+  /// False drops the panel frame, for an empty state inside a panel.
+  final bool framed;
+
   const ConsoleStatus({
     super.key,
     required this.label,
     this.icon = Icons.tune_rounded,
     this.loading = false,
     this.action,
+    this.detail,
+    this.framed = true,
   });
 
   @override
@@ -31,9 +39,8 @@ class ConsoleStatus extends StatelessWidget {
           constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
           child: Semantics(
             liveRegion: true,
-            child: ConsolePanel(
-              padding: const EdgeInsets.all(AppDesign.spaceXl),
-              child: Column(
+            child: _frame(
+              Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   ExcludeSemantics(
@@ -49,6 +56,14 @@ class ConsoleStatus extends StatelessWidget {
                     role: ConsoleTextRole.sectionTitle,
                     textAlign: TextAlign.center,
                   ),
+                  if (detail != null) ...[
+                    const SizedBox(height: AppDesign.spaceXs),
+                    ConsoleText(
+                      detail!,
+                      tone: ConsoleTextTone.muted,
+                      textAlign: TextAlign.center,
+                    ),
+                  ],
                   if (loading) ...[
                     const SizedBox(height: AppDesign.spaceLg),
                     SizedBox(
@@ -76,4 +91,11 @@ class ConsoleStatus extends StatelessWidget {
       ),
     );
   }
+
+  Widget _frame(Widget child) => framed
+      ? ConsolePanel(
+          padding: const EdgeInsets.all(AppDesign.spaceXl),
+          child: child,
+        )
+      : child;
 }

@@ -4,27 +4,7 @@ use openfader_core::destinations::{DestinationChoice, DestinationControl, Destin
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Default)]
-struct Row {
-    revision: u64,
-    value: Option<bool>,
-    observed: Option<Instant>,
-    floor: Option<Instant>,
-    pending: bool,
-}
-impl Row {
-    fn invalidate(&mut self) {
-        self.revision = self.revision.wrapping_add(1);
-        self.value = None;
-        self.observed = None;
-        self.floor = Some(Instant::now());
-    }
-}
-#[derive(Default)]
-pub(super) struct Cache {
-    pub generation: u64,
-    rows: [Row; 2],
-}
+pub(super) type Cache = super::prefs::BoolRows<2>;
 const IDS: [&str; 2] = ["hardmute", "dcamute"];
 fn address(i: usize) -> String {
     format!("/-prefs/{}", IDS[i])
@@ -35,14 +15,6 @@ fn value(msg: &OscMessage, index: usize) -> anyhow::Result<bool> {
         [OscType::Int(0)] => Ok(false),
         [OscType::Int(1)] => Ok(true),
         _ => anyhow::bail!("Invalid preference"),
-    }
-}
-pub(super) fn invalidate(cache: &std::sync::Mutex<Cache>, generation: u64) {
-    let mut c = cache.lock().unwrap();
-    if c.generation == generation {
-        for row in &mut c.rows {
-            row.invalidate();
-        }
     }
 }
 pub(super) fn record(
@@ -61,44 +33,7 @@ pub(super) fn record(
     if c.generation != generation {
         return;
     }
-    for (i, row) in c.rows.iter_mut().enumerate() {
-        if i != index
-            || row.pending
-            || row.floor.is_some_and(|floor| at < floor)
-            || row.observed.is_some_and(|prior| at < prior)
-        {
-            continue;
-        }
-        let decoded = value(msg, i);
-        match decoded {
-            Ok(v) => {
-                if row.value != Some(v) {
-                    row.revision = row.revision.wrapping_add(1);
-                }
-                row.value = Some(v);
-                row.observed = Some(at);
-            }
-            Err(_) => row.invalidate(),
-        }
-    }
-}
-struct Pending<'a> {
-    driver: &'a XAirDriver,
-    generation: u64,
-    index: usize,
-    confirmed: bool,
-}
-impl Drop for Pending<'_> {
-    fn drop(&mut self) {
-        let mut c = self.driver.mute_behavior.lock().unwrap();
-        if c.generation == self.generation {
-            let row = &mut c.rows[self.index];
-            if !self.confirmed {
-                row.invalidate();
-            }
-            row.pending = false;
-        }
-    }
+    c.rows[index].observe(at, || value(msg, index));
 }
 impl XAirDriver {
     pub(super) fn refresh_mute_behavior(&self, session: std::sync::Arc<OscSession>) {
@@ -268,8 +203,8 @@ impl XAirDriver {
                     }
                 })
         };
-        let mut pending = Pending {
-            driver: self,
+        let mut pending = super::prefs::RowPending {
+            cache: &*self.mute_behavior,
             generation,
             index: i,
             confirmed: false,

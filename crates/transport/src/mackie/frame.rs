@@ -7,80 +7,61 @@ pub const HEADER_LEN: usize = 6;
 /// Header + header checksum.
 pub const FRAME_PREFIX_LEN: usize = 8;
 
-/// Frame direction/kind on the wire.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum MessageType {
-    Request = 0,
-    Response = 1,
-    Error = 5,
-    Broadcast = 8,
+/// Wire byte enum plus its checked `TryFrom<u8>` decode.
+macro_rules! wire_enum {
+    ($(#[$meta:meta])* $name:ident / $unknown:ident { $($variant:ident = $value:literal,)* }) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        #[repr(u8)]
+        pub enum $name {
+            $($variant = $value,)*
+        }
+
+        impl TryFrom<u8> for $name {
+            type Error = FrameError;
+
+            fn try_from(v: u8) -> Result<Self, FrameError> {
+                match v {
+                    $($value => Ok(Self::$variant),)*
+                    _ => Err(FrameError::$unknown(v)),
+                }
+            }
+        }
+    };
 }
 
-impl TryFrom<u8> for MessageType {
-    type Error = FrameError;
-
-    fn try_from(v: u8) -> Result<Self, FrameError> {
-        match v {
-            0 => Ok(Self::Request),
-            1 => Ok(Self::Response),
-            5 => Ok(Self::Error),
-            8 => Ok(Self::Broadcast),
-            _ => Err(FrameError::UnknownType(v)),
-        }
+wire_enum! {
+    /// Frame direction/kind on the wire.
+    MessageType / UnknownType {
+        Request = 0,
+        Response = 1,
+        Error = 5,
+        Broadcast = 8,
     }
 }
 
-/// Command byte. Snapshot/file commands come from wire observation; the OSC/
-/// meter commands match the family-wide values both sources agree on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum Command {
-    KeepAlive = 0x01,
-    Reboot = 0x05,
-    ClientHandshake = 0x03,
-    FirmwareInfo = 0x04,
-    ChannelInfoControl = 0x06,
-    ShowSnapshot = 0x07,
-    FileInfo = 0x09,
-    FileOpen = 0x0A,
-    FileClose = 0x0B,
-    FileRead = 0x0C,
-    PostFile = 0x0D,
-    GeneralInfo = 0x0E,
-    SetSystemState = 0x0F,
-    ShowStatus = 0x12,
-    ChannelValues = 0x13,
-    BroadcastControl = 0x15,
-    MeterLayout = 0x16,
-    ChannelNames = 0x18,
-}
-
-impl TryFrom<u8> for Command {
-    type Error = FrameError;
-
-    fn try_from(v: u8) -> Result<Self, FrameError> {
-        match v {
-            0x01 => Ok(Self::KeepAlive),
-            0x05 => Ok(Self::Reboot),
-            0x03 => Ok(Self::ClientHandshake),
-            0x04 => Ok(Self::FirmwareInfo),
-            0x06 => Ok(Self::ChannelInfoControl),
-            0x07 => Ok(Self::ShowSnapshot),
-            0x09 => Ok(Self::FileInfo),
-            0x0A => Ok(Self::FileOpen),
-            0x0B => Ok(Self::FileClose),
-            0x0C => Ok(Self::FileRead),
-            0x0D => Ok(Self::PostFile),
-            0x0E => Ok(Self::GeneralInfo),
-            0x0F => Ok(Self::SetSystemState),
-            0x12 => Ok(Self::ShowStatus),
-            0x13 => Ok(Self::ChannelValues),
-            0x15 => Ok(Self::BroadcastControl),
-            0x16 => Ok(Self::MeterLayout),
-            0x18 => Ok(Self::ChannelNames),
-            _ => Err(FrameError::UnknownCommand(v)),
-        }
+wire_enum! {
+    /// Command byte. Snapshot/file commands come from wire observation; the OSC/
+    /// meter commands match the family-wide values both sources agree on.
+    Command / UnknownCommand {
+        KeepAlive = 0x01,
+        Reboot = 0x05,
+        ClientHandshake = 0x03,
+        FirmwareInfo = 0x04,
+        ChannelInfoControl = 0x06,
+        ShowSnapshot = 0x07,
+        FileInfo = 0x09,
+        FileOpen = 0x0A,
+        FileClose = 0x0B,
+        FileRead = 0x0C,
+        PostFile = 0x0D,
+        GeneralInfo = 0x0E,
+        SetSystemState = 0x0F,
+        ShowStatus = 0x12,
+        ChannelValues = 0x13,
+        BroadcastControl = 0x15,
+        MeterLayout = 0x16,
+        ChannelNames = 0x18,
     }
 }
 
@@ -204,16 +185,11 @@ pub fn decode_one(buf: &[u8]) -> Result<Option<(Message, usize)>, FrameError> {
     if want != got {
         return Err(FrameError::BadHeaderChecksum { want, got });
     }
-    if chunks == 0 {
-        let msg = Message {
-            seq,
-            msg_type,
-            command,
-            body: Vec::new(),
-        };
-        return Ok(Some((msg, FRAME_PREFIX_LEN)));
-    }
-    let total = FRAME_PREFIX_LEN + chunks * 4 + 4;
+    // A body (if any) is followed by its 4-byte checksum.
+    let total = match chunks {
+        0 => FRAME_PREFIX_LEN,
+        _ => FRAME_PREFIX_LEN + chunks * 4 + 4,
+    };
     if buf.len() < total {
         return Ok(None);
     }
@@ -239,4 +215,12 @@ pub fn word_swap(data: &[u8]) -> Vec<u8> {
         out.extend_from_slice(&[word[3], word[2], word[1], word[0]]);
     }
     out
+}
+
+/// Zero-pad `data` to a whole number of words, then [`word_swap`] it. Pad
+/// BEFORE swapping: `word_swap` deliberately drops a trailing partial word.
+pub(crate) fn swap_padded(data: &[u8]) -> Vec<u8> {
+    let mut padded = data.to_vec();
+    padded.resize(data.len().next_multiple_of(4), 0);
+    word_swap(&padded)
 }

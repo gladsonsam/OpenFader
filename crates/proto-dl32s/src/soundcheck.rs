@@ -90,6 +90,29 @@ pub struct FreshRoutingSnapshot {
     pub second_pass: Vec<RoutingReceipt>,
 }
 
+impl FreshRoutingSnapshot {
+    /// Soundcheck driver state: the second pass keyed by address.
+    fn state(&self) -> Value {
+        let rows: serde_json::Map<String, Value> = self
+            .second_pass
+            .iter()
+            .map(|r| {
+                (
+                    r.pid.to_string(),
+                    json!({"raw":r.value,"revision":r.revision}),
+                )
+            })
+            .collect();
+        json!({"generation":self.generation,"rows":rows})
+    }
+}
+
+fn all_inputs() -> Vec<StripId> {
+    (0..crate::addrs::INPUT_COUNT)
+        .map(|ch| StripId(ch as u16))
+        .collect()
+}
+
 impl crate::Dl32sDriver {
     /// Read two matching sets of desk-originated routing receipts. Each pass
     /// is bounded independently; an ACK or a previously cached value is not evidence.
@@ -100,7 +123,7 @@ impl crate::Dl32sDriver {
         use openfader_transport::mackie::REQUEST_TIMEOUT;
         use std::sync::atomic::Ordering;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("session checked");
+        let session = &*guard;
         let generation = self.generation.load(Ordering::Acquire);
         let check = || -> anyhow::Result<()> {
             anyhow::ensure!(
@@ -287,23 +310,13 @@ impl crate::Dl32sDriver {
             output_mask.iter().any(|v| *v),
             "No active Mic Pre inputs match the mixer's USB capture sends"
         );
-        let rows: serde_json::Map<String, Value> = snapshot
-            .second_pass
-            .iter()
-            .map(|r| {
-                (
-                    r.pid.to_string(),
-                    json!({"raw":r.value,"revision":r.revision}),
-                )
-            })
-            .collect();
         Ok(Profile {
             capture_sources,
             output_mapping,
             output_mask,
             changes,
             keys: snapshot.second_pass.iter().map(|r| key(r.pid)).collect(),
-            state: json!({"generation":snapshot.generation,"rows":rows}),
+            state: snapshot.state(),
         })
     }
 
@@ -315,9 +328,7 @@ impl crate::Dl32sDriver {
     ) -> anyhow::Result<i32> {
         let pid = address(key)?;
         if state.is_null() {
-            let members: Vec<_> = (0..crate::addrs::INPUT_COUNT)
-                .map(|ch| StripId(ch as u16))
-                .collect();
+            let members = all_inputs();
             check(&members)?;
             let snapshot = self
                 .fresh_routing_snapshot(std::time::Duration::from_millis(800))
@@ -330,12 +341,10 @@ impl crate::Dl32sDriver {
                 .map(|r| r.value as i32)
                 .ok_or_else(|| anyhow::anyhow!("Missing fresh routing parameter"));
         }
-        let members: Vec<_> = (0..crate::addrs::INPUT_COUNT)
-            .map(|ch| StripId(ch as u16))
-            .collect();
+        let members = all_inputs();
         check(&members)?;
         let session_guard = self.session().await?;
-        let session = session_guard.as_ref().expect("session checked");
+        let session = &*session_guard;
         let generation = self.generation.load(Ordering::Acquire);
         guard(session, state, generation)?;
         check(&members)?;
@@ -358,17 +367,7 @@ impl crate::Dl32sDriver {
             let snapshot = self
                 .fresh_routing_snapshot(std::time::Duration::from_millis(800))
                 .await?;
-            let rows: serde_json::Map<String, Value> = snapshot
-                .second_pass
-                .iter()
-                .map(|r| {
-                    (
-                        r.pid.to_string(),
-                        json!({"raw":r.value,"revision":r.revision}),
-                    )
-                })
-                .collect();
-            recovered_state = json!({"generation":snapshot.generation,"rows":rows});
+            recovered_state = snapshot.state();
             &recovered_state
         } else {
             state
@@ -388,11 +387,9 @@ impl crate::Dl32sDriver {
             "DL32S soundcheck cannot write this selector/value"
         );
         let _lane = self.output_write.lock().await;
-        let members: Vec<_> = (0..crate::addrs::INPUT_COUNT)
-            .map(|ch| StripId(ch as u16))
-            .collect();
+        let members = all_inputs();
         let session_guard = self.session().await?;
-        let session = session_guard.as_ref().expect("session checked");
+        let session = &*session_guard;
         let generation = self.generation.load(Ordering::Acquire);
         check(&members)?;
         guard(session, state, generation)?;

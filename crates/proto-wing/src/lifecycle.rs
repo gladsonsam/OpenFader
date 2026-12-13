@@ -107,13 +107,17 @@ impl WingDriver {
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(value)
     }
-    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
-        let _guard = self.lifecycle.lock().await;
+    /// Retire the current link and its generation-scoped state.
+    fn drop_link(&self) {
         self.generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         self.color_domains.lock().unwrap().clear();
         self.link.write().unwrap().take();
         *self.last_control.lock().unwrap() = None;
+    }
+    pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
+        let _guard = self.lifecycle.lock().await;
+        self.drop_link();
         let peer = openfader_transport::resolve_peer(addr, 2223)?;
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
@@ -169,26 +173,9 @@ impl WingDriver {
                 }
             }
         });
-        let specs = TOPOLOGY
-            .iter()
-            .enumerate()
-            .flat_map(|(family, f)| {
-                // The published native meter table exposes DCA 1–8 only,
-                // although all 16 DCA strips remain controllable.
-                (0..if f.key == "dca" {
-                    f.count.min(8)
-                } else {
-                    f.count
-                })
-                    .map(move |index| openfader_transport::wing::WingMeterSpec {
-                        token: 0xa0 + family as u8,
-                        index: index as u8,
-                    })
-            })
-            .collect();
         let meters = match openfader_transport::wing::WingMeterSession::connect(
             std::net::SocketAddr::new(peer.ip(), 2222),
-            specs,
+            meter_specs(),
         )
         .await
         {
@@ -215,26 +202,9 @@ impl WingDriver {
             link.meters.take();
             openfader_transport::resolve_peer(&link.info.addr, 2223)?
         };
-        let specs = TOPOLOGY
-            .iter()
-            .enumerate()
-            .flat_map(|(family, f)| {
-                // The published native meter table exposes DCA 1–8 only,
-                // although all 16 DCA strips remain controllable.
-                (0..if f.key == "dca" {
-                    f.count.min(8)
-                } else {
-                    f.count
-                })
-                    .map(move |index| openfader_transport::wing::WingMeterSpec {
-                        token: 0xa0 + family as u8,
-                        index: index as u8,
-                    })
-            })
-            .collect();
         let meters = openfader_transport::wing::WingMeterSession::connect(
             std::net::SocketAddr::new(addr.ip(), 2222),
-            specs,
+            meter_specs(),
         )
         .await?;
         self.link
@@ -247,11 +217,27 @@ impl WingDriver {
     }
     pub(crate) async fn disconnect_session(&self) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.generation
-            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
-        self.color_domains.lock().unwrap().clear();
-        self.link.write().unwrap().take();
-        *self.last_control.lock().unwrap() = None;
+        self.drop_link();
         Ok(())
     }
+}
+
+fn meter_specs() -> Vec<openfader_transport::wing::WingMeterSpec> {
+    TOPOLOGY
+        .iter()
+        .enumerate()
+        .flat_map(|(family, f)| {
+            // The published native meter table exposes DCA 1–8 only,
+            // although all 16 DCA strips remain controllable.
+            let count = if f.key == "dca" {
+                f.count.min(8)
+            } else {
+                f.count
+            };
+            (0..count).map(move |index| openfader_transport::wing::WingMeterSpec {
+                token: 0xa0 + family as u8,
+                index: index as u8,
+            })
+        })
+        .collect()
 }

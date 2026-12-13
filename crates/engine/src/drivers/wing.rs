@@ -171,7 +171,6 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
     fn is_hardware(&self) -> bool { true }
     fn needs_hydration(&self) -> bool { true }
-    fn param_plane_snapshot(&self) -> bool { true }
     fn scope_restrictions(&self) -> Vec<(&'static str, &'static [StripKind])> { Self::param_scopes() }
     fn routing_groups(&self) -> Vec<RoutingGroup> {
         openfader_proto_wing::ROUTING_GROUPS.iter().filter(|(key, _, _)| *key != "OFF")
@@ -199,5 +198,4 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn routing_param_ids(&self) -> &'static [&'static str] { &["source_select"] }
     fn routing_strip_kind(&self, kind: StripKind) -> bool { matches!(kind, StripKind::In | StripKind::Ret) }
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
-    async fn recall_show(&self, scene: &Scene, fade_ms: u64) -> anyhow::Result<()> { scene.recall_to(self, fade_ms).await }
 });

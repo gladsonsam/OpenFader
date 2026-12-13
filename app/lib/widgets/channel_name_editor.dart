@@ -128,8 +128,7 @@ class _NameEditorState extends State<_NameEditor> {
     }
     FocusScope.of(context).unfocus();
     setState(() {
-      _transition(backward: true);
-      _history.removeLast();
+      _popPage();
       _status = null;
     });
   }
@@ -139,6 +138,11 @@ class _NameEditorState extends State<_NameEditor> {
     _pageVersion++;
   }
 
+  void _popPage() {
+    _transition(backward: true);
+    _history.removeLast();
+  }
+
   void _message(String message, {bool error = false}) {
     if (!mounted) return;
     setState(() {
@@ -146,6 +150,10 @@ class _NameEditorState extends State<_NameEditor> {
       _statusError = error;
     });
   }
+
+  /// Shows [error] when set, otherwise [success].
+  void _report(String? error, String success) =>
+      _message(error ?? success, error: error != null);
 
   Future<void> _run(Future<void> Function() action) async {
     if (_pending) return;
@@ -178,8 +186,7 @@ class _NameEditorState extends State<_NameEditor> {
     if (completion == null || _pending) return;
     setState(() {
       _confirmation = null;
-      _transition(backward: true);
-      _history.removeLast();
+      _popPage();
     });
     completion.complete(confirmed);
   }
@@ -231,8 +238,7 @@ class _NameEditorState extends State<_NameEditor> {
         } else {
           setState(() {
             _colorSent = true;
-            _transition(backward: true);
-            _history.removeLast();
+            _popPage();
           });
         }
       });
@@ -246,8 +252,7 @@ class _NameEditorState extends State<_NameEditor> {
       Navigator.pop(context);
     } else {
       setState(() {
-        _transition(backward: true);
-        _history.removeLast();
+        _popPage();
       });
     }
   }
@@ -305,10 +310,8 @@ class _NameEditorState extends State<_NameEditor> {
     await _run(() async {
       final result = await widget.store
           .assignChannel(widget.target, id, value, expected: expected);
-      _message(
-          result.error ??
-              'Assignment matches your choice. Mixer confirmation is unavailable.',
-          error: result.error != null);
+      _report(result.error,
+          'Assignment matches your choice. Mixer confirmation is unavailable.');
     });
     if (mounted) {
       setState(() {
@@ -337,7 +340,7 @@ class _NameEditorState extends State<_NameEditor> {
     }
     await _run(() async {
       final error = await widget.store.linkChannel(widget.target, linked);
-      _message(error ?? 'Link change sent to mixer', error: error != null);
+      _report(error, 'Link change sent to mixer');
     });
   }
 
@@ -360,7 +363,7 @@ class _NameEditorState extends State<_NameEditor> {
       await _run(() async {
         final error =
             await _clipboardStore.copyChannelProcessing(widget.processing!);
-        _message(error ?? 'Channel DSP copied.', error: error != null);
+        _report(error, 'Channel DSP copied.');
       });
     } finally {
       if (mounted) setState(() => _clipboardActive = false);
@@ -407,12 +410,8 @@ class _NameEditorState extends State<_NameEditor> {
     }
   }
 
-  void _result(ProcessorPresetResult result) {
-    final confirmed = result.confirmed;
-    final total = result.total;
-    _message(result.error ?? '$confirmed of $total settings confirmed.',
-        error: result.error != null);
-  }
+  void _result(ProcessorPresetResult result) => _report(
+      result.error, '${result.confirmed} of ${result.total} settings confirmed.');
 
   Future<void> _openLibrary(ProcessorPresetTarget target) async {
     _presetTarget = target;
@@ -458,8 +457,7 @@ class _NameEditorState extends State<_NameEditor> {
       } else {
         FocusScope.of(context).unfocus();
         setState(() {
-          _transition(backward: true);
-          _history.removeLast();
+          _popPage();
           if (_page == _ChannelPage.preset) _history.removeLast();
         });
         await _reloadLibrary();
@@ -499,18 +497,14 @@ class _NameEditorState extends State<_NameEditor> {
       if (error != null) {
         _message(error, error: true);
       } else {
-        setState(() {
-          _transition(backward: true);
-          _history.removeLast();
-        });
+        setState(_popPage);
         await _reloadLibrary();
       }
     });
   }
 
   void _copyProcessor() {
-    final error = _presetStore.copyInputProcessor(_presetTarget!);
-    _message(error ?? 'Processor copied.', error: error != null);
+    _report(_presetStore.copyInputProcessor(_presetTarget!), 'Processor copied.');
   }
 
   Future<void> _pasteProcessor() async {
@@ -636,40 +630,17 @@ class _NameEditorState extends State<_NameEditor> {
           runSpacing: AppDesign.spaceSm,
           children: [
             for (final c in choices)
-              Semantics(
+              _swatch(
                   label: c.label,
-                  button: true,
                   selected: _appearanceValue == c.value,
-                  child: Tooltip(
-                      message: c.label,
-                      child: InkWell(
-                          onTap: _pending || _appearanceError != null
-                              ? null
-                              : () =>
-                                  setState(() => _appearanceValue = c.value),
-                          borderRadius:
-                              BorderRadius.circular(AppDesign.fieldRadius),
-                          child: Container(
-                              width: AppDesign.controlHeight,
-                              height: AppDesign.controlHeight,
-                              padding: const EdgeInsets.all(AppDesign.spaceXs),
-                              decoration: BoxDecoration(
-                                  color: c.rgb == null
-                                      ? p.well
-                                      : Color(0xff000000 | c.rgb!),
-                                  borderRadius: BorderRadius.circular(
-                                      AppDesign.fieldRadius),
-                                  border: Border.all(
-                                      color: _appearanceValue == c.value
-                                          ? p.selectedLine
-                                          : p.line,
-                                      width:
-                                          _appearanceValue == c.value ? 3 : 1)),
-                              child: c.rgb == null
-                                  ? Icon(Icons.palette_outlined,
-                                      size: AppDesign.iconSize,
-                                      color: p.mutedText)
-                                  : null)))),
+                  onTap: _pending || _appearanceError != null
+                      ? null
+                      : () => setState(() => _appearanceValue = c.value),
+                  color: c.rgb == null ? p.well : Color(0xff000000 | c.rgb!),
+                  child: c.rgb == null
+                      ? Icon(Icons.palette_outlined,
+                          size: AppDesign.iconSize, color: p.mutedText)
+                      : null),
           ]),
       const SizedBox(height: AppDesign.spaceMd),
       Text(
@@ -701,6 +672,38 @@ class _NameEditorState extends State<_NameEditor> {
                 ),
         ),
       );
+
+  /// Selectable color or icon tile with its own selected outline.
+  Widget _swatch({
+    required String label,
+    required bool selected,
+    required VoidCallback? onTap,
+    required Color color,
+    Widget? child,
+  }) {
+    final p = ConsolePalette.of(context);
+    return Semantics(
+        label: label,
+        button: true,
+        selected: selected,
+        child: Tooltip(
+            message: label,
+            child: InkWell(
+                onTap: onTap,
+                borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
+                child: Container(
+                    width: AppDesign.controlHeight,
+                    height: AppDesign.controlHeight,
+                    padding: const EdgeInsets.all(AppDesign.spaceXs),
+                    decoration: BoxDecoration(
+                        color: color,
+                        borderRadius:
+                            BorderRadius.circular(AppDesign.fieldRadius),
+                        border: Border.all(
+                            color: selected ? p.selectedLine : p.line,
+                            width: selected ? 3 : 1)),
+                    child: child))));
+  }
 
   Widget _iconPage() {
     final p = ConsolePalette.of(context);
@@ -1006,6 +1009,15 @@ class _NameEditorState extends State<_NameEditor> {
     ]);
   }
 
+  Widget _presetPage(String? error) => Column(children: [
+        _option('Recall', Icons.settings_backup_restore, _recallPreset,
+            reason: error),
+        _option('Rename', Icons.edit_outlined,
+            () => _editPresetName(preset: _preset),
+            reason: error),
+        _option('Delete', Icons.delete_outline, _deletePreset, reason: error),
+      ]);
+
   Widget _body() => switch (_page) {
         _ChannelPage.overview => _overview(),
         _ChannelPage.color => _appearancePage(),
@@ -1018,15 +1030,8 @@ class _NameEditorState extends State<_NameEditor> {
                   target.kind.label, Icons.tune, () => _openLibrary(target)),
           ]),
         _ChannelPage.library => _libraryPage(),
-        _ChannelPage.preset => Column(children: [
-            _option('Recall', Icons.settings_backup_restore, _recallPreset,
-                reason: _presetStore.presetTargetError(_presetTarget!)),
-            _option('Rename', Icons.edit_outlined,
-                () => _editPresetName(preset: _preset),
-                reason: _presetStore.presetTargetError(_presetTarget!)),
-            _option('Delete', Icons.delete_outline, _deletePreset,
-                reason: _presetStore.presetTargetError(_presetTarget!)),
-          ]),
+        _ChannelPage.preset => _presetPage(
+            _presetStore.presetTargetError(_presetTarget!)),
         _ChannelPage.presetName => TextField(
             controller: _presetName,
             autocorrect: false,

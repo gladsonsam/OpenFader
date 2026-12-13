@@ -134,7 +134,6 @@ pub struct LibraryHealth {
     pub mode: LibraryMode,
     pub state: LibraryStatus,
     pub error: Option<String>,
-    pub bytes: Option<u64>,
 }
 
 /// Synchronous read-only snapshot for the status getter (and the
@@ -156,7 +155,6 @@ pub struct LoadOutcome {
     pub numbered: HashMap<u16, StoredScene>,
     pub shows: Vec<Show>,
     pub health: LibraryHealth,
-    pub doc_version: Option<u64>,
 }
 
 /// Library file path under the data dir.
@@ -218,70 +216,51 @@ pub fn load_library(data_dir: Option<&Path>) -> LoadOutcome {
             mode,
             state: LibraryStatus::Ready,
             error: None,
-            bytes: None,
         },
-        doc_version: None,
     };
     let Some(path) = library_file(data_dir) else {
         return empty(LibraryMode::Memory);
     };
-    let fail = |error: String, bytes: Option<u64>| LoadOutcome {
+    let fail = |error: String| LoadOutcome {
         numbered: HashMap::new(),
         shows: Vec::new(),
         health: LibraryHealth {
             mode: LibraryMode::Device,
             state: LibraryStatus::Error,
             error: Some(error),
-            bytes,
         },
-        doc_version: None,
     };
     let raw = match std::fs::read(&path) {
         Ok(raw) => raw,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return empty(LibraryMode::Device),
         Err(e) => {
-            return fail(
-                format!("local library {} unreadable: {e}", path.display()),
-                None,
-            );
+            return fail(format!("local library {} unreadable: {e}", path.display()));
         }
     };
-    let len = raw.len() as u64;
     if raw.len() > MAX_FILE_BYTES {
-        return fail(
-            format!(
-                "local library {} too large ({} bytes > {MAX_FILE_BYTES})",
-                path.display(),
-                raw.len()
-            ),
-            Some(len),
-        );
+        return fail(format!(
+            "local library {} too large ({} bytes > {MAX_FILE_BYTES})",
+            path.display(),
+            raw.len()
+        ));
     }
     let doc: Value = match serde_json::from_slice(&raw) {
         Ok(doc) => doc,
         Err(e) => {
-            return fail(
-                format!("local library {} is not JSON: {e}", path.display()),
-                Some(len),
-            );
+            return fail(format!("local library {} is not JSON: {e}", path.display()));
         }
     };
     match parse_library_doc(&doc) {
-        Ok((numbered, shows, version)) => LoadOutcome {
+        Ok((numbered, shows)) => LoadOutcome {
             numbered,
             shows,
             health: LibraryHealth {
                 mode: LibraryMode::Device,
                 state: LibraryStatus::Ready,
                 error: None,
-                bytes: Some(len),
             },
-            doc_version: Some(version),
         },
-        Err(e) => fail(
-            format!("local library {} invalid: {e}", path.display()),
-            Some(len),
-        ),
+        Err(e) => fail(format!("local library {} invalid: {e}", path.display())),
     }
 }
 
@@ -486,7 +465,7 @@ fn default_true() -> bool {
     true
 }
 
-type ParsedLibrary = (HashMap<u16, StoredScene>, Vec<Show>, u64);
+type ParsedLibrary = (HashMap<u16, StoredScene>, Vec<Show>);
 
 fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
     let obj = doc
@@ -496,61 +475,37 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
         .get("version")
         .and_then(Value::as_u64)
         .ok_or_else(|| "document needs integer \"version\" 1..=10".to_string())?;
-    if !matches!(
-        version,
-        LIBRARY_VERSION_V1
-            | LIBRARY_VERSION_V2
-            | LIBRARY_VERSION_V3
-            | LIBRARY_VERSION_V4
-            | LIBRARY_VERSION_V5
-            | LIBRARY_VERSION_V6
-            | LIBRARY_VERSION_V7
-            | LIBRARY_VERSION_V8
-            | LIBRARY_VERSION_V9
-            | LIBRARY_VERSION_V10
-            | LIBRARY_VERSION
-    ) {
+    if !(LIBRARY_VERSION_V1..=LIBRARY_VERSION).contains(&version) {
         return Err(format!(
             "unsupported library version {version} (engine reads v1..v{LIBRARY_VERSION})"
         ));
     }
-    if version == LIBRARY_VERSION_V1 {
-        for key in obj.keys() {
-            if key != "version" && key != "scenes" {
-                return Err(format!(
-                    "unknown document field {key:?} (v1 holds version+scenes)"
-                ));
-            }
-        }
-        let scenes = obj
-            .get("scenes")
-            .and_then(Value::as_array)
-            .ok_or_else(|| "v1 document needs a \"scenes\" array".to_string())?;
-        if scenes.len() > MAX_NUMBERED_SCENES {
-            return Err(format!(
-                "too many numbered scenes ({} > {MAX_NUMBERED_SCENES})",
-                scenes.len()
-            ));
-        }
-        let numbered = parse_numbered(scenes, version)?;
-        return Ok((numbered, Vec::new(), version));
-    }
+    let v1 = version == LIBRARY_VERSION_V1;
+    let (shape, fields) = if v1 {
+        ("v1", &["version", "scenes"][..])
+    } else {
+        ("v2", &["version", "scenes", "shows"][..])
+    };
     for key in obj.keys() {
-        if key != "version" && key != "scenes" && key != "shows" {
+        if !fields.contains(&key.as_str()) {
             return Err(format!(
-                "unknown document field {key:?} (v2 holds version+scenes+shows)"
+                "unknown document field {key:?} ({shape} holds {})",
+                fields.join("+")
             ));
         }
     }
     let scenes = obj
         .get("scenes")
         .and_then(Value::as_array)
-        .ok_or_else(|| "v2 document needs a \"scenes\" array".to_string())?;
+        .ok_or_else(|| format!("{shape} document needs a \"scenes\" array"))?;
     if scenes.len() > MAX_NUMBERED_SCENES {
         return Err(format!(
             "too many numbered scenes ({} > {MAX_NUMBERED_SCENES})",
             scenes.len()
         ));
+    }
+    if v1 {
+        return Ok((parse_numbered(scenes, version)?, Vec::new()));
     }
     let named = obj
         .get("shows")
@@ -561,17 +516,14 @@ fn parse_library_doc(doc: &Value) -> Result<ParsedLibrary, String> {
     }
     let numbered = parse_numbered(scenes, version)?;
     let shows = parse_shows(named, version)?;
-    Ok((numbered, shows, version))
+    Ok((numbered, shows))
 }
 
 fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredScene>, String> {
     let mut out = HashMap::new();
     for (i, raw) in scenes.iter().enumerate() {
-        if version < LIBRARY_VERSION_V3
-            && raw
-                .as_object()
-                .is_some_and(|scene| scene.contains_key("mute_groups"))
-        {
+        let has = |key| raw.as_object().is_some_and(|s| s.contains_key(key));
+        if version < LIBRARY_VERSION_V3 && has("mute_groups") {
             return Err(format!(
                 "scenes[{i}]: mute groups require library version 3"
             ));
@@ -586,11 +538,7 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         {
             return Err(format!("scenes[{i}]: FX insert requires library version 3"));
         }
-        if version < LIBRARY_VERSION
-            && raw
-                .as_object()
-                .is_some_and(|s| s.contains_key("native_processors"))
-        {
+        if version < LIBRARY_VERSION && has("native_processors") {
             return Err(format!(
                 "scenes[{i}]: native processors require library version 11"
             ));
@@ -612,36 +560,16 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         if version < LIBRARY_VERSION_V4 && doc.automix.is_some() {
             return Err(format!("scenes[{i}]: automix requires library version 4"));
         }
-        if version < LIBRARY_VERSION_V5
-            && raw
-                .as_object()
-                .is_some_and(|s| s.contains_key("output_taps"))
-        {
-            return Err(format!(
-                "scenes[{i}]: output taps require library version 5"
-            ));
-        }
-        if version < LIBRARY_VERSION_V6
-            && raw.as_object().is_some_and(|s| s.contains_key("monitor"))
-        {
-            return Err(format!("scenes[{i}]: monitor requires library version 6"));
-        }
-        if version < LIBRARY_VERSION_V7 && raw.as_object().is_some_and(|s| s.contains_key("rta")) {
-            return Err(format!("scenes[{i}]: rta requires library version 7"));
-        }
-        if version < LIBRARY_VERSION_V8
-            && raw.as_object().is_some_and(|s| s.contains_key("output_eq"))
-        {
-            return Err(format!("scenes[{i}]: output EQ requires library version 8"));
-        }
-        if version < LIBRARY_VERSION_V9
-            && raw
-                .as_object()
-                .is_some_and(|s| s.contains_key("link_settings"))
-        {
-            return Err(format!(
-                "scenes[{i}]: link settings require library version 9"
-            ));
+        for (min, key, gate) in [
+            (LIBRARY_VERSION_V5, "output_taps", "output taps require"),
+            (LIBRARY_VERSION_V6, "monitor", "monitor requires"),
+            (LIBRARY_VERSION_V7, "rta", "rta requires"),
+            (LIBRARY_VERSION_V8, "output_eq", "output EQ requires"),
+            (LIBRARY_VERSION_V9, "link_settings", "link settings require"),
+        ] {
+            if version < min && has(key) {
+                return Err(format!("scenes[{i}]: {gate} library version {min}"));
+            }
         }
         let link_settings = doc.link_settings.map(|link| StoredLinkSettings {
             provider: link.provider,
@@ -775,12 +703,7 @@ fn parse_numbered(scenes: &[Value], version: u64) -> Result<HashMap<u16, StoredS
         for (j, f) in doc.fx.iter().enumerate() {
             let what = format!("scenes[{i}].fx[{j}]");
             if let Some(insert) = &f.insert {
-                check_name(&insert.provider, &format!("{what}.insert.provider"))?;
-                check_name_len(
-                    &insert.provider,
-                    MAX_FX_TYPE_LEN,
-                    &format!("{what}.insert.provider"),
-                )?;
+                check_provider(&insert.provider, &format!("{what}.insert.provider"))?;
             }
             if f.slot == 0 {
                 return Err(format!("{what}: slot 0 invalid (slots start at 1)"));
@@ -1023,6 +946,12 @@ fn check_name_len(raw: &str, max: usize, what: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Provider identity: a non-empty name within the FX type length cap.
+fn check_provider(provider: &str, what: &str) -> Result<(), String> {
+    check_name(provider, what)?;
+    check_name_len(provider, MAX_FX_TYPE_LEN, what)
+}
+
 fn check_key(key: Option<&str>, what: &str) -> Result<(), String> {
     if let Some(k) = key {
         if k.trim().is_empty() {
@@ -1042,13 +971,11 @@ pub(crate) fn validate_stored_link_settings(
     link: &StoredLinkSettings,
     what: &str,
 ) -> Result<(), String> {
-    check_name(&link.provider, &format!("{what}.provider"))?;
-    check_name_len(&link.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))
+    check_provider(&link.provider, &format!("{what}.provider"))
 }
 
 pub(crate) fn validate_stored_output_eq(eq: &StoredOutputEq, what: &str) -> Result<(), String> {
-    check_name(&eq.provider, &format!("{what}.provider"))?;
-    check_name_len(&eq.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))?;
+    check_provider(&eq.provider, &format!("{what}.provider"))?;
     if eq.targets.is_empty() || eq.targets.len() > 128 {
         return Err(format!("{what}: invalid target count"));
     }
@@ -1069,8 +996,7 @@ pub(crate) fn validate_stored_output_eq(eq: &StoredOutputEq, what: &str) -> Resu
 }
 
 pub(crate) fn validate_stored_rta(rta: &StoredRta, what: &str) -> Result<(), String> {
-    check_name(&rta.provider, &format!("{what}.provider"))?;
-    check_name_len(&rta.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))?;
+    check_provider(&rta.provider, &format!("{what}.provider"))?;
     if !rta.decay.is_finite() {
         return Err(format!("{what}: invalid RTA settings"));
     }
@@ -1078,12 +1004,7 @@ pub(crate) fn validate_stored_rta(rta: &StoredRta, what: &str) -> Result<(), Str
 }
 
 pub(crate) fn validate_stored_monitor(monitor: &StoredMonitor, what: &str) -> Result<(), String> {
-    check_name(&monitor.provider, &format!("{what}.provider"))?;
-    check_name_len(
-        &monitor.provider,
-        MAX_FX_TYPE_LEN,
-        &format!("{what}.provider"),
-    )?;
+    check_provider(&monitor.provider, &format!("{what}.provider"))?;
     if monitor.values.is_empty() || monitor.values.len() > 128 {
         return Err(format!("{what}: monitor roster out of range"));
     }
@@ -1100,8 +1021,7 @@ pub(crate) fn validate_stored_monitor(monitor: &StoredMonitor, what: &str) -> Re
 }
 
 fn validate_output_taps(taps: &StoredOutputTaps, what: &str) -> Result<(), String> {
-    check_name(&taps.provider, &format!("{what}.provider"))?;
-    check_name_len(&taps.provider, MAX_FX_TYPE_LEN, &format!("{what}.provider"))?;
+    check_provider(&taps.provider, &format!("{what}.provider"))?;
     if taps.values.len() > MAX_ROUTES_PER_SCENE {
         return Err(format!("{what}: too many values"));
     }
@@ -1117,12 +1037,7 @@ fn validate_output_taps(taps: &StoredOutputTaps, what: &str) -> Result<(), Strin
 }
 
 fn validate_mute_groups(groups: &StoredMuteGroups, what: &str) -> Result<(), String> {
-    check_name(&groups.provider, &format!("{what}.provider"))?;
-    check_name_len(
-        &groups.provider,
-        MAX_FX_TYPE_LEN,
-        &format!("{what}.provider"),
-    )?;
+    check_provider(&groups.provider, &format!("{what}.provider"))?;
     let count = groups.masters.len();
     if count == 0 || count > 32 {
         return Err(format!("{what}: group count must be 1..=32"));
@@ -1188,12 +1103,7 @@ fn check_primitive_params(
     params: &BTreeMap<String, Value>,
     what: &str,
 ) -> Result<HashMap<String, Value>, String> {
-    if params.len() > MAX_PARAMS_PER_STRIP {
-        return Err(format!(
-            "{what}: too many params ({} > {MAX_PARAMS_PER_STRIP})",
-            params.len()
-        ));
-    }
+    check_param_count(params.len(), what)?;
     let mut out = HashMap::with_capacity(params.len());
     for (id, v) in params {
         check_param_id(id, what)?;
@@ -1201,6 +1111,15 @@ fn check_primitive_params(
         out.insert(id.clone(), v.clone());
     }
     Ok(out)
+}
+
+fn check_param_count(count: usize, what: &str) -> Result<(), String> {
+    if count > MAX_PARAMS_PER_STRIP {
+        return Err(format!(
+            "{what}: too many params ({count} > {MAX_PARAMS_PER_STRIP})"
+        ));
+    }
+    Ok(())
 }
 
 fn check_primitive_value(v: &Value, what: &str) -> Result<(), String> {
@@ -1233,34 +1152,23 @@ fn check_named_params(
     params: &BTreeMap<String, Value>,
     what: &str,
 ) -> Result<HashMap<String, ParamValue>, String> {
-    if params.len() > MAX_PARAMS_PER_STRIP {
-        return Err(format!(
-            "{what}: too many params ({} > {MAX_PARAMS_PER_STRIP})",
-            params.len()
-        ));
-    }
+    check_param_count(params.len(), what)?;
     let mut out = HashMap::with_capacity(params.len());
     for (id, v) in params {
         check_param_id(id, what)?;
+        let field = format!("{what}[{id:?}]");
+        check_primitive_value(v, &field)?;
         let pv = match v {
             Value::Number(n) => {
                 let f = n.as_f64().unwrap_or(f64::NAN) as f32;
                 if !f.is_finite() {
-                    return Err(format!("{what}[{id:?}] must be a finite number"));
+                    return Err(format!("{field} must be a finite number"));
                 }
                 ParamValue::Float(f)
             }
             Value::Bool(b) => ParamValue::Bool(*b),
-            Value::String(s) => {
-                if s.len() > MAX_PARAM_STRING_LEN {
-                    return Err(format!(
-                        "{what}[{id:?}] too long ({} > {MAX_PARAM_STRING_LEN})",
-                        s.len()
-                    ));
-                }
-                ParamValue::Text(s.clone())
-            }
-            _ => return Err(format!("{what}[{id:?}] must be number|bool|string")),
+            Value::String(s) => ParamValue::Text(s.clone()),
+            _ => unreachable!("checked primitive"),
         };
         out.insert(id.clone(), pv);
     }
@@ -1474,7 +1382,7 @@ pub fn validate_candidate(
     Ok(())
 }
 
-fn param_value_json(pv: &ParamValue) -> Value {
+pub(crate) fn param_value_json(pv: &ParamValue) -> Value {
     match pv {
         ParamValue::Float(v) => serde_json::json!(v),
         ParamValue::Bool(b) => serde_json::json!(b),
@@ -1628,8 +1536,8 @@ fn render_numbered(s: &StoredScene) -> Value {
 /// matches the disk content) yet durability is unproven, so the latch
 /// blocks further writes until reset or restart.
 pub enum CommitResult {
-    Committed { bytes: u64 },
-    Uncertain { bytes: Option<u64>, error: String },
+    Committed,
+    Uncertain { error: String },
 }
 
 /// Atomic durable commit of a validated candidate (device mode only;
@@ -1717,14 +1625,12 @@ pub fn commit_file(
     }
     if let Err(e) = sync_dir(data_dir) {
         return Ok(CommitResult::Uncertain {
-            bytes: None,
             error: format!("library dir sync {} failed: {e}", data_dir.display()),
         });
     }
-    match std::fs::metadata(&target).map(|m| m.len()) {
-        Ok(len) => Ok(CommitResult::Committed { bytes: len }),
+    match std::fs::metadata(&target) {
+        Ok(_) => Ok(CommitResult::Committed),
         Err(e) => Ok(CommitResult::Uncertain {
-            bytes: None,
             error: format!("library stat {} failed: {e}", target.display()),
         }),
     }

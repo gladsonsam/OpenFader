@@ -150,10 +150,10 @@ class PrefsService extends ChangeNotifier {
       _set('openfader.talkbackMode', mode.name);
 
   // --- appearance -----------------------------------------------------------
-  String get appearance =>
-      _choice('openfader.appearance', ['dark', 'light', 'system'], 'dark');
-  String get accent =>
-      _choice('openfader.accent', ['lime', 'ocean', 'violet', 'amber'], 'lime');
+  static const _appearances = ['dark', 'light', 'system'];
+  static const _accents = ['lime', 'ocean', 'violet', 'amber'];
+  String get appearance => _choice('openfader.appearance', _appearances, 'dark');
+  String get accent => _choice('openfader.accent', _accents, 'lime');
   String _choice(String key, List<String> choices, String fallback) {
     final value = _prefs?.getString(key);
     return choices.contains(value) ? value! : fallback;
@@ -250,8 +250,6 @@ class PrefsService extends ChangeNotifier {
   Future<void> setMixerLayers(List<MixerLayer> layers) =>
       _set(layersKey, MixerLayer.encodeList(layers));
 
-  Future<void> setActiveMixerLayerId(String id) => _set(activeLayerIdKey, id);
-
   // --- selected layer/view (per mixer connection) --------------------------
   static const mixerSelectionPrefix = 'openfader.mixerSelection.v1';
 
@@ -275,9 +273,21 @@ class PrefsService extends ChangeNotifier {
   String get backupCreatedAt =>
       _prefs?.getString('openfader.backupCreatedAt') ?? '';
 
-  Future<void> _set<T>(String key, T value) async {
+  Future<SharedPreferences> _store() async {
     final p = _prefs ?? await SharedPreferences.getInstance();
     _prefs ??= p;
+    return p;
+  }
+
+  Future<void> _remove(SharedPreferences p, String key) async {
+    if (await p.remove(key)) return;
+    await p.reload();
+    notifyListeners();
+    throw StateError("The preference could not be removed.");
+  }
+
+  Future<void> _set<T>(String key, T value) async {
+    final p = await _store();
     final bool saved;
     try {
       if (value is bool) {
@@ -344,16 +354,12 @@ class PrefsService extends ChangeNotifier {
   Future<void> setStartupDest(String v) => _set('openfader.startupDest', v);
   Future<void> setLastMixerAddr(String v) => _set('openfader.lastMixerAddr', v);
   Future<void> setAppearance(String v) {
-    if (!['dark', 'light', 'system'].contains(v)) {
-      throw ArgumentError.value(v);
-    }
+    if (!_appearances.contains(v)) throw ArgumentError.value(v);
     return _set('openfader.appearance', v);
   }
 
   Future<void> setAccent(String v) {
-    if (!['lime', 'ocean', 'violet', 'amber'].contains(v)) {
-      throw ArgumentError.value(v);
-    }
+    if (!_accents.contains(v)) throw ArgumentError.value(v);
     return _set('openfader.accent', v);
   }
 
@@ -382,8 +388,7 @@ class PrefsService extends ChangeNotifier {
   /// Restore display, meter, and connection defaults. Access limits, mixes,
   /// recents, and addresses are untouched (separate destructive actions own those).
   Future<void> resetToDefaults() async {
-    final p = _prefs ?? await SharedPreferences.getInstance();
-    _prefs ??= p;
+    final p = await _store();
     _stripLayoutTimer?.cancel();
     _pendingStripLayout = null;
     for (final key in [
@@ -411,11 +416,7 @@ class PrefsService extends ChangeNotifier {
       ))
         key,
     ]) {
-      if (!await p.remove(key)) {
-        await p.reload();
-        notifyListeners();
-        throw StateError("The preference could not be removed.");
-      }
+      await _remove(p, key);
     }
     _applyWakeLock();
     notifyListeners();
@@ -428,20 +429,16 @@ class PrefsService extends ChangeNotifier {
     requireAccessEditable();
     final icons = channelIcons;
     await icons?.prepareForReset();
-    final p = _prefs ?? await SharedPreferences.getInstance();
-    _prefs ??= p;
+    final p = await _store();
     for (final key in p.getKeys().where(
           (k) =>
               k.startsWith('openfader.') &&
               k != _accessKey &&
               k != 'openfader.accessLimits.v1',
         )) {
-      if (!await p.remove(key)) {
-        await p.reload();
-        notifyListeners();
-        throw StateError("The preference could not be removed.");
-      }
+      await _remove(p, key);
     }
+
     await icons?.removeManagedImages();
     channelIcons = ChannelIconRepository(p);
     await channelIcons!.initialize();

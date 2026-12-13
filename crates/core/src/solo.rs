@@ -1,10 +1,6 @@
 //! Stable hard-solo identities. A VCA flag never fabricates member input flags.
 use crate::destinations::{DestinationChoice, DestinationControl, DestinationValue};
 
-pub fn is_solo(id: &str) -> bool {
-    matches!(id, "solo" | "send_solo" | "return_solo")
-}
-
 /// Reference static domain, shared by the simulation and DL32S provider.
 /// Main and matrix deliberately have no row. FX return is one stereo bit.
 pub fn controls() -> Vec<DestinationControl> {

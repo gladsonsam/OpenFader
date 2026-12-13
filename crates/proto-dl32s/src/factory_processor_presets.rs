@@ -1,17 +1,13 @@
 //! Immutable functional factory data, admitted only through this provider's schema.
 //! Provenance and exclusions: scripts/mixer-lab/factory-processor-presets/.
 use crate::{input::alias_target, Dl32sDriver, DL32S_CAPABILITIES};
-use openfader_core::{MixerDriver, ParamValue};
+use openfader_core::ParamValue;
 use serde_json::{json, Map, Value};
 
 pub(crate) fn catalogue(driver: &Dl32sDriver) -> Vec<Value> {
     let source: Vec<Value> = serde_json::from_str(include_str!("factory_processor_presets.json"))
         .expect("checked-in functional factory records");
-    let mut registry = openfader_core::params::ParamRegistry::canonical();
-    registry.register(driver.param_defs());
-    for (id, min, max) in driver.param_range_overrides() {
-        registry.override_range(id, *min, *max);
-    }
+    let registry = driver.param_registry();
     source
         .into_iter()
         .filter_map(|record| {

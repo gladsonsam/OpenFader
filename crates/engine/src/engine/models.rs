@@ -325,9 +325,6 @@ pub struct RecallScope {
 }
 
 impl RecallScope {
-    pub fn allows_strip(&self, strip: u16) -> bool {
-        self.strips.as_ref().is_none_or(|s| s.contains(&strip))
-    }
     /// Key-aware strip match against the active topology: union semantics
     /// both lists absent means all strips; otherwise a strip matches when
     /// its index is in `strips` OR its canonical key (see
@@ -373,6 +370,12 @@ impl RecallScope {
         self.globals
             .as_ref()
             .is_none_or(|g| g.iter().any(|x| x == global))
+    }
+    /// Opt-in globals: a supplied scope must name them explicitly.
+    pub(crate) fn names_global(&self, global: &str) -> bool {
+        self.globals
+            .as_ref()
+            .is_some_and(|g| g.iter().any(|x| x == global))
     }
 }
 
@@ -451,6 +454,30 @@ pub(super) fn pv_bool(value: &ParamValue) -> Option<bool> {
     } else {
         None
     }
+}
+
+/// Stable event keys for 0-based bus, subgroup and mute-group masters.
+pub(super) fn bus_event_key(bus: u8) -> Option<String> {
+    Some(openfader_core::strip_key(
+        "bus",
+        bus.saturating_add(1) as u16,
+    ))
+}
+pub(super) fn subgroup_event_key(group: u8) -> Option<String> {
+    Some(format!("subgroup/{:02}", group.saturating_add(1)))
+}
+pub(super) fn mute_group_event_key(group: u8) -> Option<String> {
+    Some(format!("mgroup/{:02}", group.saturating_add(1)))
+}
+
+/// Whether `index` lies in a topology family of `kind`.
+pub(super) fn strip_is_kind(
+    topo: &[openfader_core::StripFamily],
+    kind: openfader_core::StripKind,
+    index: usize,
+) -> bool {
+    topo.iter()
+        .any(|f| f.kind == kind && (f.first..f.first + f.count).contains(&index))
 }
 
 pub(super) type ReadFailures = HashMap<(String, u16, String), (u8, Instant)>;

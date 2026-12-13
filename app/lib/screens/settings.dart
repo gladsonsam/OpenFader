@@ -59,6 +59,13 @@ enum SettingsSection {
   final IconData icon;
 }
 
+typedef _SettingsConfirm = Future<void> Function({
+  required String title,
+  required String body,
+  required String action,
+  required Future<void> Function() onConfirm,
+});
+
 // Implemented by the shell over prefs, recents, mixes, and platform plugins.
 abstract class SettingsStore extends ChangeNotifier {
   PrefsService get prefs;
@@ -300,20 +307,19 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     }
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    final palette = ConsolePalette.of(context);
     return Container(
       height: wide ? 104 : 88,
       padding: wide
           ? const EdgeInsets.symmetric(horizontal: 32)
           : const EdgeInsets.fromLTRB(16, 22, 16, 12),
       decoration: BoxDecoration(
-        color: ConsolePalette.of(context).headerBg,
-        border: Border(
-          bottom: BorderSide(color: ConsolePalette.of(context).line),
-        ),
+        color: palette.headerBg,
+        border: Border(bottom: BorderSide(color: palette.line)),
       ),
       child: Row(
         children: [
-          if (!wide && showBack)
+          if (!wide && showBack) ...[
             _IconBtn(
               tooltip: _page == null
                   ? 'Back to previous screen'
@@ -322,10 +328,11 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               child: _SettingsIcon(
                 Icons.arrow_back,
                 size: 22,
-                color: ConsolePalette.of(context).mutedText,
+                color: palette.mutedText,
               ),
             ),
-          if (!wide && showBack) const SizedBox(width: 14),
+            const SizedBox(width: 14),
+          ],
           Expanded(
             child: Text(
               title,
@@ -335,7 +342,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 fontFamily: AppDesign.font,
                 fontSize: wide ? 34 : 22,
                 fontWeight: FontWeight.w600,
-                color: ConsolePalette.of(context).text,
+                color: palette.text,
               ),
             ),
           ),
@@ -345,7 +352,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             child: _SettingsIcon(
               Icons.close,
               size: 22,
-              color: ConsolePalette.of(context).mutedText,
+              color: palette.mutedText,
             ),
           ),
         ],

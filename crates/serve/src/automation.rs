@@ -18,7 +18,7 @@ use openfader_engine::{ClientHandle, Engine};
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, watch, Mutex};
 
-use crate::{recorder::Recorder, recorder_authorized, AppState};
+use crate::{error_reply, recorder::Recorder, recorder_authorized, AppState};
 
 const REQUEST_LIMIT: usize = 4096;
 const WAIT: Duration = Duration::from_secs(60);
@@ -48,6 +48,16 @@ fn receipt(id: &str, status: &str, result: Value, error: Option<String>) -> Valu
         value["error"] = json!(error);
     }
     value
+}
+/// Receipt for a recorder or annotation reply: completed only when it is `ok`.
+fn outcome_receipt(id: &str, result: Value) -> Value {
+    let status = if result["ok"] == true {
+        "completed"
+    } else {
+        "uncertain"
+    };
+    let error = result["error"].as_str().map(str::to_owned);
+    receipt(id, status, result, error)
 }
 fn rejected(id: &str, error: impl Into<String>) -> Value {
     receipt(id, "rejected", Value::Null, Some(error.into()))
@@ -96,21 +106,19 @@ impl Automation {
                 let id = job.id.clone();
                 let request = job.request.clone();
                 let result =
-                    tokio::spawn(
-                        async move { execute(engine, None, sim_only, &id, &request).await },
-                    )
-                    .await
-                    .unwrap_or_else(|_| {
-                        receipt(
-                            &job.id,
-                            "uncertain",
-                            Value::Null,
-                            Some(
-                                "Automation task failed; inspect state before another action"
-                                    .into(),
-                            ),
-                        )
-                    });
+                    tokio::spawn(async move { execute(engine, sim_only, &id, &request).await })
+                        .await
+                        .unwrap_or_else(|_| {
+                            receipt(
+                                &job.id,
+                                "uncertain",
+                                Value::Null,
+                                Some(
+                                    "Automation task failed; inspect state before another action"
+                                        .into(),
+                                ),
+                            )
+                        });
                 finish(job, result, &mixer_bytes);
             }
         });
@@ -139,17 +147,7 @@ impl Automation {
                                     json!({"ok":false,"error":"Annotation service unavailable"})
                                 }
                             };
-                            let status = if result["ok"] == true {
-                                "completed"
-                            } else {
-                                "uncertain"
-                            };
-                            let value = receipt(
-                                &job.id,
-                                status,
-                                result.clone(),
-                                result["error"].as_str().map(str::to_owned),
-                            );
+                            let value = outcome_receipt(&job.id, result);
                             finish(job, value, &bytes);
                         });
                         continue;
@@ -191,17 +189,7 @@ impl Automation {
                                         result["annotations"] = service.reconcile().await;
                                     }
                                 }
-                                let status = if result["ok"] == true {
-                                    "completed"
-                                } else {
-                                    "uncertain"
-                                };
-                                let result = receipt(
-                                    &job.id,
-                                    status,
-                                    result.clone(),
-                                    result["error"].as_str().map(str::to_owned),
-                                );
+                                let result = outcome_receipt(&job.id, result);
                                 finish(job, result, &bytes);
                             });
                         }
@@ -307,19 +295,23 @@ impl Automation {
     }
 }
 
-fn authorized(app: &AppState, headers: &HeaderMap) -> bool {
-    !app.remote_audience && app.recorder_token.is_some() && recorder_authorized(app, headers)
+/// Automation is local-host only; any other caller gets this reply.
+fn deny_remote(app: &AppState, headers: &HeaderMap) -> Option<(StatusCode, Json<Value>)> {
+    (app.remote_audience || app.recorder_token.is_none() || !recorder_authorized(app, headers))
+        .then(|| {
+            error_reply(
+                StatusCode::UNAUTHORIZED,
+                "local host authorization required",
+            )
+        })
 }
 
 pub(crate) async fn state(
     State(app): State<AppState>,
     headers: HeaderMap,
 ) -> (StatusCode, Json<Value>) {
-    if !authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"local host authorization required"})),
-        );
+    if let Some(denied) = deny_remote(&app, &headers) {
+        return denied;
     }
     let result = tokio::time::timeout(WAIT, async {
         let mut client = app.engine.attach(Some("Automation status".into())).await;
@@ -348,10 +340,7 @@ pub(crate) async fn state(
                 "note":"Host readiness is not mixer connectivity. Retained values require link, epoch and authority checks."})),
             )
         }
-        Err(_) => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"State snapshot timed out"})),
-        ),
+        Err(_) => error_reply(StatusCode::SERVICE_UNAVAILABLE, "State snapshot timed out"),
     }
 }
 
@@ -360,18 +349,12 @@ pub(crate) async fn command(
     headers: HeaderMap,
     Json(request): Json<Value>,
 ) -> (StatusCode, Json<Value>) {
-    if !authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"local host authorization required"})),
-        );
+    if let Some(denied) = deny_remote(&app, &headers) {
+        return denied;
     }
     match &app.automation {
         Some(service) => (StatusCode::OK, Json(service.request(request).await)),
-        None => (
-            StatusCode::SERVICE_UNAVAILABLE,
-            Json(json!({"error":"Automation unavailable"})),
-        ),
+        None => error_reply(StatusCode::SERVICE_UNAVAILABLE, "Automation unavailable"),
     }
 }
 
@@ -380,21 +363,13 @@ pub(crate) async fn snapshot_history(
     headers: HeaderMap,
     axum::extract::Query(query): axum::extract::Query<HashMap<String, String>>,
 ) -> (StatusCode, Json<Value>) {
-    if !authorized(&app, &headers) {
-        return (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"error":"local host authorization required"})),
-        );
+    if let Some(denied) = deny_remote(&app, &headers) {
+        return denied;
     }
     let cursor = match query.get("cursor") {
         Some(raw) => match serde_json::from_str(raw) {
             Ok(cursor) => Some(cursor),
-            Err(_) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Json(json!({"error":"Invalid snapshot cursor"})),
-                )
-            }
+            Err(_) => return error_reply(StatusCode::BAD_REQUEST, "Invalid snapshot cursor"),
         },
         None => None,
     };
@@ -498,13 +473,7 @@ fn recorder_command(id: &str, request: &Value) -> anyhow::Result<Value> {
     )
 }
 
-async fn execute(
-    engine: Arc<Engine>,
-    _recorder: Option<Recorder>,
-    sim_only: bool,
-    id: &str,
-    request: &Value,
-) -> Value {
+async fn execute(engine: Arc<Engine>, sim_only: bool, id: &str, request: &Value) -> Value {
     let mut dispatched = false;
     match execute_inner(&engine, sim_only, id, request, &mut dispatched).await {
         Ok(result) => result,
@@ -553,21 +522,10 @@ async fn execute_inner(
                 "Engine connect requires an explicit driver"
             );
         }
-        if sim_only {
-            let blocked = match &parsed {
-                Cmd::Connect { driver, .. } => driver != "sim",
-                Cmd::Scan
-                | Cmd::Probe { .. }
-                | Cmd::ConnectDevice { .. }
-                | Cmd::RefreshDevices { .. }
-                | Cmd::DiscoverDevices { .. } => true,
-                _ => false,
-            };
-            anyhow::ensure!(
-                !blocked,
-                "Simulation only: hardware connections and discovery are disabled"
-            );
-        }
+        anyhow::ensure!(
+            !(sim_only && crate::sim_only_blocks(&parsed)),
+            "Simulation only: hardware connections and discovery are disabled"
+        );
         let scene_recall = matches!(parsed, Cmd::SceneRecall { .. } | Cmd::RecallScene { .. });
         *dispatched = true;
         let frames = send(engine, &mut client, command.clone(), epoch).await?;

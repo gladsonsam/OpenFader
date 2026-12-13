@@ -34,24 +34,7 @@ pub struct PlaybackClient {
     terminated: Arc<AtomicBool>,
 }
 impl PlaybackClient {
-    pub fn prepare(
-        helper: PathBuf,
-        device: DeviceInfo,
-        root: PathBuf,
-        take_id: String,
-        generation: u64,
-        deadline: Instant,
-    ) -> PlaybackPreparation {
-        Self::prepare_with_cancellation(
-            helper,
-            device,
-            root,
-            take_id,
-            generation,
-            deadline,
-            CancellationHandle::default(),
-        )
-    }
+    #[cfg(all(test, unix))]
     pub(crate) fn prepare_with_cancellation(
         helper: PathBuf,
         device: DeviceInfo,
@@ -73,6 +56,7 @@ impl PlaybackClient {
             mask,
         )
     }
+    #[cfg(all(test, unix))]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn prepare_masked(
         helper: PathBuf,
@@ -208,39 +192,6 @@ impl PlaybackClient {
         rx.await
             .map_err(|_| "playback helper terminated".to_string())?
     }
-    pub async fn play(&self, generation: u64) -> Result<Value, String> {
-        self.command(
-            generation,
-            json!({"op":"play", "generation":generation}),
-            "PLAYED",
-        )
-        .await
-    }
-    pub async fn pause(&self, generation: u64) -> Result<Value, String> {
-        self.command(
-            generation,
-            json!({"op":"pause", "generation":generation}),
-            "PAUSED",
-        )
-        .await
-    }
-    pub async fn seek(&self, generation: u64, frame: u64) -> Result<Value, String> {
-        self.command(
-            generation,
-            json!({"op":"seek", "generation":generation, "frame":frame}),
-            "SEEKED",
-        )
-        .await
-    }
-    pub async fn set_loop(
-        &self,
-        generation: u64,
-        start: u64,
-        end: u64,
-        enabled: bool,
-    ) -> Result<Value, String> {
-        self.command(generation, json!({"op":"set_loop", "generation":generation, "start":start, "end":end, "enabled":enabled}), "LOOP_SET").await
-    }
     async fn command(
         &self,
         generation: u64,
@@ -252,31 +203,6 @@ impl PlaybackClient {
         }
         self.request(value, state, Instant::now() + OP_TIMEOUT)
             .await
-    }
-    pub async fn status(&self) -> Result<Value, String> {
-        self.request(
-            json!({"op":"status", "generation":self.generation}),
-            "STATUS",
-            Instant::now() + OP_TIMEOUT,
-        )
-        .await
-    }
-    pub async fn stop(&self, deadline: Instant) -> Result<Value, String> {
-        if self.terminated.load(Ordering::Acquire) {
-            return Ok(Value::Null);
-        }
-        let result = self
-            .request(
-                json!({"op":"stop", "generation":self.generation}),
-                "STOPPED",
-                deadline,
-            )
-            .await;
-        if self.terminated.load(Ordering::Acquire) {
-            Ok(Value::Null)
-        } else {
-            result
-        }
     }
     pub fn cancel(&self) {
         self.cancelled.store(true, Ordering::Release);
@@ -368,13 +294,28 @@ pub trait PlaybackTransport {
 }
 impl PlaybackTransport for PlaybackClient {
     async fn play(&self, generation: u64) -> Result<Value, String> {
-        PlaybackClient::play(self, generation).await
+        self.command(
+            generation,
+            json!({"op":"play", "generation":generation}),
+            "PLAYED",
+        )
+        .await
     }
     async fn pause(&self, generation: u64) -> Result<Value, String> {
-        PlaybackClient::pause(self, generation).await
+        self.command(
+            generation,
+            json!({"op":"pause", "generation":generation}),
+            "PAUSED",
+        )
+        .await
     }
     async fn seek(&self, generation: u64, frame: u64) -> Result<Value, String> {
-        PlaybackClient::seek(self, generation, frame).await
+        self.command(
+            generation,
+            json!({"op":"seek", "generation":generation, "frame":frame}),
+            "SEEKED",
+        )
+        .await
     }
     async fn set_loop(
         &self,
@@ -383,13 +324,32 @@ impl PlaybackTransport for PlaybackClient {
         end: u64,
         enabled: bool,
     ) -> Result<Value, String> {
-        PlaybackClient::set_loop(self, generation, start, end, enabled).await
+        self.command(generation, json!({"op":"set_loop", "generation":generation, "start":start, "end":end, "enabled":enabled}), "LOOP_SET").await
     }
     async fn status(&self) -> Result<Value, String> {
-        PlaybackClient::status(self).await
+        self.request(
+            json!({"op":"status", "generation":self.generation}),
+            "STATUS",
+            Instant::now() + OP_TIMEOUT,
+        )
+        .await
     }
     async fn stop(&self, deadline: Instant) -> Result<Value, String> {
-        PlaybackClient::stop(self, deadline).await
+        if self.terminated.load(Ordering::Acquire) {
+            return Ok(Value::Null);
+        }
+        let result = self
+            .request(
+                json!({"op":"stop", "generation":self.generation}),
+                "STOPPED",
+                deadline,
+            )
+            .await;
+        if self.terminated.load(Ordering::Acquire) {
+            Ok(Value::Null)
+        } else {
+            result
+        }
     }
 }
 

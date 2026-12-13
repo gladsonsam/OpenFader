@@ -93,9 +93,9 @@ impl Session {
                 let Some(name) = params["name"].as_str() else {
                     return Some(error(id, -32602, "Tool name is required"));
                 };
-                let Some(_tool) = operations::tools().into_iter().find(|t| t.name == name) else {
+                if !operations::tools().iter().any(|t| t.name == name) {
                     return Some(error(id, -32602, "Unknown tool"));
-                };
+                }
                 let mut args = params
                     .get("arguments")
                     .cloned()
@@ -125,7 +125,7 @@ impl Session {
                         (value, failed)
                     }
                     Err(failure) => (
-                        json!({"ok":false,"status":if failure.code == 4 {"uncertain"} else if failure.code == 3 {"unavailable"} else {"rejected"},"error":failure.message}),
+                        json!({"ok":false,"status":failure.status(),"error":failure.message}),
                         true,
                     ),
                 };

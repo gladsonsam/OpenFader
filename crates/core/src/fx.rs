@@ -138,281 +138,85 @@ pub struct FxTypeMeta {
     pub params: &'static [FxParamMeta],
 }
 
-const P_DECAY: FxParamMeta = FxParamMeta {
-    id: "decay",
-    label: "Decay",
-    unit: "s",
-    min: 0.2,
-    max: 10.0,
-    default: 0.42,
-    scale: "lin",
-};
-const P_PREDELAY: FxParamMeta = FxParamMeta {
-    id: "predelay",
-    label: "Pre-delay",
-    unit: "ms",
-    min: 0.0,
-    max: 200.0,
-    default: 0.15,
-    scale: "lin",
-};
-const P_SIZE: FxParamMeta = FxParamMeta {
-    id: "size",
-    label: "Size",
-    unit: "%",
-    min: 0.0,
-    max: 100.0,
-    default: 0.6,
-    scale: "lin",
-};
-const P_HIDAMP: FxParamMeta = FxParamMeta {
-    id: "hidamp",
-    label: "Hi Damp",
-    unit: "Hz",
-    min: 1000.0,
-    max: 20000.0,
-    default: 0.55,
-    scale: "log",
-};
-const P_MIX: FxParamMeta = FxParamMeta {
-    id: "mix",
-    label: "Mix",
-    unit: "%",
-    min: 0.0,
-    max: 100.0,
-    default: 1.0,
-    scale: "lin",
-};
-const P_TIME: FxParamMeta = FxParamMeta {
-    id: "time",
-    label: "Time",
-    unit: "ms",
-    min: 20.0,
-    max: 2000.0,
-    default: 0.55,
-    scale: "log",
-};
-const P_FEEDBACK_DLY: FxParamMeta = FxParamMeta {
-    id: "feedback",
-    label: "Feedback",
-    unit: "%",
-    min: 0.0,
-    max: 95.0,
-    default: 0.35,
-    scale: "lin",
-};
-const P_FEEDBACK_FLG: FxParamMeta = FxParamMeta {
-    id: "feedback",
-    label: "Feedback",
-    unit: "%",
-    min: 0.0,
-    max: 90.0,
-    default: 0.4,
-    scale: "lin",
-};
-const P_HICUT: FxParamMeta = FxParamMeta {
-    id: "hicut",
-    label: "Hi Cut",
-    unit: "Hz",
-    min: 1000.0,
-    max: 20000.0,
-    default: 0.55,
-    scale: "log",
-};
-const P_SPREAD: FxParamMeta = FxParamMeta {
-    id: "spread",
-    label: "Spread",
-    unit: "%",
-    min: 0.0,
-    max: 100.0,
-    default: 0.4,
-    scale: "lin",
-};
-const P_RATE: FxParamMeta = FxParamMeta {
-    id: "rate",
-    label: "Rate",
-    unit: "Hz",
-    min: 0.05,
-    max: 5.0,
-    default: 0.4,
-    scale: "log",
-};
-const P_DEPTH: FxParamMeta = FxParamMeta {
-    id: "depth",
-    label: "Depth",
-    unit: "%",
-    min: 0.0,
-    max: 100.0,
-    default: 0.5,
-    scale: "lin",
-};
+const fn p(
+    id: &'static str,
+    label: &'static str,
+    unit: &'static str,
+    min: f32,
+    max: f32,
+    default: f32,
+    scale: &'static str,
+) -> FxParamMeta {
+    FxParamMeta {
+        id,
+        label,
+        unit,
+        min,
+        max,
+        default,
+        scale,
+    }
+}
+
+/// `param` with another seeded default.
+const fn seeded(param: FxParamMeta, default: f32) -> FxParamMeta {
+    FxParamMeta { default, ..param }
+}
+
+const P_DECAY: FxParamMeta = p("decay", "Decay", "s", 0.2, 10.0, 0.42, "lin");
+const P_PREDELAY: FxParamMeta = p("predelay", "Pre-delay", "ms", 0.0, 200.0, 0.15, "lin");
+const P_SIZE: FxParamMeta = p("size", "Size", "%", 0.0, 100.0, 0.6, "lin");
+const P_HIDAMP: FxParamMeta = p("hidamp", "Hi Damp", "Hz", 1000.0, 20000.0, 0.55, "log");
+const P_MIX: FxParamMeta = p("mix", "Mix", "%", 0.0, 100.0, 1.0, "lin");
+const P_TIME: FxParamMeta = p("time", "Time", "ms", 20.0, 2000.0, 0.55, "log");
+const P_FEEDBACK_DLY: FxParamMeta = p("feedback", "Feedback", "%", 0.0, 95.0, 0.35, "lin");
+const P_FEEDBACK_FLG: FxParamMeta = p("feedback", "Feedback", "%", 0.0, 90.0, 0.4, "lin");
+const P_HICUT: FxParamMeta = p("hicut", "Hi Cut", "Hz", 1000.0, 20000.0, 0.55, "log");
+const P_SPREAD: FxParamMeta = p("spread", "Spread", "%", 0.0, 100.0, 0.4, "lin");
+const P_RATE: FxParamMeta = p("rate", "Rate", "Hz", 0.05, 5.0, 0.4, "log");
+const P_DEPTH: FxParamMeta = p("depth", "Depth", "%", 0.0, 100.0, 0.5, "lin");
 
 const HALL_PARAMS: &[FxParamMeta] = &[P_DECAY, P_PREDELAY, P_SIZE, P_HIDAMP, P_MIX];
 const PLATE_PARAMS: &[FxParamMeta] = &[
-    FxParamMeta {
-        id: "decay",
-        label: "Decay",
-        unit: "s",
-        min: 0.2,
-        max: 10.0,
-        default: 0.25,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "predelay",
-        label: "Pre-delay",
-        unit: "ms",
-        min: 0.0,
-        max: 200.0,
-        default: 0.08,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "size",
-        label: "Size",
-        unit: "%",
-        min: 0.0,
-        max: 100.0,
-        default: 0.5,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "hidamp",
-        label: "Hi Damp",
-        unit: "Hz",
-        min: 1000.0,
-        max: 20000.0,
-        default: 0.65,
-        scale: "log",
-    },
+    seeded(P_DECAY, 0.25),
+    seeded(P_PREDELAY, 0.08),
+    seeded(P_SIZE, 0.5),
+    seeded(P_HIDAMP, 0.65),
     P_MIX,
 ];
 const ROOM_PARAMS: &[FxParamMeta] = &[
-    FxParamMeta {
-        id: "decay",
-        label: "Decay",
-        unit: "s",
-        min: 0.2,
-        max: 10.0,
-        default: 0.1,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "predelay",
-        label: "Pre-delay",
-        unit: "ms",
-        min: 0.0,
-        max: 200.0,
-        default: 0.05,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "size",
-        label: "Size",
-        unit: "%",
-        min: 0.0,
-        max: 100.0,
-        default: 0.3,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "hidamp",
-        label: "Hi Damp",
-        unit: "Hz",
-        min: 1000.0,
-        max: 20000.0,
-        default: 0.6,
-        scale: "log",
-    },
+    seeded(P_DECAY, 0.1),
+    seeded(P_PREDELAY, 0.05),
+    seeded(P_SIZE, 0.3),
+    seeded(P_HIDAMP, 0.6),
     P_MIX,
 ];
 const DELAY_PARAMS: &[FxParamMeta] = &[P_TIME, P_FEEDBACK_DLY, P_HICUT, P_SPREAD, P_MIX];
-const CHORUS_PARAMS: &[FxParamMeta] = &[
-    P_RATE,
-    P_DEPTH,
-    FxParamMeta {
-        id: "spread",
-        label: "Spread",
-        unit: "%",
-        min: 0.0,
-        max: 100.0,
-        default: 0.6,
-        scale: "lin",
-    },
-    FxParamMeta {
-        id: "mix",
-        label: "Mix",
-        unit: "%",
-        min: 0.0,
-        max: 100.0,
-        default: 1.0,
-        scale: "lin",
-    },
-];
+const CHORUS_PARAMS: &[FxParamMeta] = &[P_RATE, P_DEPTH, seeded(P_SPREAD, 0.6), P_MIX];
 const FLANGER_PARAMS: &[FxParamMeta] = &[
-    FxParamMeta {
-        id: "rate",
-        label: "Rate",
-        unit: "Hz",
-        min: 0.05,
-        max: 5.0,
-        default: 0.3,
-        scale: "log",
-    },
-    FxParamMeta {
-        id: "depth",
-        label: "Depth",
-        unit: "%",
-        min: 0.0,
-        max: 100.0,
-        default: 0.6,
-        scale: "lin",
-    },
+    seeded(P_RATE, 0.3),
+    seeded(P_DEPTH, 0.6),
     P_FEEDBACK_FLG,
-    FxParamMeta {
-        id: "mix",
-        label: "Mix",
-        unit: "%",
-        min: 0.0,
-        max: 100.0,
-        default: 1.0,
-        scale: "lin",
-    },
+    P_MIX,
 ];
 
 /// The design's six FX types in UI order.
 pub const FX_TYPES: &[FxTypeMeta] = &[
-    FxTypeMeta {
-        id: "hall",
-        label: "Hall",
-        params: HALL_PARAMS,
-    },
-    FxTypeMeta {
-        id: "plate",
-        label: "Plate",
-        params: PLATE_PARAMS,
-    },
-    FxTypeMeta {
-        id: "room",
-        label: "Room",
-        params: ROOM_PARAMS,
-    },
-    FxTypeMeta {
-        id: "delay",
-        label: "Delay",
-        params: DELAY_PARAMS,
-    },
-    FxTypeMeta {
-        id: "chorus",
-        label: "Chorus",
-        params: CHORUS_PARAMS,
-    },
-    FxTypeMeta {
-        id: "flanger",
-        label: "Flanger",
-        params: FLANGER_PARAMS,
-    },
+    fx_type("hall", "Hall", HALL_PARAMS),
+    fx_type("plate", "Plate", PLATE_PARAMS),
+    fx_type("room", "Room", ROOM_PARAMS),
+    fx_type("delay", "Delay", DELAY_PARAMS),
+    fx_type("chorus", "Chorus", CHORUS_PARAMS),
+    fx_type("flanger", "Flanger", FLANGER_PARAMS),
 ];
+
+const fn fx_type(
+    id: &'static str,
+    label: &'static str,
+    params: &'static [FxParamMeta],
+) -> FxTypeMeta {
+    FxTypeMeta { id, label, params }
+}
 
 /// Look up a design FX type by id or display label (case-insensitive).
 pub fn fx_type_meta(id_or_label: &str) -> Option<&'static FxTypeMeta> {

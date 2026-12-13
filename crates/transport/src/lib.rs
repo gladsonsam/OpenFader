@@ -15,8 +15,8 @@ pub mod wing;
 
 pub use backoff::{backoff_delays, connect_with_backoff, Backoff};
 pub use discovery::{
-    discover_mdns, discover_xair, mdns_query, parse_info_reply, probe, DiscoveredDevice, ProbeSpec,
-    INFO_PROBE, MDNS_ADDR, PROBE_TABLE, XAIR_PORT, XINFO_PROBE,
+    discover_xair, parse_info_reply, probe, DiscoveredDevice, ProbeSpec, INFO_PROBE, PROBE_TABLE,
+    XAIR_PORT, XINFO_PROBE,
 };
 pub use mackie::{
     build_meter_layout, build_multi_set, build_read_request, build_single_set,
@@ -31,7 +31,7 @@ pub use mackie::{
 };
 pub use meters::{
     build_meter_blob, is_meter_addr, parse_meter_blob, parse_meter_message, MeterHub, MeterRing,
-    METER_CAPACITY, METER_INTERVAL, METER_PREFIX,
+    METER_CAPACITY, METER_INTERVAL,
 };
 pub use osc::{
     clamp01, decode_packet, encode_message, fader_arg, fader_value, flatten, int_arg, is_on,

@@ -1523,27 +1523,26 @@ impl Event {
     /// `seq` is a per-client monotonic frame counter (adapter-owned),
     /// `t_ms` the engine monotonic clock in ms (`Engine::now_ms`).
     pub fn to_binary(&self, seq: u32, t_ms: u32) -> Option<Vec<u8>> {
+        let header = |kind: u8, n: usize, body: usize| {
+            let mut out = Vec::with_capacity(BIN_HEADER_LEN + body);
+            out.push(kind);
+            out.push(BIN_VERSION);
+            out.extend_from_slice(&(n as u16).to_le_bytes());
+            out.extend_from_slice(&seq.to_le_bytes());
+            out.extend_from_slice(&t_ms.to_le_bytes());
+            out
+        };
         match self {
             Event::Meters { levels } => {
                 let n = levels.len().min(u16::MAX as usize);
-                let mut out = Vec::with_capacity(BIN_HEADER_LEN + n * 2);
-                out.push(BIN_TYPE_METERS);
-                out.push(BIN_VERSION);
-                out.extend_from_slice(&(n as u16).to_le_bytes());
-                out.extend_from_slice(&seq.to_le_bytes());
-                out.extend_from_slice(&t_ms.to_le_bytes());
+                let mut out = header(BIN_TYPE_METERS, n, n * 2);
                 for level in levels.iter().take(n) {
                     out.extend_from_slice(&level_to_u16(*level).to_le_bytes());
                 }
                 Some(out)
             }
             Event::Gr { ch, gate, comp } => {
-                let mut out = Vec::with_capacity(BIN_HEADER_LEN + 3);
-                out.push(BIN_TYPE_GR);
-                out.push(BIN_VERSION);
-                out.extend_from_slice(&1u16.to_le_bytes());
-                out.extend_from_slice(&seq.to_le_bytes());
-                out.extend_from_slice(&t_ms.to_le_bytes());
+                let mut out = header(BIN_TYPE_GR, 1, 3);
                 out.push((*ch).min(u16::from(u8::MAX)) as u8);
                 out.push(db_to_u8(*gate));
                 out.push(db_to_u8(*comp));
@@ -1551,12 +1550,7 @@ impl Event {
             }
             Event::Taps { tap, levels } => {
                 let n = levels.len().min(u16::MAX as usize);
-                let mut out = Vec::with_capacity(BIN_HEADER_LEN + 1 + n * 2);
-                out.push(BIN_TYPE_TAPS);
-                out.push(BIN_VERSION);
-                out.extend_from_slice(&(n as u16).to_le_bytes());
-                out.extend_from_slice(&seq.to_le_bytes());
-                out.extend_from_slice(&t_ms.to_le_bytes());
+                let mut out = header(BIN_TYPE_TAPS, n, 1 + n * 2);
                 out.push(tap_id(tap));
                 for level in levels.iter().take(n) {
                     out.extend_from_slice(&taps_level_to_u16(tap, *level).to_le_bytes());
@@ -1662,17 +1656,6 @@ pub fn tap_id(tap: &str) -> u8 {
         "gr_gate" => 2,
         "gr_comp" => 3,
         _ => 255,
-    }
-}
-
-/// Binary taps-frame id back to a tap name (`None` for unknown ids).
-pub fn tap_name(id: u8) -> Option<&'static str> {
-    match id {
-        0 => Some("in"),
-        1 => Some("post"),
-        2 => Some("gr_gate"),
-        3 => Some("gr_comp"),
-        _ => None,
     }
 }
 
