@@ -96,7 +96,7 @@ class _MixerStripState extends State<MixerStrip> {
       );
       final saved = PrefsService.instance.stripLayout;
       final personal = widget.personalMixValid != null;
-      final layout = personal
+      final layout = personal && !channel.master
           ? saved.copyWith(
               visible: {
                 StripElement.fader,
@@ -428,14 +428,20 @@ class _MixerStripState extends State<MixerStrip> {
               ),
               place(
                 StripElement.processing,
-                MixerProcessingCell(
-                  channel: ch,
-                  controller: controller,
-                  previews: previews,
-                  showPhantom: layout.showPhantom,
-                  roomy: roomy,
-                  dynamicsExtraHeight: panOverhang,
-                  onOpen: _openProcessing,
+                IgnorePointer(
+                  ignoring: personal,
+                  child: ExcludeSemantics(
+                    excluding: personal,
+                    child: MixerProcessingCell(
+                      channel: ch,
+                      controller: controller,
+                      previews: previews,
+                      showPhantom: layout.showPhantom,
+                      roomy: roomy,
+                      dynamicsExtraHeight: panOverhang,
+                      onOpen: _openProcessing,
+                    ),
+                  ),
                 ),
               ),
               place(
@@ -447,7 +453,9 @@ class _MixerStripState extends State<MixerStrip> {
                   ready: ready,
                   faceHeight: panHeight,
                   leadingHitInset: panOverhang,
-                  onMeterTap: panOverhang > 0 ? _openProcessing : null,
+                  onMeterTap: !personal && panOverhang > 0
+                      ? _openProcessing
+                      : null,
                   onControlFocus: onControlFocus,
                 ),
                 leadingHitInset: panOverhang,
@@ -483,7 +491,7 @@ class _MixerStripState extends State<MixerStrip> {
                   channel: ch,
                   controller: controller,
                   kind: MixerToggleKind.solo,
-                  ready: ready,
+                  ready: personal ? 0 : ready,
                   visualHeight: faces[StripElement.solo]!,
                 ),
               ),

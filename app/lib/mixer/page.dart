@@ -520,9 +520,7 @@ class _MixerPageState extends State<MixerPage> {
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
                 child: strip(
-                  widget.personalMix
-                      ? controller.monitorMaster
-                      : controller.master,
+                  controller.masterFor(personalMix: widget.personalMix),
                 ),
               );
               Widget rail() => SizedBox(
