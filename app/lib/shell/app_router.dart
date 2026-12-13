@@ -398,6 +398,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state != AppLifecycleState.resumed) _settings.cancelTalkback();
+    if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
     if (widget.desktop != null || widget.api is RemoteHost) return;
     if (state == AppLifecycleState.paused) {
       _resumeVerdict?.cancel();

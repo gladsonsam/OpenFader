@@ -89,7 +89,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
       if (widget.serverError?.isNotEmpty == true) {
         _showFeedback(widget.serverError!);
       }
-      if (_prefs.autoFind) widget.store.scan();
+      if (_prefs.autoFind) unawaited(widget.store.scanIfAllowed());
     });
   }
 
@@ -350,6 +350,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                                     : () => _store.scan(),
                                 onAdd: _showManualAdd,
                               ),
+                              DiscoveryPermissionAction(store: _store),
                               if (_store.isConnected &&
                                   !_store.isOffline &&
                                   !_rows().any((row) => row.connected)) ...[

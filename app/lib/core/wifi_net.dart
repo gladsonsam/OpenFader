@@ -6,7 +6,7 @@
 // choose the route before probe/connect ([prepareConnection]), hold a
 // multicast lock around scan ([scanStart]/[scanStop]) so discovery replies
 // are delivered, and request the runtime grants discovery needs
-// ([ensureScanPermissions]).
+// ([scanAccess]).
 //
 // All calls are safe on non-Android / missing platform channel: they catch
 // and return false so the sim loopback path keeps working.
@@ -15,6 +15,14 @@ library;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+
+enum ScanAccess {
+  granted,
+  denied,
+  nearbyBlocked,
+  locationBlocked,
+  unavailable,
+}
 
 class WifiNet {
   static const _ch = MethodChannel('openfader/wifi_net');
@@ -83,31 +91,31 @@ class WifiNet {
   static bool _granted(PermissionStatus status) =>
       status.isGranted || status.isLimited || status.isProvisional;
 
-  /// Request only the runtime grant appropriate to this Android version.
-  /// Never throws; other platforms have their own network permission flow.
-  static Future<bool> ensureScanPermissions() async {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+  /// Only a user-initiated discovery may bring up the system prompt.
+  static Future<ScanAccess> scanAccess({required bool request}) async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+      return ScanAccess.granted;
+    }
     try {
       final permission = await _scanPermission();
-      return permission != null && _granted(await permission.request());
+      if (permission == null) return ScanAccess.unavailable;
+      var status = await permission.status;
+      if (request && status.isDenied) status = await permission.request();
+      if (_granted(status)) return ScanAccess.granted;
+      if (status.isDenied) return ScanAccess.denied;
+      return permission == Permission.nearbyWifiDevices
+          ? ScanAccess.nearbyBlocked
+          : ScanAccess.locationBlocked;
     } catch (_) {
-      return false;
+      return ScanAccess.unavailable;
     }
   }
 
-  /// Discovery guidance; directed connections do not require Location.
-  static Future<String?> permissionHint() async {
-    if (defaultTargetPlatform != TargetPlatform.android) return null;
+  static Future<bool> openPermissionSettings() async {
     try {
-      final permission = await _scanPermission();
-      if (permission == null || _granted(await permission.status)) return null;
-      final name = permission == Permission.nearbyWifiDevices
-          ? 'Nearby Wi-Fi devices'
-          : 'Location';
-      return 'Allow $name to discover mixers '
-          '(Android Settings → Apps → OpenFader → Permissions).';
+      return await openAppSettings();
     } catch (_) {
-      return null;
+      return false;
     }
   }
 }
