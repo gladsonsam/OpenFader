@@ -93,6 +93,7 @@ class MixerController extends ChangeNotifier {
       );
 
   MixerChannel? get monitorSelection {
+    if (_monitorKey == 'master') return monitorMaster;
     final roster = _monitorSources;
     final source =
         roster.where((s) => s.key == _monitorKey).firstOrNull ??
@@ -423,7 +424,8 @@ class MixerController extends ChangeNotifier {
 
   List<MixerChannel> get personalChannels {
     final visible = _monitorSources;
-    final key = visible.any((s) => s.key == _monitorKey)
+    final key =
+        _monitorKey == 'master' || visible.any((s) => s.key == _monitorKey)
         ? _monitorKey
         : visible.firstOrNull?.key;
     return [
@@ -515,7 +517,10 @@ class MixerController extends ChangeNotifier {
     return choice.rgb == null ? palette.panel : Color(0xff000000 | choice.rgb!);
   }
 
-  MixerChannel get master {
+  MixerChannel get master => _master(monitor: false);
+  MixerChannel get monitorMaster => _master(monitor: true);
+
+  MixerChannel _master({required bool monitor}) {
     final target = store.masterProcessingTarget;
     final strip = _masterStrip;
     final bus = target.startsWith('bus/');
@@ -539,12 +544,14 @@ class MixerController extends ChangeNotifier {
       pan: 0,
       muted: store.masterMuted,
       solo: store.soloOf(-1),
-      selected: _selectedKey == 'master',
+      selected: (monitor ? _monitorKey : _selectedKey) == 'master',
       master: true,
       meter: store.masterMeter,
-      eqPreview: strip == null ? null : store.eqPreviewFor(strip.ch),
-      eqBands: strip == null ? null : store.eqPreviewBandsFor(strip.ch),
-      params: strip == null
+      eqPreview: monitor || strip == null ? null : store.eqPreviewFor(strip.ch),
+      eqBands: monitor || strip == null
+          ? null
+          : store.eqPreviewBandsFor(strip.ch),
+      params: monitor || strip == null
           ? const {}
           : Map.unmodifiable(store.engine.params[strip.ch] ?? const {}),
     );
@@ -784,7 +791,7 @@ class MixerController extends ChangeNotifier {
   }
 
   void selectMonitorSource(MixerChannel channel) {
-    if (channel.master || sendsOnFadersBusName == null) return;
+    if (sendsOnFadersBusName == null) return;
     if (_monitorKey == channel.key) return;
     _monitorKey = channel.key;
     notifyListeners();

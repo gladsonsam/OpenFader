@@ -887,7 +887,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       final selected = _mixer.monitorSelection;
       final ch = selected?.channel;
       final mix = _personalMix.name;
-      if (selected == null || selected.master || ch == null) {
+      if (selected == null) {
         return ConsoleText(
           'My mix · $mix',
           role: ConsoleTextRole.sectionTitle,
@@ -896,8 +896,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           overflow: TextOverflow.ellipsis,
         );
       }
-      final level = _mixer.faderNoteOf(ch, false);
-      final ready = widget.store.controlReadyNote(ch);
+      final level = _mixer.faderNoteOf(ch, selected.master);
+      final ready = widget.store.controlReadyNote(ch ?? -1);
       return ListenableBuilder(
         listenable: Listenable.merge([level, ready]),
         builder: (context, _) => SelectedControlReadout(
@@ -906,7 +906,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               AppDesign.compactToolbarBreakpoint,
           data: SelectedControlReadoutData(
             target: 'My mix · $mix',
-            label: selected.name,
+            label: selected.master ? 'Bus master' : selected.name,
             value: ready.value & 1 != 0 && level.value.isFinite
                 ? '${fmtDb(level.value)} dB'
                 : 'Unavailable',
