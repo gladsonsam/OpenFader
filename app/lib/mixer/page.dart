@@ -231,11 +231,25 @@ class _MixerPageState extends State<MixerPage> {
                 !widget.personalMix && controller.isCustomLayerActive
                     ? controller.effectivePageSize
                     : 8,
-                sideRail ? railWidth : null,
+                railWidth,
               );
               final usable = constraints.maxWidth - railWidth;
+              // Fit whole strips beside the fixed master on phones. Preserve
+              // the operator's explicit width and custom layer density.
+              final phone =
+                  MediaQuery.sizeOf(context).shortestSide <
+                  AppDesign.narrowBreakpoint;
+              final fittedWidth =
+                  phone &&
+                      (widget.personalMix || !controller.isCustomLayerActive)
+                  ? usable /
+                        (usable / MixerGeometry.maxStripWidth).ceil().clamp(
+                          2,
+                          999,
+                        )
+                  : autoWidth;
               final stripWidth =
-                  (layout.width == 0 ? autoWidth : layout.width.toDouble())
+                  (layout.width == 0 ? fittedWidth : layout.width.toDouble())
                       .clamp(
                         AppDesign.touchTarget + 2 * AppDesign.spaceXs,
                         math.max(
@@ -282,7 +296,7 @@ class _MixerPageState extends State<MixerPage> {
                     ? controller.masterIdentityChannel
                     : null,
                 compact: mobile,
-                bottomInset: MediaQuery.paddingOf(context).bottom,
+                bottomInset: mobile ? 0 : MediaQuery.paddingOf(context).bottom,
                 onOpenProcessing: !widget.personalMix && ch.master
                     ? () {
                         controller.select(ch);
@@ -638,8 +652,14 @@ class _MixerPageState extends State<MixerPage> {
                                 ],
                               ),
                       ),
-                      if (!widget.personalMix && !sideRail && !mobile)
-                        MixerBanks(controller: controller, vertical: false),
+                      if (!widget.personalMix && mobile)
+                        SafeArea(
+                          top: false,
+                          child: MixerBanks(
+                            controller: controller,
+                            vertical: false,
+                          ),
+                        ),
                     ],
                   ),
                 ),
