@@ -130,7 +130,7 @@ class _MixerStripState extends State<MixerStrip> {
       final visible = [...layout.visibleOrder];
       // The cap needs room at both ends of the rail. Keep a usable well
       // while still allowing the compact dynamics rack at short heights.
-      final minimumFaderHeight = math.max(200.0, box.maxHeight * .45);
+      var minimumFaderHeight = math.max(200.0, box.maxHeight * .45);
       double fixedHeight() =>
           visible.fold<double>(0, (sum, el) => sum + (heights[el] ?? 0));
       // Pan and the toggles already have clear space inside their
@@ -179,6 +179,14 @@ class _MixerStripState extends State<MixerStrip> {
       // still accessible by opening the channel. Mute and Solo stay at hand.
       if (faderNeedsSpace()) {
         visible.remove(StripElement.pan);
+      }
+      // On a landscape phone, keep the name and the cap in the same
+      // viewport after previews and pan have yielded their space.
+      if (faderNeedsSpace()) {
+        minimumFaderHeight = math.max(
+          AppDesign.touchTarget * 2,
+          box.maxHeight - fixedHeight() - rowSpacing(),
+        );
       }
       const roomyNameReserve = AppDesign.space2xl + AppDesign.spaceSm;
       const roomyNameHeight = MixerStripMetrics.nameBandHeight;

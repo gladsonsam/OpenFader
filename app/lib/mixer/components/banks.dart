@@ -3,7 +3,6 @@ import '../design.dart';
 import '../../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
-import 'layers.dart';
 import '../store.dart';
 import '../../settings/prefs.dart';
 import 'toggle.dart';
@@ -107,18 +106,8 @@ class MixerBanks extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final banks = controller.store.banks;
-    final layers = PrefsService.instance.mixerLayers;
     final count = controller.muteGroupCount;
-    final status = controller.demo
-        ? const SizedBox.shrink()
-        : Text(controller.connectionLabel.toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: mixerType(context, 10,
-                color: controller.demo
-                    ? ConsolePalette.of(context).amber
-                    : ConsolePalette.of(context).accent,
-                weight: FontWeight.w600));
+    final bank = banks.where((b) => b.key == controller.store.bank).firstOrNull;
     return Material(
         color: ConsolePalette.of(context).panel,
         child: vertical
@@ -352,62 +341,30 @@ class MixerBanks extends StatelessWidget {
                   ],
                 );
               })
-            : SizedBox(
-                height: 54,
-                child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Row(children: [
-                      Expanded(
-                          // Long-press opens the custom layers editor.
-                          child: GestureDetector(
-                              onLongPress: () =>
-                                  showMixerLayers(context, controller),
-                              child: DropdownButtonHideUnderline(
-                                  child: DropdownButton<String>(
-                                      isExpanded: true,
-                                      dropdownColor:
-                                          ConsolePalette.of(context).chip,
-                                      value: controller.isCustomLayerActive
-                                          ? 'layer:${controller.activeLayer.id}'
-                                          : banks.any((b) =>
-                                                  b.key ==
-                                                  controller.store.bank)
-                                              ? controller.store.bank
-                                              : null,
-                                      hint: status,
-                                      style: mixerType(context, 14),
-                                      items: [
-                                        for (final b in banks)
-                                          DropdownMenuItem(
-                                              value: b.key,
-                                              child: Text(b.label,
-                                                  overflow:
-                                                      TextOverflow.ellipsis)),
-                                        for (final layer in layers)
-                                          DropdownMenuItem(
-                                              value: 'layer:${layer.id}',
-                                              child: Text(layer.name,
-                                                  overflow:
-                                                      TextOverflow.ellipsis))
-                                      ],
-                                      onChanged: (key) {
-                                        if (key == null) return;
-                                        if (key.startsWith('layer:')) {
-                                          controller
-                                              .setActiveLayer(key.substring(6));
-                                        } else {
-                                          controller.setBank(key);
-                                        }
-                                      })))),
-                      SizedBox(width: 114, child: _pager(context)),
-                      if (count > 0)
-                        Builder(builder: (anchor) => ConsoleIconButton(
-                            label: 'Mute groups',
-                            child:
-                                const Icon(Icons.volume_off_outlined, size: 20),
-                            onPressed: () =>
-                                showMixerMuteGroups(anchor, controller))),
-                    ]))));
+            : Padding(
+                padding: const EdgeInsets.all(AppDesign.spaceXs),
+                child: Row(children: [
+                  Expanded(child: Builder(builder: (anchor) => ConsoleButton(
+                    icon: Icons.layers_outlined,
+                    label: controller.isCustomLayerActive
+                        ? controller.activeLayer.name
+                        : bank?.label ?? 'Layers',
+                    onPressed: () => showMixerBanks(anchor, controller),
+                  ))),
+                  if (controller.pageCount > 1)
+                    SizedBox(width: AppDesign.touchTarget * 3, child: _pager(context)),
+                  if (count > 0 && PrefsService.instance.surface(controller.mixerScope).groups)
+                    Builder(builder: (anchor) => ConsoleIconButton(
+                      label: 'Mute groups',
+                      child: const Icon(Icons.volume_off_outlined),
+                      onPressed: () => showMixerMuteGroups(anchor, controller),
+                    )),
+                  Expanded(child: Builder(builder: (anchor) => ConsoleButton(
+                    label: controller.store.masterName,
+                    trailing: const Icon(Icons.arrow_drop_down),
+                    onPressed: () => showMixerBuses(anchor, controller),
+                  ))),
+                ])));
   }
 }
 

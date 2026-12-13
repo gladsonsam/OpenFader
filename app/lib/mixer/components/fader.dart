@@ -427,7 +427,8 @@ class MixerFaderCell extends StatelessWidget {
                             controller.selectMonitorSource(ch);
                           }
                         },
-                        onUnity: personalMixValid == null && controller.canUnity(ch)
+                        onUnity:
+                            personalMixValid == null && controller.canUnity(ch)
                             ? () {
                                 onControlFocus?.call(
                                   MixerReadoutControl.volume,
@@ -460,23 +461,24 @@ class MixerFaderCell extends StatelessWidget {
   /// Snapshot copy carrying the live fader value for [MixerFader] (level
   /// label + cap position). Identity/selection/meter stay from the snapshot.
   static MixerChannel _withFader(MixerChannel ch, double fader) => MixerChannel(
-      key: ch.key,
-      name: ch.name,
-      number: ch.number,
-      channel: ch.channel,
-      artwork: ch.artwork,
-      colorChoice: ch.colorChoice,
-      icon: ch.icon,
-      fader: fader,
-      pan: ch.pan,
-      muted: ch.muted,
-      solo: ch.solo,
-      selected: ch.selected,
-      master: ch.master,
-      meter: ch.meter,
-      params: ch.params,
-      eqPreview: ch.eqPreview,
-      eqBands: ch.eqBands);
+    key: ch.key,
+    name: ch.name,
+    number: ch.number,
+    channel: ch.channel,
+    artwork: ch.artwork,
+    colorChoice: ch.colorChoice,
+    icon: ch.icon,
+    fader: fader,
+    pan: ch.pan,
+    muted: ch.muted,
+    solo: ch.solo,
+    selected: ch.selected,
+    master: ch.master,
+    meter: ch.meter,
+    params: ch.params,
+    eqPreview: ch.eqPreview,
+    eqBands: ch.eqBands,
+  );
 }
 
 class _FaderGeometry {
@@ -535,13 +537,25 @@ class _ScalePainter extends CustomPainter {
       border: palette.faderSlotBorder,
     );
     if (!showScale) return;
+    const fontSize = AppDesign.minorText;
+    final unity = g.top + (1 - MixerFaderScale.positionForDb(0)) * g.travel;
+    final floor = g.top + g.travel;
+    var lastY = double.negativeInfinity;
     for (final mark in MixerFaderScale.marks) {
       // Silence shares the meter floor and minimum cap position.
-      final y =
-          g.top + (1 - MixerFaderScale.positionForDb(mark.$1)) * g.travel;
+      final y = g.top + (1 - MixerFaderScale.positionForDb(mark.$1)) * g.travel;
       final x = s.width * (g.compact ? 66 / 96.2 : 127 / 178.2);
       final label = mark.$2;
-      const fontSize = AppDesign.minorText;
+      // Keep unity and silence legible when travel is short.
+      const spacing = fontSize + AppDesign.spaceXs;
+      if (label != 'U' &&
+          mark.$1.isFinite &&
+          (y - lastY < spacing ||
+              (y - unity).abs() < spacing ||
+              floor - y < spacing)) {
+        continue;
+      }
+      lastY = y;
       final labelTop = y - fontSize * .575;
       if (label == 'U') {
         // Barlow has no hollow-circle glyph. Paint the unity ring so a web
@@ -594,9 +608,13 @@ class _CapPainter extends CustomPainter {
     final grip = pale ? palette.panGrip : palette.capGrip;
     final gripLight = pale ? palette.keyHighlight : palette.capGripLight;
     // Ribbed grip zones frame the position line.
-    mixerBox(c, Offset.zero & s, pale ? palette.keyPale : palette.cap,
-        radius: math.min(AppDesign.actionRadius, s.width * .18),
-        border: pale ? palette.keyPaleEdge : palette.capBorder);
+    mixerBox(
+      c,
+      Offset.zero & s,
+      pale ? palette.keyPale : palette.cap,
+      radius: math.min(AppDesign.actionRadius, s.width * .18),
+      border: pale ? palette.keyPaleEdge : palette.capBorder,
+    );
     // Ribbed grips: repeating dark slits across the top and bottom zones.
     // All insets are proportional so the small phone cap keeps the same
     // look as the large tablet one (design: 14px inset on an 84px cap).
@@ -606,22 +624,27 @@ class _CapPainter extends CustomPainter {
     for (var zone = 0; zone < 2; zone++) {
       final top = zone == 0 ? ribTop : s.height - ribTop - 2 * ribGap - 3;
       for (var row = 0; row < 3; row++) {
-        mixerBox(c, Rect.fromLTWH(ix, top + row * ribGap, s.width - 2 * ix, 2),
-            grip,
-            radius: 1);
         mixerBox(
-            c,
-            Rect.fromLTWH(ix, top + row * ribGap + 2, s.width - 2 * ix, 1),
-            gripLight,
-            radius: 1);
+          c,
+          Rect.fromLTWH(ix, top + row * ribGap, s.width - 2 * ix, 2),
+          grip,
+          radius: 1,
+        );
+        mixerBox(
+          c,
+          Rect.fromLTWH(ix, top + row * ribGap + 2, s.width - 2 * ix, 1),
+          gripLight,
+          radius: 1,
+        );
       }
     }
     final lineH = (s.height * .06).clamp(3.0, 6.0);
     mixerBox(
-        c,
-        Rect.fromLTWH(ix, s.height / 2 - lineH / 2, s.width - 2 * ix, lineH),
-        pale ? palette.onKeyPale : palette.faderAccent,
-        radius: 3);
+      c,
+      Rect.fromLTWH(ix, s.height / 2 - lineH / 2, s.width - 2 * ix, lineH),
+      pale ? palette.onKeyPale : palette.faderAccent,
+      radius: 3,
+    );
   }
 
   @override
