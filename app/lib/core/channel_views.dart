@@ -431,7 +431,7 @@ class ChannelEqVm {
   });
 }
 
-typedef EqPreviewBand = ({int band, double frequency, List<double> response});
+typedef EqPreviewBand = ({int band, List<double> response});
 
 /// EQ graph geometry (eqModel.ts viewBox 1000x300, N = 180 segments).
 class EqGraphGeom {
