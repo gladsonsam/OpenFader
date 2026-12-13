@@ -16,6 +16,17 @@ class MainActivity : FlutterActivity() {
     private var netCallback: ConnectivityManager.NetworkCallback? = null
     private var multicastLock: WifiManager.MulticastLock? = null
 
+    override fun getFlutterEngineFlags(): List<String> {
+        val flags = super.getFlutterEngineFlags()
+        // The API 35 x86_64 emulator can exit on its first accelerated
+        // frame. Release builds ignore renderer options from the Intent.
+        if (Build.VERSION.SDK_INT != 35 || Build.HARDWARE != "ranchu" ||
+            Build.SUPPORTED_ABIS.firstOrNull() != "x86_64" ||
+            flags.any { it.startsWith("--enable-impeller") || it == "--enable-software-rendering" }
+        ) return flags
+        return flags + listOf("--enable-software-rendering", "--enable-impeller=false")
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(
