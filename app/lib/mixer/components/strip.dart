@@ -362,11 +362,6 @@ class _MixerStripState extends State<MixerStrip> {
           ),
         );
       }
-      // Keep the shared processing and pan sizing aligned with the input
-      // strips. Give the missing main Solo row to the fader instead.
-      if (ch.master && !controller.store.showMasterSolo) {
-        visible.remove(StripElement.solo);
-      }
       final fixed = fixedHeight();
       final spacing = rowSpacing();
       final contentHeight = math.max(
@@ -492,17 +487,20 @@ class _MixerStripState extends State<MixerStrip> {
                   onControlFocus: onControlFocus,
                 ),
               ),
-              place(
-                StripElement.solo,
-                MixerToggleCell(
-                  personalMixValid: widget.personalMixValid,
-                  channel: ch,
-                  controller: controller,
-                  kind: MixerToggleKind.solo,
-                  ready: personal ? 0 : ready,
-                  visualHeight: faces[StripElement.solo]!,
+              // Reserve the shared Solo row so the master scale stays aligned
+              // with inputs even when this output has no Solo control.
+              if (!isMaster || controller.store.showMasterSolo)
+                place(
+                  StripElement.solo,
+                  MixerToggleCell(
+                    personalMixValid: widget.personalMixValid,
+                    channel: ch,
+                    controller: controller,
+                    kind: MixerToggleKind.solo,
+                    ready: personal ? 0 : ready,
+                    visualHeight: faces[StripElement.solo]!,
+                  ),
                 ),
-              ),
               if (visible.contains(StripElement.nameplate))
                 Positioned(
                   left: 0,
