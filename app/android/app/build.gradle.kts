@@ -19,6 +19,10 @@ android {
     }
     ndkVersion = flutter.ndkVersion
 
+    // Keep Flutter's debug kernel directly mappable. The API 35 emulator
+    // failed to load the compressed asset. AOT release builds omit it.
+    androidResources.noCompress += "kernel_blob.bin"
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
