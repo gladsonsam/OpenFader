@@ -2,6 +2,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../widgets/channel_symbol.dart';
 
 import '../ui/console.dart';
 import 'package:flutter/foundation.dart';
@@ -168,8 +169,7 @@ class ChannelToolbar extends StatelessWidget {
                   _ToolButton(
                       label: 'Effects',
                       onPressed: () => onTool(ChannelTool.fx),
-                      child: Text('FX',
-                          style: consoleTextStyle(context, ConsoleTextRole.dialogTitle, tone: ConsoleTextTone.muted))),
+                      child: const EffectsIcon()),
                   const SizedBox(width: AppDesign.spaceSm),
                   _ToolButton(
                       label: 'Settings',

@@ -3,6 +3,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import '../core/channel_icon.dart';
 import '../palette.dart';
+import '../design.dart';
+
+class EffectsIcon extends StatelessWidget {
+  const EffectsIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.square(
+      dimension: AppDesign.space2xl, child: ChannelSymbol('fx'));
+}
 
 /// Renders OpenFader catalog IDs, independent of provider-native values.
 class ChannelSymbol extends StatelessWidget {
@@ -18,7 +27,7 @@ class ChannelSymbol extends StatelessWidget {
     }
     return SvgPicture.string(
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" '
-      'fill="none" stroke="currentColor" stroke-width="2.5" '
+      'fill="none" stroke="currentColor" stroke-width="3.5" '
       'stroke-linecap="round" stroke-linejoin="round">$paths</svg>',
       theme: SvgTheme(currentColor: p.mutedText),
     );

@@ -573,7 +573,7 @@ class _MixerStripState extends State<MixerStrip> {
   /// Rename is offered only where this connection exposes a name target.
   /// Outputs without one stay tappable but never open an editor they cannot
   /// commit to.
-  void Function(BuildContext, Rect)? _nameplateRename(
+  void Function(BuildContext, Rect, {required bool icons})? _nameplateRename(
     bool isMaster,
     int? chIndex,
   ) {
@@ -583,7 +583,7 @@ class _MixerStripState extends State<MixerStrip> {
         ? null
         : controller.store.captureNameTarget(index);
     if (target == null) return null;
-    return (anchor, bounds) {
+    return (anchor, bounds, {required bool icons}) {
       final current = index == null
           ? null
           : controller.store.captureNameTarget(index);
@@ -593,6 +593,7 @@ class _MixerStripState extends State<MixerStrip> {
           controller.store,
           current,
           anchorBounds: bounds,
+          icons: icons,
         );
       } else {
         _feedback.show(

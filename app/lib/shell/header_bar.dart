@@ -2,6 +2,7 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import '../widgets/channel_symbol.dart';
 import '../palette.dart';
 
 import '../ui/controls/console_icon_button.dart';
@@ -203,9 +204,7 @@ class _HeaderTool extends StatelessWidget {
             if (artwork == 'meters')
               Icon(Icons.graphic_eq, color: ConsolePalette.of(context).mutedText)
             else if (artwork == 'FX')
-              Text('FX',
-                  style: AppDesign.type(AppDesign.rowLabel,
-                      color: ConsolePalette.of(context).mutedText))
+              const EffectsIcon()
             else
               MixerArtwork(artwork, width: 28, height: 28),
             if (dot != null)
