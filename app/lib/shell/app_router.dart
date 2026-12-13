@@ -831,6 +831,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             (_tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun)) {
           return U4Shell(
             header: const SizedBox.shrink(),
+            bottomSafeArea: !_personalMix.active,
             child: _personalMix.active
                 ? PersonalMixPage(
                     store: _personalMix,
