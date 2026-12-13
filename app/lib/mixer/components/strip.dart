@@ -36,7 +36,6 @@ class MixerStrip extends StatefulWidget {
   final bool compact;
   final bool Function()? personalMixValid;
 
-  final double bottomInset;
   const MixerStrip({
     super.key,
     required this.channel,
@@ -44,7 +43,6 @@ class MixerStrip extends StatefulWidget {
     this.onControlFocus,
     this.compact = false,
     this.personalMixValid,
-    this.bottomInset = 0,
     required this.onOpen,
     this.onOpenProcessing,
     this.onOpenAt,
@@ -63,7 +61,6 @@ class _MixerStripState extends State<MixerStrip> {
   ValueChanged<MixerReadoutControl>? get onControlFocus =>
       widget.onControlFocus;
   bool get compact => widget.compact;
-  double get bottomInset => widget.bottomInset;
   final _feedback = InlineFeedbackController();
   @override
   void dispose() {
@@ -124,8 +121,7 @@ class _MixerStripState extends State<MixerStrip> {
         StripElement.pan: AppDesign.touchTarget,
         StripElement.mute: AppDesign.touchTarget,
         StripElement.solo: AppDesign.touchTarget,
-        StripElement.nameplate:
-            AppDesign.space2xl + AppDesign.spaceXl + bottomInset,
+        StripElement.nameplate: AppDesign.space2xl + AppDesign.spaceXl,
       };
       final visible = [...layout.visibleOrder];
       // The cap needs room at both ends of the rail. Keep a usable well
@@ -229,8 +225,7 @@ class _MixerStripState extends State<MixerStrip> {
           : 0.0;
       final artworkSpace = extraArtworkPadding * 2;
       var identityHeight = baseIdentityHeight + artworkSpace;
-      // Tape grows by the system bottom inset so names clear the nav bar.
-      var nameHeight = tapeHeight + bottomInset;
+      var nameHeight = tapeHeight;
       if (roomy) {
         heights[StripElement.processing] =
             heights[StripElement.processing]! - artworkSpace;
@@ -276,9 +271,10 @@ class _MixerStripState extends State<MixerStrip> {
       };
       if (!layout.showArtwork) {
         identityHeight = layout.showNumber ? AppDesign.spaceXl : 0;
-        nameHeight =
-            math.max(tapeHeight, AppDesign.touchTarget - identityHeight) +
-            bottomInset;
+        nameHeight = math.max(
+          tapeHeight,
+          AppDesign.touchTarget - identityHeight,
+        );
         heights[StripElement.nameplate] = identityHeight + nameHeight;
       }
       if (layout.sizes.isNotEmpty) {
@@ -287,9 +283,10 @@ class _MixerStripState extends State<MixerStrip> {
             : layout.showNumber
             ? AppDesign.spaceLg
             : 0.0;
-        final minName =
-            math.max(AppDesign.touchTarget, minIdentity + AppDesign.spaceXl) +
-            bottomInset;
+        final minName = math.max(
+          AppDesign.touchTarget,
+          minIdentity + AppDesign.spaceXl,
+        );
         final minimum = {
           StripElement.nameplate: minName,
           StripElement.processing:
@@ -300,8 +297,7 @@ class _MixerStripState extends State<MixerStrip> {
         };
         final maximum = {
           StripElement.nameplate:
-              AppDesign.controlHeight * (layout.showArtwork ? 3 : 2) +
-              bottomInset,
+              AppDesign.controlHeight * (layout.showArtwork ? 3 : 2),
           StripElement.processing:
               AppDesign.controlHeight * (previews.length + 2),
           StripElement.pan: AppDesign.settingsRowHeight - panOverhang,
@@ -333,14 +329,14 @@ class _MixerStripState extends State<MixerStrip> {
             heights[entry.key] = heights[entry.key]! + entry.value * scale;
           }
         }
-        final nameRoom = heights[StripElement.nameplate]! - bottomInset;
-        final delta = nameRoom - nameHeight + bottomInset - identityHeight;
+        final nameRoom = heights[StripElement.nameplate]!;
+        final delta = nameRoom - nameHeight - identityHeight;
         final iconShare = layout.showArtwork ? .6 : 0.0;
         identityHeight = (identityHeight + delta * iconShare).clamp(
           minIdentity,
           nameRoom - AppDesign.spaceXl,
         );
-        nameHeight = nameRoom - identityHeight + bottomInset;
+        nameHeight = nameRoom - identityHeight;
         for (final el in faces.keys) {
           faces[el] = math.min(
             heights[el]! - AppDesign.spaceSm,
@@ -514,7 +510,6 @@ class _MixerStripState extends State<MixerStrip> {
                     iconHeight: identityHeight,
                     artworkPadding: AppDesign.spaceXs + extraArtworkPadding,
                     nameHeight: nameHeight,
-                    bottomInset: bottomInset,
                     nameOffset: identityHeight,
                     fontSize: nameFontSize,
                     allowNameWrap: layout.wrapName && roomy,

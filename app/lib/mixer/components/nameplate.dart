@@ -24,7 +24,7 @@ Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
 
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;
-  final double iconHeight, bottomInset, nameHeight, nameOffset, fontSize;
+  final double iconHeight, nameHeight, nameOffset, fontSize;
   final double artworkPadding;
   final bool compact;
   final bool readOnly;
@@ -44,7 +44,6 @@ class MixerNameplate extends StatelessWidget {
       this.showArtwork = true,
       this.showNumber = true,
       this.allowNameWrap = false,
-      this.bottomInset = 0,
       this.nameHeight = 36,
       this.nameOffset = 86,
       this.fontSize = 17,
@@ -91,7 +90,7 @@ class MixerNameplate extends StatelessWidget {
             final wrapName = allowNameWrap &&
                 MediaQuery.textScalerOf(context).scale(fontSize) *
                         wrappedLineHeight * 2 <=
-                    nameHeight - bottomInset;
+                    nameHeight;
             return Stack(clipBehavior: Clip.none, children: [
               if (showNumber && !channel.master)
                 Positioned(
@@ -132,10 +131,8 @@ class MixerNameplate extends StatelessWidget {
                   child: ColoredBox(
                       color: tape,
                       child: Padding(
-                          padding: EdgeInsets.only(
-                              left: allowNameWrap ? AppDesign.spaceXs : 0,
-                              right: allowNameWrap ? AppDesign.spaceXs : 0,
-                              bottom: bottomInset),
+                          padding: EdgeInsets.symmetric(
+                              horizontal: allowNameWrap ? AppDesign.spaceXs : 0),
                           child: Center(
                               child: Text(channel.name,
                                   maxLines: wrapName ? 2 : 1,

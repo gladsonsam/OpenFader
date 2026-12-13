@@ -13,6 +13,7 @@ import 'geometry.dart';
 import '../settings/prefs.dart';
 import 'components/banks.dart';
 import 'components/layers.dart';
+import 'components/nameplate.dart';
 import 'components/rail.dart';
 import 'components/strip.dart';
 import 'components/toolbar.dart';
@@ -296,7 +297,6 @@ class _MixerPageState extends State<MixerPage> {
                     ? controller.masterIdentityChannel
                     : null,
                 compact: mobile,
-                bottomInset: MediaQuery.paddingOf(context).bottom,
                 onOpenProcessing: !widget.personalMix && ch.master
                     ? () {
                         controller.select(ch);
@@ -530,12 +530,14 @@ class _MixerPageState extends State<MixerPage> {
                 );
               }
 
+              final bottomInset = MediaQuery.paddingOf(context).bottom;
+              final output = controller.masterFor(
+                personalMix: widget.personalMix,
+              );
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
-                child: strip(
-                  controller.masterFor(personalMix: widget.personalMix),
-                ),
+                child: strip(output),
               );
               Widget rail() => SizedBox(
                 key: const ValueKey('mixer-sidebar'),
@@ -652,6 +654,19 @@ class _MixerPageState extends State<MixerPage> {
                                 ],
                               ),
                       ),
+                      // The system gesture area belongs to the selected mix.
+                      // Keep it outside the scrolling channel nameplates.
+                      if (bottomInset > 0)
+                        SizedBox(
+                          width: double.infinity,
+                          height: bottomInset,
+                          child: ColoredBox(
+                            color: mixerTapeColor(
+                              ConsolePalette.of(context),
+                              output,
+                            ),
+                          ),
+                        ),
                     ],
                   ),
                 ),
