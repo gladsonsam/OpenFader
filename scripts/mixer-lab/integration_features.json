@@ -495,6 +495,7 @@
         "app/lib/mixer/components/banks.dart",
         "app/lib/screens/processing_assignments.dart",
         "app/lib/screens/personal_mix.dart",
+        "app/lib/screens/settings.dart",
         "app/lib/screens/settings/appearance.dart",
         "app/lib/mixer/components/toolbar.dart",
         "app/lib/shell/app_router.dart",
@@ -523,7 +524,7 @@
       "acceptance": {
         "destinations": "Expose every advertised bus/aux/matrix/main send with actual destination labels, ranges, tap choices and stereo behaviour. Choice-based shared destination controls use compact per-send dropdowns, inline where fader travel fits and wrapped below otherwise. Preserve provider choice values, all-input scope, guarded readback, stale-menu rejection and visible errors; unavailable values must not inherit defaults.",
         "mix_selector": "Show the selected mix name at full rail width and keep quick rows for the primary main and advertised aux mixes. Put remaining accessible outputs under More and preserve selection at short viewport heights.",
-        "personal_mix": "Choose a role on each mixer opening. Check monitor selection against actual routable destinations and local access. Verify read-only names, send levels, supported send mutes and stereo pans on normal strips with no processing or global shortcuts. Confirm independent readback, unchanged main and other mixes, stale gesture rejection after relationship or session changes, and confirmed exit. Check centred level readouts and display settings from role selection and personal mixes without exposing mixer setup or changing the selected send."
+        "personal_mix": "Choose a role on each mixer opening. Check monitor selection against actual routable destinations and local access. Verify read-only names, send levels, supported send mutes and stereo pans on normal strips with no processing or global shortcuts. Confirm independent readback, unchanged main and other mixes, stale gesture rejection after relationship or session changes, and confirmed exit. Check centred level readouts. Open the Settings page from role selection and personal mixes with only display, meter and touch preferences. Closing Settings must preserve the selected send and role."
       },
       "required_evidence": [
         "unit",

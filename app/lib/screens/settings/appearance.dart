@@ -26,47 +26,6 @@ class _AppearanceDetail extends StatelessWidget {
   }
 }
 
-/// Presentation only. No mixer setup, layer switching or access changes.
-Future<void> showMixPreferences(BuildContext anchor, PrefsService prefs) =>
-    showAnchoredPopover<void>(
-      anchor,
-      (context) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: AppDesign.controlPadding,
-            child: Row(
-              children: [
-                const Expanded(
-                  child: ConsoleText(
-                    'Settings',
-                    role: ConsoleTextRole.sectionTitle,
-                  ),
-                ),
-                ConsoleButton(
-                  label: 'Done',
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ],
-            ),
-          ),
-          Flexible(
-            child: SingleChildScrollView(
-              padding: AppDesign.panelPadding,
-              child: InlineFeedbackScope(
-                builder: (context) => ListenableBuilder(
-                  listenable: prefs,
-                  builder: (context, _) =>
-                      _DisplayPreferences(prefs: prefs, first: true),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-      width: AppDesign.dialogMaxWidth,
-    );
-
 class _DisplayPreferences extends StatelessWidget {
   const _DisplayPreferences({required this.prefs, required this.first});
   final PrefsService prefs;

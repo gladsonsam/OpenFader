@@ -105,6 +105,7 @@ class U4SettingsPage extends StatefulWidget {
   final SettingsSection? initialSection;
   final VoidCallback onClose;
   final bool embedded;
+  final bool displayOnly;
   final VoidCallback onOpenMixer;
   final VoidCallback onHome;
 
@@ -117,6 +118,7 @@ class U4SettingsPage extends StatefulWidget {
     required this.onOpenMixer,
     required this.onHome,
     this.embedded = false,
+    this.displayOnly = false,
   });
 
   @override
@@ -187,6 +189,9 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
           builder: (context) => ListenableBuilder(
             listenable: widget.store,
             builder: (context, _) {
+              if (widget.displayOnly) {
+                return _subpage(SettingsSection.appearance);
+              }
               final page = wide
                   ? _tablet()
                   : ConsolePageReveal(
@@ -354,7 +359,10 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _topbar(title: s.label, showBack: true),
+        _topbar(
+          title: widget.displayOnly ? 'Settings' : s.label,
+          showBack: true,
+        ),
         Expanded(child: _detailScroll(s, wide: false)),
       ],
     );
@@ -437,6 +445,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             toast: _showFeedback,
             confirm: _confirm,
           ),
+          SettingsSection.appearance when widget.displayOnly =>
+            _DisplayPreferences(prefs: widget.store.prefs, first: true),
           SettingsSection.appearance => _AppearanceDetail(
             desktop: widget.desktop,
             store: widget.store,
