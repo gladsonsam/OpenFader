@@ -32,7 +32,7 @@ class MixerNameplate extends StatelessWidget {
   final bool showNumber;
   final bool allowNameWrap;
   final VoidCallback onSelect, onOpen;
-  final void Function(BuildContext, Rect)? onRename;
+  final void Function(BuildContext, Rect, {required bool icons})? onRename;
   final ValueChanged<BuildContext>? onOpenAt;
   const MixerNameplate(
       {super.key,
@@ -60,6 +60,8 @@ class MixerNameplate extends StatelessWidget {
           : {
               const CustomSemanticsAction(label: 'Channel settings'): () =>
                   _rename(context),
+              const CustomSemanticsAction(label: 'Change icon'): () =>
+                  _rename(context, icons: true),
             },
       label: '${channel.name}, channel ${channel.number}',
       child: GestureDetector(
@@ -73,7 +75,8 @@ class MixerNameplate extends StatelessWidget {
               onOpen();
             }
           },
-          onLongPress: onRename == null ? null : () => _rename(context),
+          onLongPress: onRename == null ? null : () => _rename(context, icons: true),
+          onSecondaryTap: onRename == null ? null : () => _rename(context, icons: true),
           behavior: HitTestBehavior.opaque,
           child: LayoutBuilder(builder: (context, box) {
             final sx = box.maxWidth / (compact ? 104.2 : 192.2);
@@ -163,11 +166,12 @@ class MixerNameplate extends StatelessWidget {
             ]);
           })));
 
-  void _rename(BuildContext context) {
+  void _rename(BuildContext context, {bool icons = false}) {
     final box = context.findRenderObject() as RenderBox?;
     if (box == null) return;
     onRename?.call(
-        context, Rect.fromLTWH(0, nameOffset, box.size.width, nameHeight));
+        context, icons ? Offset.zero & box.size : Rect.fromLTWH(0, nameOffset, box.size.width, nameHeight),
+        icons: icons);
   }
 }
 

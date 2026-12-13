@@ -3,6 +3,7 @@ import 'strip_sizing.dart';
 import '../../core/selected_control_readout.dart';
 
 import 'package:material_ui/material_ui.dart';
+import '../../widgets/channel_symbol.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../controller.dart';
@@ -220,15 +221,7 @@ class MixerToolbar extends StatelessWidget {
           label: 'Effects',
           active: pageTitle == 'FX',
           onPressed: () => onNavigate(MixerDestination.fx),
-          child: Text(
-            'FX',
-            style: mixerType(
-              context,
-              17,
-              color: ConsolePalette.of(context).mutedText,
-              weight: FontWeight.w600,
-            ),
-          ),
+          child: const EffectsIcon(),
         ),
         const SizedBox(width: AppDesign.spaceSm),
         Builder(

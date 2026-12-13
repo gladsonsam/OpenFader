@@ -19,7 +19,7 @@ String _identityLabel(ChannelNameTarget target) =>
 
 Future<void> showChannelNameEditor(
     BuildContext context, ChannelNameStore store, ChannelNameTarget target,
-    {Rect? anchorBounds}) {
+    {Rect? anchorBounds, bool icons = false}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
       : null;
@@ -42,7 +42,7 @@ Future<void> showChannelNameEditor(
   return showAnchoredPopover<void>(
     context,
     (_) => _NameEditor(
-        store: store, target: target, presets: presets, processing: processing),
+        store: store, target: target, presets: presets, processing: processing, icons: icons),
     anchorBounds: anchorBounds,
   );
 }
@@ -63,11 +63,13 @@ enum _ChannelPage {
 
 class _NameEditor extends StatefulWidget {
   final ChannelNameStore store;
+  final bool icons;
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
   const _NameEditor({
     required this.store,
+    required this.icons,
     required this.target,
     required this.presets,
     required this.processing,
@@ -81,20 +83,22 @@ class _NameEditor extends StatefulWidget {
 class _NameEditorState extends State<_NameEditor> {
   late final _text = TextEditingController(text: widget.target.name);
   final _presetName = TextEditingController();
-  final _history = <_ChannelPage>[_ChannelPage.overview];
+  late final _history = <_ChannelPage>[
+    widget.icons ? _ChannelPage.icon : _ChannelPage.overview,
+  ];
   int _pageVersion = 0;
   bool _backward = false;
   String? _assignmentPendingId, _assignmentErrorId, _assignmentFailure;
   bool _pending = false, _clipboardActive = false;
-  bool _colorSent = false, _iconSaved = false, _statusError = false;
+  bool _colorSent = false, _statusError = false;
   String? _nameError, _status;
   String _infoTitle = '', _infoText = '';
   String _confirmTitle = '', _confirmText = '', _confirmAction = '';
   Completer<bool>? _confirmation;
   double? _appearanceValue;
-  ChannelIconSelection _iconSelection =
-      const ChannelIconSelection.followProvider();
-  bool _syncNative = false;
+  static const _commonIcons = 'Common';
+  String _category = _commonIcons;
+  ChannelIconSelection get _iconSelection => widget.store.iconForChannel(widget.target);
   ProcessorPresetTarget? _presetTarget;
   ProcessorPreset? _preset;
   bool _renamingPreset = false, _libraryLoaded = false;
@@ -208,8 +212,7 @@ class _NameEditorState extends State<_NameEditor> {
 
   void _appearance(bool icons) {
     if (icons) {
-      _iconSelection = widget.store.iconForChannel(widget.target);
-      _syncNative = false;
+      _category = _commonIcons;
     } else {
       _appearanceValue = widget.store.colorForChannel(widget.target);
     }
@@ -232,21 +235,25 @@ class _NameEditorState extends State<_NameEditor> {
         }
       });
 
-  Future<void> _applyIcon() => _run(() async {
-        final result = await widget.store.iconChannel(
-            widget.target, _iconSelection,
-            syncNative: _syncNative);
-        if (!mounted) return;
-        if (result.saved) setState(() => _iconSaved = true);
-        _message(
-            result.saved &&
-                    result.native == ChannelIconNativeOutcome.notRequested
-                ? 'Saved on this device.'
-                : result.message,
-            error: !result.saved ||
-                result.native == ChannelIconNativeOutcome.failed ||
-                result.native == ChannelIconNativeOutcome.unavailable);
+  Future<void> _saveIcon(ChannelIconSelection selection) async {
+    final result = await widget.store.iconChannel(widget.target, selection);
+    if (!mounted) return;
+    if (!result.saved) {
+      _message(result.message, error: true);
+    } else if (widget.icons) {
+      Navigator.pop(context);
+    } else {
+      setState(() {
+        _transition(backward: true);
+        _history.removeLast();
       });
+    }
+  }
+
+  Future<void> _sendIcon(ChannelIconSelection selection) => _run(() async {
+    final result = await widget.store.iconChannel(widget.target, selection, syncNative: true);
+    _message(result.message, error: result.native != ChannelIconNativeOutcome.accepted);
+  });
 
   Future<void> _importIcon() => _run(() async {
         final file = await FilePicker.pickFile(
@@ -267,11 +274,7 @@ class _NameEditorState extends State<_NameEditor> {
         final selection = await widget.store
             .importChannelIcon(widget.target, bytes.takeBytes());
         if (!mounted) return;
-        setState(() {
-          _iconSelection = selection;
-          _syncNative = false;
-        });
-        _message('Imported. Apply to use this image.');
+        await _saveIcon(selection);
       });
 
   Future<void> _removeImportedIcon(ChannelIconSelection selection) async {
@@ -285,12 +288,7 @@ class _NameEditorState extends State<_NameEditor> {
     await _run(() async {
       await widget.store.removeUnusedChannelIcon(widget.target, selection);
       if (!mounted) return;
-      if (_iconSelection == selection) {
-        setState(() {
-          _iconSelection = widget.store.iconForChannel(widget.target);
-          _syncNative = false;
-        });
-      }
+      if (widget.store.importedChannelIcons.isEmpty) _category = _commonIcons;
       _message('Image removed.');
     });
   }
@@ -558,6 +556,7 @@ class _NameEditorState extends State<_NameEditor> {
             ? 'This channel has no advertised color choices.'
             : null);
     final iconError = widget.store.iconEditError(target);
+    final artwork = widget.store.resolveChannelIcon(target);
     final color = colorChoices
         .where((c) => c.value == widget.store.colorForChannel(target))
         .firstOrNull;
@@ -607,14 +606,17 @@ class _NameEditorState extends State<_NameEditor> {
                       color: Color(0xff000000 | color!.rgb!),
                       borderRadius: BorderRadius.circular(AppDesign.spaceXs),
                       border: Border.all(color: p.line)))),
+      _option('Icon', Icons.image_outlined, () => _appearance(true),
+          reason: iconError,
+          leading: artwork.selection.kind == ChannelIconKind.none
+              ? null
+              : SizedBox.square(dimension: AppDesign.space2xl,
+                    child: ChannelIconArtwork(artwork))),
       _option('Quick Assign', Icons.playlist_add_check,
           () => _go(_ChannelPage.assign),
           reason: assignments.isEmpty
               ? 'This channel has no available assignments.'
               : null),
-      _option(_iconSaved ? 'Icon, saved on device' : 'Icon',
-          Icons.image_outlined, () => _appearance(true),
-          reason: iconError),
       _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
     ]);
   }
@@ -680,163 +682,118 @@ class _NameEditorState extends State<_NameEditor> {
     ]);
   }
 
-  void _selectIcon(ChannelIconSelection selection) => setState(() {
-        _iconSelection = selection;
-        _syncNative = false;
-        _status = null;
-      });
-
-  Widget _iconTile(ChannelIconSelection selection, String label) {
-    final p = ConsolePalette.of(context);
-    final selected = selection == _iconSelection;
-    return Semantics(
-        label: label,
-        button: true,
-        selected: selected,
-        child: Tooltip(
-            message: label,
-            child: InkWell(
-                onTap: _pending ||
-                        widget.store.iconEditError(widget.target) != null
-                    ? null
-                    : () => _selectIcon(selection),
-                borderRadius: BorderRadius.circular(AppDesign.fieldRadius),
-                child: Container(
-                    width: AppDesign.controlHeight,
-                    height: AppDesign.controlHeight,
-                    padding: const EdgeInsets.all(AppDesign.spaceXs),
-                    decoration: BoxDecoration(
-                        color: p.well,
-                        borderRadius:
-                            BorderRadius.circular(AppDesign.fieldRadius),
-                        border: Border.all(
-                            color: selected ? p.selectedLine : p.line,
-                            width: selected ? 3 : 1)),
-                    child: ChannelIconArtwork(widget.store
-                        .resolveChannelIcon(widget.target, selection))))));
+  Future<void> _chooseCategory(BuildContext anchor) async {
+    final categories = {
+      _commonIcons,
+      ...openFaderIcons.map((icon) => icon.category),
+      if (widget.store.importedChannelIcons.isNotEmpty) 'Imported',
+    };
+    final category = await showAnchoredMenu<String>(anchor, [
+      for (final item in categories)
+        CheckedPopupMenuItem(value: item, checked: item == _category, child: Text(item)),
+    ]);
+    if (category == null || !mounted || _pending || _page != _ChannelPage.icon) return;
+    setState(() => _category = category);
   }
 
   Widget _iconPage() {
     final p = ConsolePalette.of(context);
-    final error = widget.store.iconEditError(widget.target);
-    final nativeError =
-        widget.store.nativeIconEditError(widget.target, _iconSelection);
-    final resolved =
-        widget.store.resolveChannelIcon(widget.target, _iconSelection);
+    final target = widget.target;
+    final error = widget.store.iconEditError(target);
+    final current = _iconSelection;
+    final resolved = widget.store.resolveChannelIcon(target);
     final imported = widget.store.importedChannelIcons;
-    final local = _iconSelection.kind != ChannelIconKind.followProvider;
-    final label = switch (_iconSelection.kind) {
-      ChannelIconKind.catalog =>
-        openFaderIcon(_iconSelection.id)?.label ?? 'Unavailable icon',
-      ChannelIconKind.imported => 'Imported image',
-      _ => null,
-    };
-    final missing = _iconSelection.kind == ChannelIconKind.imported &&
-            resolved.imagePath == null ||
-        _iconSelection.kind == ChannelIconKind.catalog &&
-            openFaderIcon(_iconSelection.id) == null;
+    final missing = current.kind == ChannelIconKind.imported && resolved.imagePath == null ||
+        current.kind == ChannelIconKind.catalog && openFaderIcon(current.id) == null;
+    final enabled = !_pending && error == null;
+    Widget tile(ChannelIconSelection selection, String label, double size) {
+      final selected = current == selection;
+      return Semantics(
+        label: label,
+        button: true,
+        selected: selected,
+        enabled: enabled,
+        hint: error,
+        child: Tooltip(
+          message: label,
+          excludeFromSemantics: true,
+          child: Material(
+            color: selected ? p.selected : p.well,
+            shape: RoundedRectangleBorder(
+              borderRadius: AppDesign.actionCorners,
+              side: BorderSide(color: selected ? p.accent : p.line, width: selected ? 2 : 1),
+            ),
+            child: InkWell(
+              borderRadius: AppDesign.actionCorners,
+              onTap: !enabled ? null : () => _run(() => _saveIcon(selection)),
+              child: SizedBox.square(
+                dimension: size,
+                child: Stack(alignment: Alignment.center, children: [
+                  Padding(padding: const EdgeInsets.all(AppDesign.spaceSm),
+                      child: ChannelIconArtwork(widget.store.resolveChannelIcon(target, selection))),
+                  if (selected)
+                    Positioned(right: 0, top: 0, child: Icon(Icons.check_circle,
+                        size: AppDesign.removeIconSize, color: p.accent)),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     return Padding(
-        padding: const EdgeInsets.only(right: AppDesign.spaceSm),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ConsoleActionGroup(children: [
-            ChoiceChip(
-                label: const Text('Automatic'),
-                tooltip: 'Use the mixer icon when available',
-                selected: _iconSelection.kind == ChannelIconKind.followProvider,
-                onSelected: _pending || error != null
-                    ? null
-                    : (_) => _selectIcon(
-                        const ChannelIconSelection.followProvider())),
-            ChoiceChip(
-                label: const Text('None'),
-                tooltip: 'Hide the channel icon',
-                selected: _iconSelection.kind == ChannelIconKind.none,
-                onSelected: _pending || error != null
-                    ? null
-                    : (_) => _selectIcon(const ChannelIconSelection.none())),
-            ActionChip(
-                avatar: const Icon(Icons.add_photo_alternate_outlined,
-                    size: AppDesign.iconSize),
-                label: const Text('Import'),
-                tooltip: 'Import PNG, JPEG or WebP, up to 8 MB',
-                onPressed: _pending || error != null ? null : _importIcon),
-          ]),
-          if (error != null || missing) ...[
-            const SizedBox(height: AppDesign.spaceSm),
-            Text(error ?? resolved.reason!,
+      padding: const EdgeInsets.only(right: AppDesign.spaceSm),
+      child: LayoutBuilder(builder: (context, box) {
+        const gap = AppDesign.spaceXs;
+        final min = ConsoleDensity.of(context).largeTargets
+            ? AppDesign.controlHeight : AppDesign.touchTarget;
+        final columns = ((box.maxWidth + gap) / (min + gap)).floor().clamp(1, openFaderIcons.length);
+        final size = (box.maxWidth + gap) / columns - gap;
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (error != null || missing)
+            Text(error ?? resolved.reason ?? 'Icon unavailable',
                 style: AppDesign.type(AppDesign.body, color: p.mute)),
-          ] else if (local) ...[
+          Wrap(spacing: gap, runSpacing: gap, children: [
+            for (final icon in openFaderIcons)
+              if (_category == _commonIcons ? icon.common : icon.category == _category)
+                tile(ChannelIconSelection.catalog(icon.id), icon.label, size),
+          ]),
+          if (imported.isNotEmpty && _category == 'Imported') ...[
             const SizedBox(height: AppDesign.spaceSm),
-            Row(children: [
-              if (label != null)
-                Expanded(
-                    child: Text(label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppDesign.type(AppDesign.body, color: p.text)))
-              else
-                const Spacer(),
-              const SizedBox(width: AppDesign.spaceSm),
-              Tooltip(
-                  message: nativeError ??
-                      'An exact mixer icon mapping is available.',
-                  child: Text(
-                      nativeError == null
-                          ? 'Mixer sync available'
-                          : 'OpenFader only',
-                      style: AppDesign.type(AppDesign.caption,
-                          color: p.mutedText))),
+            Wrap(spacing: gap, runSpacing: gap, children: [
+              for (final (index, image) in imported.indexed)
+                Row(mainAxisSize: MainAxisSize.min, children: [
+                  tile(image, 'Imported image ${index + 1}', size),
+                  ConsoleIconButton(
+                    label: 'Remove imported image ${index + 1}',
+                    onPressed: !enabled ? null : () => _removeImportedIcon(image),
+                    child: const Icon(Icons.delete_outline, size: AppDesign.removeIconSize),
+                  ),
+                ]),
             ]),
           ],
-          if (local && nativeError == null)
-            CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Also send to mixer'),
-                value: _syncNative,
-                onChanged: _pending
-                    ? null
-                    : (value) => setState(() => _syncNative = value == true)),
-          for (final category
-              in openFaderIcons.map((c) => c.category).toSet()) ...[
-            const SizedBox(height: AppDesign.spaceMd),
-            Text(category,
-                style: AppDesign.type(AppDesign.controlLabel, color: p.text)),
-            const SizedBox(height: AppDesign.spaceSm),
-            Wrap(
-                spacing: AppDesign.spaceSm,
-                runSpacing: AppDesign.spaceSm,
-                children: [
-                  for (final icon
-                      in openFaderIcons.where((c) => c.category == category))
-                    _iconTile(
-                        ChannelIconSelection.catalog(icon.id), icon.label),
-                ]),
-          ],
-          if (imported.isNotEmpty) ...[
-            const SizedBox(height: AppDesign.spaceMd),
-            Text('Imported',
-                style: AppDesign.type(AppDesign.controlLabel, color: p.text)),
-            const SizedBox(height: AppDesign.spaceSm),
-            Wrap(
-                spacing: AppDesign.spaceSm,
-                runSpacing: AppDesign.spaceSm,
-                children: [
-                  for (var index = 0; index < imported.length; index++)
-                    Row(mainAxisSize: MainAxisSize.min, children: [
-                      _iconTile(imported[index], 'Imported image ${index + 1}'),
-                      const SizedBox(width: AppDesign.spaceSm),
-                      ConsoleIconButton(
-                          label: 'Remove imported image ${index + 1}',
-                          onPressed: _pending || error != null
-                              ? null
-                              : () => _removeImportedIcon(imported[index]),
-                          child: const Icon(Icons.delete_outline,
-                              size: AppDesign.iconSize)),
-                    ]),
-                ]),
-          ],
-        ]));
+        ]);
+      }),
+    );
+  }
+
+  Widget _iconActions() {
+    final enabled = !_pending && widget.store.iconEditError(widget.target) == null;
+    final current = _iconSelection;
+    Widget choice(String label, ChannelIconSelection value, String hint) =>
+        Expanded(child: Tooltip(message: hint, child: ConsoleButton(
+          label: label,
+          selected: current == value,
+          onPressed: !enabled ? null : () => _run(() => _saveIcon(value)),
+        )));
+    return Row(children: [
+      choice('Auto', const ChannelIconSelection.followProvider(), 'Follow the mixer icon'),
+      const SizedBox(width: AppDesign.spaceXs),
+      choice('None', const ChannelIconSelection.none(), 'Hide the channel icon'),
+      const SizedBox(width: AppDesign.spaceXs),
+      Expanded(child: ConsoleButton(label: 'Import',
+        icon: Icons.add_photo_alternate_outlined, onPressed: enabled ? _importIcon : null)),
+    ]);
   }
 
   Widget _assignPage() => LayoutBuilder(builder: (context, box) {
@@ -972,10 +929,16 @@ class _NameEditorState extends State<_NameEditor> {
         partner == null ? 'Stereo link' : 'Link with channel ${partner + 1}';
     final linkError = widget.store.linkEditError(target);
     final processing = widget.processing;
+    final selection = _iconSelection;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       if (widget.presets.isNotEmpty)
         _option('Presets', Icons.library_music_outlined,
             () => _go(_ChannelPage.presets)),
+      if (selection.kind != ChannelIconKind.followProvider)
+        _option('Send icon to mixer', Icons.upload_outlined,
+            () => _sendIcon(selection),
+            reason: widget.store.nativeIconEditError(target, selection),
+            navigates: false),
       _option(label, Icons.link,
           () => _link(widget.store.linkedForChannel(target) != true),
           reason: linkError,
@@ -1071,7 +1034,8 @@ class _NameEditorState extends State<_NameEditor> {
   String get _title => switch (_page) {
         _ChannelPage.overview => _identityLabel(widget.target),
         _ChannelPage.color => 'Color',
-        _ChannelPage.icon => 'Icon',
+        _ChannelPage.icon => widget.target.name?.trim().isNotEmpty == true
+            ? widget.target.name! : _identityLabel(widget.target),
         _ChannelPage.assign => 'Quick Assign',
         _ChannelPage.more => 'More',
         _ChannelPage.presets => 'Presets',
@@ -1107,20 +1071,7 @@ class _NameEditorState extends State<_NameEditor> {
                 ? _applyAppearance
                 : null);
       case _ChannelPage.icon:
-        return ConsoleButton(
-            label: 'Apply',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: !_pending &&
-                    widget.store.iconEditError(widget.target) == null &&
-                    (_iconSelection !=
-                            widget.store.iconForChannel(widget.target) ||
-                        (_syncNative &&
-                            widget.store.nativeIconEditError(
-                                    widget.target, _iconSelection) ==
-                                null))
-                ? _applyIcon
-                : null);
+        return _iconActions();
       case _ChannelPage.presetName:
         return ConsoleButton(
             label: _renamingPreset ? 'Rename' : 'Save',
@@ -1165,7 +1116,11 @@ class _NameEditorState extends State<_NameEditor> {
         return PopScope(
             canPop: !_pending && !_clipboardActive,
             child: SizedBox(
-                height: 450,
+                height: _page == _ChannelPage.icon
+                    ? _category == _commonIcons || _category == 'Imported'
+                        ? AppDesign.controlHeight * 6 + AppDesign.spaceLg
+                        : AppDesign.controlHeight * 5 + AppDesign.spaceLg
+                    : 450,
                 child: Padding(
                     padding: AppDesign.panelPadding,
                     child: Column(
@@ -1192,6 +1147,16 @@ class _NameEditorState extends State<_NameEditor> {
                                             AppDesign.sectionTitle,
                                             color: p.text,
                                             weight: FontWeight.w600))),
+                                if (_page == _ChannelPage.icon) ...[
+                                  const SizedBox(width: AppDesign.spaceSm),
+                                  Flexible(child: Builder(builder: (anchor) => ConsoleKey(
+                                    label: _category == _commonIcons ? 'More' : _category,
+                                    horizontalPadding: AppDesign.spaceSm,
+                                    trailing: const Icon(Icons.expand_more),
+                                    semanticLabel: 'More icons, $_category',
+                                    onPressed: _pending ? null : () => _chooseCategory(anchor),
+                                  ))),
+                                ],
                                 const SizedBox(width: AppDesign.spaceSm),
                                 SizedBox.square(
                                     dimension: AppDesign.touchTarget,
@@ -1235,6 +1200,7 @@ class _NameEditorState extends State<_NameEditor> {
                             },
                             child: _ChannelPageContents(
                                 key: pageKey,
+                                scrollKey: _category,
                                 body: _body(),
                                 footer: _footer(),
                                 status: _pending
@@ -1255,6 +1221,7 @@ class _NameEditorState extends State<_NameEditor> {
 /// outgoing animation finishes. No controller is attached to two viewports.
 class _ChannelPageContents extends StatefulWidget {
   final Widget body;
+  final String scrollKey;
   final Widget? footer;
   final String? status;
   final bool statusError;
@@ -1262,6 +1229,7 @@ class _ChannelPageContents extends StatefulWidget {
   const _ChannelPageContents({
     super.key,
     required this.body,
+    required this.scrollKey,
     this.footer,
     this.status,
     required this.statusError,
@@ -1273,6 +1241,15 @@ class _ChannelPageContents extends StatefulWidget {
 
 class _ChannelPageContentsState extends State<_ChannelPageContents> {
   final _scroll = ScrollController();
+
+  @override
+  void didUpdateWidget(_ChannelPageContents oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.scrollKey != widget.scrollKey && _scroll.hasClients) {
+      _scroll.jumpTo(0);
+    }
+  }
+
   @override
   void dispose() {
     _scroll.dispose();
