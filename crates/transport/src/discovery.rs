@@ -10,8 +10,6 @@ use crate::session::UdpPeer;
 
 /// X-Air OSC port (XR12/16/18, MR18).
 pub const XAIR_PORT: u16 = 10024;
-/// mDNS multicast endpoint.
-pub const MDNS_ADDR: &str = "224.0.0.251:5353";
 
 /// Probe sends per socket inside one discovery budget. One lost datagram
 /// (or a desk whose network stack is still waking) must not produce an
@@ -172,13 +170,39 @@ pub async fn probe(spec: &ProbeSpec, timeout: Duration) -> anyhow::Result<Vec<Di
     let mut out: Vec<DiscoveredDevice> = Vec::new();
     while let Some(joined) = set.join_next().await {
         let rows = joined.map_err(|e| anyhow::anyhow!("discovery probe task failed: {e}"))?;
-        for dev in rows {
-            if !out.iter().any(|d| d.addr == dev.addr) {
-                out.push(dev);
-            }
-        }
+        merge_by_addr(&mut out, rows);
     }
     Ok(out)
+}
+
+/// Append `rows` whose address is not already present.
+fn merge_by_addr(out: &mut Vec<DiscoveredDevice>, rows: Vec<DiscoveredDevice>) {
+    for dev in rows {
+        if !out.iter().any(|d| d.addr == dev.addr) {
+            out.push(dev);
+        }
+    }
+}
+
+/// Feed received datagrams to `on_reply` until `until` passes or a receive
+/// fails; `on_reply` returns true to stop early.
+async fn recv_until(
+    peer: &UdpPeer,
+    buf: &mut [u8],
+    until: tokio::time::Instant,
+    mut on_reply: impl FnMut(&[u8], SocketAddr) -> bool,
+) {
+    loop {
+        let now = tokio::time::Instant::now();
+        if now >= until {
+            break;
+        }
+        match peer.recv_from_timeout(buf, until - now).await {
+            Ok((len, from)) if on_reply(&buf[..len], from) => break,
+            Ok(_) => {}
+            Err(_) => break,
+        }
+    }
 }
 
 /// One socket's probe loop: `PROBE_ATTEMPTS` send rounds spaced by
@@ -194,39 +218,23 @@ async fn probe_on(
     let spacing = attempt_spacing(timeout);
     let mut out: Vec<DiscoveredDevice> = Vec::new();
     let mut buf = [0u8; 2048];
-    let mut sent = 0usize;
-    while sent < PROBE_ATTEMPTS {
+    let mut collect = |reply: &[u8], from| {
+        collect_reply(&mut out, spec, reply, from);
+        false
+    };
+    for _ in 0..PROBE_ATTEMPTS {
         // Best-effort per target: one unreachable interface must not abort
         // the whole scan (VPNs, down links, no-IPv4 routes).
         for t in targets {
             let _ = peer.send_to(spec.payload, t).await;
         }
-        sent += 1;
+        // Collect until the next send round, or the deadline.
         let next_send = tokio::time::Instant::now() + spacing;
-        loop {
-            let now = tokio::time::Instant::now();
-            let until = next_send.min(deadline);
-            if now >= until {
-                break;
-            }
-            match peer.recv_from_timeout(&mut buf, until - now).await {
-                Ok((len, from)) => collect_reply(&mut out, spec, &buf[..len], from),
-                Err(_) => break, // next send round, or the deadline
-            }
-        }
+        recv_until(peer, &mut buf, next_send.min(deadline), &mut collect).await;
     }
     // All attempts are out: keep collecting until the deadline (a desk may
     // answer the last attempt a moment later).
-    loop {
-        let now = tokio::time::Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match peer.recv_from_timeout(&mut buf, deadline - now).await {
-            Ok((len, from)) => collect_reply(&mut out, spec, &buf[..len], from),
-            Err(_) => break,
-        }
-    }
+    recv_until(peer, &mut buf, deadline, &mut collect).await;
     out
 }
 
@@ -286,27 +294,17 @@ pub async fn probe_addr(
     let deadline = tokio::time::Instant::now() + timeout;
     let mut out = Vec::new();
     let mut buf = [0u8; 2048];
-    loop {
-        let now = tokio::time::Instant::now();
-        if now >= deadline {
-            break;
+    recv_until(&peer, &mut buf, deadline, |reply, from| {
+        if from.ip() != ip {
+            return false;
         }
-        match peer.recv_from_timeout(&mut buf, deadline - now).await {
-            Ok((len, from)) => {
-                if from.ip() != ip {
-                    continue;
-                }
-                collect_reply(&mut out, spec, &buf[..len], from);
-                // One directed target answers once: stop at the first valid
-                // reply, so Add-by-IP connects in one round trip instead of
-                // waiting out the verify timeout after the desk answered.
-                if !out.is_empty() {
-                    break;
-                }
-            }
-            Err(_) => break, // timeout => done collecting
-        }
-    }
+        collect_reply(&mut out, spec, reply, from);
+        // One directed target answers once: stop at the first valid
+        // reply, so Add-by-IP connects in one round trip instead of
+        // waiting out the verify timeout after the desk answered.
+        !out.is_empty()
+    })
+    .await;
     Ok(out)
 }
 
@@ -521,23 +519,18 @@ async fn sweep_hosts(
     let deadline = tokio::time::Instant::now() + timeout;
     let mut out: Vec<DiscoveredDevice> = Vec::new();
     let mut buf = [0u8; 2048];
-    while tokio::time::Instant::now() < deadline {
-        let now = tokio::time::Instant::now();
-        let until = deadline - now;
-        match peer.recv_from_timeout(&mut buf, until).await {
-            Ok((len, from)) => {
-                // A desk may answer BOTH payloads: match whichever spec's
-                // prefix the reply carries (rows dedupe by address).
-                if let Some(spec) = specs
-                    .iter()
-                    .find(|s| parse_info_reply(&buf[..len], s.reply_prefix).is_some())
-                {
-                    collect_reply(&mut out, spec, &buf[..len], from);
-                }
-            }
-            Err(_) => break, // deadline
+    recv_until(&peer, &mut buf, deadline, |reply, from| {
+        // A desk may answer BOTH payloads: match whichever spec's
+        // prefix the reply carries (rows dedupe by address).
+        if let Some(spec) = specs
+            .iter()
+            .find(|s| parse_info_reply(reply, s.reply_prefix).is_some())
+        {
+            collect_reply(&mut out, spec, reply, from);
         }
-    }
+        false
+    })
+    .await;
     Ok(out)
 }
 
@@ -554,74 +547,7 @@ pub async fn discover_xair(timeout: Duration) -> anyhow::Result<Vec<DiscoveredDe
     }
     while let Some(joined) = set.join_next().await {
         let devs = joined.map_err(|e| anyhow::anyhow!("discovery probe task failed: {e}"))??;
-        for dev in devs {
-            if !out.iter().any(|d| d.addr == dev.addr) {
-                out.push(dev);
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Generic discovery: run every row of [`PROBE_TABLE`] concurrently,
-/// dedupe by addr.
-/// A new provider adds its rows to the table; this loop needs no edits.
-pub async fn discover_all(timeout: Duration) -> anyhow::Result<Vec<DiscoveredDevice>> {
-    let mut out: Vec<DiscoveredDevice> = Vec::new();
-    let mut set = tokio::task::JoinSet::new();
-    for spec in PROBE_TABLE {
-        set.spawn(probe(spec, timeout));
-    }
-    while let Some(joined) = set.join_next().await {
-        let devs = joined.map_err(|e| anyhow::anyhow!("discovery probe task failed: {e}"))??;
-        for dev in devs {
-            if !out.iter().any(|d| d.addr == dev.addr) {
-                out.push(dev);
-            }
-        }
-    }
-    Ok(out)
-}
-
-/// Build a minimal mDNS (DNS-SD) PTR query for `service`
-/// (e.g. `"_xairstage._udp.local."`). Shared helper; providers only pass
-/// their service string.
-pub fn mdns_query(service: &str) -> Vec<u8> {
-    let mut pkt = vec![
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    ];
-    for label in service.trim_end_matches('.').split('.') {
-        pkt.push(label.len() as u8);
-        pkt.extend_from_slice(label.as_bytes());
-    }
-    pkt.push(0x00);
-    // QTYPE PTR (12), QCLASS IN (1).
-    pkt.extend_from_slice(&[0x00, 0x0c, 0x00, 0x01]);
-    pkt
-}
-
-/// Best-effort mDNS probe: multicast a PTR query, collect raw response
-/// datagrams until `timeout`. Name decoding stays with the caller.
-pub async fn discover_mdns(
-    service: &str,
-    timeout: Duration,
-) -> anyhow::Result<Vec<(SocketAddr, Vec<u8>)>> {
-    let peer = UdpPeer::bind("0.0.0.0:0").await?;
-    let query = mdns_query(service);
-    // Multicast send may fail on hosts without multicast; surface the error.
-    peer.send_to(&query, MDNS_ADDR).await?;
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut out = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let now = tokio::time::Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match peer.recv_from_timeout(&mut buf, deadline - now).await {
-            Ok((len, from)) => out.push((from, buf[..len].to_vec())),
-            Err(_) => break,
-        }
+        merge_by_addr(&mut out, devs);
     }
     Ok(out)
 }

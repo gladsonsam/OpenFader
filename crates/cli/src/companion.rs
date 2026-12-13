@@ -86,7 +86,8 @@ fn unavailable(error: &str) -> Value {
         "strips":{},"mute_groups":{},"snapshots":null,"recorder":null})
 }
 fn response(id: &Value, instance: &str, result: Result<Value>) -> Value {
-    let result = result.unwrap_or_else(|f| json!({"ok":false,"status":match f.code {4=>"uncertain",3=>"unavailable",_=>"rejected"},"error":f.message}));
+    let result =
+        result.unwrap_or_else(|f| json!({"ok":false,"status":f.status(),"error":f.message}));
     json!({"schema":"openfader.companion","version":1,"type":"result","request_id":id,"instance_id":instance,"result":result})
 }
 fn validate_request<'a>(request: &'a Value, instance: &str) -> Result<(&'a str, Value, String)> {

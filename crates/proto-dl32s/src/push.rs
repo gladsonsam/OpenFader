@@ -8,17 +8,12 @@ use openfader_transport::mackie::{
 };
 
 pub(super) fn decode_push_value(addr: u32, raw: u32) -> Vec<(StripId, String, ParamValue)> {
-    let Some((first, table)) = crate::strips::topology().iter().find_map(|family| {
+    // Family blocks are disjoint, so an unmapped word matches no other.
+    let Some((ch0, field)) = crate::strips::topology().iter().find_map(|family| {
         let table = crate::strips::resolve(StripId(family.first as u16)).ok()?.0;
-        (table.base..table.base + table.stride * table.count)
-            .contains(&addr)
-            .then_some((family.first, table))
+        let (index, field) = table.locate(addr)?;
+        Some(((family.first + index as usize) as u16, field))
     }) else {
-        return Vec::new();
-    };
-    let ch0 = (first + ((addr - table.base) / table.stride) as usize) as u16;
-    let off = (addr - table.base) % table.stride;
-    let Some(field) = table.fields.iter().find(|f| f.offset == off) else {
         return Vec::new();
     };
     let strip = StripId(ch0);
@@ -91,27 +86,18 @@ pub(super) fn decode_push_value(addr: u32, raw: u32) -> Vec<(StripId, String, Pa
 }
 
 pub(super) fn send_slot_for_table_key(key: &str) -> Option<(u32, &'static str)> {
-    if let Some(rest) = key.strip_prefix("aux") {
-        let (n, leaf) = rest.split_once('_')?;
-        let n: u32 = n.parse().ok()?;
-        if !(1..=8).contains(&n) {
-            return None;
-        }
-        return match leaf {
-            "level" => Some((n, "level")),
-            "pan" => Some((n, "pan")),
-            _ => None,
-        };
+    let (family, rest) = match key.strip_prefix("aux") {
+        Some(rest) => ("aux", rest),
+        None => ("fx", key.strip_prefix("fx")?),
+    };
+    let (n, leaf) = rest.split_once('_')?;
+    let n: u32 = n.parse().ok()?;
+    match (family, n, leaf) {
+        ("aux", 1..=8, "level") => Some((n, "level")),
+        ("aux", 1..=8, "pan") => Some((n, "pan")),
+        ("fx", 1..=4, "level") => Some((n + 8, "level")),
+        _ => None,
     }
-    if let Some(rest) = key.strip_prefix("fx") {
-        let (n, leaf) = rest.split_once('_')?;
-        let n: u32 = n.parse().ok()?;
-        if !(1..=4).contains(&n) || leaf != "level" {
-            return None;
-        }
-        return Some((n + 8, "level"));
-    }
-    None
 }
 
 pub(super) fn decode_push(push: PushEvent) -> Vec<ParamUpdate> {

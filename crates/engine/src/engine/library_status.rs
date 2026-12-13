@@ -180,7 +180,7 @@ impl Engine {
             let temp_id = self.lib_temp.fetch_add(1, Ordering::Relaxed);
             match local_library::commit_file(&data_dir, &numbered, &shows, temp_id) {
                 Err(e) => Err(e),
-                Ok(local_library::CommitResult::Committed { bytes }) => {
+                Ok(local_library::CommitResult::Committed) => {
                     *self.scenes_lib.write().unwrap() = numbered;
                     *self.shows.write().unwrap() = shows;
                     *self.scenes_current.write().unwrap() = current;
@@ -189,11 +189,10 @@ impl Engine {
                         mode,
                         state: LibraryStatus::Ready,
                         error: None,
-                        bytes: Some(bytes),
                     };
                     Ok(CommitDisposition::Committed { revision })
                 }
-                Ok(local_library::CommitResult::Uncertain { bytes, error }) => {
+                Ok(local_library::CommitResult::Uncertain { error }) => {
                     *self.scenes_lib.write().unwrap() = numbered;
                     *self.shows.write().unwrap() = shows;
                     *self.scenes_current.write().unwrap() = current;
@@ -202,7 +201,6 @@ impl Engine {
                         mode,
                         state: LibraryStatus::Uncertain,
                         error: Some(error.clone()),
-                        bytes,
                     };
                     Ok(CommitDisposition::Uncertain { revision, error })
                 }

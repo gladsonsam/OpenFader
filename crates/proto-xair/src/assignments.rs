@@ -262,12 +262,7 @@ impl XAirDriver {
     /// is UNVERIFIED-ON-RIG. Same-value writes round-trip bit-exact.
     pub(super) async fn driver_set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
         let addr = addrs::mute_group(group)?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![OscType::Int(i32::from(muted))])
-            .await
+        self.send_one(&addr, OscType::Int(i32::from(muted))).await
     }
 
     pub(super) async fn driver_get_mute_group(&self, group: u8) -> anyhow::Result<bool> {

@@ -19,6 +19,8 @@ fn aux_tap_value(raw: u32) -> Option<DestinationValue> {
 #[derive(Debug, Default)]
 pub(super) struct DestinationState {
     names: std::collections::BTreeMap<u16, String>,
+    /// Reads use the session-bound receive cache (pending provenance and
+    /// observed-change revisions), never a delayed presentation copy.
     values: Option<MackieValueCache>,
     links: crate::output_links::OutputLinks,
 }
@@ -35,10 +37,6 @@ impl DestinationState {
     }
     pub(super) fn set_relationships(&mut self, links: crate::output_links::OutputLinks) {
         self.links = links;
-    }
-    pub(super) fn ingest(&mut self, _start: u32, _raws: &[u32]) {
-        // Reads use the session-bound receive cache, including pending provenance
-        // and observed-change revisions, rather than a delayed presentation copy.
     }
     pub(super) fn name(&mut self, slot: u32, name: &str) {
         if (50..=57).contains(&slot) {
@@ -71,13 +69,10 @@ impl DestinationState {
 
 impl Dl32sDriver {
     pub(super) fn collect_destination_controls(&self) -> Vec<DestinationControl> {
-        let generation = self.generation.load(Ordering::Acquire);
-        let Ok(native) = self.native.lock() else {
+        let Some(native) = self.native_current() else {
             return Vec::new();
         };
-        if native.generation != generation || !native.view.connected {
-            return Vec::new();
-        }
+        let generation = native.generation;
         let mut controls = native.destinations.controls(generation);
         native.fx.controls(&mut controls, generation);
         controls
@@ -119,11 +114,9 @@ impl Dl32sDriver {
         let generation = self.generation.load(Ordering::Acquire);
         let _write = self.output_write.lock().await;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked session");
+        let session = &*guard;
         let address = AUX_SEND_SOURCE_ADDRESSES[slot - 1];
-        let pair = crate::output_links::pairs()
-            .iter()
-            .find(|p| p.members.iter().any(|m| m == target))
+        let pair = crate::output_links::pair_for(target)
             .ok_or_else(|| anyhow::anyhow!("Destination pair unavailable"))?;
         let relation_addresses = pair.relationship_addresses();
         let addresses: Vec<_> = std::iter::once(address)
@@ -142,12 +135,10 @@ impl Dl32sDriver {
                 && session.is_alive()
                 && self.generation.load(Ordering::Acquire) == generation
                 && values.verified_snapshot(&addresses).as_ref() == Some(&before)
-                && self.native.lock().is_ok_and(|n| {
-                    n.generation == generation
-                        && n.view.connected
-                        && n.output_links
-                            .for_target(target, generation)
-                            .is_some_and(|r| r.canonical_target(target, "tap") == Some(target))
+                && self.native_holds(generation, |n| {
+                    n.output_links
+                        .for_target(target, generation)
+                        .is_some_and(|r| r.canonical_target(target, "tap") == Some(target))
                         && n.destinations
                             .controls(generation)
                             .into_iter()
@@ -202,14 +193,11 @@ impl Dl32sDriver {
                         now.0 == value as u32 && now.1 == revision,
                         "Destination tap fresh readback differs; result uncertain"
                     );
-                    let native = self
-                        .native
-                        .lock()
-                        .map_err(|_| anyhow::anyhow!("Destination unavailable"))?;
-                    anyhow::ensure!(
-                        native.generation == generation && native.view.connected,
-                        "Destination connection changed; result uncertain"
-                    );
+                    let native = self.native_at(
+                        generation,
+                        "Destination unavailable",
+                        "Destination connection changed; result uncertain",
+                    )?;
                     let receipt = native
                         .destinations
                         .controls(generation)

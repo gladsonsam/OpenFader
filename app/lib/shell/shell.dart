@@ -8,7 +8,6 @@ import '../palette.dart';
 import 'bank_rail.dart';
 
 export 'bank_rail.dart';
-export 'header_bar.dart';
 export 'scene_button.dart';
 
 class U4Shell extends StatelessWidget {

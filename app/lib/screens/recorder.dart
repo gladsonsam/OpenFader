@@ -17,7 +17,7 @@ import '../core/native_library_store.dart';
 import '../ui/console.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
-import 'recorder_monitor.dart';
+import 'recorder_setup.dart';
 import 'recorder_takes.dart';
 
 /// Recorder data and commands are supplied by the shell's host adapter.
@@ -36,6 +36,10 @@ abstract class RecorderStore extends ChangeNotifier {
   List<Map<String, dynamic>> get takes;
   Map<int, String> get channelNames;
   Future<void> command(String action, [Map<String, dynamic> args = const {}]);
+
+  /// Asks the host for live input levels in `state['live_peaks']` while a
+  /// setup view shows them. Best effort: never sets [error] or [pending].
+  void setInputMeter(bool wanted);
   Future<bool> quitHost();
   Future<void> refreshDevices();
   Future<Map<String, dynamic>> inspectTake(String takeId);
@@ -289,6 +293,19 @@ String _formatTime(double seconds, {int decimals = 2}) {
       .replaceFirst(RegExp(r'0+$'), '');
   return '$minutes:${(rest ~/ scale).toString().padLeft(2, '0')}'
       '${fraction.isEmpty ? '' : '.$fraction'}';
+}
+
+Future<Object?> _readJsonPref(String key) async {
+  final prefs = await SharedPreferences.getInstance();
+  return jsonDecode(prefs.getString(key) ?? '{}');
+}
+
+/// Throws when the platform store rejects the write.
+Future<void> _writeJsonPref(String key, Object value) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (!await prefs.setString(key, jsonEncode(value))) {
+    throw StateError('Preferences write failed');
+  }
 }
 
 const _timeFormatHint = 'Use seconds or m:ss, for example 0:12.5.';
@@ -597,8 +614,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _loadImportNames() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final value = jsonDecode(prefs.getString(_importNamesKey) ?? '{}');
+      final value = await _readJsonPref(_importNamesKey);
       if (mounted && value is Map) {
         setState(
           () => _importNames = {
@@ -626,8 +642,7 @@ class _RecorderPageState extends State<RecorderPage> {
     setState(() {
       _previewTakeId = id;
       _draftId = _draftName = _draftDeviceId = null;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
+      _forgetLoop();
       _importNames = {..._importNames, id: name};
     });
     try {
@@ -643,8 +658,7 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _loadSnapshotLinks() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final value = jsonDecode(prefs.getString(_snapshotKey) ?? '{}');
+      final value = await _readJsonPref(_snapshotKey);
       if (mounted && value is Map) {
         setState(() => _snapshotLinks = Map<String, dynamic>.from(value));
       }
@@ -668,16 +682,18 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  void _forgetLoop() {
+    _loopStart = _loopEnd = null;
+    _loopTake = null;
+  }
+
   bool _takeAvailable(String id) =>
       store.takes.any((t) => t['id'] == id && t['complete'] == true);
 
   Future<void> _unlinkSnapshot(String takeId) async {
     final updated = Map<String, dynamic>.from(_snapshotLinks)..remove(takeId);
     try {
-      final prefs = await SharedPreferences.getInstance();
-      if (!await prefs.setString(_snapshotKey, jsonEncode(updated))) {
-        throw StateError('Preferences write failed');
-      }
+      await _writeJsonPref(_snapshotKey, updated);
       if (mounted) setState(() => _snapshotLinks = updated);
     } catch (e) {
       _fail('Could not remove the snapshot link: $e');
@@ -1210,7 +1226,6 @@ class _RecorderPageState extends State<RecorderPage> {
 
   Future<void> _playSelected(String? takeId) async {
     if (_startingPlay || store.pending) return;
-    void message(String text) => _fail(text);
     _problem.clear();
 
     final mode = '${store.state['input_mode']}';
@@ -1221,18 +1236,18 @@ class _RecorderPageState extends State<RecorderPage> {
       return;
     }
     if (_playbackUnavailableReason != null) {
-      message(_playbackUnavailableReason!);
+      _fail(_playbackUnavailableReason!);
       return;
     }
     if (takeId == null) {
-      message('Select a completed take to play.');
+      _fail('Select a completed take to play.');
       return;
     }
     final take = store.takes.where((t) => t['id'] == takeId).firstOrNull;
     final takeChannels = recorderChannelCount(take);
     final takeNames = recorderChannelNames(take ?? {});
     if (takeChannels < 1 || takeChannels > 64) {
-      message('This take has $takeChannels tracks. Playback supports 1 to 64.');
+      _fail('This take has $takeChannels tracks. Playback supports 1 to 64.');
       return;
     }
     setState(() => _startingPlay = true);
@@ -1252,7 +1267,7 @@ class _RecorderPageState extends State<RecorderPage> {
           )
           .toList();
       if (devices.isEmpty) {
-        message(
+        _fail(
           'No playback interface found. Connect one to the recorder computer, '
           'then press Play again.',
         );
@@ -1262,7 +1277,7 @@ class _RecorderPageState extends State<RecorderPage> {
       bool matchesRate(Map<String, dynamic> device) =>
           device['sample_rate'] == takeRate;
       if (!devices.any(matchesRate)) {
-        message(
+        _fail(
           'No interface is set to $takeRate Hz, the take’s rate. Change the '
           'interface rate in the system audio settings, then press Play again.',
         );
@@ -1294,7 +1309,7 @@ class _RecorderPageState extends State<RecorderPage> {
         }
         await store.command('select_device', {'device_id': deviceId});
         if (store.error != null) {
-          message('Could not select the interface: ${store.error}');
+          _fail('Could not select the interface: ${store.error}');
           return;
         }
       }
@@ -1304,7 +1319,7 @@ class _RecorderPageState extends State<RecorderPage> {
       await store.command('prepare_soundcheck');
       if (!mounted || store.error != null) {
         if (store.error != null) {
-          message('Playback setup failed: ${store.error}');
+          _fail('Playback setup failed: ${store.error}');
         }
         return;
       }
@@ -1327,8 +1342,7 @@ class _RecorderPageState extends State<RecorderPage> {
           'take_channels': takeChannels,
         };
         try {
-          final prefs = await SharedPreferences.getInstance();
-          final saved = jsonDecode(prefs.getString(_manualMappingKey) ?? '{}');
+          final saved = await _readJsonPref(_manualMappingKey);
           final entries = saved is Map ? saved['mapping'] : null;
           if (saved is Map &&
               mappingContext.entries.every((e) => saved[e.key] == e.value) &&
@@ -1344,7 +1358,7 @@ class _RecorderPageState extends State<RecorderPage> {
             }
           }
         } catch (_) {
-          message('The saved mapping could not be read. Check each output.');
+          _fail('The saved mapping could not be read. Check each output.');
         }
         if (!mounted) return;
         final chosen = await showConsoleDialog<List<int?>>(
@@ -1389,23 +1403,20 @@ class _RecorderPageState extends State<RecorderPage> {
         });
         if (store.error == null) {
           try {
-            final prefs = await SharedPreferences.getInstance();
-            if (!await prefs.setString(
-              _manualMappingKey,
-              jsonEncode({...mappingContext, 'mapping': chosen}),
-            )) {
-              throw StateError('Preferences write failed');
-            }
+            await _writeJsonPref(_manualMappingKey, {
+              ...mappingContext,
+              'mapping': chosen,
+            });
           } catch (_) {
-            message('Playing. This mapping could not be saved on this device.');
+            _fail('Playing. This mapping could not be saved on this device.');
           }
         }
       }
       if (store.error != null) {
-        message('Playback could not start: ${store.error}');
+        _fail('Playback could not start: ${store.error}');
       }
     } catch (error) {
-      message('Playback could not start: $error');
+      _fail('Playback could not start: $error');
     } finally {
       if (mounted) setState(() => _startingPlay = false);
     }
@@ -1414,10 +1425,8 @@ class _RecorderPageState extends State<RecorderPage> {
   Future<void> _returnManualLive() async {
     if (store.pending) return;
     await store.command('stop_manual_output');
-    if (store.error != null || !mounted) {
-      if (store.error != null) {
-        _fail('Could not stop playback output: ${store.error}');
-      }
+    if (store.error != null) {
+      _fail('Could not stop playback output: ${store.error}');
       return;
     }
     if (!mounted || store.pending) return;
@@ -1452,26 +1461,25 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
+  static int? _takeMicros(dynamic id) =>
+      int.tryParse(RegExp(r'^take-(\d+)').firstMatch('$id')?.group(1) ?? '');
+
   static String _takeDate(dynamic id) {
-    final match = RegExp(r'^take-(\d+)').firstMatch('$id');
-    final micros = int.tryParse(match?.group(1) ?? '');
+    final micros = _takeMicros(id);
     if (micros == null) return '';
     try {
       final d = DateTime.fromMicrosecondsSinceEpoch(
         micros,
         isUtc: true,
       ).toLocal();
-      return ', ${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
+      return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')} ${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     } catch (_) {
       return '';
     }
   }
 
   static int _takeTimestamp(Map<String, dynamic> take) =>
-      int.tryParse(
-        RegExp(r'^take-(\d+)').firstMatch('${take['id']}')?.group(1) ?? '',
-      ) ??
-      0;
+      _takeMicros(take['id']) ?? 0;
 
   String _takeName(Map<String, dynamic> take) {
     final manifest = take['manifest'];
@@ -1501,8 +1509,7 @@ class _RecorderPageState extends State<RecorderPage> {
       _draftName = draft.name;
       _draftDeviceId = draft.deviceId;
       _previewTakeId = null;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
+      _forgetLoop();
     });
   }
 
@@ -1510,7 +1517,7 @@ class _RecorderPageState extends State<RecorderPage> {
     if (!_canPrepare || _startingRecord) return;
     final deviceId = store.state['selected_device_id'] as String?;
     if (deviceId == null) {
-      _showSetup(context, store);
+      showRecorderSetup(context, store);
       _snapshotMessage('Choose an audio interface, then press Record.');
       return;
     }
@@ -1528,8 +1535,7 @@ class _RecorderPageState extends State<RecorderPage> {
       _draftId = id;
       _draftName = name;
       _draftDeviceId = deviceId;
-      _loopStart = _loopEnd = null;
-      _loopTake = null;
+      _forgetLoop();
     });
     await store.command('start_recording', {'take_id': id, 'name': name});
     if (!mounted) return;
@@ -1670,10 +1676,6 @@ class _RecorderPageState extends State<RecorderPage> {
   @override
   Widget build(BuildContext context) => _workspace(context);
 
-  /// Operation results appear above the workspace without moving transport.
-  Widget _notice(InlineFeedbackController controller, ConsoleTextTone tone) =>
-      InlineFeedbackView(controller: controller);
-
   /// Width of the Record / Stop key and of the transport keys in playback.
   static const double _recordKeyWidth = 220;
   static const double _modeKeyWidth = 120;
@@ -1689,19 +1691,6 @@ class _RecorderPageState extends State<RecorderPage> {
     final h = seconds ~/ 3600;
     return '$h:${((seconds ~/ 60) % 60).toString().padLeft(2, '0')}:'
         '${(seconds % 60).toString().padLeft(2, '0')}';
-  }
-
-  /// 24-bit WAV segments: bytes per second of capture for [channels] at [rate].
-  static String? _remaining(dynamic freeBytes, int channels, dynamic rate) {
-    if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
-      return null;
-    }
-    final seconds = freeBytes / (channels * rate * 3);
-    final minutes = (seconds / 60).floor();
-    if (minutes >= 60 * 100) return '100+ h';
-    return minutes >= 60
-        ? '${minutes ~/ 60} h ${(minutes % 60).toString().padLeft(2, '0')} m'
-        : '$minutes m';
   }
 
   PopupMenuItem<String> _menuItem(
@@ -1741,7 +1730,7 @@ class _RecorderPageState extends State<RecorderPage> {
       store: store,
       currentId: currentId,
       nameOf: _takeName,
-      dateOf: (take) => _takeDate(take['id']).replaceFirst(', ', ''),
+      dateOf: (take) => _takeDate(take['id']),
       durationOf: (take) => _hms(take['duration_frames'], take['sample_rate']),
       reasons: RecorderTakeReasons(
         open: store.pending
@@ -1783,8 +1772,7 @@ class _RecorderPageState extends State<RecorderPage> {
           _playbackView = true;
           _previewTakeId = id;
           _draftId = _draftName = _draftDeviceId = null;
-          _loopStart = _loopEnd = null;
-          _loopTake = null;
+          _forgetLoop();
         });
       case RecorderTakeAction.importTake:
         await _transferTake(importing: true);
@@ -1823,7 +1811,7 @@ class _RecorderPageState extends State<RecorderPage> {
       ),
       _menuItem(
         'setup',
-        'Audio setup',
+        'Recording setup',
         enabled: !recording,
         reason: 'Stop recording first.',
       ),
@@ -1908,23 +1896,24 @@ class _RecorderPageState extends State<RecorderPage> {
       case 'new':
         await _newTake();
       case 'setup':
-        _showSetup(
+        await showRecorderSetup(
           context,
           store,
-          onGain:
-              take?['complete'] == true &&
-                  store.connected &&
-                  s0['input_mode'] == 'live' &&
-                  s0['transport'] == 'stopped' &&
-                  !store.pending &&
-                  !_transferBusy
-              ? () => _adjustGain(take!)
-              : null,
-          gainTakeId: take?['id'] as String?,
-          gainDb: take?['complete'] == true
-              ? (take?['manifest'] is Map
-                    ? (take!['manifest'] as Map)['audio_gain_db'] as num? ?? 0
-                    : 0)
+          takeGain: take?['complete'] == true
+              ? RecorderTakeGain(
+                  takeId: take!['id'] as String,
+                  db: take['manifest'] is Map
+                      ? (take['manifest'] as Map)['audio_gain_db'] as num? ?? 0
+                      : 0,
+                  onAdjust:
+                      store.connected &&
+                          s0['input_mode'] == 'live' &&
+                          s0['transport'] == 'stopped' &&
+                          !store.pending &&
+                          !_transferBusy
+                      ? () => _adjustGain(take)
+                      : null,
+                )
               : null,
         );
       case 'web_access':
@@ -1939,7 +1928,7 @@ class _RecorderPageState extends State<RecorderPage> {
           ),
         );
       case 'monitor':
-        await showRecorderMonitor(context, store);
+        await showRecorderSetup(context, store, tab: RecorderSetupTab.monitor);
       case 'fit':
         setState(() => _fitTimelineRequest++);
       case 'zoom_in':
@@ -2050,9 +2039,9 @@ class _RecorderPageState extends State<RecorderPage> {
           : _draftId != null && _draftDeviceId != s['selected_device_id']
           ? 'The audio interface changed. Review the named take.'
           : device == null
-          ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Audio setup.'}'
+          ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Recording setup.'}'
           : (device['input_channels'] as num? ?? 0) <= 0
-          ? 'This interface has no capture inputs. Choose another in Audio setup.'
+          ? 'This interface has no capture inputs. Choose another in Recording setup.'
           : null;
       Widget panel({required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
@@ -2141,7 +2130,7 @@ class _RecorderPageState extends State<RecorderPage> {
         '24-bit',
         if (channels > 0) '$channels ch',
       ].join(', ');
-      final remaining = _remaining(
+      final remaining = recorderRemainingLabel(
         s['disk_free_bytes'],
         channels,
         s['sample_rate'] ?? device?['sample_rate'],
@@ -2208,17 +2197,18 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       );
 
+      final lead = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          home,
+          const SizedBox(width: AppDesign.spaceSm),
+          modeKeys,
+        ],
+      );
       final Widget header;
       if (!playbackView) {
         header = RecorderHeaderBar(
-          lead: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              home,
-              const SizedBox(width: AppDesign.spaceSm),
-              modeKeys,
-            ],
-          ),
+          lead: lead,
           info: RecorderTitle(title: recordTitle, detail: format),
           clock: Row(
             mainAxisSize: MainAxisSize.min,
@@ -2308,14 +2298,7 @@ class _RecorderPageState extends State<RecorderPage> {
             ? null
             : _hms(take['duration_frames'], take['sample_rate']);
         header = RecorderHeaderBar(
-          lead: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              home,
-              const SizedBox(width: AppDesign.spaceSm),
-              modeKeys,
-            ],
-          ),
+          lead: lead,
           clock: Row(
             children: [
               ConsoleKey(
@@ -2403,7 +2386,7 @@ class _RecorderPageState extends State<RecorderPage> {
         final note = monitorState.error != null
             ? 'Monitor, ${monitorState.error}'
             : recordReason != null && !recording && store.connected
-            ? 'Recording, $recordReason'
+            ? recordReason
             : null;
         body = Padding(
           padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -2434,7 +2417,11 @@ class _RecorderPageState extends State<RecorderPage> {
                 dropouts: (s['xruns'] as num?)?.toInt() ?? 0,
                 monitor: monitorState,
                 onMonitor: store.connected
-                    ? () => showRecorderMonitor(context, store)
+                    ? () => showRecorderSetup(
+                        context,
+                        store,
+                        tab: RecorderSetupTab.monitor,
+                      )
                     : null,
               ),
             ],
@@ -2468,8 +2455,9 @@ class _RecorderPageState extends State<RecorderPage> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           header,
-          _notice(_problem, ConsoleTextTone.warning),
-          _notice(_feedback, ConsoleTextTone.normal),
+          // Operation results appear above the workspace without moving transport.
+          InlineFeedbackView(controller: _problem),
+          InlineFeedbackView(controller: _feedback),
           if (_transferBusy)
             Padding(
               padding: const EdgeInsets.all(AppDesign.spaceMd),
@@ -2718,563 +2706,8 @@ class _RecorderPageState extends State<RecorderPage> {
     setState(() {
       if (_previewTakeId == id) _previewTakeId = null;
       if (_capturePreviewId == id) _capturePreviewId = null;
-      if (_loopTake == id) {
-        _loopTake = null;
-        _loopStart = null;
-        _loopEnd = null;
-      }
+      if (_loopTake == id) _forgetLoop();
     });
-  }
-
-  static void _showSetup(
-    BuildContext context,
-    RecorderStore store, {
-    VoidCallback? onGain,
-    num? gainDb,
-    String? gainTakeId,
-  }) {
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 720),
-      builder: (context) => ListenableBuilder(
-        listenable: store,
-        builder: (context, _) {
-          final p = ConsolePalette.of(context);
-          final s = store.state;
-          final gainTake = store.takes
-              .where((take) => take['id'] == gainTakeId)
-              .firstOrNull;
-          final gainManifest = gainTake?['manifest'];
-          final currentGainDb = gainManifest is Map
-              ? gainManifest['audio_gain_db'] as num? ?? 0
-              : gainDb;
-          final selectedDevice = s['selected_device_id'];
-          final enabled =
-              store.connected && !store.pending && s['available'] == true;
-          final recording = '${s['transport']}'.toLowerCase().contains(
-            'record',
-          );
-          final soundcheck = '${s['input_mode']}'.toLowerCase().contains(
-            'soundcheck',
-          );
-          final device = store.devices
-              .where((d) => d['id'] == selectedDevice)
-              .firstOrNull;
-          final canSelect =
-              enabled &&
-              !recording &&
-              !soundcheck &&
-              s['input_mode'] == 'live' &&
-              s['transport'] == 'stopped';
-          Future<void> chooseInterface() async {
-            final id = await showConsoleSelection<String>(
-              context,
-              title: 'Choose audio interface',
-              selected: device?['id'] as String?,
-              options: [
-                for (final item in store.devices)
-                  ConsoleSelectionOption(
-                    value: '${item['id']}',
-                    label: '${item['name']}',
-                    detail:
-                        '${item['input_channels']} inputs, '
-                        '${item['output_channels']} outputs, ${item['sample_rate']} Hz',
-                  ),
-              ],
-            );
-            if (id == null ||
-                id == selectedDevice ||
-                !context.mounted ||
-                !store.connected ||
-                store.pending ||
-                store.state['available'] != true ||
-                store.state['input_mode'] != 'live' ||
-                store.state['transport'] != 'stopped' ||
-                !store.devices.any((d) => d['id'] == id)) {
-              return;
-            }
-            await store.command('select_device', {'device_id': id});
-          }
-
-          Widget panel({required Widget child}) => Container(
-            padding: const EdgeInsets.all(12),
-            color: p.panel,
-            child: child,
-          );
-          return SizedBox(
-            height: MediaQuery.sizeOf(context).height * .75,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: ConsoleText(
-                          'Audio setup',
-                          role: ConsoleTextRole.sheetTitle,
-                        ),
-                      ),
-                      ConsoleIconButton(
-                        label: 'Close audio setup',
-                        onPressed: () => Navigator.pop(context),
-                        child: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                  panel(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            const Expanded(
-                              child: ConsoleText(
-                                'Audio interface',
-                                role: ConsoleTextRole.sectionTitle,
-                              ),
-                            ),
-                            ConsoleButton(
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed:
-                                  store.pending ||
-                                      !store.connected ||
-                                      s['device_scan_pending'] == true
-                                  ? null
-                                  : store.refreshDevices,
-                              label: 'Refresh',
-                              icon: Icons.refresh,
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 10),
-                        if (store.devices.isEmpty)
-                          ConsoleText(
-                            s['device_scan_error'] != null
-                                ? 'Interface scan failed: ${s['device_scan_error']}. '
-                                      'Press Refresh to try again.'
-                                : s['device_scan_pending'] == true
-                                ? 'Scanning audio interfaces…'
-                                : 'Connect an audio interface to the recorder computer, then refresh.',
-                            tone: s['device_scan_error'] != null
-                                ? ConsoleTextTone.warning
-                                : ConsoleTextTone.muted,
-                          )
-                        else ...[
-                          if (device != null) ...[
-                            ConsoleText(
-                              '${device['name']}',
-                              weight: FontWeight.w600,
-                            ),
-                            ConsoleText(
-                              '${device['input_channels']} inputs, '
-                              '${device['output_channels']} outputs, ${device['sample_rate']} Hz'
-                              '${s['disk_free_bytes'] is num ? ', ${((s['disk_free_bytes'] as num) / 1073741824).toStringAsFixed(1)} GB free' : ''}',
-                              tone: ConsoleTextTone.muted,
-                            ),
-                            const SizedBox(height: AppDesign.spaceSm),
-                          ],
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: ConsoleButton(
-                              label: device == null
-                                  ? 'Choose interface'
-                                  : 'Change interface',
-                              onPressed: canSelect ? chooseInterface : null,
-                            ),
-                          ),
-                          if (recording || soundcheck)
-                            const ConsoleText(
-                              'Stop recording or return to live to change the interface.',
-                              role: ConsoleTextRole.caption,
-                              tone: ConsoleTextTone.muted,
-                            ),
-                        ],
-                        ConsoleFeedback(message: store.error),
-                      ],
-                    ),
-                  ),
-                  if (selectedDevice != null) ...[
-                    const SizedBox(height: 12),
-                    ConsoleButton(
-                      variant: ConsoleButtonVariant.quiet,
-                      onPressed: enabled && !recording && !soundcheck
-                          ? () => showConsoleDialog<void>(
-                              context,
-                              builder: (_) => _CaptureNamesDialog(store: store),
-                            )
-                          : null,
-                      icon: Icons.account_tree_outlined,
-                      label: 'Link channels & input names',
-                    ),
-                    // One line: the host's reason when automatic names are
-                    // unavailable, otherwise the current naming source.
-                    ConsoleText(
-                      s['capture_names_automatic'] != true
-                          ? 'Custom names are in use.'
-                          : s['channel_names_reason'] is String
-                          ? s['channel_names_reason'] as String
-                          : s['device_match_reason'] is String
-                          ? s['device_match_reason'] as String
-                          : 'Names follow the mixer’s USB patch.',
-                      role: ConsoleTextRole.caption,
-                      tone: ConsoleTextTone.muted,
-                    ),
-                  ],
-                  const SizedBox(height: AppDesign.spaceMd),
-                  if (gainDb != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 16),
-                      child: Row(
-                        children: [
-                          const Expanded(
-                            child: ConsoleText(
-                              'Take gain',
-                              role: ConsoleTextRole.sectionTitle,
-                            ),
-                          ),
-                          ConsoleButton(
-                            label: '$currentGainDb dB',
-                            icon: Icons.volume_up,
-                            onPressed: canSelect ? onGain : null,
-                          ),
-                        ],
-                      ),
-                    ),
-                  RecorderMonitorPanel(store: store),
-                  if (s['device_restore_reason'] != null) ...[
-                    const SizedBox(height: AppDesign.spaceSm),
-                    ConsoleText(
-                      '${s['device_restore_reason']}',
-                      tone: ConsoleTextTone.warning,
-                    ),
-                  ],
-                  if (store.canAdminRemote) ...[
-                    const SizedBox(height: 24),
-                    panel(child: _RemoteAdminPanel(store: store)),
-                  ],
-                ],
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
-}
-
-class _CaptureNamesDialog extends StatefulWidget {
-  const _CaptureNamesDialog({required this.store});
-  final RecorderStore store;
-  @override
-  State<_CaptureNamesDialog> createState() => _CaptureNamesDialogState();
-}
-
-class _CaptureNamesDialogState extends State<_CaptureNamesDialog> {
-  late final Map<String, dynamic>? _device;
-  late final List<TextEditingController> _labels;
-  bool _saving = false;
-  bool _edited = false;
-  String? _error;
-  @override
-  void initState() {
-    super.initState();
-    final s = widget.store.state;
-    final device = widget.store.devices
-        .where((d) => d['id'] == s['selected_device_id'])
-        .firstOrNull;
-    _device = device == null ? null : Map<String, dynamic>.of(device);
-    final count = recorderChannelCount(
-      device == null ? null : device['input_channels'],
-    );
-    final saved = s['capture_names_automatic'] == true
-        ? s['channel_names']
-        : s['capture_channel_names'];
-    _labels = List.generate(
-      count,
-      (i) => TextEditingController(
-        text:
-            saved is List &&
-                saved.length == count &&
-                saved[i] is String &&
-                (saved[i] as String).trim().isNotEmpty
-            ? saved[i] as String
-            : 'Input ${i + 1}',
-      ),
-    );
-  }
-
-  @override
-  void dispose() {
-    for (final label in _labels) {
-      label.dispose();
-    }
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    final store = widget.store;
-    if (!_edited && store.state['capture_names_automatic'] == true) {
-      Navigator.pop(context);
-      return;
-    }
-    final device = store.devices
-        .where((d) => d['id'] == _device?['id'])
-        .firstOrNull;
-    final names = _labels.map((c) => c.text.trim()).toList();
-    if (_device == null ||
-        device == null ||
-        _labels.isEmpty ||
-        [
-          'id',
-          'input_channels',
-          'output_channels',
-          'sample_rate',
-        ].any((key) => device[key] != _device[key]) ||
-        store.state['selected_device_id'] != _device['id'] ||
-        store.state['transport'] != 'stopped' ||
-        store.state['input_mode'] != 'live') {
-      setState(
-        () =>
-            _error = 'The interface changed. Close and open input names again.',
-      );
-      return;
-    }
-    if (names.any(
-      (name) =>
-          name.isEmpty ||
-          name.runes.length > 120 ||
-          utf8.encode(name).length > 512 ||
-          name.runes.any((c) => c < 32 || c >= 127 && c <= 159),
-    )) {
-      setState(
-        () => _error = names.any((name) => name.isEmpty)
-            ? 'Input ${names.indexWhere((name) => name.isEmpty) + 1} needs a name.'
-            : 'Use up to 120 characters, without control characters.',
-      );
-      return;
-    }
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    await store.command('set_capture_channel_names', {
-      'device_id': _device['id'],
-      'channel_names': names,
-    });
-    if (!mounted) return;
-    if (store.error != null) {
-      setState(() {
-        _saving = false;
-        _error = store.error;
-      });
-      return;
-    }
-    final saved = store.state['capture_channel_names'];
-    if (saved is! List ||
-        saved.length != names.length ||
-        List.generate(
-          names.length,
-          (i) => saved[i] == names[i],
-        ).contains(false)) {
-      setState(() {
-        _saving = false;
-        _error = 'The recorder did not confirm these names. Try saving again.';
-      });
-      return;
-    }
-    Navigator.pop(context);
-  }
-
-  Future<void> _useAutoNames() async {
-    if (_saving || _device == null) return;
-    setState(() {
-      _saving = true;
-      _error = null;
-    });
-    await widget.store.command('set_capture_channel_names', {
-      'device_id': _device['id'],
-      'auto': true,
-    });
-    if (!mounted) return;
-    if (widget.store.error != null ||
-        widget.store.state['capture_names_automatic'] != true) {
-      setState(() {
-        _saving = false;
-        _error =
-            widget.store.error ??
-            'The recorder did not confirm automatic names. Try again.';
-      });
-      return;
-    }
-    Navigator.pop(context);
-  }
-
-  Future<void> _chooseMixerInput(int input) async {
-    var query = '';
-    final inputs = widget.store.channelNames.entries.toList()
-      ..sort((a, b) => a.key.compareTo(b.key));
-    final name = await showConsoleDialog<String>(
-      context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, update) {
-          final matches = inputs
-              .where(
-                (e) => '${e.key + 1} ${e.value}'.toLowerCase().contains(query),
-              )
-              .toList();
-          return ConsoleDialog(
-            title: 'Choose input channel, ${inputs.length} inputs',
-            scrollable: false,
-            content: SizedBox(
-              width: 440,
-              height: min(480, MediaQuery.sizeOf(context).height * .55),
-              child: Column(
-                children: [
-                  TextField(
-                    decoration: const InputDecoration(
-                      hintText: 'Search by channel number or name',
-                      prefixIcon: Icon(Icons.search),
-                    ),
-                    onChanged: (value) =>
-                        update(() => query = value.trim().toLowerCase()),
-                  ),
-                  const SizedBox(height: 12),
-                  Expanded(
-                    child: matches.isEmpty
-                        ? const Center(child: Text('No input channels match.'))
-                        : ListView.builder(
-                            itemCount: matches.length,
-                            itemBuilder: (context, i) => ListTile(
-                              title: Text(
-                                '${matches[i].key + 1}, ${matches[i].value}',
-                              ),
-                              onTap: () =>
-                                  Navigator.pop(context, matches[i].value),
-                            ),
-                          ),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                size: ConsoleButtonSize.regular,
-                onPressed: () => Navigator.pop(context),
-                label: 'Cancel',
-              ),
-            ],
-          );
-        },
-      ),
-    );
-    if (!mounted || name == null) return;
-    _labels[input].text = name;
-    _edited = true;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final mixerNames =
-        widget.store.channelNames.entries
-            .where((e) => e.value.trim().isNotEmpty)
-            .toList()
-          ..sort((a, b) => a.key.compareTo(b.key));
-    return ConsoleDialog(
-      title: 'Input names and mixer mapping',
-      scrollable: false,
-      content: SizedBox(
-        width: 520,
-        height: min(480, MediaQuery.sizeOf(context).height * .55),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text(
-              '${_device?['name'] ?? 'No interface selected'}',
-              style: TextStyle(color: p.text, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              'Auto follows the mixer’s USB patch. Names do not change routing.',
-              style: TextStyle(color: p.mutedText),
-            ),
-            const SizedBox(height: 12),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                onPressed: _saving ? null : _useAutoNames,
-                icon: Icons.usb,
-                label: 'Auto from USB patch',
-              ),
-            ),
-            if (widget.store.state['channel_names_reason'] is String)
-              Text(
-                widget.store.state['channel_names_reason'] as String,
-                style: TextStyle(color: p.mutedText),
-              ),
-            const SizedBox(height: 8),
-            Expanded(
-              child: ListView.builder(
-                itemCount: _labels.length,
-                itemBuilder: (context, i) => Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 60,
-                        child: Text(
-                          'Input ${i + 1}',
-                          style: TextStyle(color: p.mutedText),
-                        ),
-                      ),
-                      Expanded(
-                        child: TextField(
-                          controller: _labels[i],
-                          onChanged: (_) => _edited = true,
-                          enabled: !_saving,
-                          decoration: const InputDecoration(
-                            labelText: 'Recorded track name',
-                          ),
-                        ),
-                      ),
-                      if (mixerNames.isNotEmpty)
-                        ConsoleIconButton(
-                          label: 'Choose mixer input channel',
-                          onPressed: _saving
-                              ? null
-                              : () => _chooseMixerInput(i),
-                          child: const Icon(Icons.account_tree_outlined),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (_error != null) Text(_error!, style: TextStyle(color: p.amber)),
-          ],
-        ),
-      ),
-      actions: [
-        ConsoleButton(
-          variant: ConsoleButtonVariant.quiet,
-          size: ConsoleButtonSize.regular,
-          onPressed: _saving ? null : () => Navigator.pop(context),
-          label: 'Cancel',
-        ),
-        ConsoleButton(
-          variant: ConsoleButtonVariant.primary,
-          size: ConsoleButtonSize.regular,
-          onPressed: _saving || _labels.isEmpty ? null : _save,
-          label: _saving ? 'Saving…' : 'Save input names',
-        ),
-      ],
-    );
   }
 }
 
@@ -3526,8 +2959,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
               : 'App connections disabled',
           style: TextStyle(color: p.mutedText),
         ),
-        const SizedBox(height: 8),
-        const SizedBox(height: 8),
+        const SizedBox(height: 16),
         Text(
           store.remoteStatus['password_required'] == true
               ? 'Password required'
@@ -3548,8 +2980,7 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
           ),
           onChanged: (_) => setState(() {}),
         ),
-        const SizedBox(height: 8),
-        const SizedBox(height: 12),
+        const SizedBox(height: 20),
         ConsoleActionGroup(
           children: [
             ConsoleButton(
@@ -3739,4 +3170,18 @@ class _WebHostingSettingsState extends State<_WebHostingSettings> {
       ],
     );
   }
+}
+
+/// Remaining capture time on [freeBytes] of disk for 24-bit WAV segments of
+/// [channels] at [rate]; null when any input is unknown.
+String? recorderRemainingLabel(dynamic freeBytes, int channels, dynamic rate) {
+  if (freeBytes is! num || rate is! num || rate <= 0 || channels <= 0) {
+    return null;
+  }
+  final seconds = freeBytes / (channels * rate * 3);
+  final minutes = (seconds / 60).floor();
+  if (minutes >= 60 * 100) return '100+ h';
+  return minutes >= 60
+      ? '${minutes ~/ 60} h ${(minutes % 60).toString().padLeft(2, '0')} m'
+      : '$minutes m';
 }

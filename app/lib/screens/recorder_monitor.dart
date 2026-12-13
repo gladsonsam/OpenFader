@@ -6,72 +6,36 @@ import 'package:material_ui/material_ui.dart';
 import '../ui/console.dart';
 import 'recorder.dart';
 
-/// Opens the input-monitor panel from the recorder toolbar.
-Future<void> showRecorderMonitor(BuildContext context, RecorderStore store) =>
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      constraints: const BoxConstraints(maxWidth: 720),
-      builder: (sheetContext) => SizedBox(
-        height: MediaQuery.sizeOf(sheetContext).height * .85,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppDesign.spaceLg),
-          child: RecorderMonitorPanel(
-            store: store,
-            onClose: () => Navigator.pop(sheetContext),
-          ),
-        ),
-      ),
-    );
-
-/// Routes interface inputs to an OS output endpoint. The recorder store owns
-/// state, commands and polling; this panel only edits the monitor config.
-class RecorderMonitorPanel extends StatefulWidget {
-  const RecorderMonitorPanel({super.key, required this.store, this.onClose});
+/// Owns the monitor config being edited and its coalescing save. The Monitor
+/// tab and the Inputs grid share one instance so both edit the same config.
+/// The recorder store owns state, commands and polling.
+class RecorderMonitorController extends ChangeNotifier {
+  RecorderMonitorController(this.store) {
+    store.addListener(_syncFromStore);
+    _adopt(_MonitorConfig.fromState(store.state));
+    _dirty = _config.needsReview;
+  }
 
   final RecorderStore store;
-
-  /// Shown as a close action when the panel is presented on its own.
-  final VoidCallback? onClose;
-
-  @override
-  State<RecorderMonitorPanel> createState() => _RecorderMonitorPanelState();
-}
-
-class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
-  _MonitorConfig? _config;
+  late _MonitorConfig _config;
   bool _dirty = false;
   bool _saving = false;
   bool _saveAgain = false;
   bool _startAfterSave = false;
-  bool _showDiagnostics = false;
   bool _needsReview = false;
+  bool _disposed = false;
   String? _actionError;
 
   @override
-  void initState() {
-    super.initState();
-    widget.store.addListener(_syncFromStore);
-    _adopt(_MonitorConfig.fromState(widget.store.state));
-    _dirty = _config!.needsReview;
-  }
-
-  @override
-  void didUpdateWidget(covariant RecorderMonitorPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.store != widget.store) {
-      oldWidget.store.removeListener(_syncFromStore);
-      widget.store.addListener(_syncFromStore);
-      _adopt(_MonitorConfig.fromState(widget.store.state));
-      _dirty = _config!.needsReview;
-    }
-  }
-
-  @override
   void dispose() {
-    widget.store.removeListener(_syncFromStore);
+    _disposed = true;
+    store.removeListener(_syncFromStore);
     super.dispose();
+  }
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   void _adopt(_MonitorConfig config) {
@@ -80,37 +44,118 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
   }
 
   void _syncFromStore() {
-    if (!mounted) return;
-    if (_saving) {
-      setState(() {});
-      return;
-    }
-    final next = _MonitorConfig.fromState(widget.store.state);
-    setState(() {
+    if (_disposed) return;
+    if (!_saving) {
+      final next = _MonitorConfig.fromState(store.state);
       if (!_dirty) {
         _adopt(next);
         _dirty = next.needsReview;
-      } else if (next.signature == _config?.signature) {
+      } else if (next.signature == _config.signature) {
         _dirty = false;
       }
-    });
+    }
+    notifyListeners();
   }
 
   void _edit(void Function(_MonitorConfig config) change) {
-    final config = _config;
-    if (config == null) return;
-    setState(() {
-      change(config);
-      _dirty = true;
-      _actionError = null;
-    });
+    change(_config);
+    _dirty = true;
+    _actionError = null;
+    notifyListeners();
   }
 
-  Future<void> _apply({bool startAfter = false}) async {
-    final config = _config;
-    if (config == null) return;
-    if (config.outputDeviceId.isEmpty) {
-      setState(() => _startAfterSave = false);
+  void _editAndApply(void Function(_MonitorConfig config) change) {
+    _edit(change);
+    apply();
+  }
+
+  Map<String, dynamic> get _monitor => store.state['monitor'] is Map
+      ? Map<String, dynamic>.from(store.state['monitor'] as Map)
+      : const <String, dynamic>{};
+
+  List<Map<String, dynamic>> get _outputs =>
+      store.state['monitor_outputs'] is List
+      ? (store.state['monitor_outputs'] as List)
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
+            .toList()
+      : const <Map<String, dynamic>>[];
+
+  String? get _outputsError => store.state['monitor_outputs_error'] is String
+      ? store.state['monitor_outputs_error'] as String
+      : null;
+
+  String? get _configError => store.state['monitor_config_error'] is String
+      ? store.state['monitor_config_error'] as String
+      : null;
+
+  /// The first problem worth showing: a failed save, the host's control error
+  /// or the monitor's own runtime error.
+  String? get error {
+    final control = store.state['control_error'];
+    return _actionError ??
+        (control is String ? control : null) ??
+        _monitorError(_monitor);
+  }
+
+  /// Every notice for the Inputs tab, without duplicates.
+  List<String> get notices => [
+    ?error,
+    if (_configError != null && _configError != error) _configError!,
+  ];
+
+  bool get needsReview => _needsReview;
+  bool get dirty => _dirty;
+  bool get saving => _saving;
+  int get inputCount => _config.channels.length;
+  int get monitoredCount =>
+      _config.channels.where((channel) => channel.enabled).length;
+  bool isMonitored(int index) => _config.channels[index].enabled;
+  double gainDb(int index) => _config.channels[index].gainDb;
+  double pan(int index) => _config.channels[index].pan;
+
+  /// True while the monitor output is running.
+  bool get active => _monitor['active'] == true;
+
+  /// Why monitoring cannot exist on this host at all, or null.
+  String? get unavailableReason =>
+      _outputs.isEmpty && _outputsError != null && !active
+      ? _outputsError
+      : null;
+
+  /// True when this host lists monitor outputs at all.
+  bool get hostCanMonitor => _outputs.isNotEmpty;
+
+  /// Why per-input monitor settings cannot be changed now, or null.
+  String? get editReason {
+    if (!store.connected) return 'Reconnect the recorder computer first.';
+    if (_outputs.isEmpty) {
+      return _outputsError ?? 'No monitor outputs are available on this host.';
+    }
+    if (_config.outputDeviceId.isEmpty) return 'Choose a monitor output first.';
+    return null;
+  }
+
+  /// Sets monitoring for [indexes] without saving; call [apply] afterwards.
+  void setMonitored(Iterable<int> indexes, bool value) => _edit((config) {
+    for (final index in indexes) {
+      if (index >= 0 && index < config.channels.length) {
+        config.channels[index].enabled = value;
+      }
+    }
+  });
+
+  void setGainDb(int index, double value) =>
+      _edit((config) => config.channels[index].gainDb = value);
+
+  void setPan(int index, double value) =>
+      _edit((config) => config.channels[index].pan = value);
+
+  Future<void> apply({bool startAfter = false}) async {
+    if (_disposed) return;
+    if (_config.outputDeviceId.isEmpty) {
+      _startAfterSave = false;
+      notifyListeners();
       return;
     }
     _startAfterSave = _startAfterSave || startAfter;
@@ -118,591 +163,321 @@ class _RecorderMonitorPanelState extends State<RecorderMonitorPanel> {
       _saveAgain = true;
       return;
     }
-    setState(() {
-      _saving = true;
-      _actionError = null;
-    });
+    _saving = true;
+    _actionError = null;
+    notifyListeners();
     var failed = false;
     do {
       _saveAgain = false;
-      await widget.store.command('configure_monitor', {
-        'config': _config!.toJson(),
-      });
-      if (!mounted) return;
-      final error = widget.store.error;
+      await store.command('configure_monitor', {'config': _config.toJson()});
+      if (_disposed) return;
+      final error = store.error;
       if (error != null) {
         failed = true;
         _actionError = error;
         break;
       }
     } while (_saveAgain);
-    if (!mounted) return;
-    setState(() {
-      _saving = false;
-      if (failed) {
-        _dirty = true;
-        _startAfterSave = false;
-      } else {
-        _dirty = false;
-        _needsReview = false;
-        _config?.needsReview = false;
-      }
-    });
-    if (!failed && mounted && _startAfterSave) {
+    if (_disposed) return;
+    _saving = false;
+    if (failed) {
+      _dirty = true;
+      _startAfterSave = false;
+    } else {
+      _dirty = false;
+      _needsReview = false;
+      _config.needsReview = false;
+    }
+    notifyListeners();
+    if (!failed && _startAfterSave) {
       _startAfterSave = false;
       await _start();
     }
   }
 
-  Future<void> _start() async {
-    await widget.store.command('start_monitor');
-    if (!mounted) return;
-    setState(() => _actionError = widget.store.error);
-  }
+  Future<void> _start() => _run('start_monitor');
 
-  Future<void> _stop() async {
-    await widget.store.command('stop_monitor');
-    if (!mounted) return;
-    setState(() => _actionError = widget.store.error);
+  Future<void> stop() => _run('stop_monitor');
+
+  Future<void> _run(String action) async {
+    await store.command(action);
+    if (_disposed) return;
+    _actionError = store.error;
+    notifyListeners();
   }
+}
+
+/// Monitor output tab: output choice, start/stop and master gain. Per-input
+/// settings live in the Inputs grid.
+class RecorderMonitorPanel extends StatelessWidget {
+  const RecorderMonitorPanel({super.key, required this.controller});
+
+  final RecorderMonitorController controller;
 
   @override
-  Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
-    final store = widget.store;
-    final state = store.state;
-    final monitor = state['monitor'] is Map
-        ? Map<String, dynamic>.from(state['monitor'] as Map)
-        : const <String, dynamic>{};
-    final outputs = state['monitor_outputs'] is List
-        ? (state['monitor_outputs'] as List)
-              .whereType<Map>()
-              .map((item) => Map<String, dynamic>.from(item))
-              .toList()
-        : const <Map<String, dynamic>>[];
-    final outputsError = state['monitor_outputs_error'] is String
-        ? state['monitor_outputs_error'] as String
-        : null;
-    final configError = state['monitor_config_error'] is String
-        ? state['monitor_config_error'] as String
-        : null;
-    final names = recorderChannelNames(state);
-    final config = _config!;
-    final active = monitor['active'] == true;
-    final controlError = state['control_error'] is String
-        ? state['control_error'] as String
-        : null;
-    final error = _actionError ?? controlError ?? _monitorError(monitor);
-    final busy =
-        _saving ||
-        store.pending ||
-        state['monitor_pending'] == true ||
-        !store.connected;
-    final endpoint = outputs
-        .where((item) => '${item['id']}' == config.outputDeviceId)
-        .firstOrNull;
-    final enabled = config.channels.where((channel) => channel.enabled).length;
-    final ready = store.connected && enabled > 0 && endpoint != null;
-    final startReason = !store.connected
-        ? 'Reconnect the recorder computer to start monitoring.'
-        : config.channels.isEmpty
-        ? 'Choose an audio interface with inputs in Audio setup.'
-        : outputs.isEmpty
-        ? outputsError ?? 'No monitor outputs are available on this host.'
-        : endpoint == null
-        ? 'Choose a monitor output.'
-        : enabled == 0
-        ? 'Enable at least one input.'
-        : null;
-    final pairs = [
-      for (var start = 0; start + 1 < config.channels.length; start += 2)
-        (start, '${start + 1}–${start + 2}', start ~/ 2),
-    ];
-    final selectedPair = pairs
-        .where(
-          (pair) =>
-              config.channels[pair.$1].enabled &&
-              config.channels[pair.$1 + 1].enabled &&
-              config.channels.where((channel) => channel.enabled).length == 2,
-        )
-        .firstOrNull
-        ?.$3;
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final store = controller.store;
+      final state = store.state;
+      final monitor = controller._monitor;
+      final outputs = controller._outputs;
+      final outputsError = controller._outputsError;
+      final config = controller._config;
+      final active = monitor['active'] == true;
+      final busy =
+          controller._saving ||
+          store.pending ||
+          state['monitor_pending'] == true ||
+          !store.connected;
+      final endpoint = outputs
+          .where((item) => '${item['id']}' == config.outputDeviceId)
+          .firstOrNull;
+      final enabled = controller.monitoredCount;
+      final ready = store.connected && enabled > 0 && endpoint != null;
+      final startReason = !store.connected
+          ? 'Reconnect the recorder computer to start monitoring.'
+          : config.channels.isEmpty
+          ? 'Choose an audio interface with inputs.'
+          : outputs.isEmpty
+          ? outputsError ?? 'No monitor outputs are available on this host.'
+          : endpoint == null
+          ? 'Choose a monitor output.'
+          : enabled == 0
+          ? 'Enable at least one input.'
+          : null;
+      if (outputs.isEmpty && outputsError != null && !active) {
+        return ConsoleStatus(
+          icon: Icons.headset_off,
+          label: 'Monitor output unavailable',
+          detail: outputsError,
+          framed: false,
+        );
+      }
+      return _buildOutput(
+        context,
+        monitor: monitor,
+        outputs: outputs,
+        config: config,
+        endpoint: endpoint,
+        active: active,
+        busy: busy,
+        ready: ready,
+        startReason: startReason,
+        notice: controller.error ?? controller._configError,
+      );
+    },
+  );
 
+  Widget _buildOutput(
+    BuildContext context, {
+    required Map<String, dynamic> monitor,
+    required List<Map<String, dynamic>> outputs,
+    required _MonitorConfig config,
+    required Map<String, dynamic>? endpoint,
+    required bool active,
+    required bool busy,
+    required bool ready,
+    required String? startReason,
+    required String? notice,
+  }) {
+    final detail = endpoint == null
+        ? ''
+        : ', ${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
+              'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz';
+    final showSave = controller._dirty && config.outputDeviceId.isNotEmpty;
+    final save = ConsoleButton(
+      label: controller._saving ? 'Saving' : 'Save settings',
+      size: ConsoleButtonSize.dense,
+      onPressed: busy ? null : controller.apply,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Row(
+          spacing: AppDesign.spaceXs,
           children: [
-            const Expanded(
-              child: ConsoleText(
-                'Input monitoring',
-                role: ConsoleTextRole.sectionTitle,
+            Expanded(
+              child: ConsoleSelect<String>(
+                label: 'Monitor output$detail',
+                value: config.outputDeviceId,
+                expand: true,
+                maxWidth: double.infinity,
+                options: [
+                  const ('', 'Choose an output'),
+                  for (final item in outputs)
+                    ('${item['id']}', '${item['name']}'),
+                ],
+                onChanged: busy || outputs.isEmpty
+                    ? null
+                    : (id) => controller._editAndApply(
+                        (config) => config.outputDeviceId = id,
+                      ),
               ),
             ),
-            if (widget.onClose case final close?)
-              ConsoleIconButton(
-                label: 'Close input monitoring',
-                onPressed: close,
-                child: const Icon(Icons.close),
+            ConsoleIconButton(
+              label: active
+                  ? 'Stop monitoring'
+                  : startReason ?? 'Start monitoring',
+              filled: true,
+              selected: active,
+              onPressed: busy
+                  ? null
+                  : active
+                  ? controller.stop
+                  : ready
+                  ? () => controller.apply(startAfter: true)
+                  : null,
+              child: const Icon(Icons.power_settings_new),
+            ),
+            ConsoleIconButton(
+              label: 'Mute output',
+              filled: true,
+              selected: config.muted,
+              onPressed: busy
+                  ? null
+                  : () => controller._editAndApply(
+                      (config) => config.muted = !config.muted,
+                    ),
+              child: Icon(config.muted ? Icons.volume_off : Icons.volume_up),
+            ),
+            ConsoleIconButton(
+              label: 'Start automatically',
+              filled: true,
+              selected: config.autoStart,
+              onPressed: busy
+                  ? null
+                  : () => controller._editAndApply(
+                      (config) => config.autoStart = !config.autoStart,
+                    ),
+              child: const Icon(Icons.restart_alt),
+            ),
+            Builder(
+              builder: (anchor) => ConsoleIconButton(
+                label: 'Diagnostics',
+                filled: true,
+                onPressed: () => showAnchoredPopover<void>(
+                  anchor,
+                  (_) => _DiagnosticsPopover(store: controller.store),
+                  width: 260,
+                ),
+                child: const Icon(Icons.info_outline),
               ),
+            ),
           ],
         ),
+        if (notice != null) ...[
+          const SizedBox(height: AppDesign.spaceSm),
+          Row(
+            spacing: AppDesign.spaceSm,
+            children: [
+              Expanded(child: RecorderNotice(notice)),
+              if (showSave) save,
+            ],
+          ),
+        ] else if (showSave) ...[
+          const SizedBox(height: AppDesign.spaceSm),
+          Align(alignment: Alignment.centerLeft, child: save),
+        ],
+        const SizedBox(height: AppDesign.spaceMd),
+        ConsolePanel(
+          color: ConsolePalette.of(context).chip,
+          child: MonitorDbSlider(
+            label: 'Master gain',
+            value: config.masterGainDb,
+            enabled: !busy,
+            onChanged: (value) =>
+                controller._edit((config) => config.masterGainDb = value),
+            onChangeEnd: (_) => controller.apply(),
+          ),
+        ),
         const SizedBox(height: AppDesign.spaceSm),
-        ConsoleText(
-          controlError != null
-              ? 'Monitor status is unavailable. Audio may still be running.'
-              : active
-              ? enabled == 0
-                    ? 'Monitoring is active with no inputs enabled.'
-                    : 'Monitoring $enabled ${enabled == 1 ? 'input' : 'inputs'}'
-                          '${endpoint == null ? '' : ' through ${endpoint['name']}'}.'
-              : 'Input monitoring is off. It uses the recorder computer’s audio '
-                    'interface and does not depend on a network mixer.',
-          tone: controlError != null
-              ? ConsoleTextTone.warning
-              : active
-              ? ConsoleTextTone.success
-              : ConsoleTextTone.muted,
-        ),
-        if (error != null) ...[
-          const SizedBox(height: AppDesign.spaceXs),
-          ConsoleText(error, tone: ConsoleTextTone.warning),
-        ],
-        if (configError != null) ...[
-          const SizedBox(height: AppDesign.spaceXs),
-          ConsoleText(configError, tone: ConsoleTextTone.warning),
-        ],
-        const SizedBox(height: AppDesign.spaceMd),
         ConsolePanel(
+          color: ConsolePalette.of(context).chip,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
             children: [
-              const ConsoleText(
-                'Monitor output',
-                role: ConsoleTextRole.rowLabel,
-                weight: FontWeight.w600,
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              ConsoleText(
-                outputs.isEmpty
-                    ? outputsError ?? 'Monitor outputs appear after the host scans the audio interfaces.'
-                    : 'Inputs are mixed to this endpoint at its own sample rate.',
-                role: ConsoleTextRole.caption,
-                tone: outputsError != null && outputs.isEmpty
-                    ? ConsoleTextTone.warning
-                    : ConsoleTextTone.muted,
-              ),
-              const SizedBox(height: AppDesign.spaceSm),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: ConsoleSelect<String>(
-                  label: 'Monitor output',
-                  value: config.outputDeviceId,
-                  options: [
-                    const ('', 'Choose an output'),
-                    for (final item in outputs)
-                      ('${item['id']}', '${item['name']}'),
-                  ],
-                  onChanged: busy || outputs.isEmpty
-                      ? null
-                      : (id) {
-                          _edit((config) => config.outputDeviceId = id);
-                          _apply();
-                        },
-                ),
-              ),
-              if (endpoint != null) ...[
-                const SizedBox(height: AppDesign.spaceXs),
-                ConsoleText(
-                  '${endpoint['channels'] is num ? endpoint['channels'] : '?'} '
-                  'channels, ${endpoint['sample_rate'] is num ? endpoint['sample_rate'] : '?'} Hz',
-                  role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          padding: EdgeInsets.zero,
-          child: Column(
-            children: [
-              ConsolePreferenceRow(
-                label: 'Start automatically',
-                description: 'Resume monitoring when the recorder computer starts OpenFader.',
-                trailing: ConsoleToggle(
-                  label: 'Start monitoring automatically',
-                  value: config.autoStart,
-                  onChanged: busy
-                      ? null
-                      : (value) {
-                          _edit((config) => config.autoStart = value);
-                          _apply();
-                        },
-                ),
-              ),
-              Divider(height: 1, color: p.line),
-              ConsolePreferenceRow(
-                label: 'Mute monitor output',
-                description: 'Keeps the endpoint open and silent.',
-                trailing: ConsoleToggle(
-                  label: 'Mute monitor output',
-                  value: config.muted,
-                  onChanged: busy
-                      ? null
-                      : (value) {
-                          _edit((config) => config.muted = value);
-                          _apply();
-                        },
-                ),
-              ),
-              Divider(height: 1, color: p.line),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceLg,
-                  vertical: AppDesign.spaceSm,
-                ),
-                child: _DbSlider(
-                  label: 'Master gain',
-                  value: config.masterGainDb,
-                  enabled: !busy,
-                  onChanged: (value) =>
-                      _edit((config) => config.masterGainDb = value),
-                  onChangeEnd: (_) => _apply(),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: ConsoleText(
-                      'Levels',
-                      role: ConsoleTextRole.rowLabel,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                  ConsoleText(
-                    active ? 'Live' : 'Idle',
-                    role: ConsoleTextRole.caption,
-                    tone: active
-                        ? ConsoleTextTone.success
-                        : ConsoleTextTone.muted,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
               _PeakMeter(
                 label: 'L',
                 peak: _number(monitor['peak_left']),
                 muted: config.muted,
               ),
-              const SizedBox(height: AppDesign.spaceXs),
               _PeakMeter(
                 label: 'R',
                 peak: _number(monitor['peak_right']),
                 muted: config.muted,
               ),
-              const SizedBox(height: AppDesign.spaceXs),
-              ConsoleText(
-                active
-                    ? 'Peaks are reported by the host output stream.'
-                    : 'Peaks appear while monitoring is active.',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
             ],
           ),
         ),
-        const SizedBox(height: AppDesign.spaceMd),
-        ConsolePanel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
-                children: [
-                  const Expanded(
-                    child: ConsoleText(
-                      'Input channels',
-                      role: ConsoleTextRole.rowLabel,
-                      weight: FontWeight.w600,
-                    ),
-                  ),
-                  ConsoleText(
-                    '$enabled of ${config.channels.length} enabled',
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.muted,
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppDesign.spaceXs),
-              ConsoleText(
-                config.channels.isEmpty
-                    ? 'Choose an audio interface with inputs in Audio setup.'
-                    : 'Every input starts disabled. A stereo pair preset enables '
-                          'that pair only; gains and pans are kept when you '
-                          'change the selection.',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
-              if (_needsReview) ...[
-                const SizedBox(height: AppDesign.spaceXs),
-                const ConsoleText(
-                  'The interface input count changed. Review the channel list, '
-                  'then save the monitor settings.',
-                  role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.warning,
-                ),
-              ],
-              if (config.channels.isNotEmpty) ...[
-                const SizedBox(height: AppDesign.spaceSm),
-                Wrap(
-                  spacing: AppDesign.spaceXs,
-                  runSpacing: AppDesign.spaceXs,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    ConsoleButton(
-                      label: 'All off',
-                      onPressed: busy || enabled == 0
-                          ? null
-                          : () {
-                              _edit((config) {
-                                for (final channel in config.channels) {
-                                  channel.enabled = false;
-                                }
-                              });
-                              _apply();
-                            },
-                    ),
-                    for (final pair in pairs)
-                      ConsoleButton(
-                        label: pair.$2,
-                        selected: selectedPair == pair.$3,
-                        onPressed: busy
-                            ? null
-                            : () {
-                                _edit((config) {
-                                  for (
-                                    var index = 0;
-                                    index < config.channels.length;
-                                    index++
-                                  ) {
-                                    config.channels[index].enabled =
-                                        index == pair.$1 ||
-                                        index == pair.$1 + 1;
-                                  }
-                                });
-                                _apply();
-                              },
-                      ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: AppDesign.spaceXs),
-              for (var index = 0; index < config.channels.length; index++) ...[
-                if (index > 0) Divider(height: 1, color: p.line),
-                _ChannelEditor(
-                  index: index,
-                  name: names[index],
-                  channel: config.channels[index],
-                  busy: busy,
-                  onEnabled: (value) {
-                    _edit((config) {
-                      config.channels[index].enabled = value;
-                    });
-                    _apply();
-                  },
-                  onGain: (value) =>
-                      _edit((config) => config.channels[index].gainDb = value),
-                  onGainEnd: (_) => _apply(),
-                  onPan: (value) =>
-                      _edit((config) => config.channels[index].pan = value),
-                  onPanEnd: (_) => _apply(),
-                ),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppDesign.spaceMd),
-        Align(
-          alignment: Alignment.centerLeft,
-          child: ConsoleButton(
-            label: _showDiagnostics ? 'Hide diagnostics' : 'Diagnostics',
-            icon: Icons.monitor_heart_outlined,
-            selected: _showDiagnostics,
-            onPressed: () =>
-                setState(() => _showDiagnostics = !_showDiagnostics),
-          ),
-        ),
-        if (_showDiagnostics) ...[
-          const SizedBox(height: AppDesign.spaceXs),
-          ConsolePanel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ConsoleText(
-                  'Counters come from the host output stream. Missing values '
-                  'stay blank rather than showing invented telemetry.',
-                  role: ConsoleTextRole.caption,
-                  tone: ConsoleTextTone.muted,
-                ),
-                const SizedBox(height: AppDesign.spaceSm),
-                _DiagnosticRow(
-                  label: 'Dropped frames',
-                  value: _counter(monitor['dropped_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Underrun frames',
-                  value: _counter(monitor['underrun_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Clipped frames',
-                  value: _counter(monitor['clipped_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Queued frames',
-                  value: _counter(monitor['queue_frames']),
-                ),
-                _DiagnosticRow(
-                  label: 'Clock drift',
-                  value: _drift(monitor['drift_ppm']),
-                ),
-              ],
-            ),
-          ),
-        ],
-        const SizedBox(height: AppDesign.spaceMd),
-        Wrap(
-          spacing: AppDesign.spaceSm,
-          runSpacing: AppDesign.spaceXs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ConsoleButton(
-              label: active ? 'Stop monitoring' : 'Start monitoring',
-              variant: active
-                  ? ConsoleButtonVariant.danger
-                  : ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: busy
-                  ? null
-                  : active
-                  ? _stop
-                  : ready
-                  ? () => _apply(startAfter: true)
-                  : null,
-            ),
-            if (_dirty && config.outputDeviceId.isNotEmpty)
-              ConsoleButton(
-                label: _saving ? 'Saving…' : 'Save settings',
-                size: ConsoleButtonSize.regular,
-                onPressed: busy ? null : _apply,
-              ),
-          ],
-        ),
-        if (startReason != null && !active) ...[
-          const SizedBox(height: AppDesign.spaceXs),
-          ConsoleText(
-            startReason,
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ],
       ],
     );
   }
 }
 
-class _ChannelEditor extends StatelessWidget {
-  const _ChannelEditor({
-    required this.index,
-    required this.name,
-    required this.channel,
-    required this.busy,
-    required this.onEnabled,
-    required this.onGain,
-    required this.onGainEnd,
-    required this.onPan,
-    required this.onPanEnd,
-  });
-
-  final int index;
-  final String? name;
-  final _MonitorChannel channel;
-  final bool busy;
-  final ValueChanged<bool> onEnabled;
-  final ValueChanged<double> onGain;
-  final ValueChanged<double> onGainEnd;
-  final ValueChanged<double> onPan;
-  final ValueChanged<double> onPanEnd;
+class _DiagnosticsPopover extends StatelessWidget {
+  const _DiagnosticsPopover({required this.store});
+  final RecorderStore store;
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceSm),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: ConsoleText(
-                  name == null || name!.isEmpty
-                      ? 'Input ${index + 1}'
-                      : '${index + 1}, $name',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  tone: channel.enabled
-                      ? ConsoleTextTone.normal
-                      : ConsoleTextTone.muted,
-                ),
-              ),
-              const SizedBox(width: AppDesign.spaceSm),
-              ConsoleToggle(
-                label: 'Monitor input ${index + 1}',
-                value: channel.enabled,
-                onChanged: busy ? null : onEnabled,
-              ),
-            ],
-          ),
-          if (channel.enabled) ...[
-            const SizedBox(height: AppDesign.spaceXs),
-            _DbSlider(
-              label: 'Gain',
-              value: channel.gainDb,
-              enabled: !busy,
-              onChanged: onGain,
-              onChangeEnd: onGainEnd,
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: store,
+    builder: (context, _) {
+      final monitor = store.state['monitor'] is Map
+          ? store.state['monitor'] as Map
+          : const <String, dynamic>{};
+      return Padding(
+        padding: AppDesign.panelPadding,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (label, key) in const [
+              ('Dropped', 'dropped_frames'),
+              ('Underrun', 'underrun_frames'),
+              ('Clipped', 'clipped_frames'),
+              ('Queued', 'queue_frames'),
+            ])
+              _DiagnosticRow(label: label, value: _counter(monitor[key])),
+            _DiagnosticRow(
+              label: 'Clock drift',
+              value: _drift(monitor['drift_ppm']),
             ),
-            _PanSlider(
-              value: channel.pan,
-              enabled: !busy,
-              onChanged: onPan,
-              onChangeEnd: onPanEnd,
-            ),
-          ] else
-            Padding(
-              padding: const EdgeInsets.only(top: AppDesign.spaceXs),
-              child: ConsoleText(
-                'Off',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.subtle,
-              ),
-            ),
-        ],
-      ),
-    );
-  }
+          ],
+        ),
+      );
+    },
+  );
 }
 
-class _DbSlider extends StatelessWidget {
-  const _DbSlider({
+/// A problem the user should read, shown in body text with an icon rather
+/// than in a warning colour.
+class RecorderNotice extends StatelessWidget {
+  const RecorderNotice(this.message, {super.key});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    liveRegion: true,
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: AppDesign.spaceSm,
+      children: [
+        Icon(
+          Icons.info_outline,
+          size: AppDesign.sectionTitle,
+          color: ConsolePalette.of(context).mutedText,
+        ),
+        Expanded(child: ConsoleText(message)),
+      ],
+    ),
+  );
+}
+
+class MonitorDbSlider extends StatelessWidget {
+  const MonitorDbSlider({
+    super.key,
     required this.label,
     required this.value,
     required this.onChanged,
@@ -722,45 +497,27 @@ class _DbSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = value.clamp(_min, _max).toDouble();
-    return Row(
-      children: [
-        SizedBox(
-          width: 72,
-          child: ConsoleText(
-            label,
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
-        Expanded(
-          child: _sliderTheme(
-            context,
-            Slider(
-              value: clamped,
-              min: _min,
-              max: _max,
-              label: '${clamped.toStringAsFixed(1)} dB',
-              onChanged: enabled ? onChanged : null,
-              onChangeEnd: onChangeEnd,
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 64,
-          child: ConsoleText(
-            '${clamped.toStringAsFixed(1)} dB',
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-            textAlign: TextAlign.right,
-          ),
-        ),
-      ],
+    final text = '${clamped.toStringAsFixed(1)} dB';
+    return ConsoleSlider(
+      label: label,
+      value: clamped,
+      min: _min,
+      max: _max,
+      text: text,
+      inline: true,
+      fillFromStart: true,
+      resetValue: 0,
+      enabled: enabled,
+      onChanged: onChanged,
+      onChangeEnd: onChangeEnd,
+      trailing: _SliderValue(text),
     );
   }
 }
 
-class _PanSlider extends StatelessWidget {
-  const _PanSlider({
+class MonitorPanSlider extends StatelessWidget {
+  const MonitorPanSlider({
+    super.key,
     required this.value,
     required this.onChanged,
     this.onChangeEnd,
@@ -775,60 +532,38 @@ class _PanSlider extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final clamped = value.clamp(-1.0, 1.0).toDouble();
-    return Row(
-      children: [
-        const SizedBox(
-          width: 72,
-          child: ConsoleText(
-            'Pan',
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
-        ),
-        Expanded(
-          child: _sliderTheme(
-            context,
-            Slider(
-              value: clamped,
-              min: -1,
-              max: 1,
-              label: _panLabel(clamped),
-              onChanged: enabled ? onChanged : null,
-              onChangeEnd: onChangeEnd,
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 64,
-          child: ConsoleText(
-            _panLabel(clamped),
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-            textAlign: TextAlign.right,
-          ),
-        ),
-      ],
+    final text = _panLabel(clamped);
+    return ConsoleSlider(
+      label: 'Pan',
+      value: clamped,
+      min: -1,
+      max: 1,
+      text: text,
+      inline: true,
+      pan: true,
+      resetValue: 0,
+      enabled: enabled,
+      onChanged: onChanged,
+      onChangeEnd: onChangeEnd,
+      trailing: _SliderValue(text),
     );
   }
 }
 
-Widget _sliderTheme(BuildContext context, Widget slider) {
-  final p = ConsolePalette.of(context);
-  return SliderTheme(
-    data: SliderTheme.of(context).copyWith(
-      trackHeight: 3,
-      activeTrackColor: p.accent,
-      inactiveTrackColor: p.lineCtl,
-      thumbColor: p.accent,
-      overlayColor: p.accent.withValues(alpha: .12),
-      valueIndicatorColor: p.chip,
-      valueIndicatorTextStyle: consoleTextStyle(
-        context,
-        ConsoleTextRole.caption,
-        tone: ConsoleTextTone.normal,
-      ),
+class _SliderValue extends StatelessWidget {
+  const _SliderValue(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: AppDesign.touchTarget + AppDesign.spaceLg,
+    child: ConsoleText(
+      text,
+      role: ConsoleTextRole.caption,
+      weight: FontWeight.w600,
+      textAlign: TextAlign.right,
+      maxLines: 1,
     ),
-    child: slider,
   );
 }
 

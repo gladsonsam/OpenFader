@@ -8,12 +8,7 @@ impl XAirDriver {
     /// trigger semantic itself is UNVERIFIED-ON-RIG (no solo was active to
     /// clear during the single live fire, 2026-10-18).
     pub async fn clear_solo(&self) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(addrs::CLEAR_SOLO, vec![OscType::Int(1)])
-            .await
+        self.send_one(addrs::CLEAR_SOLO, OscType::Int(1)).await
     }
 
     /// Live solo bank in ONE query (`/-stat/solosw` int args, 1 per
@@ -60,12 +55,7 @@ impl XAirDriver {
 
     /// Solo dim switch. Same verified leaf as [`Self::get_solo_dim`].
     pub async fn set_solo_dim(&self, dim: bool) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(solo::SOLO_DIM, vec![codec::bool_arg(dim)])
-            .await
+        self.send_one(solo::SOLO_DIM, codec::bool_arg(dim)).await
     }
 
     /// Solo mute switch (`/config/solo/mute`). Same verification as
@@ -78,12 +68,7 @@ impl XAirDriver {
 
     /// Solo mute switch. Same verified leaf as [`Self::get_solo_mute`].
     pub async fn set_solo_mute(&self, mute: bool) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(solo::SOLO_MUTE, vec![codec::bool_arg(mute)])
-            .await
+        self.send_one(solo::SOLO_MUTE, codec::bool_arg(mute)).await
     }
 
     /// Solo headphone level (`/config/solo/level`, wire float `0..1`).
@@ -97,12 +82,7 @@ impl XAirDriver {
     /// Solo headphone level. Validated locally (`0..=1`) before any I/O.
     pub async fn set_solo_level(&self, level: f32) -> anyhow::Result<()> {
         let wire = solo::level_to_wire(level)?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(solo::SOLO_LEVEL, vec![OscType::Float(wire)])
-            .await
+        self.send_one(solo::SOLO_LEVEL, OscType::Float(wire)).await
     }
 
     /// Solo headphone source (`/config/solo/source`, int `0..=14`).
@@ -116,12 +96,7 @@ impl XAirDriver {
     /// Solo headphone source. Validated locally (`0..=14`) before any I/O.
     pub async fn set_solo_source(&self, source: u8) -> anyhow::Result<()> {
         let arg = solo::source_to_arg(source)?;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(solo::SOLO_SOURCE, vec![arg])
-            .await
+        self.send_one(solo::SOLO_SOURCE, arg).await
     }
 
     /// Per-channel solo via the `/-stat/solosw` switch bank: live-verified
@@ -138,12 +113,7 @@ impl XAirDriver {
         );
         let ch = self.solo_index(strip)? + 1;
         let addr = format!("{}/{ch:02}", addrs::SOLO_SW);
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![OscType::Int(i32::from(soloed))])
-            .await
+        self.send_one(&addr, OscType::Int(i32::from(soloed))).await
     }
 
     /// Recheck current coupled members immediately before the UDP write.

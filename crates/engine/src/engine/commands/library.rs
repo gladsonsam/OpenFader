@@ -110,8 +110,7 @@ impl Engine {
                 let overrode = self
                     .recall_full(&stored, fade_ms, None, writer, out)
                     .await?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 self.push_state_with_by(writer, out).await;
                 if overrode.is_empty() {
                     Ok(None)
@@ -159,8 +158,7 @@ impl Engine {
                 let overrode = self
                     .recall_full(&scene, fade_ms, scope.as_ref(), writer, out)
                     .await?;
-                self.note_write(writer);
-                self.touch_holder_locks(writer);
+                self.note_writer_activity(writer);
                 *self.scenes_current.write().unwrap() = Some(n);
                 self.push_state_with_by(writer, out).await;
                 out.push(self.scenes_message());

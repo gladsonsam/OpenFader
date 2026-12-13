@@ -44,11 +44,7 @@ impl XAirDriver {
     }
 
     pub async fn set_aux_fader(&self, value: f32) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(addrs::RTN_AUX_FADER, vec![osc::fader_arg(value)])
+        self.send_one(addrs::RTN_AUX_FADER, osc::fader_arg(value))
             .await
     }
 
@@ -59,12 +55,7 @@ impl XAirDriver {
     }
 
     pub async fn set_aux_mute(&self, muted: bool) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(addrs::RTN_AUX_ON, vec![osc::on_arg(muted)])
-            .await
+        self.send_one(addrs::RTN_AUX_ON, osc::on_arg(muted)).await
     }
 
     pub async fn get_aux_name(&self) -> anyhow::Result<String> {
@@ -77,11 +68,7 @@ impl XAirDriver {
     }
 
     pub async fn set_aux_name(&self, name: &str) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(addrs::RTN_AUX_NAME, vec![OscType::String(name.to_string())])
+        self.send_one(addrs::RTN_AUX_NAME, OscType::String(name.to_string()))
             .await
     }
 
@@ -184,11 +171,7 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(addrs::MAIN_FADER, vec![osc::fader_arg(value)])
+        self.send_one(addrs::MAIN_FADER, osc::fader_arg(value))
             .await
     }
 
@@ -203,12 +186,7 @@ impl XAirDriver {
     /// (rig-verified XR18 FW 1.20, 2026-10-18: reads `1`).
     pub(super) async fn driver_set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
         let _main_lane = self.main_mute_write.lock().await;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .unwrap()
-            .send(addrs::MAIN_ON, vec![osc::on_arg(muted)])
-            .await
+        self.send_one(addrs::MAIN_ON, osc::on_arg(muted)).await
     }
 
     pub(super) async fn driver_get_main_mute(&self) -> anyhow::Result<bool> {

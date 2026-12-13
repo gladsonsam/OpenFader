@@ -13,18 +13,18 @@ pub(super) const GLOBAL_COUNT: u32 = 107;
 /// The transport owns no model addresses or permissive Boolean coercion.
 pub(super) fn register_admission(session: &MackieSession) {
     let mut bools = BTreeSet::new();
-    let mut tables = (0..crate::strips::STRIP_COUNT as u16)
-        .filter_map(|strip| {
-            crate::strips::resolve(openfader_core::StripId(strip))
+    let tables = crate::strips::topology()
+        .into_iter()
+        .filter_map(|family| {
+            crate::strips::resolve(openfader_core::StripId(family.first as u16))
                 .ok()
                 .map(|(table, _)| table)
         })
-        .collect::<Vec<_>>();
-    tables.extend([
-        crate::addrs::dl32s_main(),
-        crate::addrs::dl32s_subgroups(),
-        crate::addrs::dl32s_auxmasters(),
-    ]);
+        .chain([
+            crate::addrs::dl32s_main(),
+            crate::addrs::dl32s_subgroups(),
+            crate::addrs::dl32s_auxmasters(),
+        ]);
     for table in tables {
         for channel in 1..=table.count {
             for field in table

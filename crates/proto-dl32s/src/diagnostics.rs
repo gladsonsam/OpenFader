@@ -10,29 +10,29 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+fn hex_words(words: &[u32]) -> String {
+    words
+        .iter()
+        .map(|word| format!("{word:08x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 fn value_label(kind: u8, address: u32) -> Option<String> {
     if kind != VALUE_TYPE_PARAM {
         return None;
     }
-    let map = addrs::get_map("dl32s").ok()?;
-    std::iter::once(&map.inputs)
-        .chain(map.blocks.values())
-        .find_map(|block| {
-            let offset = address.checked_sub(block.base)?;
-            if offset >= block.count * block.stride {
-                return None;
-            }
-            let field = block
-                .fields
-                .iter()
-                .find(|field| field.offset == offset % block.stride)?;
-            Some(format!(
-                "{} {} · {}",
-                block.name,
-                offset / block.stride + 1,
-                field.label
-            ))
-        })
+    [
+        addrs::dl32s_inputs(),
+        addrs::dl32s_auxmasters(),
+        addrs::dl32s_main(),
+        addrs::dl32s_subgroups(),
+    ]
+    .into_iter()
+    .find_map(|block| {
+        let (index, field) = block.locate(address)?;
+        Some(format!("{} {} · {}", block.name, index + 1, field.label))
+    })
 }
 
 fn row(key: String, label: Option<String>, value: String, pending: bool) -> Value {
@@ -44,7 +44,7 @@ impl Dl32sDriver {
     pub(super) async fn read_identity(&self) -> anyhow::Result<MixerInfo> {
         let addr = self.addr.lock().await.clone().unwrap_or_default();
         let name = if let Ok(guard) = self.session().await {
-            let session = guard.as_ref().expect("checked above");
+            let session = &*guard;
             if let Some(body) = session.received_info(3) {
                 MackieSession::info_string(&body)
             } else {
@@ -67,7 +67,7 @@ impl Dl32sDriver {
     pub async fn read_diagnostics(&self, offset: usize, limit: usize) -> anyhow::Result<Value> {
         let generation = self.generation.load(Ordering::Acquire);
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above").clone();
+        let session = std::sync::Arc::clone(&guard);
         drop(guard);
         if offset == 0 {
             let mut information = Vec::new();
@@ -94,21 +94,13 @@ impl Dl32sDriver {
                             format!("enabled={enabled}, IP={ip}, mask={mask}, gateway={gateway}")
                         },
                     ),
-                    18 => session.get_network_config(INFO_TIMEOUT).await.map(|words| {
-                        words
-                            .iter()
-                            .map(|word| format!("{word:08x}"))
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                    }),
+                    18 => session
+                        .get_network_config(INFO_TIMEOUT)
+                        .await
+                        .map(|words| hex_words(&words)),
                     19 => session.site_survey(INFO_TIMEOUT).await.map(|rows| {
                         rows.iter()
-                            .map(|row| {
-                                row.iter()
-                                    .map(|word| format!("{word:08x}"))
-                                    .collect::<Vec<_>>()
-                                    .join(" ")
-                            })
+                            .map(|row| hex_words(row))
                             .collect::<Vec<_>>()
                             .join("; ")
                     }),
@@ -135,14 +127,11 @@ impl Dl32sDriver {
             native.device_information = information;
         }
         let snapshot = session.received_state();
-        let native = self
-            .native
-            .lock()
-            .map_err(|_| anyhow::anyhow!("diagnostics unavailable"))?;
-        anyhow::ensure!(
-            native.generation == generation && native.view.connected,
-            "Diagnostic connection changed"
-        );
+        let native = self.native_at(
+            generation,
+            "diagnostics unavailable",
+            "Diagnostic connection changed",
+        )?;
         let mut rows: Vec<Value> = native
             .device_information
             .iter()

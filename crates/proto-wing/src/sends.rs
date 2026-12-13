@@ -86,17 +86,7 @@ pub fn definitions() -> &'static [ParamDef] {
             } else {
                 super::presentation::SENDS
             };
-            defs.push(ParamDef {
-                id: id.pre,
-                label: "Pre-fader",
-                kind: ParamKind::Bool,
-                scope: ParamScope::Channel,
-                scopes: source,
-                min: 0.,
-                max: 1.,
-                unit: "",
-                default: ParamDefault::Bool(false),
-            });
+            defs.push(super::presentation::bool_def(id.pre, "Pre-fader", source));
             if id.slot <= 16 {
                 continue;
             }
@@ -116,17 +106,7 @@ pub fn definitions() -> &'static [ParamDef] {
                 unit: "dB",
                 default: ParamDefault::Float(-144.),
             });
-            defs.push(ParamDef {
-                id: id.on,
-                label: "Send on",
-                kind: ParamKind::Bool,
-                scope: ParamScope::Channel,
-                scopes: source,
-                min: 0.,
-                max: 1.,
-                unit: "",
-                default: ParamDefault::Bool(false),
-            });
+            defs.push(super::presentation::bool_def(id.on, "Send on", source));
             if id.slot <= 24 {
                 defs.push(ParamDef {
                     id: id.pan,

@@ -24,6 +24,15 @@ fn main() {
         }
         value
     }
+    /// Best-effort stage reports while preparing or committing a take.
+    fn progress(generation: u64, seq: Option<u64>) -> impl Fn(&str) {
+        move |stage| {
+            let _ = send(with_seq(
+                json!({"state":"PROGRESS","generation":generation,"stage":stage}),
+                seq,
+            ));
+        }
+    }
     fn run() -> io::Result<()> {
         let mut lines = io::stdin().lock().lines();
         let first = lines
@@ -86,12 +95,7 @@ fn main() {
             service.load_take(id)?;
             service.prepare_playback()?;
         } else {
-            service.prepare_capture_with(|stage| {
-                let _ = send(with_seq(
-                    json!({"state":"PROGRESS","generation":generation,"stage":stage}),
-                    prepare_seq,
-                ));
-            })?;
+            service.prepare_capture_with(progress(generation, prepare_seq))?;
         }
         send(with_seq(
             json!({"state":"READY","generation":generation}),
@@ -136,24 +140,14 @@ fn main() {
                             .unwrap_or_default();
                         service.set_capture_sources(sources)?;
                         if !prepared {
-                            service.prepare_capture_with(|stage| {
-                                let _ = send(with_seq(
-                                    json!({"state":"PROGRESS","generation":generation,"stage":stage}),
-                                    seq,
-                                ));
-                            })?;
+                            service.prepare_capture_with(progress(generation, seq))?;
                             prepared = true;
                         }
                         service.commit_capture_with_channels_progress(
                             id,
                             name,
                             channel_names.as_deref(),
-                            |stage| {
-                                let _ = send(with_seq(
-                                    json!({"state":"PROGRESS","generation":generation,"stage":stage}),
-                                    seq,
-                                ));
-                            },
+                            progress(generation, seq),
                         )?;
                         prepared = false;
                         Ok(())
@@ -268,6 +262,20 @@ fn main() {
                             "generation":generation,
                             "error":error,
                             "monitor":monitor_json(&service),
+                        }),
+                        seq,
+                    ))?;
+                }
+                Some("start_meter") if !playback => {
+                    // Run the already prepared input so status reports live
+                    // input peaks during setup. Nothing is recorded or played.
+                    let error = service.start_input_meter().err().map(|e| e.to_string());
+                    send(with_seq(
+                        json!({
+                            "state":"METER",
+                            "generation":generation,
+                            "error":error,
+                            "status":service.status(),
                         }),
                         seq,
                     ))?;

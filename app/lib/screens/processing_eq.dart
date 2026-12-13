@@ -330,6 +330,7 @@ class _EqTabState extends State<_EqTab> {
     final p = ConsolePalette.of(context);
     Widget cell(int band, String text) {
       final selected = eq.selectedBand == band;
+      final color = p.bandColor(band);
       return Expanded(
           child: Semantics(
               button: true,
@@ -345,7 +346,7 @@ class _EqTabState extends State<_EqTab> {
                           minHeight: AppDesign.touchTarget),
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                          color: selected ? p.bandColor(band) : null,
+                          color: selected ? color : null,
                           borderRadius: AppDesign.radius),
                       child: Text(text,
                           maxLines: 1,
@@ -355,7 +356,7 @@ class _EqTabState extends State<_EqTab> {
                               weight: FontWeight.w600)
                               .copyWith(
                                   color: selected
-                                      ? p.inkOn(p.bandColor(band))
+                                      ? p.inkOn(color)
                                       : p.mutedText))))));
     }
 
@@ -481,12 +482,8 @@ class _EqTabState extends State<_EqTab> {
                                 widget.onFocus(_eqGainFocus(store, band));
                               },
                               onNode: (band, f, g) {
-                                if (band == 0) {
-                                  store.setEqParam(0, 'f', f);
-                                } else {
-                                  store.setEqParam(band, 'f', f);
-                                  store.setEqParam(band, 'g', g);
-                                }
+                                store.setEqParam(band, 'f', f);
+                                if (band != 0) store.setEqParam(band, 'g', g);
                                 widget.onFocus(eqFreqFocus(store, band));
                               },
                               onQ: (band, q) {
@@ -514,6 +511,13 @@ class _EqTabState extends State<_EqTab> {
     const minPanelWidth = AppDesign.touchTarget * 3 +
         AppDesign.spaceSm * 2 +
         AppDesign.spaceMd * 2;
+    Widget onButton(String leaf, String semanticsLabel) => _ProcessingButton(
+        label: 'On',
+        active: store.paramBool(leaf) == true,
+        semanticsLabel: semanticsLabel,
+        onTap: store.supports(leaf)
+            ? () => store.cmdParam(leaf, store.paramBool(leaf) != true)
+            : null);
     return LayoutBuilder(builder: (context, bounds) {
       final scale = bounds.maxWidth / 1443;
       final panels = eq.bands.length + (hasHpf ? 1 : 0);
@@ -591,14 +595,7 @@ class _EqTabState extends State<_EqTab> {
                   label: 'High cut',
                   section: 'Input filters',
                   onFocus: widget.onFocus,
-                  trailing: _ProcessingButton(
-                      label: 'On',
-                      active: store.paramBool('provider:hcf_on') == true,
-                      semanticsLabel: 'High cut enabled',
-                      onTap: store.supports('provider:hcf_on')
-                          ? () => store.cmdParam('provider:hcf_on',
-                              store.paramBool('provider:hcf_on') != true)
-                          : null)),
+                  trailing: onButton('provider:hcf_on', 'High cut enabled')),
               const SizedBox(height: 7),
               _ParameterChoices(
                   store: store,
@@ -622,14 +619,7 @@ class _EqTabState extends State<_EqTab> {
                         onChanged: (value) =>
                             store.cmdParam('provider:filter_model', value))),
                 const SizedBox(width: 8),
-                _ProcessingButton(
-                    label: 'On',
-                    active: store.paramBool('provider:filter_on') == true,
-                    semanticsLabel: 'Tool filter enabled',
-                    onTap: store.supports('provider:filter_on')
-                        ? () => store.cmdParam('provider:filter_on',
-                            store.paramBool('provider:filter_on') != true)
-                        : null),
+                onButton('provider:filter_on', 'Tool filter enabled'),
               ]),
               for (final control in const [
                 ('provider:filter_tilt', 'Tilt'),

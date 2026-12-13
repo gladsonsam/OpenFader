@@ -23,9 +23,7 @@ mod show_library;
 pub mod soundcheck;
 pub mod source;
 pub(crate) use catalogue::capabilities;
-pub use processors::{
-    validate_complete_native_processor_snapshot, validate_native_processor_snapshot,
-};
+pub use processors::validate_complete_native_processor_snapshot;
 pub use routing::ROUTING_GROUPS;
 
 use lifecycle::Link;
@@ -78,6 +76,13 @@ impl WingDriver {
             .firmware
             .strip_prefix("3.0")
             .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['.', '-', '+', ' ']))
+    }
+    /// Advance the native barrier under the cache lock and drop cached proof.
+    pub(crate) fn invalidate_native(&self) {
+        let mut cache = self.color_domains.lock().unwrap();
+        self.native_revision
+            .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+        cache.clear();
     }
     pub fn param_scopes() -> Vec<(&'static str, &'static [openfader_core::StripKind])> {
         presentation::scopes()

@@ -1,9 +1,7 @@
 import 'dart:async';
-import 'dart:ui' show Color;
 
 import 'package:flutter/foundation.dart';
 
-import '../palette.dart';
 import '../engine.dart';
 import '../core/channel_name.dart';
 import '../core/mixer_provider_policy.dart';
@@ -118,10 +116,7 @@ class MixerController extends ChangeNotifier {
 
   /// Readout focus is independent of strip selection. Focus changes rebuild
   /// only the toolbar; control writes retain their existing store behavior.
-  final readoutFocus = ValueNotifier<MixerReadoutFocus>((
-    key: null,
-    control: MixerReadoutControl.volume,
-  ));
+  final readoutFocus = ValueNotifier<MixerReadoutFocus>(_noFocus);
 
   MixerChannel? get readoutChannel {
     final key = readoutFocus.value.key;
@@ -134,6 +129,19 @@ class MixerController extends ChangeNotifier {
 
   void _focusReadout(MixerChannel ch, MixerReadoutControl control) {
     readoutFocus.value = (key: ch.key, control: control);
+  }
+
+  static const MixerReadoutFocus _noFocus =
+      (key: null, control: MixerReadoutControl.volume);
+
+  /// Drop readout focus on a strip the current surface no longer has.
+  void _dropMissingFocus() {
+    final focusKey = readoutFocus.value.key;
+    if (focusKey != null &&
+        focusKey != 'master' &&
+        !store.strips.any((s) => s.key == focusKey)) {
+      readoutFocus.value = _noFocus;
+    }
   }
 
   int _page = 0;
@@ -158,11 +166,6 @@ class MixerController extends ChangeNotifier {
   }
   bool get demo => store.engine.driver == 'sim';
   bool get connected => store.engine.connected;
-  String get connectionLabel => demo
-      ? 'Demo'
-      : connected
-      ? (store.engine.model.isEmpty ? 'Connected' : store.engine.model)
-      : 'Disconnected';
   String get connectionDisplayName {
     final model = store.engine.model.trim();
     // Use the identity reported by the provider. One protocol can serve
@@ -187,18 +190,35 @@ class MixerController extends ChangeNotifier {
       )
       .firstOrNull;
 
-  List<Strip> get _surfaceStrips {
-    final strips = store.strips.where((s) => s.key != 'main').toList();
-    final visible = strips.map((s) => s.ch).toSet();
-    return strips
-        .where((s) {
-          final pair = _linkedPair(s.ch);
-          return pair == null ||
-              pair.last != s.ch ||
-              !visible.contains(pair.first);
-        })
-        .toList(growable: false);
+  /// Stereo-link collapse: a linked secondary drops out only when its
+  /// primary is also among [present].
+  List<Strip> _collapseLinked(List<Strip> strips) {
+    final present = strips.map((s) => s.ch).toSet();
+    return strips.where((s) {
+      final pair = _linkedPair(s.ch);
+      return pair == null || pair.last != s.ch || !present.contains(pair.first);
+    }).toList(growable: false);
   }
+
+  /// Saved keys resolved to visible live strips in saved order. Unknown keys
+  /// (desk reconfigured since the layout was saved) are ignored; duplicates
+  /// collapse to first occurrence.
+  List<Strip> _stripsForKeys(Iterable<String> keys) {
+    final byKey = {
+      for (final s in store.engine.strips)
+        if (s.key != 'main' && store.isMixerStripVisible(s)) s.key: s,
+    };
+    final picked = <Strip>[];
+    for (final key in keys) {
+      final strip = byKey[key];
+      if (strip == null || picked.any((s) => s.key == key)) continue;
+      picked.add(strip);
+    }
+    return _collapseLinked(picked);
+  }
+
+  List<Strip> get _surfaceStrips =>
+      _collapseLinked(store.strips.where((s) => s.key != 'main').toList());
 
   /// Active custom layer for this mixer connection, or the built-in All
   /// layer. The selection is scoped to the connection, so changing mixers,
@@ -265,14 +285,6 @@ class MixerController extends ChangeNotifier {
         (key: strip.key, name: strip.name.isEmpty ? strip.key : strip.name),
   ];
 
-  List<LayerChannelOption> get addableLayerChannels {
-    final present = editableChannelKeys.toSet();
-    return [
-      for (final option in layerChannels)
-        if (!present.contains(option.key)) option,
-    ];
-  }
-
   LayerChannelOption? channelOptionFor(String key) {
     for (final option in layerChannels) {
       if (option.key == key) return option;
@@ -304,30 +316,8 @@ class MixerController extends ChangeNotifier {
 
   /// Resolve saved keys to live mixer strips in saved order. Used by the
   /// in-place layout editor so a draft can render before anything is saved.
-  List<MixerChannel> channelsForKeys(Iterable<String> keys) {
-    final byKey = {
-      for (final strip in store.engine.strips)
-        if (strip.key != 'main') strip.key: strip,
-    };
-    final picked = <Strip>[];
-    for (final key in keys) {
-      final strip = byKey[key];
-      if (strip == null ||
-          !store.isMixerStripVisible(strip) ||
-          picked.any((candidate) => candidate.key == key)) {
-        continue;
-      }
-      picked.add(strip);
-    }
-    final present = picked.map((strip) => strip.ch).toSet();
-    return [
-      for (final strip in picked)
-        if (_linkedPair(strip.ch) == null ||
-            _linkedPair(strip.ch)!.last != strip.ch ||
-            !present.contains(_linkedPair(strip.ch)!.first))
-          _channel(strip),
-    ];
-  }
+  List<MixerChannel> channelsForKeys(Iterable<String> keys) =>
+      _stripsForKeys(keys).map(_channel).toList();
 
   /// Re-merge a visible order with the raw saved order so keys the current
   /// desk cannot resolve keep their place during reordering.
@@ -356,30 +346,7 @@ class MixerController extends ChangeNotifier {
   /// strips. The All layer keeps today's bank paging behavior unchanged.
   List<Strip> get _effectiveStrips {
     final layer = activeLayer;
-    if (layer.isAll) return _surfaceStrips;
-    final byKey = {
-      for (final s in store.engine.strips)
-        if (s.key != 'main' && store.isMixerStripVisible(s)) s.key: s,
-    };
-    final picked = <Strip>[];
-    for (final key in layer.channelKeys) {
-      final strip = byKey[key];
-      // Unknown keys (desk reconfigured since the layer was saved) are
-      // ignored; duplicates collapse to first occurrence.
-      if (strip == null || picked.any((s) => s.key == key)) continue;
-      picked.add(strip);
-    }
-    // Preserve stereo-link collapse with layer-local visibility: a linked
-    // secondary drops out only when its primary is also in the layer.
-    final present = picked.map((s) => s.ch).toSet();
-    return picked
-        .where((s) {
-          final pair = _linkedPair(s.ch);
-          return pair == null ||
-              pair.last != s.ch ||
-              !present.contains(pair.first);
-        })
-        .toList(growable: false);
+    return layer.isAll ? _surfaceStrips : _stripsForKeys(layer.channelKeys);
   }
 
   /// Custom layers page by their own density; All keeps the configured size.
@@ -509,14 +476,6 @@ class MixerController extends ChangeNotifier {
 
   int? get masterIdentityChannel => _masterStrip?.ch;
 
-  /// Resolve the selected destination's native colour with the same fallback
-  /// used by its nameplate, including providers' explicit uncoloured choice.
-  Color masterColor(ConsolePalette palette) {
-    final choice = master.colorChoice;
-    if (choice == null) return palette.bus;
-    return choice.rgb == null ? palette.panel : Color(0xff000000 | choice.rgb!);
-  }
-
   MixerChannel get master => masterFor(personalMix: false);
 
   MixerChannel masterFor({required bool personalMix}) {
@@ -582,7 +541,7 @@ class MixerController extends ChangeNotifier {
       _driver = store.engine.driver;
       _selectedKey = null;
       _monitorKey = null;
-      readoutFocus.value = (key: null, control: MixerReadoutControl.volume);
+      readoutFocus.value = _noFocus;
       _page = 0;
       _restoredSelectionToken = null;
     }
@@ -615,13 +574,7 @@ class MixerController extends ChangeNotifier {
       _selectedKey = channels.firstOrNull?.key;
     }
     _selectedKey ??= channels.firstOrNull?.key;
-    final focusKey = readoutFocus.value.key;
-    if (focusKey != null &&
-        focusKey != 'master' &&
-        !_isPinned(focusKey) &&
-        !store.strips.any((s) => s.key == focusKey)) {
-      readoutFocus.value = (key: null, control: MixerReadoutControl.volume);
-    }
+    _dropMissingFocus();
     notifyListeners();
   }
 
@@ -735,13 +688,7 @@ class MixerController extends ChangeNotifier {
         !_effectiveStrips.any((s) => s.key == _selectedKey)) {
       _selectedKey = channels.firstOrNull?.key;
     }
-    final focusKey = readoutFocus.value.key;
-    if (focusKey != null &&
-        focusKey != 'master' &&
-        !_isPinned(focusKey) &&
-        !store.strips.any((s) => s.key == focusKey)) {
-      readoutFocus.value = (key: null, control: MixerReadoutControl.volume);
-    }
+    _dropMissingFocus();
     notifyListeners();
   }
 
@@ -979,6 +926,10 @@ class MixerController extends ChangeNotifier {
     _page = 0;
     await _rememberSelection(key);
     store.setBank(key);
+    _selectFirst();
+  }
+
+  void _selectFirst() {
     final first = channels.firstOrNull;
     if (first != null) select(first);
     notifyListeners();
@@ -1003,9 +954,7 @@ class MixerController extends ChangeNotifier {
         store.banks.any((bank) => bank.key == 'view:all')) {
       store.setBank('view:all');
     }
-    final first = channels.firstOrNull;
-    if (first != null) select(first);
-    notifyListeners();
+    _selectFirst();
   }
 
   /// Replace the ordered membership of the app layer or custom view that is
@@ -1031,34 +980,6 @@ class MixerController extends ChangeNotifier {
     if (layer.isAll) return;
     await _saveEditableLayer(
       layer.copyWith(channelKeys: List.unmodifiable(clean)),
-    );
-  }
-
-  Future<void> addEditableChannel(String key) async {
-    final keys = editableChannelKeys;
-    if (keys.contains(key)) return;
-    await saveEditableChannelKeys([...keys, key]);
-  }
-
-  Future<void> removeEditableChannel(String key) async {
-    final keys = editableChannelKeys;
-    if (!keys.contains(key)) return;
-    await saveEditableChannelKeys([...keys]..remove(key));
-  }
-
-  Future<void> reorderEditableChannel(
-    String key,
-    int oldIndex,
-    int newIndex,
-  ) async {
-    final visible = channels.map((channel) => channel.key).toList();
-    final from = visible.indexOf(key);
-    if (from < 0) return;
-    final moved = visible.removeAt(from);
-    final target = newIndex.clamp(0, visible.length);
-    visible.insert(target, moved);
-    await saveEditableChannelKeys(
-      mergeVisibleOrder(editableChannelKeys, visible),
     );
   }
 

@@ -34,7 +34,12 @@ impl Drop for Stage {
         };
     }
 }
-fn stage(parent: &Path) -> io::Result<Stage> {
+/// Create a fresh staging directory beside `destination`.
+fn stage(destination: &Path) -> io::Result<Stage> {
+    let parent = destination
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .ok_or_else(|| invalid("destination needs a parent"))?;
     loop {
         let path = parent.join(format!(
             ".openfader-transfer-{}-{}",
@@ -64,6 +69,13 @@ pub fn reject_link(path: &Path) -> io::Result<()> {
         Ok(())
     }
 }
+/// Apply [`reject_link`] only when something exists at `path`.
+pub(crate) fn reject_existing_link(path: &Path) -> io::Result<()> {
+    if path.symlink_metadata().is_ok() {
+        reject_link(path)?;
+    }
+    Ok(())
+}
 fn no_target(path: &Path) -> io::Result<()> {
     match path.symlink_metadata() {
         Ok(_) => Err(io::Error::new(
@@ -74,11 +86,6 @@ fn no_target(path: &Path) -> io::Result<()> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e).export_at("inspect export destination", path),
     }
-}
-fn parent(path: &Path) -> io::Result<&Path> {
-    path.parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .ok_or_else(|| invalid("destination needs a parent"))
 }
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn commit_dir(stage: &Path, dest: &Path) -> io::Result<()> {
@@ -300,6 +307,14 @@ fn parse(f: &mut File) -> io::Result<Wav> {
         names,
     })
 }
+/// Convert one 16/24/32-bit little-endian integer sample to 24-bit PCM.
+fn pcm_to_24(b: &[u8]) -> i32 {
+    match b.len() {
+        2 => i32::from(i16::from_le_bytes([b[0], b[1]])) << 8,
+        3 => crate::pcm24_sample(b),
+        _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
+    }
+}
 fn validate_take(dir: &Path) -> io::Result<TakeManifest> {
     reject_link(dir)?;
     reject_link(&dir.join("manifest.json"))?;
@@ -329,15 +344,11 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
     let mut input = File::open(source)?;
     let wav = parse(&mut input)?;
     input.seek(SeekFrom::Start(wav.offset))?;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     let layout = ChannelLayout::new(wav.channels)?;
-    let mut writer = TakeWriter::create_with_layout(
-        &staged,
-        wav.rate,
-        (u32::MAX as u64 - 36) / layout.frame_bytes(),
-        layout,
-    )?;
+    let mut writer =
+        TakeWriter::create_with_layout(&staged, wav.rate, layout.max_segment_frames(), layout)?;
     let bytes = usize::from(wav.bits / 8);
     let samples_per_block = usize::from(wav.channels) * 1024;
     let mut raw = vec![0u8; samples_per_block * bytes];
@@ -346,14 +357,7 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
         let frames = left.min(1024) as usize;
         let n = frames * usize::from(wav.channels) * bytes;
         input.read_exact(&mut raw[..n])?;
-        let samples: Vec<i32> = raw[..n]
-            .chunks_exact(bytes)
-            .map(|b| match bytes {
-                2 => i32::from(i16::from_le_bytes([b[0], b[1]])) << 8,
-                3 => i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8,
-                _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
-            })
-            .collect();
+        let samples: Vec<i32> = raw[..n].chunks_exact(bytes).map(pcm_to_24).collect();
         writer.append_interleaved(&samples)?;
         left -= frames as u64;
     }
@@ -367,7 +371,7 @@ pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
 pub fn copy_take(source: &Path, destination: &Path) -> io::Result<TakeManifest> {
     no_target(destination)?;
     let m = validate_take(source)?;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     fs::create_dir(&staged)?;
     for s in &m.segments {
@@ -456,14 +460,10 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         inputs.push((file, usize::from(wav.bits / 8)));
         names.push(name);
     }
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
-    let mut writer = TakeWriter::create_with_layout(
-        &staged,
-        rate,
-        (u32::MAX as u64 - 36) / layout.frame_bytes(),
-        layout,
-    )?;
+    let mut writer =
+        TakeWriter::create_with_layout(&staged, rate, layout.max_segment_frames(), layout)?;
     let mut remaining = frames;
     let mut raw = vec![0u8; 4096];
     while remaining > 0 {
@@ -472,11 +472,7 @@ pub fn import_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         for (channel, (file, bytes)) in inputs.iter_mut().enumerate() {
             file.read_exact(&mut raw[..count * *bytes])?;
             for (frame, b) in raw[..count * *bytes].chunks_exact(*bytes).enumerate() {
-                samples[frame * usize::from(channels) + channel] = match *bytes {
-                    2 => i32::from(i16::from_le_bytes([b[0], b[1]])) << 8,
-                    3 => i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8,
-                    _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
-                };
+                samples[frame * usize::from(channels) + channel] = pcm_to_24(b);
             }
         }
         writer.append_interleaved(&samples)?;
@@ -513,7 +509,7 @@ pub fn export_tracks(source: &Path, destination: &Path) -> io::Result<TakeManife
         None
     };
     let mono = ChannelLayout::new(1)?;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     fs::create_dir(&staged)?;
     let mut outputs = Vec::new();
@@ -603,7 +599,7 @@ pub fn export_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest>
         8 + names.len() + (names.len() % 2)
     };
     let pad = (data % 2) as usize;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     let mut out = OpenOptions::new()
         .write(true)
@@ -660,7 +656,7 @@ fn visit_mix(
                     .as_chunks::<3>()
                     .0
                     .iter()
-                    .map(|b| i64::from(i32::from_le_bytes([0, b[0], b[1], b[2]]) >> 8))
+                    .map(|b| i64::from(crate::pcm24_sample(b)))
                     .sum();
                 visit(sum)?;
             }
@@ -682,7 +678,7 @@ pub fn export_mix(source: &Path, destination: &Path) -> io::Result<TakeManifest>
         Ok(())
     })?;
     let divisor = peak.max(8_388_607);
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     let mut out = BufWriter::with_capacity(
         256 * 1024,
@@ -1064,7 +1060,7 @@ pub fn export_range_wav(
     let m = validate_take(source).export_at("validate export source take", source)?;
     validate_range(&m, start_frame, end_frame, channels)?;
     let gain = crate::take_gain::linear(&m)?;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content");
     let mut out = BufWriter::new(
         OpenOptions::new()
@@ -1083,12 +1079,7 @@ pub fn export_range_wav(
     visit_range(source, &m, start_frame, end_frame, |frame| {
         for &channel in channels {
             let at = channel * 3;
-            let sample = i32::from_le_bytes([
-                frame[at],
-                frame[at + 1],
-                frame[at + 2],
-                if frame[at + 2] & 0x80 != 0 { 255 } else { 0 },
-            ]);
+            let sample = crate::pcm24_sample(&frame[at..at + 3]);
             out.write_all(&crate::take_gain::pcm24(sample, gain).to_le_bytes()[..3])?;
         }
         Ok(())
@@ -1158,6 +1149,19 @@ fn visit_range(
     }
     Ok(())
 }
+/// Write and sync a new pretty-printed JSON manifest. The file is closed on
+/// return, since Windows cannot rename a staging directory with it open.
+fn write_manifest(path: &Path, value: &serde_json::Value, what: &str) -> io::Result<()> {
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .export_at(&format!("create {what}"), path)?;
+    serde_json::to_writer_pretty(&mut f, value)
+        .map_err(io::Error::from)
+        .export_at(&format!("write {what}"), path)?;
+    f.sync_all().export_at(&format!("sync {what}"), path)
+}
 /// Export mono WAV files for only the explicitly selected active channels.
 pub fn export_range_tracks(
     source: &Path,
@@ -1169,27 +1173,20 @@ pub fn export_range_tracks(
     no_target(destination)?;
     let m = validate_take(source).export_at("validate export source take", source)?;
     validate_range(&m, start, end, active_channels)?;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let mut tracks = Vec::new();
     for &channel in active_channels {
         let name = format!("track-{:03}.wav", channel + 1);
-        export_range_wav(source, &tmp.0.join(&name), start, end, &[channel])
-            .export_at("export selected mono WAV track", &tmp.0.join(&name))?;
+        let path = tmp.0.join(&name);
+        export_range_wav(source, &path, start, end, &[channel])
+            .export_at("export selected mono WAV track", &path)?;
         tracks.push(serde_json::json!({"file":name,"source_channel":channel,"name":m.channel_names.get(channel)}));
     }
-    let manifest_path = tmp.0.join("tracks.json");
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&manifest_path)
-        .export_at("create track manifest", &manifest_path)?;
-    serde_json::to_writer_pretty(
-        &mut f,
+    write_manifest(
+        &tmp.0.join("tracks.json"),
         &serde_json::json!({"version":1,"sample_rate":m.sample_rate,"start_frame":start,"frames":end-start,"tracks":tracks}),
-    ).map_err(io::Error::from).export_at("write track manifest",&manifest_path)?;
-    f.sync_all()
-        .export_at("sync track manifest", &manifest_path)?;
-    drop(f);
+        "track manifest",
+    )?;
     commit_dir(&tmp.0, destination)
         .export_at("publish selected WAV track directory", destination)?;
     Ok(m)
@@ -1240,7 +1237,7 @@ pub fn export_range_mp3_with_encoder(
         ));
     }
     let gain = crate::take_gain::linear(&m)?;
-    let tmp = stage(parent(destination)?)?;
+    let tmp = stage(destination)?;
     let staged = tmp.0.join("content.mp3");
     let mut child = Command::new(encoder)
         .args([
@@ -1282,12 +1279,7 @@ pub fn export_range_mp3_with_encoder(
             let mut sum = 0i64;
             for &c in channels {
                 let at = c * 3;
-                let sample = i32::from_le_bytes([
-                    frame[at],
-                    frame[at + 1],
-                    frame[at + 2],
-                    if frame[at + 2] & 0x80 != 0 { 255 } else { 0 },
-                ]);
+                let sample = crate::pcm24_sample(&frame[at..at + 3]);
                 sum += i64::from(crate::take_gain::pcm24(sample, gain));
             }
             buffer.write_all(&((sum / channels.len() as i64) as i32).to_le_bytes()[..3])
@@ -1383,12 +1375,7 @@ pub fn analyze_active_channels(
         let end = start.saturating_add(options.window_frames).min(m.frames);
         visit_range(source, &m, start, end, |frame| {
             for (channel, sample) in frame.as_chunks::<3>().0.iter().enumerate() {
-                let value = i32::from_le_bytes([
-                    sample[0],
-                    sample[1],
-                    sample[2],
-                    if sample[2] & 0x80 != 0 { 255 } else { 0 },
-                ]);
+                let value = crate::pcm24_sample(sample);
                 peaks[channel] = peaks[channel].max(value.unsigned_abs());
             }
             Ok(())
@@ -1448,78 +1435,31 @@ pub fn export_sections_with_options(
     validate_range(&m, 0, m.frames, mix_channels)?;
     let sections = crate::annotations::sections(source)
         .export_at("derive snapshot section boundaries", source)?;
-    let tmp = stage(parent(destination)?)?;
-    export_range_mp3(
-        source,
-        &tmp.0.join("full-service.mp3"),
-        0,
-        m.frames,
-        mix_channels,
-    )
-    .export_at(
-        "encode and publish full-service MP3",
-        &tmp.0.join("full-service.mp3"),
-    )?;
-    export_range_tracks(
-        source,
-        &tmp.0.join("full-service-tracks"),
-        0,
-        m.frames,
-        track_channels,
-    )
-    .export_at(
-        "export full-service selected WAV tracks",
-        &tmp.0.join("full-service-tracks"),
-    )?;
+    let tmp = stage(destination)?;
+    let path = tmp.0.join("full-service.mp3");
+    export_range_mp3(source, &path, 0, m.frames, mix_channels)
+        .export_at("encode and publish full-service MP3", &path)?;
+    let path = tmp.0.join("full-service-tracks");
+    export_range_tracks(source, &path, 0, m.frames, track_channels)
+        .export_at("export full-service selected WAV tracks", &path)?;
     for s in &sections {
         let prefix = format!("section-{:03}", s.index + 1);
-        export_range_mp3(
-            source,
-            &tmp.0.join(format!("{prefix}.mp3")),
-            s.start_frame,
-            s.end_frame,
-            mix_channels,
-        )
-        .export_at(
-            "encode and publish section MP3",
-            &tmp.0.join(format!("{prefix}.mp3")),
-        )?;
-        export_range_wav(
-            source,
-            &tmp.0.join(format!("{prefix}.wav")),
-            s.start_frame,
-            s.end_frame,
-            track_channels,
-        )
-        .export_at(
-            "export section interleaved WAV",
-            &tmp.0.join(format!("{prefix}.wav")),
-        )?;
-        export_range_tracks(
-            source,
-            &tmp.0.join(format!("{prefix}-tracks")),
-            s.start_frame,
-            s.end_frame,
-            track_channels,
-        )
-        .export_at(
-            "export section selected WAV tracks",
-            &tmp.0.join(format!("{prefix}-tracks")),
-        )?;
+        let (start, end) = (s.start_frame, s.end_frame);
+        let path = tmp.0.join(format!("{prefix}.mp3"));
+        export_range_mp3(source, &path, start, end, mix_channels)
+            .export_at("encode and publish section MP3", &path)?;
+        let path = tmp.0.join(format!("{prefix}.wav"));
+        export_range_wav(source, &path, start, end, track_channels)
+            .export_at("export section interleaved WAV", &path)?;
+        let path = tmp.0.join(format!("{prefix}-tracks"));
+        export_range_tracks(source, &path, start, end, track_channels)
+            .export_at("export section selected WAV tracks", &path)?;
     }
-    let manifest_path = tmp.0.join("sections.json");
-    let mut f = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&manifest_path)
-        .export_at("create section manifest", &manifest_path)?;
-    serde_json::to_writer_pretty(
-        &mut f,
+    write_manifest(
+        &tmp.0.join("sections.json"),
         &serde_json::json!({"version":1,"source_take":source.file_name().and_then(|s|s.to_str()),"active_channels":track_channels,"track_channels":track_channels,"mix_channels":mix_channels,"channel_index_base":0,"mp3_mix":"mono sum of explicit mix_channels at fixed 1/N gain; saved take gain applied before sum; independent of selected raw tracks","sections":sections}),
-    ).map_err(io::Error::from).export_at("write section manifest",&manifest_path)?;
-    f.sync_all()
-        .export_at("sync section manifest", &manifest_path)?;
-    drop(f);
+        "section manifest",
+    )?;
     commit_dir(&tmp.0, destination).export_at("publish complete section bundle", destination)?;
     Ok(sections)
 }

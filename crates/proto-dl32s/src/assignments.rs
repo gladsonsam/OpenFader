@@ -59,10 +59,8 @@ impl Dl32sDriver {
     /// Desk-proven input Solo; pending own writes are withheld from polling.
     pub async fn get_solo_verified(&self, strip: StripId) -> anyhow::Result<bool> {
         let address = INPUT_SOLO_FIRST_ADDRESS + Self::channel(strip)? - 1;
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
+        self.session()
+            .await?
             .cached_type2_verified(address)
             .filter(|raw| *raw <= 1)
             .map(|raw| raw != 0)
@@ -71,10 +69,8 @@ impl Dl32sDriver {
 
     /// Mute/unmute a mute group master (fixed protocol address, no table needed).
     pub async fn set_mute_group(&self, group_1_based: u32, muted: bool) -> anyhow::Result<()> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
+        self.session()
+            .await?
             .set_mute_group(group_1_based, muted)
             .await
     }
@@ -83,10 +79,8 @@ impl Dl32sDriver {
     /// inclusive read — own-write-pending words included, no proof claimed.
     /// Verification paths must use [`get_mute_group_verified`](Self::get_mute_group_verified).
     pub async fn get_mute_group(&self, group_1_based: u32) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
+        self.session()
+            .await?
             .cached_mute_group(group_1_based)
             .ok_or_else(|| anyhow::anyhow!("mute group {group_1_based}: no value pushed yet"))
     }
@@ -94,10 +88,8 @@ impl Dl32sDriver {
     /// Desk-proven mute-group master (withholds own-write-pending values).
     /// Verification/poll/readback paths must use this, never [`get_mute_group`](Self::get_mute_group).
     pub async fn get_mute_group_verified(&self, group_1_based: u32) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        guard
-            .as_ref()
-            .expect("checked above")
+        self.session()
+            .await?
             .cached_mute_group_verified(group_1_based)
             .ok_or_else(|| {
                 anyhow::anyhow!("mute group {group_1_based}: no desk-confirmed value yet")
@@ -112,8 +104,7 @@ impl Dl32sDriver {
         group_0_based: u8,
     ) -> anyhow::Result<bool> {
         let g = Self::dl_check_mute_group(group_0_based)?;
-        let (table, ch1) = crate::strips::resolve(ch)?;
-        let addr = table.address(ch1, &format!("mutegroup{g}"))?;
+        let addr = crate::strips::address(ch, &format!("mutegroup{g}"))?;
         let v = self
             .verified_value_u32(addr)
             .await?
@@ -122,20 +113,19 @@ impl Dl32sDriver {
     }
 
     pub(super) fn dl_check_subgroup(group: u8) -> anyhow::Result<u32> {
-        let count = addrs::dl32s_subgroups().count;
-        if (group as u32) >= count {
-            anyhow::bail!("dl32s: subgroup {group} out of range 0..{count} (0-based)");
-        }
-        Ok(group as u32 + 1)
+        one_based(group, addrs::dl32s_subgroups().count, "subgroup")
     }
 
     pub(super) fn dl_check_mute_group(group: u8) -> anyhow::Result<u32> {
-        let count = MUTE_GROUP_COUNT;
-        if (group as u32) >= count {
-            anyhow::bail!("dl32s: mute group {group} out of range 0..{count} (0-based)");
-        }
-        Ok(group as u32 + 1)
+        one_based(group, MUTE_GROUP_COUNT, "mute group")
     }
+}
+
+fn one_based(group: u8, count: u32, what: &str) -> anyhow::Result<u32> {
+    if (group as u32) >= count {
+        anyhow::bail!("dl32s: {what} {group} out of range 0..{count} (0-based)");
+    }
+    Ok(group as u32 + 1)
 }
 impl Dl32sDriver {
     pub(super) async fn assignments_control_members(
@@ -163,13 +153,9 @@ impl Dl32sDriver {
             return Ok(vec![strip]);
         }
         let first = strip.0 - (channel - 1) as u16;
-        let left = if channel.is_multiple_of(2) {
-            channel - 1
-        } else {
-            channel
-        };
+        let left = channel - (channel - 1) % 2;
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let address = table.address(left, "stereo_link")?;
         let raw = session.cached(address).ok_or_else(|| {
             anyhow::anyhow!("Stereo link state is not confirmed; reopen the control.")
@@ -206,16 +192,13 @@ impl Dl32sDriver {
         let _write = self.output_write.lock().await;
         let (table, channel) = crate::strips::resolve(source)?;
         let first = source.0 - (channel - 1) as u16;
-        let left = if !channel.is_multiple_of(2) {
-            channel
-        } else {
-            channel - 1
-        };
+        let left = channel - (channel - 1) % 2;
         let right = left + 1;
         let peer = if channel == left { right } else { left };
+        let peer_strip = StripId(first + (peer - 1) as u16);
 
         let guard = self.session().await?;
-        let session = guard.as_ref().expect("checked above");
+        let session = &*guard;
         let left_link = table.address(left, "stereo_link")?;
         let right_link = table.address(right, "stereo_link")?;
         // Use the inclusive snapshot so recent accepted edits can be
@@ -270,9 +253,7 @@ impl Dl32sDriver {
                     anyhow::anyhow!("Source name is not available; reopen the control.")
                 })?;
             let old_name = session
-                .name_slot(crate::strips::name_slot(StripId(
-                    first + (peer - 1) as u16,
-                ))?)
+                .name_slot(crate::strips::name_slot(peer_strip)?)
                 .ok_or_else(|| {
                     anyhow::anyhow!("Partner name is not available; reopen the control.")
                 })?;
@@ -289,16 +270,9 @@ impl Dl32sDriver {
             // Validate the entire capture before the first mutation.
             if name != old_name {
                 session
-                    .set_channel_name(
-                        crate::strips::name_slot(StripId(first + (peer - 1) as u16))?,
-                        &name,
-                    )
+                    .set_channel_name(crate::strips::name_slot(peer_strip)?, &name)
                     .await?;
-                changes.push((
-                    StripId(first + (peer - 1) as u16),
-                    "name".to_string(),
-                    ParamValue::Text(name),
-                ));
+                changes.push((peer_strip, "name".to_string(), ParamValue::Text(name)));
             }
             // DL32S firmware can acknowledge multi-address frames without
             // applying every pair. Use the established single-write path;

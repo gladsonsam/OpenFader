@@ -19,17 +19,13 @@ impl Engine {
             .ok_or_else(|| anyhow::anyhow!("input route requires a current routing selection"))?;
         let check = |members: &[StripId]| -> anyhow::Result<()> {
             anyhow::ensure!(
-                self.active_driver() == *driver
-                    && self.connection_gen.load(Ordering::Acquire) == *generation
-                    && !self.reads_suspended.load(Ordering::Acquire),
+                self.session_live(driver, *generation),
                 "routing session changed"
             );
             let policy = self.policy_of(writer);
             for member in members {
                 policy.allow_strip(*member)?;
-                if let Some(holder) = self.lock_holder(member.0) {
-                    anyhow::ensure!(holder == writer, "strip {} locked by {}", member.0, holder);
-                }
+                self.ensure_unlocked(member.0, writer)?;
             }
             Ok(())
         };
@@ -159,9 +155,7 @@ impl Engine {
             .await?
         {
             policy.allow_strip(member)?;
-            if let Some(holder) = self.lock_holder(member.0) {
-                anyhow::ensure!(holder == writer, "strip {} locked by {}", member.0, holder);
-            }
+            self.ensure_unlocked(member.0, writer)?;
         }
         Ok(())
     }
@@ -247,19 +241,11 @@ impl Engine {
     /// parameter evidence (that remains in the provenance-aware param plane).
     pub(super) async fn routing_message(&self) -> Event {
         let driver = self.active_driver();
-        let catalog = self.drv(&driver).routing_planes();
+        let drv = self.drv(&driver);
+        let catalog = drv.routing_planes();
         let mut destinations: Vec<PatchEntry> = Vec::new();
-        let input_bulk = if catalog
-            .iter()
-            .flat_map(|p| &p.destinations)
-            .any(|d| !d.output)
-        {
-            self.drv(&driver).input_routes_bulk().await
-        } else {
-            None
-        };
+        let input_bulk = input_routes_bulk(drv.as_ref(), &catalog).await;
         for r in self.routing_snapshot_on(&driver, input_bulk.as_ref()).await {
-            let drv = self.drv(&driver);
             let guard = if drv.input_patch_requires_guard() {
                 input_bulk
                     .as_ref()
@@ -301,7 +287,7 @@ impl Engine {
             .flat_map(|p| &p.destinations)
             .filter(|d| d.output)
         {
-            let Ok(state) = self.drv(&driver).output_route(&dest.id) else {
+            let Ok(state) = drv.output_route(&dest.id) else {
                 continue;
             };
             let (group, index) = if state.source == "-" {
@@ -358,29 +344,11 @@ impl Engine {
             .flat_map(|p| p.destinations)
             .filter(|d| !d.output)
         {
-            let label = if let Some(input_bulk) = input_bulk {
-                input_bulk
-                    .get(&(dest.strip, dest.target.clone()))
-                    .map(|(label, _)| label.clone())
-            } else if dest.target.is_empty() {
-                match &bulk {
-                    Some(map) => map.get(&dest.strip).cloned(),
-                    None => drv
-                        .routing_source(StripId(dest.strip), &dest.target)
-                        .await
-                        .ok(),
-                }
-            } else {
-                drv.routing_source(StripId(dest.strip), &dest.target)
-                    .await
-                    .ok()
+            let Some(label) = input_route_label(drv.as_ref(), &dest, input_bulk, &bulk).await
+            else {
+                continue;
             };
-            let Some(label) = label else { continue };
-            let route = if label == "-" {
-                Some((String::new(), 0))
-            } else {
-                parse_source(&label)
-            };
+            let route = parse_route_label(&label);
             if let Some((group, index)) = route {
                 out.push(StoredRoute {
                     target: dest.target,
@@ -408,44 +376,18 @@ impl Engine {
         // The executable provider contract owns the destination universe; input
         // topology is only used by the compatibility adapter, never by this reader.
         let bulk = drv.source_bulk();
-        let input_bulk = if planes
-            .iter()
-            .flat_map(|p| &p.destinations)
-            .any(|d| !d.output)
-        {
-            drv.input_routes_bulk().await
-        } else {
-            None
-        };
+        let input_bulk = input_routes_bulk(drv.as_ref(), &planes).await;
         let mut out = Vec::new();
         for dest in planes.into_iter().flat_map(|p| p.destinations) {
             let label = if dest.output {
                 Some(drv.output_route(&dest.id)?.source)
-            } else if let Some(input_bulk) = &input_bulk {
-                input_bulk
-                    .get(&(dest.strip, dest.target.clone()))
-                    .map(|(label, _)| label.clone())
-            } else if dest.target.is_empty() {
-                match &bulk {
-                    Some(map) => map.get(&dest.strip).cloned(),
-                    None => drv
-                        .routing_source(StripId(dest.strip), &dest.target)
-                        .await
-                        .ok(),
-                }
             } else {
-                drv.routing_source(StripId(dest.strip), &dest.target)
-                    .await
-                    .ok()
+                input_route_label(drv.as_ref(), &dest, input_bulk.as_ref(), &bulk).await
             };
             let label = label.ok_or_else(|| {
                 anyhow::anyhow!("snapshot capture incomplete: route {} unavailable", dest.id)
             })?;
-            let route = if label == "-" {
-                Some((String::new(), 0))
-            } else {
-                parse_source(&label)
-            };
+            let route = parse_route_label(&label);
             let (group, index) = route.ok_or_else(|| {
                 anyhow::anyhow!(
                     "snapshot capture incomplete: route {} source {label:?} unsupported",
@@ -528,6 +470,52 @@ impl Engine {
     }
 }
 
+/// Bulk input-route display read, only when the catalogue has input rows.
+async fn input_routes_bulk(
+    drv: &dyn DynDriver,
+    planes: &[crate::protocol::RoutingPlaneCaps],
+) -> Option<InputBulkMap> {
+    if planes
+        .iter()
+        .flat_map(|p| &p.destinations)
+        .any(|d| !d.output)
+    {
+        drv.input_routes_bulk().await
+    } else {
+        None
+    }
+}
+
+/// Input route label from the bulk read, the bulk source map (default
+/// target only) or a per-destination provider read.
+async fn input_route_label(
+    drv: &dyn DynDriver,
+    dest: &crate::protocol::RoutingDestinationCaps,
+    input_bulk: Option<&InputBulkMap>,
+    bulk: &Option<std::collections::HashMap<u16, String>>,
+) -> Option<String> {
+    if let Some(input_bulk) = input_bulk {
+        input_bulk
+            .get(&(dest.strip, dest.target.clone()))
+            .map(|(label, _)| label.clone())
+    } else if let Some(map) = bulk.as_ref().filter(|_| dest.target.is_empty()) {
+        map.get(&dest.strip).cloned()
+    } else {
+        drv.routing_source(StripId(dest.strip), &dest.target)
+            .await
+            .ok()
+    }
+}
+
+/// Route label to `(group, index)`; `-` is the cleared route.
+fn parse_route_label(label: &str) -> Option<(String, u8)> {
+    if label == "-" {
+        Some((String::new(), 0))
+    } else {
+        parse_source(label)
+    }
+}
+
 /// Parse a patch label (`Lcl 01`, `Net 12`, `USB 03`) into (group, 1-based
 /// index). The design's unpatched tile (` `) and anything else → `None`.
 pub(super) fn parse_source(label: &str) -> Option<(String, u8)> {
@@ -536,11 +524,7 @@ pub(super) fn parse_source(label: &str) -> Option<(String, u8)> {
         return None;
     }
     let index: u8 = num.parse().ok()?;
-    if index > 0 {
-        Some((group.to_string(), index))
-    } else {
-        None
-    }
+    (index > 0).then(|| (group.to_string(), index))
 }
 
 /// Exact provider snapshot serialized for the client roundtrip.

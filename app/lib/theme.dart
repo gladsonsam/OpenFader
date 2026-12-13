@@ -3,63 +3,6 @@ import 'design.dart';
 import 'palette.dart';
 import 'ui/density.dart';
 
-/// Fixed channel identity colors (tape and bank). Runtime UI colors belong to
-/// ConsolePalette so light/dark and accent stay coherent; geometry is AppDesign.
-abstract final class ChannelIdentityColors {
-  /// Console-tape palette for input channels (designData.ts CHAN_TAPE):
-  /// one colour per channel position (mod 8).
-  static const tape = <List<Color>>[
-    [Color(0xFFD64545), Color(0xFFFFFFFF)],
-    [Color(0xFFE8853D), Color(0xFF331503)],
-    [Color(0xFFE3C341), Color(0xFF2E2503)],
-    [Color(0xFF5CDB5C), Color(0xFF10240F)],
-    [Color(0xFF22D3E6), Color(0xFF062A30)],
-    [Color(0xFF4F8FF7), Color(0xFFFFFFFF)],
-    [Color(0xFF8E4EC6), Color(0xFFFFFFFF)],
-    [Color(0xFFE93D82), Color(0xFFFFFFFF)],
-  ];
-
-  /// Bank rail colours (bankDefs + BANK_TINT in shellStyle.ts).
-  static const banks = <({String key, String label, Color color, Color text})>[
-    (
-      key: 'ch1',
-      label: 'Ch 1-16',
-      color: Color(0xFF5CDB5C),
-      text: Color(0xFF10240F)
-    ),
-    (
-      key: 'fx',
-      label: 'FxRet',
-      color: Color(0xFF5CDB5C),
-      text: Color(0xFF10240F)
-    ),
-    (
-      key: 'mix',
-      label: 'Mix',
-      color: Color(0xFF22D3E6),
-      text: Color(0xFF062A30)
-    ),
-    (
-      key: 'grp',
-      label: 'Grp',
-      color: Color(0xFF2563EB),
-      text: Color(0xFFFFFFFF)
-    ),
-    (
-      key: 'mtx',
-      label: 'Mtx',
-      color: Color(0xFFC026D3),
-      text: Color(0xFFFFFFFF)
-    ),
-    (
-      key: 'dca',
-      label: 'DCA',
-      color: Color(0xFFDC2626),
-      text: Color(0xFFFFFFFF)
-    ),
-  ];
-}
-
 /// One theme for the mixer, detail pages, dialogs, menus and startup screen.
 ThemeData u4Theme(
     {Brightness brightness = Brightness.dark,
