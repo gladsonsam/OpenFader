@@ -641,7 +641,7 @@
       "required_hooks": [],
       "acceptance": {
         "solo": "Verify solo state, clear scope and monitor controls; report unsupported monitor settings without fake success.",
-        "main_visibility": "Hide Main Solo when its selected destination has no advertised solo control, and preserve the button during readback on a provider that advertises it."
+        "main_visibility": "Hide Main Solo when unavailable while retaining the configured row space so master and input fader bounds and dB marks align. Preserve the button during readback when advertised."
       },
       "required_evidence": [
         "unit",
