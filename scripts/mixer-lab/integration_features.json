@@ -176,6 +176,7 @@
       "label": "Faders & mutes",
       "scope": "provider",
       "shared_paths": [
+        "app/lib/core/coalescer.dart",
         "crates/core/src/lib.rs",
         "app/lib/mixer/store.dart",
         "app/lib/mixer/components/strip.dart",
@@ -207,6 +208,7 @@
         "app/lib/shell/settings_store.dart",
         "app/lib/shell/app_router.dart",
         "app/lib/shell/personal_mix_store.dart",
+        "app/lib/state/app_store_poll.dart",
         "app/lib/state/app_store_strips.dart"
       ],
       "engine_contracts": [
@@ -225,13 +227,14 @@
       ],
       "required_hooks": [],
       "acceptance": {
+        "drag_updates": "Check immediate local movement, independent 50 ms latest-value windows per continuous control, trailing delivery and cancellation on session or access changes. Discrete actions remain separate.",
         "controls": "Read/write input, destination and main levels/mutes with independent native readback and provider ranges.",
         "fader_space": "At short and tall heights, preserve channel identity and usable fader travel. When strip width and height allow, give Mute and Solo taller faces and enlarge the channel name and artwork lanes. Align live meter levels with finite dB ticks, put negative infinity at the meter floor, and keep the held cap clear of the well at each end. Fit EQ before gate and compressor previews, and add gain with more height. With dynamics directly above Pan, check that the taller meters still open processing on tap and that horizontal drags still adjust Pan. Keep full hit targets clear of other actions and safe areas, and keep the selected level centered in the toolbar readout.",
         "touch": "On both required simulators verify immediate cap-only pointer capture, independent simultaneous input/destination/main fader touches, stable held enlargement/highlight until the owning pointer ends or cancels, preserved horizontal scrolling outside caps, no selection churn during multi-fader moves, and no jump or delayed write on touch-down. Verify narrower strip widths and unchanged provider fader conversions/ranges with differing descriptors; desktop mouse, keyboard semantics and deliberate double-tap unity remain usable.",
         "local_automation": "Through authenticated CLI and MCP set explicit mute states and normalized fader values on input, return, destination and main targets only when advertised. Reject unguarded toggles, nonfinite/out-of-range values, absent targets and stale/disconnected authority; preserve provider law and output relationship witnesses. Repeat an identical request ID without another write. Distinguish engine-completed receipts from independent exact-model native readback; no accepted echo or retained value establishes hardware success.",
         "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs.",
         "rendering": "During continuous fader drags, retain the static rail and tick-label painting while the cap and live meter update independently. Move the cap and its padded hit target together without requesting fader-well layout for position-only updates; verify release, a second grab at the moved position and end stops at both densities. Verify theme, density and window-size changes still repaint the scale, and horizontal swipes outside caps retain lazy strip rendering. Alternating moves from two held caps must not reselect channels or rebuild the mixer globally; accessibility level adjustments still select explicitly. Compare drag/scroll frame timings on the target Android tablet; Linux visual checks do not establish Android performance or exact-model hardware acceptance.",
-        "local_motion": "Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput.",
+        "local_motion": "Check that isolated level echoes refresh only affected strips while preserving linked outputs, group influence and master readback. Pointer movement updates the held cap locally before provider validation and command submission, offering only the latest sample after each rendered frame. Release and cancellation preserve the final sample. Reconnect, destination or output relationship changes and stereo-link changes discard queued gesture writes; current store capability/access guards and errors still apply. Verify slow/disconnected transport, independent simultaneous faders, stale echoes during hold, trailing values, accessibility and unity reset with differing provider descriptors; measure pointer handler and frame timing separately from transport throughput.",
         "phone_layout": "Check portrait and landscape with a pinned master. Auto width must fit complete strips at rest, names and scale labels must remain readable, and the engineer must be able to select layers, banks and outputs without exposing them in a personal mix.",
         "monitor_master": "Keep the selected monitor bus master fixed while scrolling sources. Verify its level, meter, mute and readout follow the permitted master target. Changing it must leave individual sends, unrelated buses and Main LR unchanged. Use the normal master layout and identity. Keep the preview read-only and block Solo, processing edits and output selection.",
         "layout_recall": "Resize faders and rows at short and tall window sizes. Verify strip width, pinned channels across banks, rail and master placement, undo and named layout recall respect provider identity and access limits without changing audio."
@@ -249,6 +252,8 @@
       "label": "Pan & balance",
       "scope": "provider",
       "shared_paths": [
+        "app/lib/core/coalescer.dart",
+        "app/lib/state/app_store_channel.dart",
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
         "app/lib/mixer/components/strip.dart",
@@ -258,6 +263,7 @@
       "engine_contracts": [],
       "required_hooks": [],
       "acceptance": {
+        "drag_updates": "Check immediate local movement, independent 50 ms latest-value windows per continuous control, trailing delivery and cancellation on session or access changes. Discrete actions remain separate.",
         "pan": "Use actual mono pan/stereo balance ranges, units and linked-member behaviour with independent readback.",
         "monitor_pan": "Only offer send pan for a verified stereo destination with an editable pan range. Check both ends and centre against native readback while main pan remains unchanged."
       },
@@ -294,6 +300,8 @@
       "label": "EQ & dynamics",
       "scope": "provider",
       "shared_paths": [
+        "app/lib/core/coalescer.dart",
+        "app/lib/state/app_store_channel.dart",
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
         "app/lib/mixer/components/processing.dart",
@@ -311,6 +319,7 @@
       ],
       "required_hooks": [],
       "acceptance": {
+        "drag_updates": "Check immediate local movement, independent 50 ms latest-value windows per continuous control, trailing delivery and cancellation on session or access changes. Discrete actions remain separate.",
         "processing": "Read/write every advertised input EQ, filter, delay, gate and compressor option with correct units, scopes and guard behaviour; expose missing domains.",
         "navigation": "Horizontal swipes step through the current provider bank/layer channel order; vertical flicks advance Input/Gate/Comp/EQ, skipping unsupported processors and stopping at boundaries. Fast vertical flicks work inside scrollable pages; slow drags retain scrolling. Blank EQ graph areas permit navigation while node drags and two-finger Q edits retain ownership. Verify short flicks, rapid alternating/repeated swipes, cancellation, reconnect/strip changes, reduced motion and no unintended parameter writes using differing provider descriptors; perform manual pointer checks without frontend suites.",
         "phone_targets": "Phone processing lays out controls at allocated width without a whole-page scale transform. Verify actual 44-point pointer targets, all EQ/dynamics/source controls, navigation, long labels, scrolling and both target densities at realistic phone widths; simulator/device acceptance remains separate.",
@@ -328,6 +337,8 @@
       "label": "Preamps",
       "scope": "provider",
       "shared_paths": [
+        "app/lib/core/coalescer.dart",
+        "app/lib/state/app_store_channel.dart",
         "crates/core/src/lib.rs",
         "app/lib/screens/channel.dart",
         "app/lib/mixer/components/processing.dart"
@@ -339,6 +350,7 @@
       ],
       "required_hooks": [],
       "acceptance": {
+        "drag_updates": "Check immediate local movement, independent 50 ms latest-value windows per continuous control, trailing delivery and cancellation on session or access changes. Discrete actions remain separate.",
         "physical_source": "Resolve the actual routed physical preamp; verify gain/phantom on that source without inventing input-to-preamp identity."
       },
       "required_evidence": [
@@ -496,6 +508,8 @@
       "label": "Sends & destinations",
       "scope": "provider",
       "shared_paths": [
+        "app/lib/core/coalescer.dart",
+        "app/lib/state/app_store_channel.dart",
         "crates/engine/src/drivers.rs",
         "app/lib/mixer/store.dart",
         "app/lib/mixer/components/banks.dart",
@@ -528,6 +542,7 @@
         "send_destination"
       ],
       "acceptance": {
+        "drag_updates": "Check immediate local movement, independent 50 ms latest-value windows per continuous control, trailing delivery and cancellation on session or access changes. Discrete actions remain separate.",
         "destinations": "Expose every advertised bus/aux/matrix/main send with actual destination labels, ranges, tap choices and stereo behaviour. Choice-based shared destination controls use compact per-send dropdowns, inline where fader travel fits and wrapped below otherwise. Preserve provider choice values, all-input scope, guarded readback, stale-menu rejection and visible errors; unavailable values must not inherit defaults.",
         "mix_selector": "Show the selected mix name at full rail width and keep quick rows for the primary main and advertised aux mixes. Put remaining accessible outputs under More and preserve selection at short viewport heights.",
         "personal_mix": "Choose a role on each mixer opening. Check monitor selection against actual routable destinations and local access. Verify read-only names, send levels, supported send mutes and stereo pans on normal strips with no processing or global shortcuts. Confirm independent readback, unchanged main and other mixes, stale gesture rejection after relationship or session changes, and confirmed exit. Check centred level readouts. Open the Settings page from role selection and personal mixes with only display, meter and touch preferences. Closing Settings must preserve the selected send and role."
@@ -736,6 +751,7 @@
         "fx_set_type"
       ],
       "acceptance": {
+        "drag_updates": "Preview rotary drags locally. Submit once on release, discard cancellation or a changed target, and retain current access and readback checks.",
         "fx_domains": "Use actual effect slots, per-slot model catalogues, parameter units/ranges and return/send topology with native readback.",
         "presets": "Provider-owned complete FX schemas gate local capture/recall and clipboard. Factory records remain immutable and retain provenance. Verify source/session/access freshness after asynchronous UI and library work, strict persistence/corruption handling, exact field-set/domain rejection, serialized native dispatch ordering, independent complete readback, untouched routing/mute/source/bank fields and observed peer/ABA changes. Recall must recover a known empty or invalid active-field slot; Store/Copy require complete valid active fields.",
         "reset": "Enable Reset only for explicitly provider-advertised source algorithms with independently verified native reset templates. Confirm before dispatch, preserve unrelated words, reset source bank words before selecting None, verify every changed and unchanged guarded word, and invalidate stale editors. Do not use simulation defaults as production reset data."

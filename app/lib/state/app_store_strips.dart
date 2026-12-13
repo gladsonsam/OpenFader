@@ -10,7 +10,7 @@ abstract interface class _AppStoreStripsContract {
   set _bank(String value);
   String get _busId;
   set _busId(String value);
-  void _syncControlNotes();
+  void _syncControlNotes({Set<int>? channels});
   Map<String, (int, int)> get _bankRanges;
   List<MixerBank> get banks;
   ValueNotifier<double> faderOf(int ch);
@@ -209,7 +209,8 @@ mixin _AppStoreStrips on _AppStoreContext {
       panNoteOf(ch).value = _surfacePan(ch, level) ?? 0;
     }
     _syncSendParamNotes();
-    _invalidateDerived();
+    // A send edit leaves the master roster and bank membership unchanged.
+    _sendsCache = null;
     _coalescer.offer('param:$ch:$field', () {
       if (_maps.pending[ps.pendingKey(ch, field)]?.value != value) return;
       if (_busId != bus ||
@@ -225,7 +226,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         return;
       }
       _send(Cmds.param(ch, field, value, relationship: context.relationship));
-    });
+    }, continuous: value is num);
   }
 
   double _mixerFaderValue(int ch) {
@@ -606,16 +607,30 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
-  void _syncControlNotes() {
+  void _syncControlNotes({Set<int>? channels}) {
+    // A canonical output echo also moves its linked peers. DCA influence
+    // and the master can change independently of the addressed strip.
+    final related = <String>{
+      if (channels != null && engine.outputRelationships.isNotEmpty)
+        for (final strip in engine.strips)
+          if (channels.contains(strip.ch))
+            ...?_outputRelationship(strip.key)?.members,
+    };
     _syncSendParamNotes();
     for (final entry in _controlGroupNotes.entries) {
       entry.value.value = _controlGroupInfluence(entry.key);
     }
     for (final entry in _controlReadyNotes.entries) {
-      entry.value.value = _controlReady(entry.key);
+      // _pushStripNote handles readiness for every refreshed strip.
+      if (entry.key < 0 ||
+          (channels == null && !engine.strips.any((s) => s.ch == entry.key))) {
+        entry.value.value = _controlReady(entry.key);
+      }
     }
     for (final s in engine.strips) {
-      _pushStripNote(s.ch);
+      if (channels == null || channels.contains(s.ch) || related.contains(s.key)) {
+        _pushStripNote(s.ch);
+      }
     }
     final masterSolo = _soloNotes[-1];
     if (masterSolo != null) masterSolo.value = soloOf(-1);
@@ -901,7 +916,7 @@ mixin _AppStoreStrips on _AppStoreContext {
       if (context == null || _outputEditCurrent(context)) {
         _send(Cmds.fader(ch, protocolValue, null, context?.relationship));
       }
-    });
+    }, continuous: true);
     // Hot path: no notifyListeners(). The dragged strip rebuilds from
     // faderOf(ch) alone; shell + siblings stay quiet. Caches invalidated
     // so the next structural rebuild sees fresh values.
@@ -1022,7 +1037,7 @@ mixin _AppStoreStrips on _AppStoreContext {
           Cmds.param(ch, 'pan', nv * 100, relationship: context?.relationship),
         );
       }
-    });
+    }, continuous: true);
     // Hot path: no notifyListeners(). The dragged strip rebuilds from
     // panNoteOf(ch) alone. Caches invalidated for the next structural pass.
     _invalidateDerived();
@@ -1059,7 +1074,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     _masterFaderNote.value = nv;
     _coalescer.offer('master_fader:${context.target}', () {
       if (_outputEditCurrent(context)) _send(command);
-    });
+    }, continuous: true);
     _invalidateDerived();
   }
 

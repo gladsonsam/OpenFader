@@ -405,7 +405,7 @@ mixin _AppStoreChannel on _AppStoreContext {
                 relationship: context?.relationship,
               ),
       );
-    });
+    }, continuous: coerced is num && choices.isEmpty);
     _invalidateDerived(); // optimistic send reads feed sends
     if (_AppStorePoll._sendHotField.hasMatch(desk)) {
       _syncSendParamNotes();
