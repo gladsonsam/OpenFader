@@ -296,7 +296,7 @@ class _MixerPageState extends State<MixerPage> {
                     ? controller.masterIdentityChannel
                     : null,
                 compact: mobile,
-                bottomInset: mobile ? 0 : MediaQuery.paddingOf(context).bottom,
+                bottomInset: MediaQuery.paddingOf(context).bottom,
                 onOpenProcessing: !widget.personalMix && ch.master
                     ? () {
                         controller.select(ch);
@@ -652,14 +652,6 @@ class _MixerPageState extends State<MixerPage> {
                                 ],
                               ),
                       ),
-                      if (!widget.personalMix && mobile)
-                        SafeArea(
-                          top: false,
-                          child: MixerBanks(
-                            controller: controller,
-                            vertical: false,
-                          ),
-                        ),
                     ],
                   ),
                 ),
