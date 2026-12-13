@@ -283,7 +283,7 @@ class _MixerPageState extends State<MixerPage> {
                     : null,
                 compact: mobile,
                 bottomInset: MediaQuery.paddingOf(context).bottom,
-                onOpenProcessing: ch.master
+                onOpenProcessing: !widget.personalMix && ch.master
                     ? () {
                         controller.select(ch);
                         if (controller.openMasterProcessing()) {
@@ -294,7 +294,7 @@ class _MixerPageState extends State<MixerPage> {
                         return null;
                       }
                     : null,
-                onOpenAt: ch.master
+                onOpenAt: !widget.personalMix && ch.master
                     ? (anchor) => showMixerBuses(anchor, controller)
                     : null,
                 onOpen: () {
@@ -519,7 +519,11 @@ class _MixerPageState extends State<MixerPage> {
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
-                child: strip(controller.master),
+                child: strip(
+                  widget.personalMix
+                      ? controller.monitorMaster
+                      : controller.master,
+                ),
               );
               Widget rail() => SizedBox(
                 key: const ValueKey('mixer-sidebar'),
@@ -576,14 +580,16 @@ class _MixerPageState extends State<MixerPage> {
                         ),
                       Expanded(
                         child:
-                            pageChannels.isEmpty && pinned.isEmpty && !editing
+                            !widget.personalMix &&
+                                pageChannels.isEmpty &&
+                                pinned.isEmpty &&
+                                !editing
                             ? emptyState()
                             : Row(
                                 crossAxisAlignment: CrossAxisAlignment.stretch,
                                 children: [
                                   if (sideRail && layout.railLeft) rail(),
-                                  if (!widget.personalMix && layout.masterLeft)
-                                    master(),
+                                  if (layout.masterLeft) master(),
                                   for (final ch in pinned)
                                     SizedBox(
                                       key: ValueKey('pin:${ch.key}'),
@@ -629,8 +635,7 @@ class _MixerPageState extends State<MixerPage> {
                                             ),
                                           ),
                                   ),
-                                  if (!widget.personalMix && !layout.masterLeft)
-                                    master(),
+                                  if (!layout.masterLeft) master(),
                                   if (sideRail && !layout.railLeft) rail(),
                                 ],
                               ),
