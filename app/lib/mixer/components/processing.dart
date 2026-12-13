@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
+import '../../core/channel_views.dart' show EqPreviewBand, EqGraphGeom;
+import '../../screens/channel.dart' show ChannelTab;
 import '../strip_layout.dart';
 import '../design.dart';
 import '../demo.dart';
@@ -20,8 +22,7 @@ class MixerProcessingCell extends StatelessWidget {
   final Set<StripPreview> previews;
   final bool showPhantom;
   final bool roomy;
-  final double dynamicsExtraHeight;
-  final VoidCallback onOpen;
+  final ValueChanged<ChannelTab> onOpen;
   const MixerProcessingCell({
     super.key,
     required this.channel,
@@ -29,7 +30,6 @@ class MixerProcessingCell extends StatelessWidget {
     required this.previews,
     required this.showPhantom,
     required this.roomy,
-    required this.dynamicsExtraHeight,
     required this.onOpen,
   });
 
@@ -45,17 +45,22 @@ class MixerProcessingCell extends StatelessWidget {
             _ => null,
           }
         : null;
+    if (previews.length == 1 &&
+        previews.contains(StripPreview.eq) &&
+        !controller.hasProcessor(channel, ChannelTab.eq)) {
+      return const SizedBox.shrink();
+    }
     return previews.length == 1 && previews.contains(StripPreview.eq)
         ? MixerEqPreview(
             channel: channel,
             compact: true,
             phantom: phantom,
             phantomLabelSize: phantomLabelSize,
-            onOpen: onOpen,
+            onOpen: () => onOpen(ChannelTab.eq),
           )
         : MixerProcessingRack(
             channel: channel,
-            dynamicsExtraHeight: dynamicsExtraHeight,
+            controller: controller,
             previews: previews,
             gainRange: controller.gainRangeOf(channel),
             phantom: phantom,
@@ -70,42 +75,29 @@ class MixerProcessingCell extends StatelessWidget {
 /// Processing preview owns its rendering and gain gesture. Tapping its EQ
 /// opens the existing channel editor; hardware curves use actual parameters.
 class MixerProcessingRack extends StatefulWidget {
-  static const _inset = AppDesign.spaceXs;
-  static const _gainHeight = 20.0;
-  static const _dynamicsHeight = AppDesign.spaceLg;
-  static const dynamicsMinHeight =
-      AppDesign.touchTarget + _dynamicsHeight + 3 * _inset;
-  static const fullMinHeight = dynamicsMinHeight + _gainHeight + _inset;
-
   final MixerChannel channel;
+  final MixerController controller;
   final bool demo;
-  static double minimumHeight(Set<StripPreview> parts) {
-    if (parts.length <= 1) return AppDesign.touchTarget;
-    if (!parts.contains(StripPreview.eq)) {
-      return AppDesign.touchTarget + _dynamicsHeight + _inset;
-    }
-    return AppDesign.touchTarget +
-        2 * _inset +
-        (parts.contains(StripPreview.gain) ? _gainHeight + _inset : 0) +
-        (parts.contains(StripPreview.dynamics) ? _dynamicsHeight + _inset : 0);
-  }
+  static const fullMinHeight = AppDesign.touchTarget * 4;
+  static double minimumHeight(Set<StripPreview> parts) =>
+      AppDesign.touchTarget *
+      (parts.length + (parts.contains(StripPreview.dynamics) ? 1 : 0));
 
   final Set<StripPreview> previews;
   bool get showGain => previews.contains(StripPreview.gain);
   bool get showEq => previews.contains(StripPreview.eq);
   bool get showDynamics => previews.contains(StripPreview.dynamics);
-  final double dynamicsExtraHeight;
   final List<double>? gainRange;
   final bool? phantom;
   final double phantomLabelSize;
-  final VoidCallback onOpen;
+  final ValueChanged<ChannelTab> onOpen;
   final ValueChanged<double> onGain;
   const MixerProcessingRack({
     super.key,
     required this.channel,
     required this.demo,
+    required this.controller,
     required this.previews,
-    required this.dynamicsExtraHeight,
     this.gainRange,
     this.phantom,
     required this.phantomLabelSize,
@@ -131,7 +123,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      const insetY = MixerProcessingRack._inset;
+      final channel = widget.channel;
       // Keep the row height shared across strips, even when it paints nothing.
       final gain = widget.channel.params['gain'];
       final range = widget.gainRange;
@@ -143,35 +135,65 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       final amount = hasGain
           ? ((gain - range.first) / (range.last - range.first)).clamp(0.0, 1.0)
           : null;
-      final gainHeight = !widget.showGain
-          ? 0.0
-          : widget.showEq
-          ? MixerProcessingRack._gainHeight
-          : widget.showDynamics
-          ? (box.maxHeight - widget.dynamicsExtraHeight - 3 * insetY) / 2
-          : box.maxHeight - 2 * insetY;
-      final eqTop = widget.showGain ? insetY + gainHeight : 0.0;
-      final dynamicsHeight = !widget.showDynamics
-          ? 0.0
-          : widget.showEq
-          ? MixerProcessingRack._dynamicsHeight + widget.dynamicsExtraHeight
-          : box.maxHeight -
-                insetY -
-                (widget.showGain ? eqTop + insetY : insetY);
-      final dynamicsTop = box.maxHeight - insetY - dynamicsHeight;
-      Widget place(
-        double top,
-        double height,
-        Widget child, {
-        double horizontalInset = AppDesign.spaceSm,
-      }) => Positioned(
-        left: horizontalInset,
-        right: horizontalInset,
-        top: top,
-        height: height,
-        child: child,
-      );
       final palette = ConsolePalette.of(context);
+      bool available(ChannelTab tab) =>
+          widget.controller.hasProcessor(channel, tab);
+      Widget meter(ChannelTab tab) {
+        if (!available(tab)) return const SizedBox.shrink();
+        final gate = tab == ChannelTab.gate;
+        final reduction = channel.params[gate ? 'gate_gr' : 'comp_gr'];
+        final fixture =
+            widget.demo &&
+                !channel.params.containsKey('gate_gr') &&
+                !channel.params.containsKey('comp_gr')
+            ? mixerDemoStrips[channel.artwork].compression
+            : null;
+        final index = gate ? 0 : 1;
+        final fraction = fixture != null && index < fixture.length
+            ? fixture[index] / 100
+            : ((reduction as num?)?.abs() ?? 0) / 30;
+        final name = gate ? 'Gate' : 'Compressor';
+        return Semantics(
+          button: true,
+          label: '${channel.name} $name',
+          child: Tooltip(
+            message: name,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => widget.onOpen(tab),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceXs,
+                ),
+                child: Row(
+                  children: [
+                    ExcludeSemantics(
+                      child: Text(
+                        gate ? 'G' : 'C',
+                        style: mixerType(
+                          context,
+                          AppDesign.caption,
+                          color: palette.textSecondary,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppDesign.spaceXs),
+                    Expanded(
+                      child: SizedBox(
+                        height: AppDesign.spaceSm,
+                        child: CustomPaint(
+                          painter: _DynamicsPainter(palette, fraction),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      }
+
       return Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
@@ -182,94 +204,71 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           borderRadius: AppDesign.radius,
           border: Border.all(color: palette.line),
         ),
-        child: Semantics(
-          button: true,
-          label: 'Open ${widget.channel.name} processing',
-          child: GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            onTap: widget.onOpen,
-            child: Stack(
-              children: [
-                if (widget.showEq)
-                  place(
-                    eqTop,
-                    math.max(0, dynamicsTop - eqTop),
-                    MixerEqPreview(
-                      channel: widget.channel,
-                      compact: !widget.showGain,
-                      phantom: widget.phantom,
-                      phantomLabelSize: widget.phantomLabelSize,
-                      onOpen: widget.onOpen,
-                    ),
-                    horizontalInset: 0,
-                  ),
-                if (widget.showDynamics)
-                  place(
-                    dynamicsTop,
-                    dynamicsHeight,
-                    CustomPaint(
-                      painter: _DynamicsPainter(
-                        palette,
-                        widget.channel.params,
-                        widget.demo &&
-                                !widget.channel.params.containsKey('gate_gr') &&
-                                !widget.channel.params.containsKey('comp_gr')
-                            ? mixerDemoStrips[widget.channel.artwork]
-                                  .compression
-                            : null,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (widget.showGain)
+              Expanded(
+                child: !hasGain && widget.phantom == null
+                    ? const SizedBox.shrink()
+                    : Semantics(
+                        label: '${channel.name} input',
+                        value: hasGain ? '$gain dB' : null,
+                        slider: hasGain,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => widget.onOpen(ChannelTab.input),
+                          onHorizontalDragStart: !hasGain
+                              ? null
+                              : (_) => _gainDrag = gain.toDouble(),
+                          onHorizontalDragUpdate: !hasGain
+                              ? null
+                              : (d) {
+                                  final current = _gainDrag;
+                                  if (current == null) return;
+                                  final next =
+                                      (current +
+                                              d.delta.dx /
+                                                  box.maxWidth *
+                                                  (range.last - range.first))
+                                          .clamp(range.first, range.last);
+                                  _gainDrag = next;
+                                  widget.onGain(next);
+                                },
+                          onHorizontalDragEnd: (_) => _gainDrag = null,
+                          onHorizontalDragCancel: () => _gainDrag = null,
+
+                          child: Padding(
+                            padding: const EdgeInsets.all(AppDesign.spaceXs),
+                            child: CustomPaint(
+                              painter: _GainPainter(
+                                palette,
+                                amount,
+                                widget.phantom,
+                                widget.phantomLabelSize,
+                              ),
+                            ),
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                if (widget.showGain && (hasGain || widget.phantom != null))
-                  place(
-                    insetY,
-                    gainHeight,
-                    CustomPaint(
-                      painter: _GainPainter(
-                        palette,
-                        amount,
-                        widget.phantom,
-                        widget.phantomLabelSize,
-                      ),
-                    ),
-                    horizontalInset: AppDesign.spaceXs,
-                  ),
-                // Gain has a full-height drag target even when its painted
-                // track is compact. A tap still opens the channel editor.
-                if (widget.showGain && hasGain)
-                  place(
-                    0,
-                    math.max(AppDesign.touchTarget, gainHeight + insetY),
-                    Semantics(
-                      container: true,
-                      label: '${widget.channel.name} gain',
-                      value: '$gain dB',
-                      slider: true,
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onHorizontalDragStart: (_) =>
-                            _gainDrag = gain.toDouble(),
-                        onHorizontalDragUpdate: (d) {
-                          final current = _gainDrag;
-                          if (current == null) return;
-                          final next =
-                              (current +
-                                      d.delta.dx /
-                                          box.maxWidth *
-                                          (range.last - range.first))
-                                  .clamp(range.first, range.last);
-                          _gainDrag = next;
-                          widget.onGain(next);
-                        },
-                        onHorizontalDragEnd: (_) => _gainDrag = null,
-                        onHorizontalDragCancel: () => _gainDrag = null,
-                      ),
-                    ),
-                    horizontalInset: 0,
-                  ),
-              ],
-            ),
-          ),
+              ),
+            if (widget.showEq)
+              Expanded(
+                child: available(ChannelTab.eq)
+                    ? MixerEqPreview(
+                        channel: channel,
+                        compact: !widget.showGain,
+                        phantom: widget.phantom,
+                        phantomLabelSize: widget.phantomLabelSize,
+                        onOpen: () => widget.onOpen(ChannelTab.eq),
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            if (widget.showDynamics) ...[
+              Expanded(child: meter(ChannelTab.gate)),
+              Expanded(child: meter(ChannelTab.comp)),
+            ],
+          ],
         ),
       );
     },
@@ -296,9 +295,9 @@ class MixerEqPreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
-    label: '${channel.name} EQ and processing',
+    label: '${channel.name} EQ',
     child: Tooltip(
-      message: 'Open ${channel.name} processing',
+      message: 'Open ${channel.name} EQ',
       child: ClipRect(
         child: Stack(
           fit: StackFit.expand,
@@ -422,65 +421,46 @@ class _GainPainter extends CustomPainter {
 
 class _DynamicsPainter extends CustomPainter {
   final ConsolePalette palette;
-  final Map<String, Object> params;
-  final List<double>? fixture;
-  _DynamicsPainter(this.palette, this.params, this.fixture);
+  final double value;
+  _DynamicsPainter(this.palette, this.value);
   @override
   void paint(Canvas c, Size s) {
-    final trackHeight = s.height * 15 / 62;
-    final gap = s.height * 8 / 62;
-    final top = (s.height - trackHeight * 2 - gap) / 2;
-    for (var i = 0; i < 2; i++) {
-      final track = Rect.fromLTWH(
-        0,
-        top + i * (trackHeight + gap),
-        s.width,
-        trackHeight,
-      );
+    final trackHeight = s.height;
+    final track = Offset.zero & s;
+    mixerBox(
+      c,
+      track,
+      palette.well,
+      radius: 3,
+      border: palette.line,
+      stroke: 1,
+    );
+    // Both meters use the same well and inset. Reduction stays inside the
+    // well even at 100%, instead of spilling past its right/bottom edges.
+    final inner = track.deflate((trackHeight / 4).clamp(0.0, 2.0));
+    final width = inner.width * value.clamp(0.0, 1.0);
+    if (width > 0) {
+      c.save();
+      c.clipRRect(RRect.fromRectAndRadius(inner, const Radius.circular(2)));
       mixerBox(
         c,
-        track,
-        palette.well,
-        radius: 3,
-        border: palette.line,
-        stroke: 1,
+        Rect.fromLTWH(inner.right - width, inner.top, width, inner.height),
+        palette.comp,
+        radius: 2,
       );
-      final value = fixture != null && i < fixture!.length
-          ? fixture![i] / 100
-          : ((params[i == 0 ? 'gate_gr' : 'comp_gr'] as num?)
-                        ?.toDouble()
-                        .abs() ??
-                    0) /
-                30;
-      // Both meters use the same well and inset. Reduction stays inside the
-      // well even at 100%, instead of spilling past its right/bottom edges.
-      final inner = track.deflate((trackHeight / 4).clamp(0.0, 2.0));
-      final width = inner.width * value.clamp(0.0, 1.0);
-      if (width > 0) {
-        c.save();
-        c.clipRRect(RRect.fromRectAndRadius(inner, const Radius.circular(2)));
-        mixerBox(
-          c,
-          Rect.fromLTWH(inner.right - width, inner.top, width, inner.height),
-          palette.comp,
-          radius: 2,
-        );
-        c.restore();
-      }
+      c.restore();
     }
   }
 
   @override
   bool shouldRepaint(_DynamicsPainter old) =>
-      old.palette != palette ||
-      !listEquals(old.fixture, fixture) ||
-      !mapEquals(old.params, params);
+      old.palette != palette || old.value != value;
 }
 
 class _EqPainter extends CustomPainter {
   final ConsolePalette palette;
   final List<double>? response;
-  final List<({int band, List<double> response})>? bands;
+  final List<EqPreviewBand>? bands;
   _EqPainter(this.palette, this.response, this.bands);
 
   Path _curve(List<double> values, Size s) {
@@ -523,7 +503,7 @@ class _EqPainter extends CustomPainter {
           ..close();
         c.drawPath(
           area,
-          Paint()..color = palette.bandColor(band.band).withValues(alpha: .34),
+          Paint()..color = palette.bandColor(band.band).withValues(alpha: .58),
         );
       }
     }
@@ -533,8 +513,30 @@ class _EqPainter extends CustomPainter {
         ..color = palette.eqPreviewCurve
         ..style = PaintingStyle.stroke
         ..strokeJoin = StrokeJoin.round
-        ..strokeWidth = 1.8,
+        ..strokeWidth = 1.5,
     );
+    // Pin each colour to its actual frequency on the summed response,
+    // including enabled bands with 0 dB gain.
+    if (contributions == null) return;
+    const radius = AppDesign.spaceXs;
+    final paint = Paint();
+    for (final band in contributions) {
+      final x = (EqGraphGeom.xOf(band.frequency) / EqGraphGeom.w).clamp(
+        0.0,
+        1.0,
+      );
+      final db = values[(x * (values.length - 1)).round()];
+      final center = Offset(
+        (x * s.width).clamp(radius, s.width - radius),
+        (zeroY - db * s.height / 36).clamp(radius, s.height - radius),
+      );
+      c.drawCircle(center, radius, paint..color = palette.eqBg);
+      c.drawCircle(
+        center,
+        radius - 1,
+        paint..color = palette.bandColor(band.band),
+      );
+    }
   }
 
   @override

@@ -297,14 +297,15 @@ class _MixerPageState extends State<MixerPage> {
                     ? controller.masterIdentityChannel
                     : null,
                 compact: mobile,
-                onOpenProcessing: !widget.personalMix && ch.master
-                    ? () {
+                onOpenProcessing: !widget.personalMix
+                    ? (tab) {
                         controller.select(ch);
-                        if (controller.openMasterProcessing()) {
-                          widget.onNavigate(MixerDestination.channel);
-                        } else {
+                        if (!ch.master) {
+                          controller.store.setTab(tab);
+                        } else if (!controller.openMasterProcessing(tab)) {
                           return controller.masterProcessingUnavailableReason;
                         }
+                        widget.onNavigate(MixerDestination.channel);
                         return null;
                       }
                     : null,

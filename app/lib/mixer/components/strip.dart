@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
+import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
 import '../design.dart' show MixerStripMetrics;
 import '../strip_layout.dart';
@@ -29,7 +30,7 @@ class MixerStrip extends StatefulWidget {
   final MixerChannel channel;
   final MixerController controller;
   final VoidCallback onOpen;
-  final String? Function()? onOpenProcessing;
+  final String? Function(ChannelTab)? onOpenProcessing;
   final ValueChanged<BuildContext>? onOpenAt;
   final int? identityChannel;
   final ValueChanged<MixerReadoutControl>? onControlFocus;
@@ -68,12 +69,12 @@ class _MixerStripState extends State<MixerStrip> {
     super.dispose();
   }
 
-  void _openProcessing() {
+  void _openProcessing(ChannelTab tab) {
     final open = widget.onOpenProcessing;
     if (open == null) {
       widget.onOpen();
     } else {
-      final error = open();
+      final error = open(tab);
       if (error != null) _feedback.show(error);
     }
   }
@@ -112,7 +113,10 @@ class _MixerStripState extends State<MixerStrip> {
       final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
       final previews = {...layout.previews};
       final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
-          .clamp(MixerProcessingRack.fullMinHeight, 120.0);
+          .clamp(
+            MixerProcessingRack.fullMinHeight,
+            AppDesign.controlHeight * 5,
+          );
       final heights = <StripElement, double>{
         StripElement.processing:
             previews.length == StripLayout.fullPreview.length
@@ -215,20 +219,9 @@ class _MixerStripState extends State<MixerStrip> {
           : roomy
           ? (roomyIdentityHeight, roomyNameHeight, AppDesign.controlLabel)
           : (AppDesign.space2xl, AppDesign.spaceXl, AppDesign.body);
-      // The full rack has two insets of extra graph height above the
-      // minimum EQ target. Use them around the artwork on wider strips.
-      final extraArtworkPadding =
-          roomy &&
-              previews.length == StripLayout.fullPreview.length &&
-              visible.contains(StripElement.processing)
-          ? AppDesign.spaceXs
-          : 0.0;
-      final artworkSpace = extraArtworkPadding * 2;
-      var identityHeight = baseIdentityHeight + artworkSpace;
+      var identityHeight = baseIdentityHeight;
       var nameHeight = tapeHeight;
       if (roomy) {
-        heights[StripElement.processing] =
-            heights[StripElement.processing]! - artworkSpace;
         heights[StripElement.nameplate] = identityHeight + nameHeight;
         heights[StripElement.mute] = AppDesign.controlHeight;
         heights[StripElement.solo] = AppDesign.controlHeight;
@@ -255,8 +248,6 @@ class _MixerStripState extends State<MixerStrip> {
           ? AppDesign.touchTarget - AppDesign.spaceXl - AppDesign.spaceXs
           : 0.0;
       if (panOverhang > 0) {
-        heights[StripElement.processing] =
-            heights[StripElement.processing]! + panOverhang;
         heights[StripElement.pan] =
             AppDesign.touchTarget -
             panOverhang +
@@ -289,8 +280,7 @@ class _MixerStripState extends State<MixerStrip> {
         );
         final minimum = {
           StripElement.nameplate: minName,
-          StripElement.processing:
-              MixerProcessingRack.minimumHeight(previews) + panOverhang,
+          StripElement.processing: MixerProcessingRack.minimumHeight(previews),
           StripElement.pan: AppDesign.touchTarget - panOverhang,
           StripElement.mute: AppDesign.touchTarget,
           StripElement.solo: AppDesign.touchTarget,
@@ -401,6 +391,16 @@ class _MixerStripState extends State<MixerStrip> {
         );
       }
 
+      // Centre the artwork between the painted key edge and the tape.
+      // Half of the key’s unused height is below its painted face.
+      final nameIndex = visible.indexOf(StripElement.nameplate);
+      final above = nameIndex > 0 ? visible[nameIndex - 1] : null;
+      final artworkLift = faces.containsKey(above)
+          ? ((heights[above]! - faces[above]!) / 4).clamp(
+              0.0,
+              AppDesign.spaceXs,
+            )
+          : 0.0;
       final isMaster = ch.master;
       final chIndex = ch.channel;
       final content = ColoredBox(
@@ -437,7 +437,6 @@ class _MixerStripState extends State<MixerStrip> {
                       previews: previews,
                       showPhantom: layout.showPhantom,
                       roomy: roomy,
-                      dynamicsExtraHeight: panOverhang,
                       onOpen: _openProcessing,
                     ),
                   ),
@@ -452,8 +451,11 @@ class _MixerStripState extends State<MixerStrip> {
                   ready: ready,
                   faceHeight: panHeight,
                   leadingHitInset: panOverhang,
-                  onMeterTap: !personal && panOverhang > 0
-                      ? _openProcessing
+                  onMeterTap:
+                      !personal &&
+                          panOverhang > 0 &&
+                          controller.hasProcessor(ch, ChannelTab.comp)
+                      ? () => _openProcessing(ChannelTab.comp)
                       : null,
                   onControlFocus: onControlFocus,
                 ),
@@ -508,7 +510,7 @@ class _MixerStripState extends State<MixerStrip> {
                     showArtwork: layout.showArtwork && ch.showsArtwork,
                     showNumber: layout.showNumber,
                     iconHeight: identityHeight,
-                    artworkPadding: AppDesign.spaceXs + extraArtworkPadding,
+                    artworkLift: artworkLift,
                     nameHeight: nameHeight,
                     nameOffset: identityHeight,
                     fontSize: nameFontSize,

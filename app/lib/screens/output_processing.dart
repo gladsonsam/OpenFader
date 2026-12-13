@@ -19,11 +19,13 @@ class OutputProcessingPage extends StatefulWidget {
   final OutputProcessingStore store;
   final VoidCallback onClose;
   final bool embedded;
+  final String? initialSurface;
   const OutputProcessingPage({
     super.key,
     required this.store,
     required this.onClose,
     this.embedded = false,
+    this.initialSurface,
   });
 
   @override
@@ -31,7 +33,7 @@ class OutputProcessingPage extends StatefulWidget {
 }
 
 class _OutputProcessingPageState extends State<OutputProcessingPage> {
-  String? _surface;
+  late String? _surface = widget.initialSurface;
   String? _focusTarget, _focusSurface, _focusId;
   double? _focusDraft;
   DestinationControlVm? _focusCaptured;

@@ -9,7 +9,7 @@ import '../core/channel_name.dart';
 import '../core/mixer_provider_policy.dart';
 import '../core/access_limits.dart';
 import '../screens/channel.dart' show ChannelTab;
-import '../core/channel_views.dart' show parameterRange;
+import '../core/channel_views.dart' show EqPreviewBand, parameterRange;
 import '../settings/prefs.dart';
 import '../state/app_store.dart';
 import '../u4law.dart';
@@ -51,7 +51,7 @@ class MixerChannel {
   final List<double>? eqPreview;
 
   /// Per-band preview contributions (0 = high-pass), for colouring.
-  final List<({int band, List<double> response})>? eqBands;
+  final List<EqPreviewBand>? eqBands;
   const MixerChannel({
     required this.key,
     required this.name,
@@ -767,13 +767,36 @@ class MixerController extends ChangeNotifier {
     return 'This connection does not provide processing controls for ${store.masterName}.';
   }
 
-  bool openMasterProcessing() {
+  String? outputSurfaceFor(ChannelTab tab) {
+    final surfaces = store.outputProcessingControls
+        .where((c) => c.target == store.masterProcessingTarget)
+        .map((c) => c.surface);
+    return switch (tab) {
+      ChannelTab.eq => surfaces.contains('output_peq') ? 'output_peq' : 'output_geq',
+      ChannelTab.comp => 'output_comp',
+      ChannelTab.input => 'output_controls',
+      ChannelTab.gate => null,
+    };
+  }
+
+  bool hasProcessor(MixerChannel channel, ChannelTab tab) {
+    if (channel.master && canOpenMasterProcessing) {
+      final surface = outputSurfaceFor(tab);
+      return store.outputProcessingControls.any((c) =>
+          c.target == store.masterProcessingTarget && c.surface == surface);
+    }
+    final index = channel.master ? masterIdentityChannel : channel.channel;
+    return index != null && store.stripHasProcessor(index, tab);
+  }
+
+  bool openMasterProcessing(ChannelTab tab) {
     final target = store.masterProcessingTarget;
     if (!store.accessFamilyAllowed(AccessFamily.masterDsp) ||
         !store.accessTargetAllowed(target)) {
       return false;
     }
     if (canOpenMasterProcessing) {
+      store.setTab(tab);
       store.openOutputProcessing(target);
       return store.outputProcessingTarget == target;
     }
@@ -783,7 +806,7 @@ class MixerController extends ChangeNotifier {
     final strip = store.engine.strips.where((s) => s.key == target).firstOrNull;
     if (strip == null) return false;
     store.openChannel(strip.ch);
-    store.setTab(ChannelTab.eq);
+    store.setTab(tab);
     return true;
   }
 
