@@ -120,7 +120,31 @@ abstract class ConnectionStore extends ChangeNotifier {
   void disconnect();
   void requestInfo();
   void clearError();
-  Future<bool> ensurePermissions();
+  Future<void> scanIfAllowed();
+  String? get discoveryPermissionHint;
+  Future<void> openDiscoverySettings();
+}
+
+class DiscoveryPermissionAction extends StatelessWidget {
+  const DiscoveryPermissionAction({super.key, required this.store});
+
+  final ConnectionStore store;
+
+  @override
+  Widget build(BuildContext context) {
+    final hint = store.discoveryPermissionHint;
+    if (hint == null) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: AppDesign.spaceMd),
+      child: ConsoleNavigationTile(
+        outlined: true,
+        label: 'Open app settings',
+        detail: hint,
+        leading: const Icon(Icons.settings_outlined),
+        onTap: store.openDiscoverySettings,
+      ),
+    );
+  }
 }
 
 class U4ConnectionPage extends StatefulWidget {
@@ -218,6 +242,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                       ],
                     ],
                   ),
+                  DiscoveryPermissionAction(store: store),
                   ConsoleFeedback(message: store.scanError),
                   const SizedBox(height: AppDesign.spaceLg),
                   Text(

@@ -285,8 +285,41 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   List<String> get writers => engine.writers;
 
+  bool _returningFromSettings = false;
+  ScanAccess? _scanAccess;
+
   @override
-  Future<bool> ensurePermissions() => WifiNet.ensureScanPermissions();
+  String? get discoveryPermissionHint => switch (_scanAccess) {
+    ScanAccess.nearbyBlocked => 'Allow Nearby devices under Permissions to find mixers.',
+    ScanAccess.locationBlocked => 'Allow Location under Permissions to find mixers.',
+    _ => null,
+  };
+
+  @override
+  Future<void> openDiscoverySettings() async {
+    if (_returningFromSettings || discoveryPermissionHint == null) return;
+    _returningFromSettings = true;
+    if (!await WifiNet.openPermissionSettings() && !isDisposed) {
+      _returningFromSettings = false;
+      _operationError = 'Could not open Android settings. Check OpenFader permissions.';
+      notifyListeners();
+    }
+  }
+
+  void resumeDiscovery() {
+    if (!_returningFromSettings) return;
+    _returningFromSettings = false;
+    unawaited(scanIfAllowed());
+  }
+
+  @override
+  Future<void> scanIfAllowed() async {
+    final run = _connectionRun;
+    if (_scanning || _probing) return;
+    final access = await WifiNet.scanAccess(request: false);
+    if (isDisposed || run != _connectionRun || access != ScanAccess.granted) return;
+    _findDevices(authorized: true);
+  }
 
   @override
   void scan() => _findDevices();
@@ -297,9 +330,10 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   String? checkStatusOf(String host) => _checks[host.trim().toLowerCase()];
 
-  void _findDevices({List<String>? hosts}) {
+  void _findDevices({List<String>? hosts, bool authorized = false}) {
     if (_scanning || _probing) return;
     _scanning = true;
+    _scanAccess = null;
     _operationError = null;
     _lastError = app.visibleError;
     app.clearErrors();
@@ -310,12 +344,18 @@ class ShellConnectionStore extends ShellStoreAdapter
       engine.serverDiscoveryError = null;
     }
     notifyListeners();
-    WifiNet.ensureScanPermissions().then((granted) async {
+    final access = authorized
+        ? Future.value(ScanAccess.granted)
+        : WifiNet.scanAccess(request: true);
+    access.then((result) async {
       if (isDisposed || _deviceRequest != request) return;
-      if (!granted) {
+      if (result != ScanAccess.granted) {
         _scanning = false;
         _deviceRequest = null;
-        _operationError = 'Local network permission is required.';
+        _scanAccess = result;
+        if (result == ScanAccess.unavailable) {
+          _operationError = 'Could not check discovery access. Try again.';
+        }
         notifyListeners();
         return;
       }
@@ -481,6 +521,8 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void _cancelConnection() {
+    _returningFromSettings = false;
+    _scanAccess = null;
     _connectionRun++;
     _recovery.cancel();
     _probing = false;
