@@ -4,6 +4,30 @@ class OpenFaderIcon {
   final bool common;
   const OpenFaderIcon(this.id, this.label, this.category, {this.common = false});
   String? get svgPaths => _paths[id];
+
+  bool matches(String query) {
+    final terms = '$label $category $id ${_aliases[id] ?? ''}'.toLowerCase();
+    return query.split(RegExp(r'[\s-]+')).every(terms.contains);
+  }
+
+  static const _aliases = {
+    'kick': 'bass drum',
+    'hihat': 'hi hat',
+    'guitar1': 'gtr eg',
+    'acoustic1': 'gtr ag',
+    'vocal1': 'vox lead microphone',
+    'wireless': 'vox microphone handheld',
+    'backing-vocals': 'bv bgv vox',
+    'group': 'choir vox',
+    'headset': 'microphone',
+    'talkback': 'microphone tb',
+    'iem': 'in ear iems',
+    'wedge': 'foldback',
+    'click': 'metronome',
+    'tracks': 'multitrack',
+    'reverb': 'fx verb',
+    'delay': 'fx echo',
+  };
 }
 
 const openFaderIcons = <OpenFaderIcon>[
@@ -22,12 +46,12 @@ const openFaderIcons = <OpenFaderIcon>[
   OpenFaderIcon("ukulele", "Ukulele", "Strings"),
   OpenFaderIcon("strings1", "Violin", "Strings"),
   OpenFaderIcon("cello", "Cello", "Strings"),
-  OpenFaderIcon("piano", "Grand piano", "Keys & wind", common: true),
-  OpenFaderIcon("keyboards", "Keys", "Keys & wind", common: true),
-  OpenFaderIcon("synth", "Synth", "Keys & wind", common: true),
-  OpenFaderIcon("trumpet", "Trumpet", "Keys & wind"),
-  OpenFaderIcon("sax", "Saxophone", "Keys & wind"),
-  OpenFaderIcon("flute", "Flute", "Keys & wind"),
+  OpenFaderIcon("piano", "Grand piano", "Keys", common: true),
+  OpenFaderIcon("keyboards", "Keys", "Keys", common: true),
+  OpenFaderIcon("synth", "Synth", "Keys", common: true),
+  OpenFaderIcon("trumpet", "Trumpet", "Wind"),
+  OpenFaderIcon("sax", "Saxophone", "Wind"),
+  OpenFaderIcon("flute", "Flute", "Wind"),
   OpenFaderIcon("vocal1", "Vocal mic", "Vocals", common: true),
   OpenFaderIcon("wireless", "Wireless mic", "Vocals", common: true),
   OpenFaderIcon("headset", "Headset", "Vocals"),

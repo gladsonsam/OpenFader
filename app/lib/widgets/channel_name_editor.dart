@@ -96,8 +96,8 @@ class _NameEditorState extends State<_NameEditor> {
   String _confirmTitle = '', _confirmText = '', _confirmAction = '';
   Completer<bool>? _confirmation;
   double? _appearanceValue;
-  static const _commonIcons = 'Common';
-  String _category = _commonIcons;
+  final _iconSearch = TextEditingController();
+  bool _allIcons = false;
   ChannelIconSelection get _iconSelection => widget.store.iconForChannel(widget.target);
   ProcessorPresetTarget? _presetTarget;
   ProcessorPreset? _preset;
@@ -196,6 +196,7 @@ class _NameEditorState extends State<_NameEditor> {
     _confirmation?.complete(false);
     _text.dispose();
     _presetName.dispose();
+    _iconSearch.dispose();
     super.dispose();
   }
 
@@ -212,7 +213,8 @@ class _NameEditorState extends State<_NameEditor> {
 
   void _appearance(bool icons) {
     if (icons) {
-      _category = _commonIcons;
+      _iconSearch.clear();
+      _allIcons = false;
     } else {
       _appearanceValue = widget.store.colorForChannel(widget.target);
     }
@@ -288,7 +290,6 @@ class _NameEditorState extends State<_NameEditor> {
     await _run(() async {
       await widget.store.removeUnusedChannelIcon(widget.target, selection);
       if (!mounted) return;
-      if (widget.store.importedChannelIcons.isEmpty) _category = _commonIcons;
       _message('Image removed.');
     });
   }
@@ -682,19 +683,24 @@ class _NameEditorState extends State<_NameEditor> {
     ]);
   }
 
-  Future<void> _chooseCategory(BuildContext anchor) async {
-    final categories = {
-      _commonIcons,
-      ...openFaderIcons.map((icon) => icon.category),
-      if (widget.store.importedChannelIcons.isNotEmpty) 'Imported',
-    };
-    final category = await showAnchoredMenu<String>(anchor, [
-      for (final item in categories)
-        CheckedPopupMenuItem(value: item, checked: item == _category, child: Text(item)),
-    ]);
-    if (category == null || !mounted || _pending || _page != _ChannelPage.icon) return;
-    setState(() => _category = category);
-  }
+  Widget _iconSearchField() => TextField(
+        controller: _iconSearch,
+        autocorrect: false,
+        enableSuggestions: false,
+        textInputAction: TextInputAction.search,
+        onChanged: (_) => setState(() => _allIcons = false),
+        decoration: InputDecoration(
+          hintText: 'Search icons',
+          prefixIcon: const Icon(Icons.search),
+          suffixIcon: _iconSearch.text.isEmpty
+              ? null
+              : ConsoleIconButton(
+                  label: 'Clear search',
+                  onPressed: () => setState(_iconSearch.clear),
+                  child: const Icon(Icons.clear),
+                ),
+        ),
+      );
 
   Widget _iconPage() {
     final p = ConsolePalette.of(context);
@@ -702,7 +708,13 @@ class _NameEditorState extends State<_NameEditor> {
     final error = widget.store.iconEditError(target);
     final current = _iconSelection;
     final resolved = widget.store.resolveChannelIcon(target);
-    final imported = widget.store.importedChannelIcons;
+    final query = _iconSearch.text.trim().toLowerCase();
+    final matches = openFaderIcons.where((icon) => query.isEmpty
+        ? _allIcons || icon.common
+        : icon.matches(query)).toList();
+    final imported = widget.store.importedChannelIcons.indexed
+        .where((item) => 'imported image ${item.$1 + 1}'.contains(query))
+        .toList();
     final missing = current.kind == ChannelIconKind.imported && resolved.imagePath == null ||
         current.kind == ChannelIconKind.catalog && openFaderIcon(current.id) == null;
     final enabled = !_pending && error == null;
@@ -753,15 +765,16 @@ class _NameEditorState extends State<_NameEditor> {
           if (error != null || missing)
             Text(error ?? resolved.reason ?? 'Icon unavailable',
                 style: AppDesign.type(AppDesign.body, color: p.mute)),
+          if (matches.isEmpty && imported.isEmpty)
+            const Center(child: Text('No matching icons')),
           Wrap(spacing: gap, runSpacing: gap, children: [
-            for (final icon in openFaderIcons)
-              if (_category == _commonIcons ? icon.common : icon.category == _category)
-                tile(ChannelIconSelection.catalog(icon.id), icon.label, size),
+            for (final icon in matches)
+              tile(ChannelIconSelection.catalog(icon.id), icon.label, size),
           ]),
-          if (imported.isNotEmpty && _category == 'Imported') ...[
+          if (imported.isNotEmpty) ...[
             const SizedBox(height: AppDesign.spaceSm),
             Wrap(spacing: gap, runSpacing: gap, children: [
-              for (final (index, image) in imported.indexed)
+              for (final (index, image) in imported)
                 Row(mainAxisSize: MainAxisSize.min, children: [
                   tile(image, 'Imported image ${index + 1}', size),
                   ConsoleIconButton(
@@ -1117,9 +1130,7 @@ class _NameEditorState extends State<_NameEditor> {
             canPop: !_pending && !_clipboardActive,
             child: SizedBox(
                 height: _page == _ChannelPage.icon
-                    ? _category == _commonIcons || _category == 'Imported'
-                        ? AppDesign.controlHeight * 6 + AppDesign.spaceLg
-                        : AppDesign.controlHeight * 5 + AppDesign.spaceLg
+                    ? AppDesign.controlHeight * 7 + AppDesign.space2xl
                     : 450,
                 child: Padding(
                     padding: AppDesign.panelPadding,
@@ -1147,15 +1158,16 @@ class _NameEditorState extends State<_NameEditor> {
                                             AppDesign.sectionTitle,
                                             color: p.text,
                                             weight: FontWeight.w600))),
-                                if (_page == _ChannelPage.icon) ...[
+                                if (_page == _ChannelPage.icon &&
+                                    _iconSearch.text.trim().isEmpty) ...[
                                   const SizedBox(width: AppDesign.spaceSm),
-                                  Flexible(child: Builder(builder: (anchor) => ConsoleKey(
-                                    label: _category == _commonIcons ? 'More' : _category,
-                                    horizontalPadding: AppDesign.spaceSm,
-                                    trailing: const Icon(Icons.expand_more),
-                                    semanticLabel: 'More icons, $_category',
-                                    onPressed: _pending ? null : () => _chooseCategory(anchor),
-                                  ))),
+                                  ConsoleButton(
+                                    label: _allIcons ? 'Common' : 'All icons',
+                                    onPressed: _pending ? null : () {
+                                      FocusScope.of(context).unfocus();
+                                      setState(() => _allIcons = !_allIcons);
+                                    },
+                                  ),
                                 ],
                                 const SizedBox(width: AppDesign.spaceSm),
                                 SizedBox.square(
@@ -1168,6 +1180,7 @@ class _NameEditorState extends State<_NameEditor> {
                                         child: const Icon(Icons.close))),
                               ])),
                           const SizedBox(height: AppDesign.spaceSm),
+                          if (_page == _ChannelPage.icon) _iconSearchField(),
                           Expanded(
                               child: ClipRect(
                                   child: AnimatedSwitcher(
@@ -1200,7 +1213,7 @@ class _NameEditorState extends State<_NameEditor> {
                             },
                             child: _ChannelPageContents(
                                 key: pageKey,
-                                scrollKey: _category,
+                                scrollKey: _allIcons ? null : _iconSearch.text,
                                 body: _body(),
                                 footer: _footer(),
                                 status: _pending
@@ -1221,7 +1234,7 @@ class _NameEditorState extends State<_NameEditor> {
 /// outgoing animation finishes. No controller is attached to two viewports.
 class _ChannelPageContents extends StatefulWidget {
   final Widget body;
-  final String scrollKey;
+  final String? scrollKey;
   final Widget? footer;
   final String? status;
   final bool statusError;
