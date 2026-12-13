@@ -128,6 +128,26 @@ class U4SettingsPage extends StatefulWidget {
 class _U4SettingsPageState extends State<U4SettingsPage> {
   SettingsSection _sel = SettingsSection.connections;
   SettingsSection? _page;
+  bool _forward = true;
+
+  void _select(SettingsSection? section) {
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _forward =
+          section != null && (_page == null || section.index > _sel.index);
+      _page = section;
+      if (section != null) _sel = section;
+    });
+  }
+
+  void _back() {
+    if (_page == null) {
+      widget.onClose();
+    } else {
+      _select(null);
+    }
+  }
+
   final _feedback = InlineFeedbackController();
   @override
   void dispose() {
@@ -192,16 +212,61 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               if (widget.displayOnly) {
                 return _subpage(SettingsSection.appearance);
               }
-              final page = wide
-                  ? _tablet()
-                  : ConsolePageReveal(
-                      token: _page ?? 'overview',
-                      child: _page == null ? _overviewList() : _subpage(_page!),
-                    );
-              return page;
+              return PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, result) {
+                  if (didPop) return;
+                  if (wide) return widget.onClose();
+                  _back();
+                },
+                child: wide
+                    ? _tablet()
+                    : _slide(
+                        _page,
+                        _page == null ? _overviewList() : _subpage(_page!),
+                      ),
+              );
             },
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _slide(SettingsSection? section, Widget child) {
+    final key = ValueKey<SettingsSection?>(section);
+    final direction = _forward ? 1.0 : -1.0;
+    return ClipRect(
+      child: AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : ConsoleMotion.slide,
+        // The outgoing animation runs backwards. Mirror the curve so the
+        // two pages stay edge to edge throughout the transition.
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeOutCubic.flipped,
+        transitionBuilder: (page, animation) {
+          final leaving = page.key != key;
+          return SlideTransition(
+            textDirection: Directionality.of(context),
+            position: Tween<Offset>(
+              begin: Offset(leaving ? -direction : direction, 0),
+              end: Offset.zero,
+            ).animate(animation),
+            child: ExcludeFocus(
+              excluding: leaving,
+              child: ExcludeSemantics(
+                excluding: leaving,
+                child: IgnorePointer(ignoring: leaving, child: page),
+              ),
+            ),
+          );
+        },
+        layoutBuilder: (current, previous) => Stack(
+          fit: StackFit.expand,
+          children: [if (previous.isNotEmpty) previous.last, ?current],
+        ),
+        child: KeyedSubtree(key: key, child: child),
       ),
     );
   }
@@ -215,7 +280,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
           children: [
             ConsoleIconButton(
               label: 'Settings',
-              onPressed: () => setState(() => _page = null),
+              onPressed: _back,
               child: const Icon(Icons.chevron_left),
             ),
             Expanded(
@@ -253,9 +318,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               tooltip: _page == null
                   ? 'Back to previous screen'
                   : 'Back to Settings',
-              onTap: _page == null
-                  ? widget.onClose
-                  : () => setState(() => _page = null),
+              onTap: _back,
               child: _SettingsIcon(
                 Icons.arrow_back,
                 size: 22,
@@ -302,16 +365,11 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             children: [
               _Sidebar(
                 active: _sel,
-                onSelect: (s) => setState(() => _sel = s),
+                onSelect: _select,
                 onHome: widget.onHome,
                 onQuit: widget.desktop?.requestQuit,
               ),
-              Expanded(
-                child: ConsolePageReveal(
-                  token: _sel,
-                  child: _detailScroll(_sel, wide: true),
-                ),
-              ),
+              Expanded(child: _slide(_sel, _detailScroll(_sel, wide: true))),
             ],
           ),
         ),
@@ -326,6 +384,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         _topbar(title: 'Settings', showBack: true),
         Expanded(
           child: SingleChildScrollView(
+            key: const PageStorageKey('settings-overview'),
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 36),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -337,10 +396,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 for (final s in SettingsSection.values)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 10),
-                    child: _OverviewCard(
-                      section: s,
-                      onTap: () => setState(() => _page = s),
-                    ),
+                    child: _OverviewCard(section: s, onTap: () => _select(s)),
                   ),
                 if (widget.desktop != null)
                   Align(
