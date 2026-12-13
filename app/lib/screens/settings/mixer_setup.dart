@@ -9,102 +9,244 @@ class _MixerSetupDetail extends StatelessWidget {
     if (!store.mixerConnected) {
       return const _Note('Connect to a mixer to view its setup.');
     }
-    final setupControls = store.mixerSetupControls;
-    final gestures = setupControls.where((row) => row.talkbackGesture).toList();
-    final controls = setupControls
-        .where((row) => !row.talkbackGesture)
-        .toList();
-    if (setupControls.isEmpty) {
+    final controls = store.mixerSetupControls;
+    if (controls.isEmpty) {
       return const _Note('No setup controls are available for this mixer.');
     }
-    // Global controls share a wire surface, but each provider target is a
-    // separate configuration group (and has its own write/readback guard).
-    final groups = controls
-        .map((row) => (row.surface, row.surface == 'global' ? row.target : ''))
-        .toSet();
+    // Put the live gesture first, keeping its settings with the same target.
+    final groups = <(String, String), List<DestinationControlVm>>{};
+    for (final control in [
+      ...controls.where((c) => c.talkbackGesture),
+      ...controls.where((c) => !c.talkbackGesture),
+    ]) {
+      final key = (
+        control.surface,
+        control.surface == 'global' || control.talkbackGesture
+            ? control.target
+            : '',
+      );
+      (groups[key] ??= []).add(control);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (gestures.isNotEmpty)
-          _Section(
-            first: true,
-            title: 'Talkback',
-            children: [
-              for (final control in gestures)
-                _TalkbackSurface(
-                  key: ValueKey((control.target, control.id)),
-                  store: store,
-                  control: control,
-                ),
-            ],
-          ),
-        for (final (surface, target) in groups) ...[
-          _Section(
-            first: gestures.isEmpty && (surface, target) == groups.first,
-            title: switch (surface) {
-              'global' =>
-                controls
-                    .firstWhere(
-                      (row) => row.surface == surface && row.target == target,
-                    )
-                    .targetLabel,
-              'output_link' || 'bus_link' || 'bus_link_state' => 'Bus links',
-              'link_policy_state' || 'link_policy' => 'Link preferences',
-              'usb_interface' => 'Audio / USB',
-              'safe_levels' => 'Safe Levels',
-              'clock_rate' => 'Clock',
-              'midi_setup' => 'MIDI',
-              'mute_behavior' => 'Mute behavior',
-              _ => 'Automix',
-            },
-            children: [
-              for (final control in controls.where(
-                (row) =>
-                    row.surface == surface &&
-                    (surface != 'global' || row.target == target),
-              ))
-                _PrefRow(
-                  label: surface == 'output_link'
-                      ? control.targetLabel
-                      : control.label,
-                  trailing:
-                      control.readOnly ||
-                          surface == 'bus_link_state' ||
-                          surface == 'link_policy_state'
-                      ? _ValueText(control.valueLabel ?? 'Unavailable')
-                      : ConsoleKey(
-                          label: control.valueLabel ?? 'Unavailable',
-                          semanticLabel:
-                              '${control.label}, ${control.valueLabel ?? 'Unavailable'}',
-                          unavailableReason: 'Fresh mixer readback and control access are required.',
-                          onPressed: store.mixerSetupControlIsCurrent(control)
-                              ? () => showConsoleDialog<void>(
-                                  context,
-                                  builder: (_) => DestinationControlEditor(
-                                    changes: store,
-                                    accessEpoch: () => store.controlAccessEpoch,
-                                    isCurrent: store.mixerSetupControlIsCurrent,
-                                    apply: store.setMixerSetupControl,
-                                    control: control,
-                                  ),
-                                )
-                              : null,
-                        ),
-                ),
-            ],
-          ),
-          if (surface == 'clock_rate')
-            const _Note(
-              'Selects the mixer sample rate. Mute Main LR before changing it.',
-            ),
-          if (surface == 'safe_levels')
-            const _Note('Mutes outputs when the mixer powers on.'),
-          if (surface == 'usb_interface')
-            const _Note(
-              'Changes the connected computer’s USB audio channel count.',
-            ),
+        for (final group in groups.values) ...[
+          _section(context, group, first: group == groups.values.first),
+          if (group.first.surface == 'clock_rate')
+            const _Note('Mute Main LR before changing the sample rate.'),
         ],
       ],
     );
+  }
+
+  Widget _section(
+    BuildContext context,
+    List<DestinationControlVm> group, {
+    required bool first,
+  }) {
+    final head = group.first;
+    final title = switch (head.surface) {
+      'global' => head.destinationName,
+      'output_link' || 'bus_link' || 'bus_link_state' => 'Bus links',
+      'link_policy_state' || 'link_policy' => 'Link preferences',
+      'usb_interface' => 'Audio / USB',
+      'safe_levels' => 'Safe levels',
+      'clock_rate' => 'Clock',
+      'midi_setup' => 'MIDI',
+      'mute_behavior' => 'Mute behavior',
+      _ => head.talkbackGesture ? head.destinationName : 'Automix',
+    };
+    final routes = group
+        .where(
+          (c) =>
+              head.talkbackGesture &&
+              !c.talkbackGesture &&
+              !c.readOnly &&
+              c.label.startsWith('Assign ') &&
+              _binary(c),
+        )
+        .toList();
+    return _Section(
+      first: first,
+      title: title,
+      children: [
+        for (final control in group)
+          if (control.talkbackGesture)
+            _TalkbackSurface(
+              key: ValueKey((control.target, control.id)),
+              store: store,
+              control: control,
+            )
+          else if (!routes.contains(control))
+            _row(context, control, title),
+        if (routes.isNotEmpty) _routes(context, routes),
+      ],
+    );
+  }
+
+  // Use the supplied choices. Some controls encode On as zero.
+  bool _binary(DestinationControlVm control) =>
+      control.choices.length == 2 &&
+      control.choices.map((c) => c.label).toSet().containsAll({'Off', 'On'});
+
+  Future<void> _apply(
+    BuildContext context,
+    DestinationControlVm control,
+    double value,
+    int epoch,
+  ) async {
+    if (!context.mounted || value == control.value) return;
+    if (store.controlAccessEpoch != epoch ||
+        !store.mixerSetupControlIsCurrent(control)) {
+      InlineFeedbackScope.show(context, 'Setting changed. Try again.');
+      return;
+    }
+    final error = await store.setMixerSetupControl(control, value);
+    if (error != null && context.mounted) {
+      InlineFeedbackScope.show(context, error);
+    }
+  }
+
+  Widget _routes(BuildContext context, List<DestinationControlVm> routes) {
+    return Padding(
+      padding: AppDesign.panelPadding,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const ConsoleText('Send to', role: ConsoleTextRole.controlLabel),
+          const SizedBox(height: AppDesign.spaceSm),
+          LayoutBuilder(
+            builder: (context, box) {
+              const gap = AppDesign.spaceSm;
+              final minWidth = MediaQuery.textScalerOf(context)
+                  .scale(AppDesign.inlineLabelWidth);
+              final columns = ((box.maxWidth + gap) / (minWidth + gap))
+                  .floor()
+                  .clamp(1, routes.length);
+              final width = (box.maxWidth + gap) / columns - gap;
+              return ConsoleActionGroup(
+                spacing: gap,
+                runSpacing: AppDesign.spaceXs,
+                children: [
+                  for (final route in routes) _routeKey(context, route, width),
+                ],
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _routeKey(
+    BuildContext context,
+    DestinationControlVm route,
+    double width,
+  ) {
+    final on = route.valueLabel == 'On';
+    final known = route.authority == 'verified' && route.valueLabel != null;
+    return ConsoleKey(
+      width: width,
+      horizontalPadding: AppDesign.spaceXs,
+      label: route.label.substring('Assign '.length),
+      semanticLabel: '${route.destinationName}, ${route.label}',
+      toggle: known,
+      on: known && on,
+      icon: !known
+          ? Icons.help_outline
+          : on
+          ? Icons.check
+          : null,
+      unavailableReason: 'Check mixer access and connection.',
+      onPressed: known && store.mixerSetupControlIsCurrent(route)
+          ? () => _apply(
+              context,
+              route,
+              route.choices.firstWhere((c) => c.value != route.value).value,
+              store.controlAccessEpoch,
+            )
+          : null,
+    );
+  }
+
+  Widget _row(
+    BuildContext context,
+    DestinationControlVm control,
+    String title,
+  ) {
+    final raw = control.surface == 'output_link'
+        ? control.targetLabel
+        : control.label;
+    final label = raw.toLowerCase().startsWith('${title.toLowerCase()} ')
+        ? raw.substring(title.length + 1)
+        : raw;
+    final value = control.valueLabel ?? 'Unavailable';
+    if (control.readOnly ||
+        control.surface == 'bus_link_state' ||
+        control.surface == 'link_policy_state') {
+      return _PrefRow(label: label, trailing: _ValueText(value));
+    }
+    final enabled = store.mixerSetupControlIsCurrent(control);
+    final binary = _binary(control);
+    final menu =
+        control.surface == 'global' && !binary && control.choices.isNotEmpty;
+    return LayoutBuilder(
+      builder: (context, box) => _PrefRow(
+        label: label.isEmpty
+            ? raw
+            : label[0].toUpperCase() + label.substring(1),
+        trailing: Builder(
+          builder: (anchor) => ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth:
+                  (box.maxWidth -
+                          AppDesign.inlineLabelWidth -
+                          AppDesign.spaceLg * 2)
+                      .clamp(AppDesign.touchTarget, AppDesign.selectMaxWidth),
+            ),
+            child: ConsoleKey(
+              label: value,
+              semanticLabel: '$title, $label, $value',
+              on: binary && value == 'On',
+              trailing: menu ? const Icon(Icons.expand_more) : null,
+              unavailableReason: 'Check mixer access and connection.',
+              onPressed: !enabled
+                  ? null
+                  : menu
+                  ? () => _choose(anchor, control)
+                  : () => showConsoleDialog<void>(
+                      context,
+                      builder: (_) => DestinationControlEditor(
+                        changes: store,
+                        accessEpoch: () => store.controlAccessEpoch,
+                        isCurrent: store.mixerSetupControlIsCurrent,
+                        apply: store.setMixerSetupControl,
+                        control: control,
+                      ),
+                    ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _choose(
+    BuildContext anchor,
+    DestinationControlVm control,
+  ) async {
+    final epoch = store.controlAccessEpoch;
+    final choice = await showAnchoredMenu<double>(anchor, [
+      for (final option in control.choices)
+        CheckedPopupMenuItem(
+          value: option.value,
+          checked: control.value == option.value,
+          height: AppDesign.controlHeight,
+          child: Text(option.label),
+        ),
+    ]);
+    if (choice != null && anchor.mounted) {
+      await _apply(anchor, control, choice, epoch);
+    }
   }
 }
