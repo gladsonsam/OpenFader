@@ -212,7 +212,8 @@ class MixerToolbar extends StatelessWidget {
     );
     return MixerBarFrame(
       compact: compact,
-      leading: _BrandButton(onHome: onHome, label: homeLabel),
+      onHome: onHome,
+      homeLabel: homeLabel,
       readout: readout,
       actions: [
         MixerToolButton(
@@ -234,7 +235,7 @@ class MixerToolbar extends StatelessWidget {
           builder: (anchor) {
             final settings = MixerSettingsButton(
               active: pageTitle == 'Settings',
-              onPressed: (_) => onNavigate(MixerDestination.settings),
+              onPressed: () => onNavigate(MixerDestination.settings),
             );
             if (pageTitle != null || readoutContent != null) return settings;
             return Tooltip(
@@ -270,14 +271,14 @@ class MixerSettingsButton extends StatelessWidget {
     required this.onPressed,
     this.active = false,
   });
-  final ValueChanged<BuildContext> onPressed;
+  final VoidCallback onPressed;
   final bool active;
 
   @override
   Widget build(BuildContext context) => MixerToolButton(
     label: 'Settings',
     active: active,
-    onPressed: () => onPressed(context),
+    onPressed: onPressed,
     child: Icon(
       Icons.settings_outlined,
       size: AppDesign.iconSize,
@@ -291,12 +292,14 @@ class MixerBarFrame extends StatelessWidget {
   const MixerBarFrame({
     super.key,
     required this.compact,
-    required this.leading,
+    required this.onHome,
+    required this.homeLabel,
     required this.readout,
     required this.actions,
   });
   final bool compact;
-  final Widget leading;
+  final VoidCallback? onHome;
+  final String homeLabel;
   final Widget readout;
   final List<Widget> actions;
 
@@ -315,7 +318,7 @@ class MixerBarFrame extends StatelessWidget {
       ),
       child: Row(
         children: [
-          leading,
+          _BrandButton(onHome: onHome, label: homeLabel),
           const SizedBox(width: AppDesign.spaceSm),
           Expanded(
             child: Container(

@@ -770,6 +770,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   SettingsSection? _settingsSection;
 
+  void _openDisplaySettings() {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (context) {
+          void close() => Navigator.of(context).pop();
+          return U4SettingsPage(
+            store: _settings,
+            displayOnly: true,
+            onClose: close,
+            onHome: close,
+            onOpenMixer: close,
+          );
+        },
+      ),
+    );
+  }
+
   void _openSettings(SettingsSection? section) {
     _settingsSection = section;
     _go(AppTab.settings);
@@ -817,8 +834,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             child: _personalMix.active
                 ? PersonalMixPage(
                     store: _personalMix,
-                    onSettings: (anchor) =>
-                        showMixPreferences(anchor, _settings.prefs),
+                    onSettings: _openDisplaySettings,
                     onLeave: () => setState(_personalMix.leave),
                     readout: _monitorReadout(),
                     child: MixerPage(
@@ -831,8 +847,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   )
                 : MixerEntry(
                     store: _personalMix,
-                    onSettings: (anchor) =>
-                        showMixPreferences(anchor, _settings.prefs),
+                    onSettings: _openDisplaySettings,
                     onEngineer: () =>
                         setState(() => _frontOfHouseRun = _conn.connectionRun),
                     onMonitor: (choice) {

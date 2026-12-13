@@ -25,7 +25,7 @@ class MixerEntry extends StatelessWidget {
   });
 
   final PersonalMixStore store;
-  final ValueChanged<BuildContext> onSettings;
+  final VoidCallback onSettings;
   final VoidCallback onEngineer;
   final bool Function(MonitorChoice) onMonitor;
   final VoidCallback onBack;
@@ -155,7 +155,7 @@ class PersonalMixPage extends StatefulWidget {
   });
 
   final PersonalMixStore store;
-  final ValueChanged<BuildContext> onSettings;
+  final VoidCallback onSettings;
   final VoidCallback onLeave;
   final Widget readout;
   final Widget child;
@@ -204,11 +204,8 @@ class _PersonalMixPageState extends State<PersonalMixPage> {
           compact:
               MediaQuery.sizeOf(context).width <
               AppDesign.compactToolbarBreakpoint,
-          leading: ConsoleIconButton(
-            label: 'Leave mix',
-            onPressed: _leave,
-            child: const Icon(Icons.arrow_back),
-          ),
+          onHome: _leave,
+          homeLabel: 'Leave mix',
           readout: widget.readout,
           actions: [MixerSettingsButton(onPressed: widget.onSettings)],
         ),
