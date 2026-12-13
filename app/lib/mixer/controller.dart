@@ -93,7 +93,7 @@ class MixerController extends ChangeNotifier {
       );
 
   MixerChannel? get monitorSelection {
-    if (_monitorKey == 'master') return monitorMaster;
+    if (_monitorKey == 'master') return masterFor(personalMix: true);
     final roster = _monitorSources;
     final source =
         roster.where((s) => s.key == _monitorKey).firstOrNull ??
@@ -517,10 +517,9 @@ class MixerController extends ChangeNotifier {
     return choice.rgb == null ? palette.panel : Color(0xff000000 | choice.rgb!);
   }
 
-  MixerChannel get master => _master(monitor: false);
-  MixerChannel get monitorMaster => _master(monitor: true);
+  MixerChannel get master => masterFor(personalMix: false);
 
-  MixerChannel _master({required bool monitor}) {
+  MixerChannel masterFor({required bool personalMix}) {
     final target = store.masterProcessingTarget;
     final strip = _masterStrip;
     final bus = target.startsWith('bus/');
@@ -544,14 +543,12 @@ class MixerController extends ChangeNotifier {
       pan: 0,
       muted: store.masterMuted,
       solo: store.soloOf(-1),
-      selected: (monitor ? _monitorKey : _selectedKey) == 'master',
+      selected: (personalMix ? _monitorKey : _selectedKey) == 'master',
       master: true,
       meter: store.masterMeter,
-      eqPreview: monitor || strip == null ? null : store.eqPreviewFor(strip.ch),
-      eqBands: monitor || strip == null
-          ? null
-          : store.eqPreviewBandsFor(strip.ch),
-      params: monitor || strip == null
+      eqPreview: strip == null ? null : store.eqPreviewFor(strip.ch),
+      eqBands: strip == null ? null : store.eqPreviewBandsFor(strip.ch),
+      params: strip == null
           ? const {}
           : Map.unmodifiable(store.engine.params[strip.ch] ?? const {}),
     );
