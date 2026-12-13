@@ -144,7 +144,7 @@ class MixerEntry extends StatelessWidget {
   }
 }
 
-class PersonalMixPage extends StatefulWidget {
+class PersonalMixPage extends StatelessWidget {
   const PersonalMixPage({
     super.key,
     required this.store,
@@ -161,41 +161,20 @@ class PersonalMixPage extends StatefulWidget {
   final Widget child;
 
   @override
-  State<PersonalMixPage> createState() => _PersonalMixPageState();
-}
-
-class _PersonalMixPageState extends State<PersonalMixPage> {
-  bool _confirming = false;
-
-  Future<void> _leave() async {
-    if (_confirming) return;
-    _confirming = true;
-    final confirmed = await showConsoleConfirmation(
-      context,
-      title: 'Leave your mix?',
-      message: 'You’ll return to the role selection. Your send levels will stay on the mixer.',
-      confirmLabel: 'Leave mix',
-    );
-    _confirming = false;
-    if (confirmed && mounted) widget.onLeave();
-  }
-
-  @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (didPop, result) {
-      if (!didPop) _leave();
+      if (!didPop) onLeave();
     },
     child: _body(context),
   );
 
   Widget _body(BuildContext context) {
-    final store = widget.store;
     if (!store.valid) {
       return ConsoleStatus(
         label: 'This mix is no longer available. Choose your mix again.',
         icon: Icons.headset_off,
-        action: ConsoleButton(label: 'Choose mix', onPressed: widget.onLeave),
+        action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
       );
     }
     return Column(
@@ -204,10 +183,10 @@ class _PersonalMixPageState extends State<PersonalMixPage> {
           compact:
               MediaQuery.sizeOf(context).width <
               AppDesign.compactToolbarBreakpoint,
-          onHome: _leave,
+          onHome: onLeave,
           homeLabel: 'Leave mix',
-          readout: widget.readout,
-          actions: [MixerSettingsButton(onPressed: widget.onSettings)],
+          readout: readout,
+          actions: [MixerSettingsButton(onPressed: onSettings)],
         ),
         if (store.error.isNotEmpty)
           ConsoleText(
@@ -216,7 +195,7 @@ class _PersonalMixPageState extends State<PersonalMixPage> {
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
-        Expanded(child: widget.child),
+        Expanded(child: child),
       ],
     );
   }
