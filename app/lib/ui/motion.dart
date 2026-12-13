@@ -5,6 +5,7 @@ abstract final class ConsoleMotion {
   static const press = Duration(milliseconds: 90);
   static const state = Duration(milliseconds: 110);
   static const page = Duration(milliseconds: 160);
+  static const slide = Duration(milliseconds: 240);
 }
 
 class ConsolePressFeedback extends StatefulWidget {
