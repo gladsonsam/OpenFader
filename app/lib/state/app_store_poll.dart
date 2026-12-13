@@ -112,6 +112,9 @@ mixin _AppStorePoll on _AppStoreContext {
       return; // never crash the meter loop on a transport hiccup
     }
     var dirty = false;
+    // Master frames update separate output maps. Strip frames also carry a
+    // channel, so repeated echoes in this drain need just one refresh each.
+    final touchedStrips = <int>{};
     var controlsTouched = false;
     if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
@@ -197,6 +200,10 @@ mixin _AppStorePoll on _AppStoreContext {
           // Control echo (strip/send/main/bus): the strip
           // notifiers pick it up below, no global rebuild.
           controlsTouched = true;
+          if (e['type'] == 'param' || e['type'] == 'params') {
+            final ch = e['ch'];
+            if (ch is num) touchedStrips.add(ch.toInt());
+          }
         } else if (frameDirty) {
           dirty = true;
         }
@@ -234,7 +241,9 @@ mixin _AppStorePoll on _AppStoreContext {
         _invalidateDerived();
       }
     }
-    if (controlsTouched || dirty) _syncControlNotes();
+    if (controlsTouched || dirty) {
+      _syncControlNotes(channels: dirty ? null : touchedStrips);
+    }
     if (dirty) notifyListeners();
   }
 

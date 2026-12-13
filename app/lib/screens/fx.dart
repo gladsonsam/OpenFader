@@ -629,7 +629,11 @@ class _NativeFxDetail extends StatelessWidget {
                     )
                   else
                     _FxRotary(
-                      key: ValueKey('${control.target}/${control.id}'),
+                      key: ValueKey((
+                        store.controlSession,
+                        store.controlAccessEpoch,
+                        control,
+                      )),
                       label: control.label,
                       text:
                           '${control.valueLabel ?? 'Unavailable'}'
@@ -777,7 +781,15 @@ class _LegacyFxDetail extends StatelessWidget {
             children: [
               for (final knob in knobs)
                 _FxRotary(
-                  key: ValueKey('${slot.slot}/${knob.id}'),
+                  key: ValueKey((
+                    store.controlSession,
+                    store.controlAccessEpoch,
+                    slot.slot,
+                    slot.type,
+                    knob.id,
+                    knob.min,
+                    knob.max,
+                  )),
                   label: knob.label,
                   text: knob.text,
                   increment: knob.increment,
@@ -907,6 +919,22 @@ class _FxRotary extends StatefulWidget {
 
 class _FxRotaryState extends State<_FxRotary> {
   double? _drag;
+  // Native FX edits can be acknowledged transactions. Preview the whole
+  // gesture locally and submit a single value against the original control.
+  void _finishDrag() {
+    final value = _drag;
+    setState(() => _drag = null);
+    if (widget.enabled && value != null && value != widget.fraction) {
+      widget.onChange?.call(value);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_FxRotary oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.enabled || widget.onChange == null) _drag = null;
+  }
+
   void _step(double delta) =>
       widget.onChange?.call((widget.fraction + delta).clamp(0, 1));
   @override
@@ -949,19 +977,23 @@ class _FxRotaryState extends State<_FxRotary> {
               : null,
           onVerticalDragUpdate: adjustable
               ? (details) {
-                  _drag = ((_drag ?? widget.fraction) - details.delta.dy / 160)
-                      .clamp(0, 1);
-                  widget.onChange!(_drag!);
+                  final value = _drag;
+                  if (value == null) return;
+                  setState(
+                    () => _drag = (value - details.delta.dy / 160).clamp(0, 1),
+                  );
                 }
               : null,
-          onVerticalDragEnd: adjustable ? (_) => _drag = null : null,
-          onVerticalDragCancel: adjustable ? () => _drag = null : null,
+          onVerticalDragEnd: adjustable ? (_) => _finishDrag() : null,
+          onVerticalDragCancel: adjustable
+              ? () => setState(() => _drag = null)
+              : null,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               CustomPaint(
                 size: const Size(88, 88),
-                painter: _FxKnobPainter(widget.fraction, palette),
+                painter: _FxKnobPainter(_drag ?? widget.fraction, palette),
               ),
               const SizedBox(height: AppDesign.spaceSm),
               Text(
@@ -974,7 +1006,7 @@ class _FxRotaryState extends State<_FxRotary> {
               ),
               const SizedBox(height: AppDesign.spaceXs),
               Text(
-                widget.text,
+                _drag == null ? widget.text : '${(_drag! * 100).round()}%',
                 textAlign: TextAlign.center,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
