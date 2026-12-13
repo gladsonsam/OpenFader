@@ -589,12 +589,11 @@ mixin _AppStoreChannel on _AppStoreContext {
       if (eq.hpfOn && eq.hpfInResponse)
         (
           band: 0,
-          frequency: eq.hpfF,
           response: eqResponseDb(ChannelEqVm(
               hpfOn: true, hpfF: eq.hpfF, hpfSlope: eq.hpfSlope))
         ),
       for (final band in eq.bands.where((b) => b.on))
-        (band: band.band, frequency: band.f, response: eqResponseDb(ChannelEqVm(bands: [band]))),
+        (band: band.band, response: eqResponseDb(ChannelEqVm(bands: [band]))),
     ];
   }
 

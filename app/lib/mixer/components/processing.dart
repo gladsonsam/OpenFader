@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../controller.dart';
-import '../../core/channel_views.dart' show EqPreviewBand, EqGraphGeom;
+import '../../core/channel_views.dart' show EqPreviewBand;
 import '../../screens/channel.dart' show ChannelTab;
 import '../strip_layout.dart';
 import '../design.dart';
@@ -515,28 +515,6 @@ class _EqPainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round
         ..strokeWidth = 1.5,
     );
-    // Pin each colour to its actual frequency on the summed response,
-    // including enabled bands with 0 dB gain.
-    if (contributions == null) return;
-    const radius = AppDesign.spaceXs;
-    final paint = Paint();
-    for (final band in contributions) {
-      final x = (EqGraphGeom.xOf(band.frequency) / EqGraphGeom.w).clamp(
-        0.0,
-        1.0,
-      );
-      final db = values[(x * (values.length - 1)).round()];
-      final center = Offset(
-        (x * s.width).clamp(radius, s.width - radius),
-        (zeroY - db * s.height / 36).clamp(radius, s.height - radius),
-      );
-      c.drawCircle(center, radius, paint..color = palette.eqBg);
-      c.drawCircle(
-        center,
-        radius - 1,
-        paint..color = palette.bandColor(band.band),
-      );
-    }
   }
 
   @override
