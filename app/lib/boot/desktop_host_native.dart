@@ -18,6 +18,31 @@ class DesktopHost implements HostTransport {
   Future<void>? _connecting;
   bool _stopping = false;
 
+  // Lease a client per concurrent read. Timing out a slow take list must
+  // never cancel a live status request or a command on the same host.
+  final _idleReads = <HttpClient>[];
+
+  Future<Map<String, dynamic>> _withClient(
+    bool read,
+    Future<Map<String, dynamic>> Function(HttpClient) send,
+  ) async {
+    final client = read && _idleReads.isNotEmpty
+        ? _idleReads.removeLast()
+        : HttpClient();
+    var reusable = false;
+    try {
+      final result = await send(client);
+      reusable = read && !_stopping;
+      return result;
+    } finally {
+      if (reusable) {
+        _idleReads.add(client);
+      } else {
+        client.close(force: true);
+      }
+    }
+  }
+
   static String get _directory => Platform.isMacOS
       ? '${Platform.environment['HOME']}/Library/Application Support/OpenFader/Recorder'
       : Platform.isLinux
@@ -200,9 +225,7 @@ class DesktopHost implements HostTransport {
     String path, {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 4),
-  }) async {
-    final client = HttpClient();
-    try {
+  }) => _withClient(body == null, (client) async {
       final uri = endpoint.resolve('/api/recorder/v1/$path');
       final request =
           await (body == null ? client.getUrl(uri) : client.postUrl(uri))
@@ -225,17 +248,12 @@ class DesktopHost implements HostTransport {
         throw const FormatException('Invalid recorder response');
       }
       return Map<String, dynamic>.from(value);
-    } finally {
-      client.close(force: true);
-    }
-  }
+    });
 
   Future<Map<String, dynamic>> remoteAdminRequest(
     String path, {
     Map<String, dynamic>? body,
-  }) async {
-    final client = HttpClient();
-    try {
+  }) => _withClient(body == null, (client) async {
       final uri = endpoint.resolve('/api/remote/v1/$path');
       final request =
           await (body == null ? client.getUrl(uri) : client.postUrl(uri))
@@ -263,10 +281,7 @@ class DesktopHost implements HostTransport {
         throw const HostRequestException('Could not update access settings. Try again.');
       }
       return Map<String, dynamic>.from(value);
-    } finally {
-      client.close(force: true);
-    }
-  }
+    });
 
   @override
   Future<void> quitHost() async {
@@ -275,6 +290,10 @@ class DesktopHost implements HostTransport {
       // Finish a connection already in flight before shutting down its host.
       await _connecting;
       await _request('shutdown', post: true);
+      for (final client in _idleReads) {
+        client.close(force: true);
+      }
+      _idleReads.clear();
       try {
         await _socket?.close().timeout(const Duration(seconds: 2));
       } on TimeoutException {
