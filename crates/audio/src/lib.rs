@@ -194,9 +194,9 @@ fn publish(dir: &Path, manifest: &TakeManifest) -> io::Result<()> {
     Ok(())
 }
 pub fn read_manifest(dir: impl AsRef<Path>) -> io::Result<TakeManifest> {
+    let file = File::open(dir.as_ref().join("manifest.json"))?;
     let manifest: TakeManifest =
-        serde_json::from_reader(File::open(dir.as_ref().join("manifest.json"))?)
-            .map_err(io::Error::other)?;
+        serde_json::from_reader(io::BufReader::new(file)).map_err(io::Error::other)?;
     validate(&manifest)?;
     Ok(manifest)
 }
