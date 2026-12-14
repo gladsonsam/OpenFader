@@ -299,7 +299,11 @@ class Cmds {
 abstract class EngineApi {
   Future<String> boot();
   Future<void> cmd(String clientId, String json);
-  Future<List<String>> poll(String clientId, int cap);
+
+  /// Ordered JSON strings, optionally interleaved with decoded BinaryFrame
+  /// telemetry on WebSocket transports. Keep session changes in wire order.
+  Future<List<Object>> poll(String clientId, int cap);
+
   // Hot meter path: length-prefixed binary frames; non-meter events stay
   // on [poll] (JSON fallback, never lost).
   Future<Uint8List> pollBinary(String clientId, int cap);
