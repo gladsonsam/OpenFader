@@ -1,5 +1,6 @@
 #include "my_application.h"
 
+#include <epoxy/gl.h>
 #include <flutter_linux/flutter_linux.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
@@ -36,6 +37,32 @@ static void first_frame_cb(MyApplication* self, FlView* view) {
     gtk_window_present(GTK_WINDOW(window));
     self->present_after_first_frame = FALSE;
   }
+}
+
+// Mesa's llvmpipe rasterizes every meter frame on the CPU. Skia uses
+// substantially less CPU there. Leave Flutter's default on GPUs and when
+// GTK cannot identify the renderer. Probe before creating the Flutter view.
+static bool uses_llvmpipe(GtkWindow* window) {
+  gtk_widget_realize(GTK_WIDGET(window));
+  GdkWindow* surface = gtk_widget_get_window(GTK_WIDGET(window));
+  if (surface == nullptr) return false;
+  g_autoptr(GdkGLContext) probe = gdk_window_create_gl_context(surface, nullptr);
+  if (!probe || !gdk_gl_context_realize(probe, nullptr)) return false;
+
+  GdkGLContext* previous = gdk_gl_context_get_current();
+  if (previous) g_object_ref(previous);
+  gdk_gl_context_make_current(probe);
+  const char* renderer = gdk_gl_context_get_current() == probe
+      ? reinterpret_cast<const char*>(glGetString(GL_RENDERER))
+      : nullptr;
+  const bool software = renderer && g_str_has_prefix(renderer, "llvmpipe");
+  if (previous) {
+    gdk_gl_context_make_current(previous);
+    g_object_unref(previous);
+  } else {
+    gdk_gl_context_clear_current();
+  }
+  return software;
 }
 
 // Implements GApplication::activate.
@@ -84,6 +111,9 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_default_size(window, 1280, 720);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  if (uses_llvmpipe(window)) {
+    fl_dart_project_set_enable_impeller(project, FALSE);
+  }
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
