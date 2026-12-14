@@ -108,12 +108,13 @@ class ShellRecorderStore extends RecorderStore {
     return status;
   }
 
-  Future<void> _refreshRemote() async {
+  Future<void> _refreshRemote({bool permissionOnly = false}) async {
     if (!canAdminRemote || _remoteRefreshing || _disposed) return;
     _remoteRefreshing = true;
     _remoteLastRefresh = DateTime.now();
     try {
       await _microphonePermission();
+      if (permissionOnly || _disposed) return;
       final desktop = host as DesktopHost;
       final status = await desktop.remoteAdminRequest('status');
       final clients = await desktop.remoteAdminRequest('clients');
@@ -126,7 +127,7 @@ class ShellRecorderStore extends RecorderStore {
       _remoteError = _accessError(e);
     } finally {
       _remoteRefreshing = false;
-      _notify();
+      if (!permissionOnly) _notify();
     }
   }
 
@@ -203,32 +204,47 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
-  void tick() {
+  bool _workspaceOpen = false;
+  bool _deviceScanDue = true;
+  String? _deviceHost;
+
+  void tick({required bool workspaceOpen}) {
+    if (workspaceOpen && !_workspaceOpen) {
+      // Make a full refresh due even if a status request is still in flight.
+      _lastRefresh = _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
+    }
+    _workspaceOpen = workspaceOpen;
     // File transfers serialize on the recorder worker. State requests queued
     // behind a large transfer would time out and falsely show a lost host.
     if (_transferring) return;
+    final now = DateTime.now();
+    // Paired clients depend on the host's current macOS microphone grant
+    // even while the desktop operator is on another page.
     if (canAdminRemote &&
-        DateTime.now().difference(_remoteLastRefresh) >=
-            const Duration(seconds: 2)) {
-      unawaited(_refreshRemote());
+        (workspaceOpen || Platform.isMacOS) &&
+        now.difference(_remoteLastRefresh) >= const Duration(seconds: 2)) {
+      unawaited(_refreshRemote(permissionOnly: !workspaceOpen));
     }
-    if (_meterWanted &&
-        DateTime.now().difference(_meterSentAt) >= _meterRenewal) {
+    if (_meterWanted && now.difference(_meterSentAt) >= _meterRenewal) {
       unawaited(_sendInputMeter(true));
     }
-    if ((_meterWanted ||
-            _state['transport'] == 'recording' ||
-            _state['transport'] == 'playing' ||
-            (_state['monitor'] is Map &&
-                (_state['monitor'] as Map)['active'] == true)) &&
-        !_stateRefreshing) {
+    final active = _meterWanted ||
+        _state['transport'] == 'recording' ||
+        _state['transport'] == 'playing' ||
+        (_state['monitor'] is Map &&
+            (_state['monitor'] as Map)['active'] == true);
+    // Outside Recorder only the tray and transport/recovery banner consume
+    // state. Keep those responsive without streaming live levels every tick.
+    final interval = active && !workspaceOpen
+        ? const Duration(milliseconds: 500)
+        : const Duration(seconds: 2);
+    if (_stateRefreshing) return;
+    if (!_refreshing && now.difference(_lastRefresh) >= interval) {
+      unawaited(refresh());
+    } else if (active && workspaceOpen) {
+      // A slow take list must not stall transport and level updates.
       unawaited(_refreshLiveState());
     }
-    if (_refreshing ||
-        DateTime.now().difference(_lastRefresh) < const Duration(seconds: 2)) {
-      return;
-    }
-    unawaited(refresh());
   }
 
   Future<void> _refreshLiveState() async {
@@ -269,8 +285,17 @@ class ShellRecorderStore extends RecorderStore {
     }
 
     try {
-      final results =
-          await Future.wait([read('state'), read('devices'), read('takes')]);
+      // The devices endpoint also starts and drains the saved-interface
+      // restore scan. Finish that handshake even if Recorder never opens.
+      final instance =
+          host is DesktopHost ? (host as DesktopHost).instanceId : null;
+      final details = _workspaceOpen;
+      final results = await Future.wait([
+        read('state'),
+        if (details || _deviceScanDue || instance != _deviceHost)
+          read('devices'),
+        if (details) read('takes'),
+      ]);
       if (_disposed) return;
       final state = results[0].$1;
       _connected = state != null;
@@ -295,16 +320,18 @@ class ShellRecorderStore extends RecorderStore {
           _observedUncertainPending = false;
         }
       }
-      final deviceResult = results[1].$1;
-      if (deviceResult != null) _devices = _list(deviceResult['devices']);
+      final deviceResult = results.elementAtOrNull(1)?.$1;
       if (deviceResult != null) {
+        _deviceHost = instance;
+        _deviceScanDue = deviceResult['scan_pending'] == true;
+        _devices = _list(deviceResult['devices']);
         _state = {
           ..._state,
           'device_scan_pending': deviceResult['scan_pending'],
           'device_scan_error': deviceResult['scan_error']
         };
       }
-      final takes = results[2].$1;
+      final takes = results.elementAtOrNull(2)?.$1;
       if (takes != null) {
         _takes = _list(takes['takes']).map((take) {
           final manifest = take['manifest'];

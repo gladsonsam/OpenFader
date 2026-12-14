@@ -471,7 +471,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _settings.pollTalkback();
       _fx.syncMeters();
       _conn.tickRecovery();
-      if (widget.api is HostTransport) _recorder.tick();
+      if (widget.api is HostTransport) {
+        _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
+      }
       if (mounted && _tab == AppTab.debug) _debug.captureFrame();
       if (mounted && _tab == AppTab.consoleControls) _consoleControls.poll();
     } catch (_) {
