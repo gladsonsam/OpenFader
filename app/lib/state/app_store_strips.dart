@@ -551,12 +551,16 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   ValueNotifier<bool> get masterMutedNote => _masterMutedNote;
 
-  void _pushStripNote(int ch) {
-    controlReadyNote(ch).value = _controlReady(ch);
-    _ensureStripNotes(ch);
-    for (final s in engine.strips) {
-      if (s.ch != ch) continue;
-      final f = _faderNotes[ch]!;
+  void _pushStripNote(int ch, {Strip? strip}) {
+    // Getters initialize from current state. A control refresh should never
+    // create notifiers for strips that no view or edit has requested.
+    _controlReadyNotes[ch]?.value = _controlReady(ch);
+    final f = _faderNotes[ch];
+    if (f != null) {
+      strip ??= engine.strips.where((s) => s.ch == ch).firstOrNull;
+    }
+    if (strip != null && f != null) {
+      final s = strip;
       final uiFader = _protocolFaderToUi(_stripFaderValue(ch, s.fader));
       if (f.value != uiFader && !(f.value.isNaN && uiFader.isNaN)) {
         f.value = uiFader;
@@ -572,12 +576,12 @@ mixin _AppStoreStrips on _AppStoreContext {
       final value = _mixerFaderValue(ch);
       if (!(surface.value.isNaN && value.isNaN)) surface.value = value;
     }
-    final p = _panNotes[ch]!;
-    final pv = panOf(ch);
-    if (p.value != pv) p.value = pv;
-    final so = _soloNotes[ch]!;
-    final sv = soloOf(ch);
-    if (so.value != sv) so.value = sv;
+    final p = _panNotes[ch];
+    if (p != null) {
+      final pv = panOf(ch);
+      if (!(p.value.isNaN && pv.isNaN)) p.value = pv;
+    }
+    _soloNotes[ch]?.value = soloOf(ch);
   }
 
   double? _sendParamValue(int ch, String field) {
@@ -629,7 +633,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     for (final s in engine.strips) {
       if (channels == null || channels.contains(s.ch) || related.contains(s.key)) {
-        _pushStripNote(s.ch);
+        _pushStripNote(s.ch, strip: s);
       }
     }
     final masterSolo = _soloNotes[-1];

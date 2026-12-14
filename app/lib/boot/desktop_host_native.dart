@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import '../engine.dart';
@@ -15,7 +14,7 @@ class DesktopHost implements HostTransport {
   String token;
   String instanceId;
   WebSocket? _socket;
-  final List<String> _events = [];
+  List<Object> _events = [];
   Future<void>? _connecting;
   bool _stopping = false;
 
@@ -331,9 +330,26 @@ class DesktopHost implements HostTransport {
       headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
     ).timeout(const Duration(seconds: 3));
     _socket = socket;
+    var binary = true;
     socket.listen(
       (data) {
-        if (data is String) _events.add(data);
+        if (!identical(_socket, socket)) return;
+        if (data is String) {
+          _events.add(data);
+        } else if (data is List<int>) {
+          // A WS message is a single frame, without the native batch prefix.
+          // Preserve its position relative to sync_epoch and disconnect.
+          final frame = parseBinary(
+            data is Uint8List ? data : Uint8List.fromList(data),
+          );
+          if (frame != null) {
+            _events.add(frame);
+          } else if (binary) {
+            // An independently running host may use a different wire version.
+            binary = false;
+            socket.add(Cmds.hello(false));
+          }
+        }
       },
       onDone: () {
         if (identical(_socket, socket)) _socket = null;
@@ -342,7 +358,7 @@ class DesktopHost implements HostTransport {
         if (identical(_socket, socket)) _socket = null;
       },
     );
-    socket.add(Cmds.hello(false));
+    socket.add(Cmds.hello());
   }
 
   @override
@@ -358,17 +374,22 @@ class DesktopHost implements HostTransport {
   }
 
   @override
-  Future<List<String>> poll(String clientId, int cap) async {
-    await _connect();
-    final count = min(cap, _events.length);
-    final result = _events.sublist(0, count);
-    _events.removeRange(0, count);
+  Future<List<Object>> poll(String clientId, int cap) async {
+    if (_socket == null || _stopping) await _connect();
+    if (_events.isEmpty) return const [];
+    if (_events.length <= cap) {
+      final result = _events;
+      _events = [];
+      return result;
+    }
+    final result = _events.sublist(0, cap);
+    _events.removeRange(0, cap);
     return result;
   }
 
   @override
   Future<Uint8List> pollBinary(String clientId, int cap) async =>
-      throw UnsupportedError('JSON transport');
+      throw UnsupportedError('WebSocket telemetry is delivered by poll');
   @override
   Future<void> resync(String clientId) async {
     await _connect();

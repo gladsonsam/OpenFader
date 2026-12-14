@@ -81,7 +81,7 @@ mixin _AppStorePoll on _AppStoreContext {
       _syncControlNotes();
       notifyListeners();
     }
-    List<String> frames;
+    List<Object> frames;
     // Hot meter path (20 Hz): compact binary frames fan straight into
     // the meter notifiers with no JSON parse/alloc. Non-meter events seen
     // here are set aside server-side and come back through poll() below,
@@ -119,8 +119,27 @@ mixin _AppStorePoll on _AppStoreContext {
     if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
       try {
-        final e = jsonDecode(f);
+        if (f is BinaryFrame) {
+          engine.applyBinary(f);
+          continue;
+        }
+        final e = jsonDecode(f as String);
         if (e is! Map<String, dynamic>) continue;
+        // Sample-only updates never change session, control or write state.
+        // Keep measured spectrum peaks from every accepted frame in the batch.
+        switch (e['type']) {
+          case 'meters':
+          case 'gr':
+          case 'taps':
+          case 'output_meters':
+          case 'dynamics_meters':
+          case 'automix_gain':
+          case 'spectrum':
+          case 'audio_spectrum':
+            engine.applyFrame(e);
+            if (e['type'] == 'audio_spectrum') _syncSpectrum();
+            continue;
+        }
         final previousSession = engine.session;
         final controlOnly = _controlOnlyFrame(e);
         var frameDirty = engine.applyFrame(e);
@@ -171,9 +190,6 @@ mixin _AppStorePoll on _AppStoreContext {
           _clearSessionValues();
           dirty = true;
         }
-        // Preserve maxima from every accepted measured frame in this batch,
-        // including source/unavailable transitions before its final frame.
-        if (e['type'] == 'audio_spectrum') _syncSpectrum();
         _receiveAssignmentEvent(e);
         _confirmEcho(e);
         if (e['type'] == 'error') {
