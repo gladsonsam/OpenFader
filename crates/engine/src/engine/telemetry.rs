@@ -1,6 +1,7 @@
 //! Meter, gain-reduction, and tap sampling through provider contracts.
 
 use super::*;
+use crate::drivers::TapLevels;
 
 impl Engine {
     /// Current meter levels for the active driver (one entry per strip).
@@ -14,12 +15,16 @@ impl Engine {
     /// Cached GR in positive dB reduction. Absence is not a received zero.
     /// Sim taps are its explicit synthetic GR source; hardware reads
     /// its DYN cache across topology inputs, buses and main.
-    pub(super) async fn gr_db(&self, ch: usize) -> Option<(f32, f32)> {
+    pub(super) async fn gr_db(
+        &self,
+        drv: &dyn DynDriver,
+        taps: Option<&[TapLevels]>,
+        ch: usize,
+    ) -> Option<(f32, f32)> {
         if self.reads_suspended.load(Ordering::Acquire) {
             return None;
         }
-        let drv = self.active_drv();
-        if let Some(taps) = drv.poll_taps() {
+        if let Some(taps) = taps {
             let supported = drv.meter_taps();
             if !supported.contains(&"gr_gate") && !supported.contains(&"gr_comp") {
                 return None;
@@ -54,12 +59,15 @@ impl Engine {
     /// GR only) emit GR frames without a level tap frame. Every
     /// entry is best-effort: a tap with no source reads back silence,
     /// never an error.
-    pub(super) async fn tap_frames(&self) -> Vec<(String, Vec<f32>)> {
+    pub(super) async fn tap_frames(
+        &self,
+        drv: &dyn DynDriver,
+        taps: Option<&[TapLevels]>,
+    ) -> Vec<(String, Vec<f32>)> {
         if self.reads_suspended.load(Ordering::Acquire) {
             return Vec::new();
         }
-        let drv = self.active_drv();
-        if let Some(taps) = drv.poll_taps() {
+        if let Some(taps) = taps {
             let supported = drv.meter_taps();
             return vec![
                 ("in".to_string(), taps.iter().map(|t| t.input).collect()),
@@ -81,7 +89,7 @@ impl Engine {
         if drv.meter_taps().is_empty() {
             return Vec::new();
         }
-        let n = self.driver_strips(&self.active_driver());
+        let n = drv.strip_count();
         let mut out = Vec::new();
         if !post.is_empty() {
             // `poll_meters` carries one level vector with no tap position
@@ -100,7 +108,7 @@ impl Engine {
             let mut gr_comp = vec![0.0f32; n];
             let mut available = false;
             for (i, (g, c)) in gr_gate.iter_mut().zip(gr_comp.iter_mut()).enumerate() {
-                if let Some((gate, comp)) = self.gr_db(i).await {
+                if let Some((gate, comp)) = self.gr_db(drv, None, i).await {
                     available = true;
                     *g = gate;
                     *c = comp;

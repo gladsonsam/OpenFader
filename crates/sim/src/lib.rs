@@ -1121,9 +1121,8 @@ impl SimDriver {
             .wrapping_add(self.tick_offset.load(Ordering::Relaxed))
     }
 
-    fn raw_input_level(i: usize, name: &str, tick: u64) -> f32 {
+    fn raw_input_level(i: usize, role: &str, tick: u64) -> f32 {
         let t = tick as f32 * 0.05;
-        let role = chan_role(name);
         // A deterministic arrangement with sharp drum attacks and decays,
         // intermittent vocal phrases and less regular instrument envelopes.
         let beat = t * 2.0;
@@ -1159,11 +1158,12 @@ impl SimDriver {
         // Ballistic smoothing is derived from the shared clock, so reads of
         // meters, taps and spectrum agree without adding another ticker.
         // A short weighted history softens both attacks and releases.
+        let role = chan_role(name);
         let mut total = 0.0;
         let mut weight_sum = 0.0;
         for age in 0..12 {
             let weight = 0.82_f32.powi(age as i32);
-            total += weight * Self::raw_input_level(i, name, tick.saturating_sub(age));
+            total += weight * Self::raw_input_level(i, role, tick.saturating_sub(age));
             weight_sum += weight;
         }
         20.0 * (total / weight_sum).log10()

@@ -674,6 +674,9 @@
         "app/lib/core/output_meters.dart",
         "app/lib/engine.dart",
         "app/lib/state/app_store_meters.dart",
+        "crates/engine/src/engine/tasks.rs",
+        "crates/engine/src/engine/telemetry.rs",
+        "crates/sim/src/lib.rs",
         "app/lib/core/mixer_provider_policy.dart",
         "crates/engine/src/engine/commands/client.rs"
       ],
@@ -700,6 +703,7 @@
         "telemetry": "Validate input/output meter targets, units, freshness, dropouts and reconnect; use the shell-owned poll loop only.",
         "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ. Analyzer following uses independent readback and client ownership; enable/source changes invalidate spectrum. Acquires respect master access, while releases remain available for cleanup. Restore only unchanged owned state; peer/ABA changes relinquish it.",
         "nullable_dynamics": "Preserve independently optional gate/compressor IN/GR/OUT values. Missing processors or fields remain unavailable; reject negative reductions independently and retain nonempty partial frames. Verify older/shorter frames immediately withdraw unsupported Return dynamics and absent spectrum/output GR, plus reconnect and staleness. Existing input wire values must remain compatible.",
+        "sampling": "Share one provider tap sample across gain reduction and tap vectors per tick. Check negotiated taps, unavailable values and session switches. With no clients, pause offline presentation sampling only. Verify fresh telemetry on reattach and uninterrupted hardware and recorder operation.",
         "strip_poll_cost": "Resolve strip levels in one topology pass per shell poll without per-strip topology scans or mono view-model allocations. Preserve advertised fresh output targets, stereo peaks and flat-meter fallback, including missing/non-finite levels, stale or absent output frames, disconnect and descriptor replacement. Compare differing provider strip/target counts; retain exact-model hardware and manual UI gates. Repeated unavailable scalar NaN readings must not re-notify listeners; preserve first finite/unavailable transitions, measured silence, peak hold/fall, clip reset and stale/disconnect withdrawal without changing the shell cadence."
       },
       "required_evidence": [
