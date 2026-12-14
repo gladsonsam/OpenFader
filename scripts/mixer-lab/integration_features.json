@@ -676,6 +676,9 @@
         "app/lib/core/output_meters.dart",
         "app/lib/engine.dart",
         "app/lib/state/app_store_meters.dart",
+        "app/lib/screens/settings/appearance.dart",
+        "app/lib/settings/prefs.dart",
+        "app/lib/shell/app_router.dart",
         "app/lib/engine_protocol.dart",
         "app/lib/boot/desktop_host_native.dart",
         "app/lib/state/app_store_poll.dart",
@@ -710,6 +713,7 @@
         "channel_processing": "Verify that dynamics previews and detail meters use the same processor telemetry. Advertise exact strip coverage independently of stream freshness; missing or stale data must not masquerade as silence. Keep RTA availability and shared-source restrictions visible in EQ. Analyzer following uses independent readback and client ownership; enable/source changes invalidate spectrum. Acquires respect master access, while releases remain available for cleanup. Restore only unchanged owned state; peer/ABA changes relinquish it.",
         "nullable_dynamics": "Preserve independently optional gate/compressor IN/GR/OUT values. Missing processors or fields remain unavailable; reject negative reductions independently and retain nonempty partial frames. Verify older/shorter frames immediately withdraw unsupported Return dynamics and absent spectrum/output GR, plus reconnect and staleness. Existing input wire values must remain compatible.",
         "sampling": "Share one provider tap sample across gain reduction and tap vectors per tick. Check negotiated taps, unavailable values and session switches. With no clients, pause offline presentation sampling only. Verify fresh telemetry on reattach and uninterrupted hardware and recorder operation.",
+        "refresh_rate": "Check the anchored refresh menu, persistence and moving levels at 10, 15, 30 and 60 fps. Keep 30 as default. Verify fader feedback, confirmations, clip indications and disconnects at low refresh rates using the single shell loop.",
         "desktop_transport": "Verify that binary meters, taps and gain reduction arrive in order with JSON controls, epochs, clears and reconnects. Compare counts and values within protocol precision against JSON, including JSON-only hosts. Check first access to previously unseen strips after control updates.",
         "strip_poll_cost": "Resolve strip levels in one topology pass per shell poll without per-strip topology scans or mono view-model allocations. Preserve advertised fresh output targets, stereo peaks and flat-meter fallback, including missing/non-finite levels, stale or absent output frames, disconnect and descriptor replacement. Compare differing provider strip/target counts; retain exact-model hardware and manual UI gates. Repeated unavailable scalar NaN readings must not re-notify listeners; preserve first finite/unavailable transitions, measured silence, peak hold/fall, clip reset and stale/disconnect withdrawal without changing the shell cadence."
       },
