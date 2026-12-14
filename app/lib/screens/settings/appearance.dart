@@ -105,12 +105,7 @@ class _DisplayPreferences extends StatelessWidget {
             trailing: _Select(
               label: 'Refresh rate',
               value: '${prefs.meterRate}',
-              options: const [
-                ('10', '10 fps'),
-                ('15', '15 fps'),
-                ('30', '30 fps'),
-                ('60', '60 fps'),
-              ],
+              options: const [('30', '30 fps'), ('60', '60 fps')],
               onChanged: (v) async {
                 await prefs.setMeterRate(int.parse(v));
               },
