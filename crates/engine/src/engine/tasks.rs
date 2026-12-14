@@ -125,7 +125,18 @@ impl Engine {
                         break;
                     };
                     let meter_generation = engine.connection_gen.load(Ordering::Acquire);
-                    let stamps = engine.active_drv().telemetry_timestamps();
+                    let drv = engine.active_drv();
+                    // Offline telemetry is generated on demand. After the last
+                    // mailbox detaches, no one consumes these samples. A new
+                    // client gets its own attach snapshot and the next tick.
+                    // Keep hardware sampling, control polling, link and recorder
+                    // tasks independent of presentation clients.
+                    if !drv.is_hardware() && engine.clients.read().unwrap().is_empty() {
+                        last_level_sample = None;
+                        last_gr_sample = None;
+                        continue;
+                    }
+                    let stamps = drv.telemetry_timestamps();
                     let level_updated =
                         stamps.is_none_or(|(at, _)| at.is_some() && at != last_level_sample);
                     let gr_updated =
@@ -136,8 +147,24 @@ impl Engine {
                     }
                     let levels = engine.meter_levels().await;
                     let frame = MeterFrame { levels };
-                    let tap_frames = if engine.any_taps_client() && (level_updated || gr_updated) {
-                        engine.tap_frames().await
+                    // poll_taps samples the entire provider. Share one snapshot
+                    // between negotiated tap vectors and all per-channel GR
+                    // frames so a tick is linear in the number of strips.
+                    let send_taps = engine.any_taps_client() && (level_updated || gr_updated);
+                    let gr_count = if gr_updated {
+                        drv.gr_channel_count()
+                    } else {
+                        0
+                    };
+                    let taps = if (send_taps || gr_count > 0)
+                        && !engine.reads_suspended.load(Ordering::Acquire)
+                    {
+                        drv.poll_taps()
+                    } else {
+                        None
+                    };
+                    let tap_frames = if send_taps {
+                        engine.tap_frames(drv.as_ref(), taps.as_deref()).await
                     } else {
                         Vec::new()
                     };
@@ -190,7 +217,9 @@ impl Engine {
                         }
                     }
                     let spectrum_generation = engine.connection_gen.load(Ordering::Acquire);
-                    let drv = engine.active_drv();
+                    if spectrum_generation != meter_generation {
+                        continue;
+                    }
                     if spectrum_generation != audio_spectrum_generation {
                         audio_spectrum_generation = spectrum_generation;
                         had_audio_spectrum = false;
@@ -307,9 +336,13 @@ impl Engine {
                             "comp_reduction": m.comp_reduction, "comp_out": m.comp_out,
                         })).collect() });
                     }
-                    let gr_count = drv.gr_channel_count();
-                    for ch in 0..if gr_updated { gr_count } else { 0 } {
-                        if let Some((gate, comp)) = engine.gr_db(ch).await {
+                    for ch in 0..gr_count {
+                        if engine.connection_gen.load(Ordering::Acquire) != meter_generation {
+                            break;
+                        }
+                        if let Some((gate, comp)) =
+                            engine.gr_db(drv.as_ref(), taps.as_deref(), ch).await
+                        {
                             engine.broadcast(Event::Gr {
                                 ch: ch as u16,
                                 gate,
