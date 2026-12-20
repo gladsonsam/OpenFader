@@ -53,6 +53,10 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
     return DefaultTextStyle(
       style: TextStyle(fontFamily: AppDesign.font, color: palette.text, fontSize: AppDesign.controlLabel),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (widget.store.serverAccessSummary case final summary?) ...[
+          Text(summary, style: detailStyle.copyWith(color: palette.text)),
+          const SizedBox(height: 16),
+        ],
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(

@@ -8,6 +8,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../core/mix_draft.dart';
+import '../mixer/components/mix_draft.dart';
 import '../ui/console.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -23,6 +25,8 @@ class ConnectionsStartScreen extends StatefulWidget {
 
   /// Work offline chosen: the owner connects the demo desk, then enters.
   final VoidCallback onWorkOffline;
+  final VoidCallback? onOpenSceneFile;
+  final MixDraftStore? drafts;
   final ValueChanged<String>? onConnectServer;
   final ValueChanged<String>? onOpenBrowser;
   final String? serverError;
@@ -34,6 +38,8 @@ class ConnectionsStartScreen extends StatefulWidget {
     required this.onHelp,
     required this.onEnterMixer,
     required this.onWorkOffline,
+    this.onOpenSceneFile,
+    this.drafts,
     this.onConnectServer,
     this.onOpenBrowser,
     this.serverError,
@@ -129,11 +135,15 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     for (final r in _recentsBox.items) {
       seen.add(_store.canonicalHost(r.addr));
       final isServer = r.driver == MixerType.server.driver;
-      final d = byHost[_store.canonicalHost(r.addr)];
+      final d = isServer ? null : byHost[_store.canonicalHost(r.addr)];
+      final savedName = r.name.trim();
+      final name = savedName.isEmpty || savedName == r.addr
+          ? d?.name.trim() ?? ''
+          : savedName;
       rows.add(
         _Row(
           key: 'recent:${r.addr}',
-          name: r.name.isEmpty ? r.addr : r.name,
+          name: name.isEmpty ? r.addr : name,
           addr: r.addr,
           mixerType: r.driver == 'auto' && d != null
               ? d.mixerType
@@ -351,6 +361,11 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                                   onAdd: _showManualAdd,
                                 ),
                                 DiscoveryPermissionAction(store: _store),
+                                if (widget.drafts case final drafts?)
+                                  _DraftAction(
+                                    drafts: drafts,
+                                    busy: _store.probing,
+                                  ),
                                 if (_store.isConnected &&
                                     !_store.isOffline &&
                                     !rows.any((row) => row.connected)) ...[
@@ -386,6 +401,18 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (widget.onOpenSceneFile case final open?) ...[
+                        _CornerIcon(
+                          tooltip: 'Open scene or preset',
+                          onTap: open,
+                          child: Icon(
+                            Icons.folder_open_outlined,
+                            size: 28,
+                            color: ConsolePalette.of(context).mutedText,
+                          ),
+                        ),
+                        SizedBox(width: wide ? 12 : 6),
+                      ],
                       _CornerIcon(
                         tooltip: 'Connection help',
                         onTap: widget.onHelp,
@@ -626,15 +653,19 @@ class _DeviceRow extends StatelessWidget {
     final animationsOff = MediaQuery.disableAnimationsOf(context);
     final ms = (120 + index * 40).clamp(120, 200);
     final primary = row.connected || row.reachable;
+    final title = row.name == row.addr && row.mixerType != MixerType.automatic
+        ? row.mixerType.label
+        : row.name;
+    final detail = row.mixerType == MixerType.server
+        ? 'OpenFader server, ${row.addr}'
+        : row.addr;
     final label = connecting
         ? 'Connecting…'
         : row.opensBrowser
         ? 'Open in browser'
         : row.connected
         ? 'Open mixer'
-        : row.reachable
-        ? 'Connect'
-        : 'Retry';
+        : 'Connect';
     final content = Padding(
       padding: EdgeInsets.symmetric(
         horizontal: wide ? 28 : 20,
@@ -648,7 +679,7 @@ class _DeviceRow extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  row.name,
+                  title,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: AppDesign.type(
@@ -657,20 +688,18 @@ class _DeviceRow extends StatelessWidget {
                     color: palette.text,
                   ),
                 ),
-                SizedBox(height: wide ? 8 : 7),
-                Text(
-                  row.mixerType == MixerType.server
-                      ? 'OpenFader server, ${row.addr}'
-                      : row.discovered
-                      ? 'Discovered - ${row.addr}'
-                      : row.addr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: AppDesign.type(
-                    wide ? 23 : 17,
-                    color: palette.mutedText,
+                if (detail != title) ...[
+                  SizedBox(height: wide ? 8 : 7),
+                  Text(
+                    detail,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppDesign.type(
+                      wide ? 23 : 17,
+                      color: palette.mutedText,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),
@@ -1040,4 +1069,28 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
       ),
     );
   }
+}
+
+class _DraftAction extends StatelessWidget {
+  final MixDraftStore drafts;
+  final bool busy;
+  const _DraftAction({required this.drafts, required this.busy});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<MixDraftState>(
+    valueListenable: drafts.mixDraft,
+    builder: (context, state, _) =>
+        state.draft == null && state.storageError == null
+        ? const SizedBox.shrink()
+        : Padding(
+            padding: const EdgeInsets.only(top: AppDesign.spaceMd),
+            child: ConsoleButton(
+              label: 'Open draft',
+              icon: Icons.edit_note_outlined,
+              onPressed: busy || state.busy
+                  ? null
+                  : () => showMixDraft(context, drafts),
+            ),
+          ),
+  );
 }

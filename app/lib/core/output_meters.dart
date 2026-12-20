@@ -1,5 +1,21 @@
 import 'package:flutter/foundation.dart';
 
+/// Positive reduction in dB. An absent sample is distinct from a live zero.
+typedef MeterReduction = ({double gate, double comp});
+
+/// Optional children of a rack control target in output_meter_targets.
+/// A return strip may have its own input patch independent of these taps.
+enum FxMeterTap {
+  input,
+  output;
+
+  String? resolve(String? target, List<String> available) {
+    if (target == null || target.isEmpty) return null;
+    final key = '$target/$name';
+    return available.contains(key) ? key : null;
+  }
+}
+
 /// A measured output level, independent of input-strip indices or DSP controls.
 @immutable
 class OutputMeterVm {
@@ -63,12 +79,12 @@ class OutputCompressorGrVm {
 
 /// Original sample age survives relays; repeated cached frames do not renew it.
 class OutputMeterSample {
+  static const maxAge = Duration(seconds: 1);
   final OutputMeterVm meter;
   final DateTime sampledAt;
   const OutputMeterSample(this.meter, this.sampledAt);
   bool get isFresh => isFreshAt(DateTime.now());
-  bool isFreshAt(DateTime now) =>
-      now.difference(sampledAt) < const Duration(seconds: 1);
+  bool isFreshAt(DateTime now) => now.difference(sampledAt) < maxAge;
 }
 
 /// Validates the optional target-keyed R2 stream independently of widget state.
@@ -103,7 +119,7 @@ class OutputMeterTelemetry {
       return;
     }
     samples.clear();
-    if (age >= 1000) return;
+    if (age >= OutputMeterSample.maxAge.inMilliseconds) return;
     final sampledAt = DateTime.now().subtract(Duration(milliseconds: age));
     for (final frame in frames) {
       if (frame is! Map || frame['target'] is! String) continue;

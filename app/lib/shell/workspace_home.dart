@@ -13,6 +13,7 @@ class WorkspaceHome extends StatelessWidget {
   final VoidCallback onConsoleControls;
   final VoidCallback onLayers;
   final VoidCallback? onRecorder;
+  final VoidCallback? onSnapshotSteps;
   final VoidCallback? onQuit;
   final VoidCallback? onLeaveServer;
   final String leaveServerLabel;
@@ -27,6 +28,7 @@ class WorkspaceHome extends StatelessWidget {
       required this.onConsoleControls,
       required this.onLayers,
       this.onRecorder,
+      this.onSnapshotSteps,
       this.onQuit,
       this.onLeaveServer,
       this.leaveServerLabel = 'Disconnect server',
@@ -98,6 +100,12 @@ class WorkspaceHome extends StatelessWidget {
                                 'Save and recall mixes',
                                 Icons.bookmarks_outlined,
                                 () => onNavigate(MixerDestination.scenes)),
+                            if (onSnapshotSteps != null)
+                              tile(
+                                  'Snapshot steps',
+                                  'Step through saved scenes',
+                                  Icons.view_carousel_outlined,
+                                  onSnapshotSteps!),
                             tile('Layers', 'Switch or edit mixer layers',
                                 Icons.layers_outlined, onLayers),
                             Builder(

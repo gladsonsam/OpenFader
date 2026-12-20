@@ -5,7 +5,9 @@ import '../ui/console.dart';
 /// Operation feedback shown without changing the owning surface's layout.
 class InlineFeedbackController extends ValueNotifier<String?> {
   InlineFeedbackController() : super(null);
+  int _revision = 0;
   void show(String message) {
+    _revision++;
     if (value == message) {
       notifyListeners();
     } else {
@@ -84,6 +86,22 @@ class InlineFeedbackScope extends StatefulWidget {
     final state = context.findAncestorStateOfType<_InlineFeedbackScopeState>();
     assert(state != null, 'Inline feedback requires a local scope');
     state?._controller.show(message);
+  }
+
+  /// Retire only the feedback visible when an edit began. A later error
+  /// from a different control must survive an in-flight confirmation.
+  static VoidCallback clearOnSuccess(BuildContext context) {
+    final scope = context.findAncestorStateOfType<_InlineFeedbackScopeState>();
+    final controller = scope?._controller;
+    final revision = controller?._revision;
+    return () {
+      if (scope != null &&
+          scope.mounted &&
+          identical(scope._controller, controller) &&
+          scope._controller._revision == revision) {
+        scope._controller.clear();
+      }
+    };
   }
 
   @override

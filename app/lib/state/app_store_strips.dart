@@ -4,18 +4,49 @@ part of 'app_store.dart';
 // This contract exposes only state and hooks needed by other responsibilities.
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreStripsContract {
+  bool get exclusiveSoloEnabled;
+  void _soloStateChanged();
+  Map<String, DestinationControlVm> get _ownedManualSolos;
+  DestinationControlVm? get _ownedSolo;
+  set _ownedSolo(DestinationControlVm? row);
   Map<int, double> get _confirmedFader;
   Map<int, bool> get _confirmedMute;
+  Map<int, _StripPanMotion> get _panMotions;
   String get _bank;
   set _bank(String value);
   String get _busId;
+  int get mixerLayerRevision;
   set _busId(String value);
   void _syncControlNotes({Set<int>? channels});
+  Map<String, _MixSend> get _routes;
   Map<String, (int, int)> get _bankRanges;
   List<MixerBank> get banks;
   ValueNotifier<double> faderOf(int ch);
+  Object? _directFaderIdentity(int ch);
   void setFader(int ch, double v);
+  bool? _nativeInputReady(int ch, String field);
+  bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
+}
+
+class _MixSend {
+  static final levelPattern = RegExp(r'^send([1-9][0-9]*)_level$');
+  final int slot;
+  final Map<dynamic, dynamic> destination;
+  const _MixSend(this.slot, this.destination);
+
+  String get target => destination['key'] as String;
+  String? get master => destination['master_key'] as String?;
+  String get label => destination['label'] as String? ?? target;
+  bool get reviewed => destination.containsKey('mode_control');
+  bool active(DestinationControlVm row) {
+    final mode = destination['mode_control'];
+    return mode is Map && mode['id'] == row.id &&
+        mode['active'] is num && mode['active'] == row.value;
+  }
+
+  String get level => 'send${slot}_level';
+  String get pan => 'send${slot}_pan';
 }
 
 mixin _AppStoreStrips on _AppStoreContext {
@@ -28,6 +59,12 @@ mixin _AppStoreStrips on _AppStoreContext {
   String _bank = 'view:all';
   @override
   String _busId = 'main';
+  int _mixLayerRevision = 0;
+  @override
+  int get mixerLayerRevision => _mixLayerRevision;
+  final _modeOffers = <String, ({
+    ps.PendingEdit edit, int ch, String field, _InputScope scope, int layer,
+  })>{};
 
   // --- per-strip control notifiers (stable, updated in place) ---
   // Hot-path writes (fader drags, mute taps, pan drags) update these in
@@ -36,20 +73,65 @@ mixin _AppStoreStrips on _AppStoreContext {
   // for structural changes (strips add/remove, bank/bus select, connection).
   // Solo keeps its notifier AND a global notify (infrequent taps; the page
   // solo banner reads hasSolo/soloCount off the store).
-  final Map<int, ValueNotifier<String>> _controlGroupNotes = {};
+  final Map<int, ValueNotifier<MixerGroupNote>> _controlGroupNotes = {};
   @override
-  ValueListenable<String> controlGroupNoteOf(int ch) =>
-      _controlGroupNotes.putIfAbsent(ch, () => ValueNotifier(''));
+  ValueListenable<MixerGroupNote> controlGroupNoteOf(int ch) =>
+      _controlGroupNotes.putIfAbsent(
+          ch, () => ValueNotifier(_controlGroupInfluence(ch)));
 
   final Map<int, ValueNotifier<double>> _faderNotes = {};
   final Map<int, ValueNotifier<bool>> _muteNotes = {};
   final Map<int, ValueNotifier<double>> _panNotes = {};
+  @override
+  final Map<int, _StripPanMotion> _panMotions = {};
   final Map<int, ValueNotifier<bool>> _soloNotes = {};
   final Map<int, ValueNotifier<int>> _controlReadyNotes = {};
 
+  // Persist the opt-in against this mixer. If a supported desk loses its
+  // catalogue, stay blocked until the operator explicitly leaves this mode.
+  @override
+  bool get exclusiveSoloEnabled =>
+      PrefsService.instance.exclusiveSolo(_mixerViewScope);
+
+  String? get exclusiveSoloScope =>
+      engine.connected &&
+              engine.capsReady &&
+              engine.model.isNotEmpty &&
+              engine.linkIp.isNotEmpty &&
+              (exclusiveSoloEnabled ||
+                  engine.destinationControls.any((row) => row.exclusiveSolo))
+          ? _mixerViewScope
+          : null;
+
+  @override
+  final Map<String, DestinationControlVm> _ownedManualSolos = {};
+  @override
+  DestinationControlVm? _ownedSolo;
+  bool _lastSoloMode = false;
+  void _soloPrefsChanged() {
+    if (_lastSoloMode == exclusiveSoloEnabled) return;
+    for (final strip in engine.strips) {
+      _coalescer.cancel('solo:${strip.ch}');
+    }
+    _soloStateChanged();
+  }
+
+  @override
+  void _soloStateChanged() {
+    _syncControlNotes();
+    notifyListeners();
+  }
+
+  bool canEditControl(int ch, String field) {
+    if (field == 'fader' || field == 'mute') {
+      return _nativeInputReady(ch, field) ?? _canEditOne(ch, field);
+    }
+    return _canEditOne(ch, field);
+  }
+
   // Advertised Solo descriptors carry verified readiness independently of the
   // sparse legacy Solo events. Providers without them still require an echo.
-  bool canEditControl(int ch, String field) {
+  bool _canEditOne(int ch, String field) {
     if (field != 'solo') {
       final canonical = _canonicalParamChannel(ch, field);
       if (canonical == null) return false;
@@ -57,6 +139,12 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     if (field == 'fader' && !_hasFaderLaw) return false;
     if (field == 'solo') {
+      if (_soloChangePending) return false;
+      if (exclusiveSoloEnabled) {
+        final row = _exclusiveSoloRow(ch);
+        return row != null && _exclusiveSoloReady(row);
+      }
+      if (_guardedSolo) return _manualAction(ch) != null;
       final input = _inputSoloDescriptor(ch);
       if (input != null) {
         return _accessParamAllowed(ch, field) &&
@@ -77,23 +165,18 @@ mixin _AppStoreStrips on _AppStoreContext {
                 engine.valueKnown(ch, field)));
   }
 
-  int _controlReady(int ch) {
-    if (ch >= 0 && _busId.startsWith('bus')) {
-      final field = _mixerSendLevel(ch);
-      return (field != null && _sendReady(ch, field) ? 1 : 0) |
-          (_surfaceMute(ch, field) != null ? 2 : 0) |
-          (_surfacePan(ch, field) != null ? 4 : 0) |
+  int _controlReady(int ch) => ch < 0
+      ? ((masterControlKnown('fader') ? 1 : 0) |
+          (masterControlKnown('mute') ? 2 : 0) |
+          (_masterSoloReady ? 8 : 0))
+      : (canEditMixerFader(ch) ? 1 : 0) |
+          ((sendsOnFaders
+                  ? _surfaceMute(ch, _mixerSendLevel(ch)) != null
+                  : canEditControl(ch, 'mute'))
+              ? 2
+              : 0) |
+          (_canEditMixerPan(ch) ? 4 : 0) |
           (canEditControl(ch, 'solo') ? 8 : 0);
-    }
-    return ch < 0
-        ? ((masterControlKnown('fader') ? 1 : 0) |
-              (masterControlKnown('mute') ? 2 : 0) |
-              (_targetSoloReady(-1) ? 8 : 0))
-        : (canEditMixerFader(ch) ? 1 : 0) |
-              (canEditControl(ch, 'mute') ? 2 : 0) |
-              (canEditControl(ch, 'pan') ? 4 : 0) |
-              (canEditControl(ch, 'solo') ? 8 : 0);
-  }
 
   ValueNotifier<int> controlReadyNote(int ch) => _controlReadyNotes.putIfAbsent(
     ch,
@@ -102,24 +185,143 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   final Map<int, ValueNotifier<double>> _mixerFaderNotes = {};
 
-  // The surface follows the selected destination, while the channel editor
-  // retains its independent LR fader and explicit per-send controls.
-  static final _levelField = RegExp(r'^send[1-9][0-9]*_level$');
+  // Driver-owned destinations are stable for the life of one capability
+  // frame. Resolve them once, independently of the open channel and its bank.
+  Map<String, Map<String, dynamic>>? _mixMetadata;
+  final Map<String, _MixSend> _mixRoutes = {};
+
+  @override
+  Map<String, _MixSend> get _routes {
+    final metadata = engine.parameterMetadata;
+    if (!identical(metadata, _mixMetadata)) {
+      _mixMetadata = metadata;
+      _mixRoutes.clear();
+      final routes = <_MixSend>[];
+      for (final field in engine.supportedParams) {
+        final match = _MixSend.levelPattern.firstMatch(field);
+        if (match == null) continue;
+        final row = parameterPresentation(metadata[field], (_) => null);
+        final dest = row?['destination'];
+        if (dest is! Map || dest['key'] is! String) continue;
+        final key = dest['key'] as String;
+        final master = dest['master_key'];
+        if (key.isEmpty ||
+            master != null && (master is! String || master.isEmpty)) {
+          continue;
+        }
+        routes.add(_MixSend(int.parse(match[1]!), dest));
+      }
+      routes.sort((a, b) => a.slot.compareTo(b.slot));
+      for (final route in routes) {
+        _mixRoutes[route.master ?? route.target] = route;
+      }
+    }
+    return _mixRoutes;
+  }
+
+  @override
+  bool get sendsOnFaders => _busId.startsWith('bus') || _stripMix;
+
+  bool get _stripMix => _busId.startsWith('send:');
+
+  bool get stripSendMaster => _stripMix;
+
+  bool _insertMode(_MixSend route) =>
+      engine.destinationControls.any((control) =>
+          control.target == route.target &&
+          control.surface == 'fx' &&
+          control.id == 'insert_mode' &&
+          control.authority == 'verified' &&
+          control.available &&
+          control.value == 1);
+
+  String get mixModeLabel {
+    final route = _mixRoute;
+    if (route == null) return '–';
+    if (route.reviewed) return _sendMode(route.slot, route)?.valueLabel ?? '–';
+    return _insertMode(route) ? 'Insert' : 'Send';
+  }
+
+  bool get mixPathInactive {
+    final route = _mixRoute;
+    if (route == null || !route.reviewed) return false;
+    final mode = _sendMode(route.slot, route);
+    return mode != null && !route.active(mode);
+  }
+
+  _MixSend? get _mixRoute {
+    if (!sendsOnFaders || !engine.capsReady) return null;
+    final route = _routes[masterProcessingTarget];
+    if (route == null || (route.master != null) != _stripMix) return null;
+    return route;
+  }
+
+  Strip? get _mixMaster {
+    if (!_stripMix) return null;
+    final key = _mixRoute?.master;
+    return engine.strips.where((strip) => strip.key == key).firstOrNull;
+  }
+
+  String _mixName(_MixSend route, Strip strip) {
+    final name = strip.name.trim();
+    return name.isEmpty ? route.label : name;
+  }
+
+  Iterable<MixerBusRow> get _stripMixRows sync* {
+    if (!engine.capsReady) return;
+    for (final route in _routes.values) {
+      final key = route.master;
+      if (key == null || !accessTargetAllowed(route.target)) continue;
+      final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+      if (strip == null || !_stripParamApplies(strip.ch, 'fader') ||
+          !_accessParamAllowed(strip.ch, 'fader')) {
+        continue;
+      }
+      final id = 'send:$key';
+      final muted = _stripMuteValue(strip.ch, strip.muted);
+      yield MixerBusRow(
+        id: id,
+        name: _mixName(route, strip),
+        insert: _insertMode(route),
+        sub: !engine.valueKnown(strip.ch, 'mute')
+            ? 'Send master'
+            : muted ? 'Send master · muted' : 'Send master · open',
+        muted: muted,
+        active: _busId == id,
+        meter: _busMeters.putIfAbsent(id, () => ValueNotifier(double.nan)),
+      );
+    }
+  }
 
   String? _mixerSendLevel(int ch) {
-    if (!_busId.startsWith('bus')) return null;
-    final selected = _processingTargetForAccessBus(_busId);
-    final target = _canonicalOutput(selected, 'send') ?? selected;
-    for (final field in engine.supportedParams) {
-      if (!_levelField.hasMatch(field) || !_stripParamApplies(ch, field)) {
-        continue;
+    final route = _mixRoute;
+    if (route == null || !_stripParamApplies(ch, route.level)) return null;
+    if (route.destination['allow_self'] == false) {
+      final source = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
+      if (route.target == source || route.master == source) return null;
+    }
+    return route.level;
+  }
+
+  // A stereo pair may expose pan only on one member. Follow the provider's
+  // verified pair membership. A mono send must never edit the LR pan.
+  String? _mixerSendPan(int ch) {
+    final route = _mixRoute;
+    if (route == null || !_sendDestinationIsStereo(route.destination) ||
+        _mixerSendLevel(ch) == null) {
+      return null;
+    }
+    if (_stripParamApplies(ch, route.pan)) return route.pan;
+    if (route.destination['stereo'] == true) return null;
+    for (final control in engine.destinationControls) {
+      if ((control.surface == 'bus_link' ||
+              control.surface == 'bus_link_state') &&
+          control.members.contains(route.target)) {
+        for (final member in control.members) {
+          final peer = _routes[member];
+          if (peer != null && _stripParamApplies(ch, peer.pan)) return peer.pan;
+        }
       }
-      final metadata = _surfaceMetadata(ch, field);
-      if (metadata?['hidden'] == true || metadata?['available'] == false) {
-        continue;
-      }
-      final destination = metadata?['destination'];
-      if (destination is Map && destination['key'] == target) return field;
     }
     return null;
   }
@@ -146,20 +348,264 @@ mixin _AppStoreStrips on _AppStoreContext {
       return false;
     }
     final context = _paramOutputContext(ch, field);
+    final route = _mixRoute;
     return context != null &&
-        context.target ==
-            _canonicalOutput(_processingTargetForAccessBus(_busId), 'send') &&
+        route != null &&
+        context.target == _canonicalOutput(route.target, 'send') &&
         (field.endsWith('_on') || parameterRange(metadata) != null);
   }
 
-  bool canEditMixerFader(int ch) {
-    if (!_busId.startsWith('bus')) return canEditControl(ch, 'fader');
-    final field = _mixerSendLevel(ch);
-    return field != null && _sendReady(ch, field);
+  Map<String, dynamic>? _editableMixParam(int ch, String? field) {
+    if (field == null || !engine.connected || !engine.capsReady ||
+        !_accessParamAllowed(ch, field) || !engine.valueKnown(ch, field) ||
+        _presetEditingBlocked(ch, field)) {
+      return null;
+    }
+    final row = parameterPresentation(
+        engine.parameterMetadata[field], (leaf) => _sendParamValue(ch, leaf));
+    if (row == null || row['hidden'] == true || row['read_only'] == true ||
+        row['available'] == false) {
+      return null;
+    }
+    return row;
   }
 
-  // Send controls share one advertised slot. A missing send switch or
-  // stereo pan must never fall through to the input's global mute or pan.
+  List<double>? _mixRange(int ch, String? field) =>
+      parameterRange(_editableMixParam(ch, field));
+
+  ({List<int> members, bool native})? mixerFaderScope(int ch) {
+    final field = sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    final scope = field == null ? null : _inputScope(ch, field);
+    if (scope == null) return null;
+    return (members: scope.members, native: scope.native);
+  }
+
+  bool canEditMixerFader(int ch) {
+    if (!sendsOnFaders) return canEditControl(ch, 'fader');
+    final field = _mixerSendLevel(ch);
+    return _hasFaderLaw && field != null &&
+        (_nativeInputReady(ch, field) ?? _mixRange(ch, field) != null);
+  }
+
+  bool _scopeReady(_InputScope scope, String field) {
+    if (scope.witnesses.isNotEmpty) return _sendSnapshot(scope) != null;
+    for (final member in scope.members) {
+      final holder = engine.locks[member];
+      if (holder != null && holder != engine.clientId) return false;
+      if (field == 'fader' || field == 'mute') {
+        if (!_canEditOne(member, field)) return false;
+      } else if (scope.fields.any((leaf) => _mixRange(member, leaf) == null)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  // Null delegates to a provider's existing single-control path.
+  @override
+  bool? _nativeInputReady(int ch, String field) {
+    final scope = _inputScope(ch, field);
+    if (scope == null) return false;
+    return scope.native ? _scopeReady(scope, field) : null;
+  }
+
+  List<double>? mixerEntryRange(int? ch) => ch != null && sendsOnFaders
+      ? _mixRange(ch, _mixerSendLevel(ch))
+      : faderEntryRange;
+
+  double? mixerEntryPosition(int? ch, double db) => _typedFaderPosition(
+      db, ch == null ? masterFaderNote.value : mixerFaderOf(ch).value,
+      send: ch != null && sendsOnFaders);
+
+  @override
+  Object? _directFaderIdentity(int ch) {
+    final scope = _inputScope(ch, 'fader');
+    if (scope == null || !canEditControl(ch, 'fader')) return null;
+    return (
+      ch,
+      scope.native,
+      scope.members.join(','),
+      scope.generation,
+      scope.revision,
+    );
+  }
+
+  // A gesture stays bound to one mixer destination and the actual linked
+  // controls, including changes of policy that leave the same strip visible.
+  Object? mixerFaderIdentity(int? ch) {
+    bool locked(int member) {
+      final holder = engine.locks[member];
+      return holder != null && holder != engine.clientId;
+    }
+    final strip = ch ?? (_stripMix ? _mixMaster?.ch : null);
+    if (strip == null) {
+      final key = masterProcessingTarget;
+      return _stripMix || engine.strips.any((s) => s.key == key && locked(s.ch))
+          ? null
+          : _busId;
+    }
+    final field = ch != null && sendsOnFaders ? _mixerSendLevel(ch) : 'fader';
+    final scope = field == null ? null : _inputScope(strip, field);
+    if (scope == null || scope.members.any(locked)) return null;
+    return (
+      _busId,
+      strip,
+      field,
+      scope.native,
+      scope.members.join(','),
+      scope.fields.join(','),
+      scope.route,
+      scope.generation,
+      scope.revision,
+    );
+  }
+
+  /// Resolve detents in the same engineering units as ordinary send writes.
+  /// Retain sub-detent travel in the gesture, never as a pending desk edit.
+  ({double value, double? db})? fineFaderTarget(
+      int? ch, double value, {bool? nudge}) {
+    if (!value.isFinite || !_hasFaderLaw) return null;
+    if (ch == null || !sendsOnFaders) {
+      final grid = _faderGrid;
+      if (grid == null) return (value: value, db: null);
+      final current = ch == null ? masterFaderNote : mixerFaderOf(ch);
+      final wire = _uiFaderToProtocol(nudge == null ? value : current.value);
+      if (!wire.isFinite) return null;
+      var actual = grid.readback(wire);
+      if (nudge != null) {
+        actual = (actual + (nudge ? 1 : -1) / grid.intervals).clamp(0.0, 1.0);
+      }
+      return (value: _protocolFaderToUi(actual), db: null);
+    }
+    final field = _mixerSendLevel(ch);
+    final meta = _editableMixParam(ch, field);
+    final range = parameterRange(meta);
+    if (range == null || field == null || meta == null) return null;
+    final current = _sendParamValue(ch, field);
+    if (current == null || !current.isFinite) return null;
+    final db = posToDb(value);
+    final target = nudge != null && meta.containsKey('detents')
+        ? adjacentParameterDetent(meta, current, nudge)
+        : parameterDetent(meta,
+            db.isFinite ? db.clamp(range.first, range.last) : range.first);
+    if (target == null) return null;
+    return (value: dbToPos(target), db: target);
+  }
+
+  /// A typed edit can stay open across peer updates. Preserve the precise
+  /// displayed position, active send and linked scope until submission.
+  bool Function() captureMixerEntry(int? ch, {required bool pan}) {
+    final note = ch == null
+        ? masterFaderNote
+        : pan
+            ? panNoteOf(ch)
+            : mixerFaderOf(ch);
+    final initial = note.value;
+    final access = controlAccessEpoch;
+    final mix = _busId;
+    final layer = _mixLayerRevision;
+    final scope = ch != null && !pan ? mixerFaderScope(ch) : null;
+    Object? directLevel() {
+      if (pan) return null;
+      final target = ch == null
+          ? (_stripMix ? _mixMaster?.ch : null)
+          : sendsOnFaders ? null : ch;
+      return target == null ? null : _directFaderIdentity(target);
+    }
+    final level = directLevel();
+    Object? directPan() {
+      if (!pan || ch == null || sendsOnFaders) return null;
+      final fields = _linkedEditFields('pan');
+      return fields == null ? null : _linkedEdit(ch, 'pan', fields)?.identity;
+    }
+    final capture = directPan();
+    final catalogue = engine.parameterMetadata;
+    String? sendField() => ch == null || !sendsOnFaders
+        ? null
+        : pan
+            ? _mixerSendPan(ch)
+            : _mixerSendLevel(ch);
+    final field = sendField();
+    final confirmed = field == null ? null : engine.params[ch]?[field];
+    final edit = field == null || ch == null ? null : _sendEditContext(ch, field);
+    return () {
+      final current = ch != null && !pan ? mixerFaderScope(ch) : null;
+      if (access == controlAccessEpoch &&
+          mix == _busId && layer == _mixLayerRevision &&
+          initial.isFinite &&
+          note.value == initial &&
+          directLevel() == level &&
+          current?.native == scope?.native &&
+          (!pan || identical(engine.parameterMetadata, catalogue)) &&
+          capture == directPan() &&
+          listEquals(current?.members, scope?.members) &&
+          sendField() == field &&
+          (field == null || ch == null || _sendEditContext(ch, field) == edit) &&
+          (field == null || engine.params[ch]?[field] == confirmed)) {
+        return true;
+      }
+      _reportControlNotice(
+          pan ? 'Pan changed. Edit again.' : 'Level changed. Edit again.');
+      return false;
+    };
+  }
+
+  bool hasStripEq(int ch) => _stripParamApplies(ch, 'eq_on');
+
+  bool _canEditMixerPan(int ch) {
+    if (mixerPanScale(ch) == null) return false;
+    if (!sendsOnFaders) {
+      if (!canEditControl(ch, 'pan')) return false;
+      final fields = _linkedEditFields('pan');
+      return fields == null || _linkedEdit(ch, 'pan', fields) != null;
+    }
+    final field = _mixerSendPan(ch);
+    return field != null && (_nativeInputReady(ch, field) ?? _mixRange(ch, field) != null);
+  }
+
+  MixerPanScale? mixerPanScale(int ch) {
+    final field = sendsOnFaders ? _mixerSendPan(ch) : 'pan';
+    if (field == null || !_stripParamApplies(ch, field)) return null;
+    final scale = MixerPanScale.from(_editableMixParam(ch, field));
+    final value = _sendParamValue(ch, field);
+    if (scale == null || value == null || !value.isFinite ||
+        value < scale.range.first || value > scale.range.last) {
+      return null;
+    }
+    return scale;
+  }
+
+  MixerPanDrag? beginMixerPan(int ch) {
+    final scale = mixerPanScale(ch);
+    if (scale == null || !_canEditMixerPan(ch)) return null;
+    final fields = sendsOnFaders ? null : _linkedEditFields('pan');
+    if (fields != null) {
+      final capture = _linkedEdit(ch, 'pan', fields);
+      final strip = engine.strips.where((s) => s.ch == ch).singleOrNull;
+      if (capture == null || strip == null) return null;
+      final motion = _panMotions.putIfAbsent(ch,
+          () => _StripPanMotion(this, ch, strip.key, scale, fields, capture));
+      return motion.begin();
+    }
+    final mix = _busId;
+    final layer = _mixLayerRevision;
+    final access = controlAccessEpoch;
+    final session = engine.session;
+    final send = sendsOnFaders ? _mixerSendPan(ch) : null;
+    return (
+      move: (value) {
+        if (engine.session == session && controlAccessEpoch == access &&
+            _mixLayerRevision == layer && _busId == mix &&
+            (!sendsOnFaders || _mixerSendPan(ch) == send)) {
+          setPan(ch, value);
+        }
+      },
+      finish: (_) {},
+    );
+  }
+
+  // A send has its own switch. A missing switch must never fall through to
+  // the input's global mute.
   bool? _surfaceMute(int ch, String? level) {
     if (level == null) return null;
     final field = level.replaceFirst('_level', '_on');
@@ -168,69 +614,44 @@ mixin _AppStoreStrips on _AppStoreContext {
     return on is bool ? !on : null;
   }
 
-  double? _surfacePan(int ch, String? level) {
-    if (level == null) return null;
-    final field = level.replaceFirst('_level', '_pan');
-    if (!_sendReady(ch, field)) return null;
-    final destination = _surfaceMetadata(ch, level)?['destination'];
-    if (destination is! Map) return null;
-    final key = destination['key'];
-    if (key is! String) return null;
-    final output = engine.strips.where((s) => s.key == key).firstOrNull;
-    if (destination['stereo'] != true &&
-        !(output != null &&
-            engine.valueKnown(output.ch, 'link') &&
-            engine.params[output.ch]?['link'] == true) &&
-        _outputRelationship(key)?.state != OutputRelationshipState.linked) {
-      return null;
-    }
-    final range = parameterRange(_surfaceMetadata(ch, field))!;
-    final value = ps.optimisticValue(_maps, ch, field);
-    if (value is! num || !value.isFinite) return null;
-    return (2 * (value - range.first) / (range.last - range.first) - 1).clamp(
-      -1.0,
-      1.0,
-    );
-  }
-
-  void _writeSurfaceSend(int ch, String field, Object value) {
+  void _writeSurfaceMute(int ch, bool muted, {bool Function()? guard}) {
+    final level = _mixerSendLevel(ch);
+    if (level == null || _surfaceMute(ch, level) == null) return;
+    final field = level.replaceFirst('_level', '_on');
     final context = _paramOutputContext(ch, field);
     final source = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
-    if (context == null || source == null || !_sendReady(ch, field)) return;
+    if (context == null || source == null) return;
     final bus = _busId;
-    final level = _mixerSendLevel(ch);
+    final layer = _mixLayerRevision;
     final access = controlAccessEpoch;
+    final value = !muted;
     ps.noteOptimistic(_maps, ch, field, value, _nowMs());
-    if (field == level) {
-      mixerFaderOf(ch).value = dbToPos((value as num).toDouble());
-    } else if (field.endsWith('_on')) {
-      muteOf(ch).value = !(value as bool);
-    } else {
-      panNoteOf(ch).value = _surfacePan(ch, level) ?? 0;
-    }
+    muteOf(ch).value = muted;
     _syncSendParamNotes();
     // A send edit leaves the master roster and bank membership unchanged.
     _sendsCache = null;
     _coalescer.offer('param:$ch:$field', () {
-      if (_maps.pending[ps.pendingKey(ch, field)]?.value != value) return;
+      final key = ps.pendingKey(ch, field);
+      if (_maps.pending[key]?.value != value) return;
       if (_busId != bus ||
+          layer != _mixLayerRevision ||
           controlAccessEpoch != access ||
+          guard?.call() == false ||
           !_outputEditCurrent(context) ||
           !engine.strips.any((s) => s.ch == ch && s.key == source) ||
           level != _mixerSendLevel(ch) ||
-          !_sendReady(ch, field) ||
-          (field.endsWith('_pan') && _surfacePan(ch, level) == null)) {
-        _maps.pending.remove(ps.pendingKey(ch, field));
+          !_sendReady(ch, field)) {
+        _maps.pending.remove(key);
         _pushStripNote(ch);
         _syncSendParamNotes();
         return;
       }
       _send(Cmds.param(ch, field, value, relationship: context.relationship));
-    }, continuous: value is num);
+    });
   }
 
   double _mixerFaderValue(int ch) {
-    if (!_busId.startsWith('bus')) return faderOf(ch).value;
+    if (!sendsOnFaders) return faderOf(ch).value;
     final field = _mixerSendLevel(ch);
     final raw = field == null || _paramOutputContext(ch, field) == null
         ? null
@@ -245,18 +666,185 @@ mixin _AppStoreStrips on _AppStoreContext {
   );
 
   @override
-  void setMixerFader(int ch, double value) {
-    if (!_busId.startsWith('bus')) {
-      setFader(ch, value);
+  void setMixerFader(int ch, double value,
+      {bool Function()? guard, bool reviewedMotion = false}) {
+    if (guard?.call() == false) return;
+    if (!sendsOnFaders) {
+      setFader(ch, value, guard: guard);
       return;
     }
     if (!value.isFinite) return;
+    setMixerSendDb(ch, posToDb(value.clamp(0.0, 1.0)),
+        guard: guard, reviewedMotion: reviewedMotion);
+  }
+
+  void setMixerSendDb(int ch, double db,
+      {bool Function()? guard, bool reviewedMotion = false}) {
+    if (!sendsOnFaders || !_hasFaderLaw ||
+        (!db.isFinite && db != double.negativeInfinity)) {
+      return;
+    }
     final field = _mixerSendLevel(ch);
-    if (field == null) return;
-    final range = parameterRange(_surfaceMetadata(ch, field));
-    if (range == null) return;
-    final db = posToDb(value.clamp(0.0, 1.0));
-    _writeSurfaceSend(ch, field, db.clamp(range.first, range.last));
+    final metadata = _editableMixParam(ch, field);
+    final range = parameterRange(metadata);
+    if (field == null || range == null) return;
+    final level = parameterDetent(
+        metadata, db.isFinite ? db.clamp(range.first, range.last) : range.first);
+    if (level == null) return;
+    if (_writeNativeInput(ch, field, level, guard: guard)) return;
+    _writeMixParam(ch, field, level, guard: guard, reviewedMotion: reviewedMotion);
+    mixerFaderOf(ch).value = _mixerFaderValue(ch);
+  }
+
+  // Use one coalescer lane for both ends of a hardware-linked control.
+  // Only the addressed channel goes on the wire. Optimistic values belong
+  // to the gesture and never stand in for the desk's per-member readback.
+  @override
+  bool _writeNativeInput(int ch, String field, Object value,
+      {bool Function()? guard}) {
+    final scope = _inputScope(ch, field);
+    if (scope == null) return true;
+    if (!scope.native) return false;
+    if (scope.witnesses.isNotEmpty) {
+      final snapshot = _sendSnapshot(scope);
+      final epoch = engine.syncEpoch;
+      if (snapshot == null || epoch == null ||
+          _maps.confirmed[ch]?[field] == value) {
+        return true;
+      }
+      _send(Cmds.paramGuarded(ch, field, value, {
+        'epoch': epoch.toString(),
+        if (scope.mode != null) 'mode': _modeIdentity(scope),
+        'members': snapshot,
+      }));
+      return true;
+    }
+    if (guard?.call() == false || !_scopeReady(scope, field)) return true;
+    final session = engine.session;
+    final epoch = engine.syncEpoch;
+    final access = controlAccessEpoch;
+    final layer = _mixLayerRevision;
+    final now = _nowMs();
+    final offered = <String, ps.PendingEdit>{};
+    final expected = field == 'fader' && value is num
+        ? _faderGrid?.readback(value.toDouble())
+        : null;
+    for (final member in scope.members) {
+      for (final leaf in scope.fields) {
+        // An earlier echo may arrive while this offer is still queued.
+        // Only an edit handed to the transport can be acknowledged.
+        final key = ps.noteOptimistic(_maps, member, leaf, value, now,
+            held: true, expectedPosition: expected);
+        final edit = _maps.pending[key]!;
+        offered[key] = edit;
+        if (scope.mode != null) {
+          _modeOffers[key] = (edit: edit, ch: ch, field: field, scope: scope, layer: layer);
+        }
+      }
+    }
+    _invalidateDerived();
+    for (final member in scope.members) {
+      if (field == 'fader') {
+        faderOf(member).value = _protocolFaderToUi((value as num).toDouble());
+      } else if (field == 'mute') {
+        muteOf(member).value = value as bool;
+      } else {
+        for (final leaf in scope.fields) {
+          _sendParamNotes[(member, leaf)]?.value = _sendParamValue(member, leaf);
+        }
+        if (field.endsWith('_pan')) _panNotes[member]?.value = panOf(member);
+      }
+      _mixerFaderNotes[member]?.value = _mixerFaderValue(member);
+    }
+    final first = scope.members.first;
+    final lane = field == 'mute' || field == 'fader'
+        ? '$field:$first'
+        : 'param:$first:${scope.fields.first}';
+    _coalescer.offer(lane, () {
+      if (engine.session != session) return;
+      final current = _inputScope(ch, field);
+      if (epoch != engine.syncEpoch || access != controlAccessEpoch ||
+          current == null || !current.native ||
+          !listEquals(current.members, scope.members) ||
+          !listEquals(current.fields, scope.fields) ||
+          current.paired != scope.paired ||
+          current.mode != scope.mode ||
+          scope.mode != null && layer != _mixLayerRevision ||
+          current.generation != scope.generation ||
+          current.revision != scope.revision ||
+          guard?.call() == false || !_scopeReady(current, field) ||
+          offered.entries.any((e) => !identical(_maps.pending[e.key], e.value))) {
+        for (final member in scope.members) {
+          for (final leaf in scope.fields) {
+            final key = ps.pendingKey(member, leaf);
+            if (!identical(_maps.pending[key], offered[key])) continue;
+            _maps.pending.remove(key);
+            _sendParamNotes[(member, leaf)]?.value = _sendParamValue(member, leaf);
+          }
+          _pushStripNote(member);
+        }
+        if (scope.mode != null && _stripMix && _mixMaster?.ch == ch) {
+          _pushMasterNotes();
+        }
+        _invalidateDerived();
+        return;
+      }
+      for (final edit in offered.values) {
+        edit.markDispatched();
+      }
+      _send(switch (field) {
+        'fader' || 'mute' when scope.mode != null => Cmds.paramGuarded(ch, field, value, {
+            'epoch': epoch.toString(),
+            'mode': _modeIdentity(scope),
+          }),
+        'fader' => Cmds.fader(ch, (value as num).toDouble()),
+        'mute' => Cmds.mute(ch, value as bool),
+        _ when scope.paired != null => Cmds.paramGuarded(ch, field, value, {
+            'epoch': epoch.toString(),
+            if (scope.mode != null) 'mode': _modeIdentity(scope),
+            'linked': scope.members.length > 1,
+            'paired': scope.paired!,
+          }),
+        _ => Cmds.param(ch, field, value),
+      });
+    });
+    return true;
+  }
+
+  void _writeMixParam(int ch, String field, double value,
+      {bool Function()? guard, bool reviewedMotion = false}) {
+    if (guard?.call() == false) return;
+    final layer = _mixLayerRevision;
+    if (_explicitStripScope(ch, field) != null) {
+      // Only a reviewed fader edit can carry a deferred gesture guard to
+      // a cross send. External controller actions remain unavailable here.
+      if (guard != null &&
+          (!reviewedMotion || _inputScope(ch, field)?.route == null)) {
+        return;
+      }
+      _queueScopedSend(ch, field, value,
+          guard: () => layer == _mixLayerRevision && guard?.call() != false);
+      _invalidateDerived();
+      return;
+    }
+    final context = _paramOutputContext(ch, field);
+    ps.noteOptimistic(_maps, ch, field, value, _nowMs());
+    final epoch = engine.session;
+    _coalescer.offer('param:$ch:$field', () {
+      final key = ps.pendingKey(ch, field);
+      if (engine.session != epoch || _maps.pending[key]?.value != value) return;
+      if (guard?.call() == false ||
+          _mixRange(ch, field) == null ||
+          (context != null && !_outputEditCurrent(context))) {
+        _maps.pending.remove(key);
+        _sendParamNotes[(ch, field)]?.value = _sendParamValue(ch, field);
+        _pushStripNote(ch);
+        _invalidateDerived();
+        return;
+      }
+      _send(Cmds.param(ch, field, value, relationship: context?.relationship));
+    }, continuous: true);
+    _invalidateDerived();
   }
 
   int? get _selectedSubgroup => _busId.startsWith('subgroup')
@@ -273,7 +861,16 @@ mixin _AppStoreStrips on _AppStoreContext {
       : null;
 
   bool masterControlKnown(String field) {
+    if (engine.clientPolicy?.allowMain == false) return false;
     if (field == 'fader' && !_hasFaderLaw) return false;
+    if (_busId.startsWith('solo:')) return false;
+    if (!accessTargetAllowed(masterProcessingTarget)) return false;
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master != null &&
+          accessTargetAllowed(_mixRoute!.target) &&
+          canEditControl(master.ch, field);
+    }
     final context = _masterContext;
     if (context == null || !engine.connected || !engine.capsReady) return false;
     final group = _outputIndex(context.target, 'subgroup');
@@ -322,7 +919,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (!engine.capsReady) return true;
     // Sends-on-faders is a surface of source/destination routes, not every
     // strip in the bank. A source without this route has no fader to render.
-    return _busId.startsWith('bus')
+    return sendsOnFaders
         ? _mixerSendLevel(strip.ch) != null
         : _stripParamApplies(strip.ch, 'fader');
   }
@@ -480,18 +1077,127 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   double panOf(int ch) {
-    if (_busId.startsWith('bus')) {
-      return _surfacePan(ch, _mixerSendLevel(ch)) ?? 0;
+    final scale = mixerPanScale(ch);
+    if (scale == null) return 0;
+    final value = sendsOnFaders
+        ? _sendParamValue(ch, _mixerSendPan(ch)!)
+        : _panMotions[ch]?.desired ?? _sendParamValue(ch, 'pan');
+    return value != null && value.isFinite ? scale.position(value) : 0;
+  }
+
+  // A dedicated destination takes precedence. Some drivers expose solo on
+  // the master strip instead, using the same command as the strip bank.
+  int? get _masterSoloChannel {
+    if (_busId.startsWith('solo:') || _targetSolo(-1) != null) return null;
+    final key = masterProcessingTarget;
+    return engine.strips.where((s) => s.key == key).firstOrNull?.ch;
+  }
+
+  bool get _masterSoloReady {
+    if (exclusiveSoloEnabled || _soloChangePending) return false;
+    if (_guardedSolo) return _manualAction(-1) != null;
+    final ch = _masterSoloChannel;
+    return ch == null ? _targetSoloReady(-1) : canEditControl(ch, 'solo');
+  }
+
+  // Include non-strip destinations when detecting ambiguous solo changes.
+  Map<({String key, String? peer, int? generation}), bool?> get observedSoloBank {
+    if (_guardedSolo) {
+      // A stereo switch is one observation. Both rows must identify the
+      // same affected pair in the same verified bank. A split transition
+      // is neither a new activation nor evidence of a release.
+      final rows = {
+        for (final row in engine.destinationControls)
+          if (row.surface == 'manual_solo' &&
+              row.guardedSolo &&
+              row.epoch == engine.syncEpoch &&
+              row.authority == 'verified' &&
+              row.available)
+            row.target: row,
+      };
+      final bank = <({String key, String? peer, int? generation}), bool?>{};
+      for (final row in rows.values) {
+        if (row.members.length != 2) {
+          bank[(key: row.target, peer: null, generation: row.generation)] =
+              row.value == 1;
+          continue;
+        }
+        final key = row.members.first;
+        final peer = row.members.last;
+        final other = rows[row.target == key ? peer : key];
+        if (other == null ||
+            other.generation != row.generation ||
+            other.revision != row.revision ||
+            !listEquals(other.members, row.members)) {
+          return const {};
+        }
+        if (row.target != key) continue;
+        bank[(key: key, peer: peer, generation: row.generation)] =
+            row.value == other.value ? row.value == 1 : null;
+      }
+      return bank;
     }
-    final canonical = _canonicalParamChannel(ch, 'pan');
-    if (canonical == null) return double.nan;
-    final v = ps.optimisticValue(_maps, canonical, 'pan');
-    return v is num ? (v.toDouble() / 100).clamp(-1.0, 1.0) : 0.0;
+    final states = <String, bool>{};
+    final remaining = _targetSoloRows.toSet();
+    for (final strip in engine.strips) {
+      final row = _targetSolo(strip.ch) ?? _inputSoloDescriptor(strip.ch);
+      if (row != null) {
+        remaining.remove(row);
+        if (row.authority == 'verified' && row.available) {
+          states[strip.key] = row.value == 1;
+        }
+      } else {
+        final observed = engine.observedSolo(strip.ch);
+        if (observed != null) states[strip.key] = observed;
+      }
+    }
+    for (final row in remaining) {
+      if (row.authority == 'verified' && row.available) {
+        states['solo:${row.target}:${row.id}'] = row.value == 1;
+      }
+    }
+    return {
+      for (final entry in states.entries)
+        (key: entry.key, peer: null, generation: null): entry.value,
+    };
+  }
+
+  String soloUnavailableReason(int ch) {
+    if (_soloChangePending) return 'Solo change pending';
+    if (!exclusiveSoloEnabled) {
+      if (_guardedSolo &&
+          engine.destinationControls.any((r) => r.keyListen && r.value == 1)) {
+        return 'Key listen active';
+      }
+      return 'Solo unavailable';
+    }
+    final row = _exclusiveSoloRow(ch);
+    if (row == null) return 'Exclusive solo unavailable on this strip';
+    if (engine.stereoPairs.any((p) =>
+        p.contains(ch) && engine.params[p.first]?['link'] == true)) {
+      return 'Exclusive solo requires an unlinked input';
+    }
+    return 'Exclusive solo busy or unavailable';
   }
 
   @override
-  bool soloOf(int ch) =>
-      _targetSolo(ch) != null ? _hardSoloValue(ch) : engine.solos.contains(ch);
+  bool soloOf(int ch) {
+    if (exclusiveSoloEnabled && ch >= 0) {
+      final row = _exclusiveSoloRow(ch);
+      if (row != null && row.authority == 'verified' && row.available) {
+        return row.value == 1;
+      }
+    }
+    if (_guardedSolo) {
+      final row = _manualSoloRow(ch);
+      if (row?.authority == 'verified') return row?.value == 1;
+    }
+    if (ch < 0) {
+      final strip = _masterSoloChannel;
+      if (strip != null) return soloOf(strip);
+    }
+    return _targetSolo(ch) != null ? _hardSoloValue(ch) : engine.solos.contains(ch);
+  }
 
   @override
   bool get hasSolo => _hasAnySolo;
@@ -512,7 +1218,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         if (s.ch == ch) m = s.muted;
       }
       return ValueNotifier(
-        _busId.startsWith('bus')
+        sendsOnFaders
             ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
             : _stripMuteValue(ch, m),
       );
@@ -566,7 +1272,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         f.value = uiFader;
       }
       final m = _muteNotes[ch]!;
-      final muted = _busId.startsWith('bus')
+      final muted = sendsOnFaders
           ? _surfaceMute(ch, _mixerSendLevel(ch)) ?? false
           : _stripMuteValue(ch, s.muted);
       if (m.value != muted) m.value = muted;
@@ -612,6 +1318,23 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void _syncControlNotes({Set<int>? channels}) {
+    _musicianTargets.sync();
+    // A rack revision can invalidate the display even when a send has
+    // already left the coalescer. Remove only the exact offer it supersedes.
+    _modeOffers.removeWhere((key, offer) {
+      if (!identical(_maps.pending[key], offer.edit)) return true;
+      final row = _inputScope(offer.ch, offer.field);
+      if (row != null && row.mode == offer.scope.mode &&
+          row.generation == offer.scope.generation &&
+          row.revision == offer.scope.revision &&
+          offer.layer == _mixLayerRevision) {
+        return false;
+      }
+      _maps.pending.remove(key);
+      _invalidateDerived();
+      return true;
+    });
+    _lastSoloMode = exclusiveSoloEnabled;
     // A canonical output echo also moves its linked peers. DCA influence
     // and the master can change independently of the addressed strip.
     final related = <String>{
@@ -638,6 +1361,10 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     final masterSolo = _soloNotes[-1];
     if (masterSolo != null) masterSolo.value = soloOf(-1);
+    _pushMasterNotes();
+  }
+
+  void _pushMasterNotes() {
     final mf = masterFader;
     if (_masterFaderNote.value != mf &&
         !(_masterFaderNote.value.isNaN && mf.isNaN)) {
@@ -649,6 +1376,12 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   double get masterFader {
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master == null
+          ? double.nan
+          : _protocolFaderToUi(_stripFaderValue(master.ch, master.fader));
+    }
     final context = _masterContext;
     if (context == null) return double.nan;
     final group = _outputIndex(context.target, 'subgroup');
@@ -663,6 +1396,10 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   bool get masterMuted {
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master != null && _stripMuteValue(master.ch, master.muted);
+    }
     final context = _masterContext;
     if (context == null) return false;
     final group = _outputIndex(context.target, 'subgroup');
@@ -716,17 +1453,23 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
-  String get masterName =>
-      _outputRelationship(_processingTargetForAccessBus(_busId))?.state ==
-          OutputRelationshipState.linked
-      ? _outputRelationship(_processingTargetForAccessBus(_busId))!.label
-      : _busId.startsWith('solo:')
-      ? (_targetSolo(-1)?.targetLabel ?? 'SOLO')
-      : _selectedSubgroup != null
-      ? 'SUBGROUP ${_selectedSubgroup! + 1}'
-      : _busId == 'main'
-      ? _mainMixName(_primaryMainTarget)
-      : _busDisplayName(int.tryParse(_busId.replaceFirst('bus', '')) ?? 0);
+  String get masterName {
+    if (_stripMix) {
+      final master = _mixMaster;
+      return master == null ? 'Unavailable' : _mixName(_mixRoute!, master);
+    }
+    final target = _processingTargetForAccessBus(_busId);
+    final relationship = _outputRelationship(target);
+    if (relationship?.state == OutputRelationshipState.linked) {
+      return relationship!.label;
+    }
+    if (_busId.startsWith('solo:')) return _targetSolo(-1)?.targetLabel ?? 'SOLO';
+    final group = _selectedSubgroup;
+    if (group != null) return 'SUBGROUP ${group + 1}';
+    if (_busId == 'main') return _mainMixName(_primaryMainTarget);
+    final bus = int.tryParse(_busId.replaceFirst('bus', ''));
+    return bus == null ? 'Unavailable' : _busDisplayName(bus);
+  }
 
   @override
   List<MixerBank> get banks {
@@ -871,6 +1614,7 @@ mixin _AppStoreStrips on _AppStoreContext {
             ),
             role: MixerBusRole.aux,
           ),
+      ..._stripMixRows,
       if (engine.capsReady)
         for (var group = 0; group < engine.subgroupCount; group++)
           if (_masterRowVisible('subgroup$group'))
@@ -900,26 +1644,44 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
-  void setFader(int ch, double v) {
-    if (!canEditControl(ch, 'fader')) return;
+  void setFader(int ch, double v, {bool Function()? guard}) {
+    if (!v.isFinite || guard?.call() == false || !canEditControl(ch, 'fader')) {
+      return;
+    }
     final context = _paramOutputContext(ch, 'fader');
     final canonicalChannel = _canonicalParamChannel(ch, 'fader');
     if (canonicalChannel == null) return;
     ch = canonicalChannel;
     final nv = v.clamp(0.0, 1.0);
     final protocolValue = _uiFaderToProtocol(nv);
-    for (final s in engine.strips) {
-      if (s.ch == ch) s.fader = protocolValue;
-    }
-    ps.noteOptimistic(_maps, ch, 'fader', protocolValue, _nowMs());
+    if (engine.clientPolicy?.allowsFader(protocolValue) == false) return;
+    if (_writeNativeInput(ch, 'fader', protocolValue, guard: guard)) return;
+    // Keep the preview in the pending overlay until the coalescer accepts
+    // this exact offer. A cancelled drag must leave the desk value intact.
+    final key = ps.noteOptimistic(_maps, ch, 'fader', protocolValue, _nowMs(),
+        held: true, expectedPosition: _faderGrid?.readback(protocolValue));
+    final offered = _maps.pending[key];
     _ensureStripNotes(ch);
     final n = _faderNotes[ch]!;
     if (n.value != nv) n.value = nv;
-    if (!_busId.startsWith('bus')) _mixerFaderNotes[ch]?.value = nv;
+    if (!sendsOnFaders) _mixerFaderNotes[ch]?.value = nv;
     _coalescer.offer('fader:$ch', () {
-      if (context == null || _outputEditCurrent(context)) {
-        _send(Cmds.fader(ch, protocolValue, null, context?.relationship));
+      if (guard?.call() == false ||
+          (context != null && !_outputEditCurrent(context))) {
+        if (offered != null && identical(_maps.pending[key], offered)) {
+          _maps.pending.remove(key);
+          _pushStripNote(ch);
+          if (_stripMix && _mixMaster?.ch == ch) _pushMasterNotes();
+          _invalidateDerived();
+        }
+        return;
       }
+      if (offered == null || !identical(_maps.pending[key], offered)) return;
+      offered.markDispatched();
+      for (final s in engine.strips) {
+        if (s.ch == ch) s.fader = protocolValue;
+      }
+      _send(Cmds.fader(ch, protocolValue, null, context?.relationship));
     }, continuous: true);
     // Hot path: no notifyListeners(). The dragged strip rebuilds from
     // faderOf(ch) alone; shell + siblings stay quiet. Caches invalidated
@@ -928,12 +1690,10 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
-  void setMute(int ch, bool muted) {
-    if (_busId.startsWith('bus')) {
-      final field = _mixerSendLevel(ch);
-      if (field != null && _surfaceMute(ch, field) != null) {
-        _writeSurfaceSend(ch, field.replaceFirst('_level', '_on'), !muted);
-      }
+  void setMute(int ch, bool muted, {bool Function()? guard}) {
+    if (guard?.call() == false) return;
+    if (sendsOnFaders) {
+      _writeSurfaceMute(ch, muted, guard: guard);
       return;
     }
     if (!canEditControl(ch, 'mute')) return;
@@ -941,6 +1701,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     final canonicalChannel = _canonicalParamChannel(ch, 'mute');
     if (canonicalChannel == null) return;
     ch = canonicalChannel;
+    if (_writeNativeInput(ch, 'mute', muted, guard: guard)) return;
     for (final s in engine.strips) {
       if (s.ch == ch) s.muted = muted;
     }
@@ -949,7 +1710,8 @@ mixin _AppStoreStrips on _AppStoreContext {
     final n = _muteNotes[ch]!;
     if (n.value != muted) n.value = muted;
     _coalescer.offer('mute:$ch', () {
-      if (context == null || _outputEditCurrent(context)) {
+      if (guard?.call() != false &&
+          (context == null || _outputEditCurrent(context))) {
         _send(Cmds.mute(ch, muted, null, context?.relationship));
       }
     });
@@ -960,6 +1722,23 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void toggleSolo(int ch) {
+    if (_soloChangePending) return;
+    if (exclusiveSoloEnabled) {
+      _toggleExclusiveSolo(ch);
+      return;
+    }
+    if (_guardedSolo) {
+      _toggleManualSolo(ch);
+      return;
+    }
+    if (ch < 0) {
+      final strip = _masterSoloChannel;
+      if (strip != null) {
+        toggleSolo(strip);
+        _soloNotes[-1]?.value = soloOf(strip);
+        return;
+      }
+    }
     if (_targetSolo(ch) != null) {
       _writeTargetSolo(ch);
       return;
@@ -974,21 +1753,49 @@ mixin _AppStoreStrips on _AppStoreContext {
     _ensureStripNotes(ch);
     final n = _soloNotes[ch]!;
     if (n.value != on) n.value = on;
-    _coalescer.offer('solo:$ch', () => _send(Cmds.solo(ch, on)));
+    final session = engine.session;
+    _coalescer.offer('solo:$ch', () {
+      if (session == engine.session &&
+          !exclusiveSoloEnabled &&
+          canEditControl(ch, 'solo')) {
+        _send(Cmds.solo(ch, on));
+      }
+    });
     // Solo stays global: the page solo banner reads hasSolo/soloCount.
     _invalidateDerived();
     notifyListeners();
   }
 
   @override
-  bool get canClearSolos =>
-      accessFamilyAllowed(AccessFamily.channelSolo) &&
-      !blockedAccess.any((key) => key.startsWith('target:')) &&
-      (engine.clearSoloScope != 'advertised' || _advertisedSoloClearReady);
+  MixerSoloReview? soloReview(int? ch) => _reviewManualSolo(ch);
+
+  @override
+  MixerMuteGroup muteGroup(int index) => _muteGroup(index);
+
+  @override
+  bool get canClearSolos {
+    if (_soloChangePending) return false;
+    if (exclusiveSoloEnabled) {
+      final held = _ownedSolo;
+      return held != null && _exclusiveSoloReady(held);
+    }
+    if (_guardedSolo) return _manualAction(null) != null;
+    return accessFamilyAllowed(AccessFamily.channelSolo) &&
+        !blockedAccess.any((key) => key.startsWith('target:')) &&
+        (engine.clearSoloScope != 'advertised' || _advertisedSoloClearReady);
+  }
 
   @override
   void clearSolos() {
     if (!canClearSolos) return;
+    if (exclusiveSoloEnabled) {
+      final key = _ownedSolo?.target;
+      final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+      if (strip != null) _toggleExclusiveSolo(strip.ch);
+      return;
+    }
+    // A guarded bank can only be cleared from its captured review.
+    if (_guardedSolo) return;
     if (engine.clearSoloScope == 'advertised') {
       if (_advertisedSoloClearReady) _send(Cmds.clearSolo());
       return;
@@ -1011,53 +1818,56 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void setPan(int ch, double v) {
-    if (!v.isFinite) return;
-    if (_busId.startsWith('bus')) {
-      final level = _mixerSendLevel(ch);
-      if (level == null || _surfacePan(ch, level) == null) return;
-      final field = level.replaceFirst('_level', '_pan');
-      final range = parameterRange(_surfaceMetadata(ch, field))!;
-      final fraction = (v.clamp(-1.0, 1.0) + 1) / 2;
-      _writeSurfaceSend(
-        ch,
-        field,
-        range.first + fraction * (range.last - range.first),
-      );
+    if (!v.isFinite || !_canEditMixerPan(ch)) return;
+    final scale = mixerPanScale(ch);
+    if (scale == null) return;
+    final value = scale.value(v);
+    final access = controlAccessEpoch;
+    final mix = _busId;
+    final layer = _mixLayerRevision;
+    bool current() => access == controlAccessEpoch &&
+        mix == _busId && layer == _mixLayerRevision && _canEditMixerPan(ch);
+    if (sendsOnFaders) {
+      final field = _mixerSendPan(ch);
+      if (field == null || _writeNativeInput(ch, field, value, guard: current)) return;
+      _writeMixParam(ch, field, value, guard: current);
+      panNoteOf(ch).value = scale.position(value);
       return;
     }
-    if (!canEditControl(ch, 'pan')) return;
-    final context = _paramOutputContext(ch, 'pan');
-    final canonicalChannel = _canonicalParamChannel(ch, 'pan');
-    if (canonicalChannel == null) return;
-    ch = canonicalChannel;
-    final nv = v.clamp(-1.0, 1.0);
-    ps.noteOptimistic(_maps, ch, 'pan', nv * 100, _nowMs());
-    _ensureStripNotes(ch);
-    final n = _panNotes[ch]!;
-    if (n.value != nv) n.value = nv;
-    _coalescer.offer('pan:$ch', () {
-      if (context == null || _outputEditCurrent(context)) {
-        _send(
-          Cmds.param(ch, 'pan', nv * 100, relationship: context?.relationship),
-        );
-      }
-    }, continuous: true);
-    // Hot path: no notifyListeners(). The dragged strip rebuilds from
-    // panNoteOf(ch) alone. Caches invalidated for the next structural pass.
-    _invalidateDerived();
+    if (_linkedEditFields('pan') != null) {
+      final drag = beginMixerPan(ch);
+      drag?.move(v);
+      drag?.finish(false);
+      return;
+    }
+    final canonical = _canonicalParamChannel(ch, 'pan');
+    if (canonical == null) return;
+    _writeMixParam(canonical, 'pan', value, guard: current);
+    panNoteOf(canonical).value = scale.position(value);
   }
 
   @override
-  void setMasterFader(double v) {
-    if (!masterControlKnown('fader')) return;
+  void setMasterFader(double v, {bool Function()? guard}) {
+    if (!v.isFinite || guard?.call() == false || !masterControlKnown('fader')) {
+      return;
+    }
+    final nv = v.clamp(0.0, 1.0);
+    // Check the provider's normalized wire position before optimistic edits.
+    final protocolValue = _uiFaderToProtocol(nv);
+    if (engine.clientPolicy?.allowsFader(protocolValue) == false) return;
+    if (_stripMix) {
+      setFader(_mixMaster!.ch, nv, guard: guard);
+      _masterFaderNote.value = nv;
+      return;
+    }
     final context = _masterContext;
     if (context == null) return;
-    final nv = v.clamp(0.0, 1.0);
-    final protocolValue = _uiFaderToProtocol(nv);
     final group = _outputIndex(context.target, 'subgroup');
     final bus = _outputIndex(context.target, 'bus');
     final String command;
+    final double? previous;
     if (group != null) {
+      previous = engine.subgroupFaders[group];
       engine.subgroupFaders[group] = protocolValue;
       command = Cmds.subgroupFader(
         group,
@@ -1065,6 +1875,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         relationship: context.relationship,
       );
     } else if (bus != null) {
+      previous = engine.busFaders[bus];
       engine.busFaders[bus] = protocolValue;
       command = Cmds.busFader(
         bus,
@@ -1072,11 +1883,33 @@ mixin _AppStoreStrips on _AppStoreContext {
         relationship: context.relationship,
       );
     } else {
+      previous = engine.mainFader;
       engine.mainFader = protocolValue;
       command = Cmds.mainFader(protocolValue);
     }
     _masterFaderNote.value = nv;
     _coalescer.offer('master_fader:${context.target}', () {
+      if (guard?.call() == false) {
+        // A cancelled preview must not become the saved level.
+        void restore(Map<int, double> values, int index) {
+          if (values[index] != protocolValue) return;
+          if (previous == null) {
+            values.remove(index);
+          } else {
+            values[index] = previous;
+          }
+        }
+
+        if (group != null) {
+          restore(engine.subgroupFaders, group);
+        } else if (bus != null) {
+          restore(engine.busFaders, bus);
+        } else if (engine.mainFader == protocolValue) {
+          engine.mainFader = previous;
+        }
+        _pushMasterNotes();
+        return;
+      }
       if (_outputEditCurrent(context)) _send(command);
     }, continuous: true);
     _invalidateDerived();
@@ -1085,6 +1918,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setMasterMuted(bool muted) {
     if (!masterControlKnown('mute')) return;
+    if (_stripMix) {
+      setMute(_mixMaster!.ch, muted);
+      _masterMutedNote.value = muted;
+      return;
+    }
     final context = _masterContext;
     if (context == null) return;
     final group = _outputIndex(context.target, 'subgroup');
@@ -1115,6 +1953,8 @@ mixin _AppStoreStrips on _AppStoreContext {
   void selectBus(String id) {
     if (!accessTargetAllowed(_processingTargetForAccessBus(id))) return;
     if (_busId == id || !busRows.any((row) => row.id == id)) return;
+    _panMotions.clear();
+    _mixLayerRevision++;
     _busId = id;
     _syncControlNotes();
     _syncMeters(_nowMs());
@@ -1125,6 +1965,12 @@ mixin _AppStoreStrips on _AppStoreContext {
   @override
   void setBank(String key) {
     if (!banks.any((bank) => bank.key == key)) return;
+    if (_bank != key) {
+      for (final motion in _panMotions.values.toList()) {
+        motion.stop();
+      }
+      _mixLayerRevision++;
+    }
     _bank = key;
     _invalidateDerived();
     notifyListeners();

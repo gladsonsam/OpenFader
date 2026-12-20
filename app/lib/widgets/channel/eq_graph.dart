@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../../palette.dart';
 import 'dart:math' as math;
@@ -6,11 +7,20 @@ import '../../design.dart';
 import '../../core/channel_views.dart';
 import '../../core/audio_spectrum_peaks.dart';
 import '../../engine.dart' show AudioSpectrumFrame;
+import '../../core/feedback_eq.dart';
+import '../feedback_eq.dart';
+import '../../ui/controls/console_button.dart';
+import '../../ui/overlays/console_dialogs.dart';
 import 'graph_touch_surface.dart';
 import 'graph_node.dart';
 
-// The rendered summed response determines both paint and hit-test positions.
-Map<int, Offset> _eqNodePositions(
+part 'feedback_hint.dart';
+
+double _handleRadius(Size size) => size.width < 500 ? 15 : 22;
+
+// Always sample the actual summed curve. Handles move only enough to remain
+// individually selectable. The leader still points to the configured frequency.
+Map<int, ({Offset anchor, Offset handle})> _eqNodePositions(
     ChannelEqVm eq, Size size, List<double> response) {
   Offset point(double frequency) {
     final x = EqGraphGeom.xOf(frequency.clamp(20, 20000)) / EqGraphGeom.w;
@@ -29,11 +39,43 @@ Map<int, Offset> _eqNodePositions(
     for (final band in eq.bands) band.band: point(band.f),
     if (eq.hpfRange != null || eq.hpfOn) 0: point(eq.hpfF),
   };
-  final order = [
-    if (anchors.containsKey(eq.selectedBand)) eq.selectedBand,
-    ...anchors.keys.where((band) => band != eq.selectedBand),
-  ];
-  return {for (final band in order) band: anchors[band]!};
+  final radius = _handleRadius(size);
+  final step = radius * 2 + 4;
+  final result = <int, ({Offset anchor, Offset handle})>{};
+  Offset place(Offset point) {
+    final inset = math.min(radius, math.min(size.width, size.height) / 2);
+    final origin = Offset(point.dx.clamp(inset, size.width - inset),
+        point.dy.clamp(inset, size.height - inset));
+    bool available(Offset candidate) => result.values.every((node) =>
+        (node.handle - candidate).distanceSquared >= (step - .1) * (step - .1));
+    if (available(origin)) return origin;
+    // Prefer vertical separation, keeping coincident bands at the same
+    // frequency. At a corner, fan out into the next available column.
+    for (var ring = 1; ring <= result.length; ring++) {
+      for (var x = 0; x <= ring; x++) {
+        for (final sign in x == 0 ? const [1] : const [1, -1]) {
+          for (var y = ring; y >= -ring; y--) {
+            if (x < ring && y.abs() != ring) continue;
+            final candidate = origin + Offset(x * sign * step, -y * step);
+            if (candidate.dx >= inset &&
+                candidate.dx <= size.width - inset &&
+                candidate.dy >= inset &&
+                candidate.dy <= size.height - inset &&
+                available(candidate)) {
+              return candidate;
+            }
+          }
+        }
+      }
+    }
+    return origin;
+  }
+
+  // Never reorder on selection or tapping one of a stack moves it.
+  for (final entry in anchors.entries) {
+    result[entry.key] = (anchor: entry.value, handle: place(entry.value));
+  }
+  return result;
 }
 
 /// Measured bands keep their frequency edges and dB scale; synthetic demo
@@ -45,6 +87,7 @@ class EqCurvePainter extends CustomPainter {
   final List<double>? rtaBins; // 0..1 magnitudes, RTA_BINS wide
   final bool rtaActive;
   final AudioSpectrumFrame? audioSpectrum;
+  final AudioSpectrumHistory? spectrograph;
   final AudioSpectrumPeaks audioSpectrumPeaks;
   final double rtaFloorDb;
   final double rtaCeilingDb;
@@ -60,6 +103,7 @@ class EqCurvePainter extends CustomPainter {
     this.rtaBins,
     this.rtaActive = false,
     this.audioSpectrum,
+    this.spectrograph,
     this.audioSpectrumPeaks = const AudioSpectrumPeaks.empty(),
     this.rtaFloorDb = -90,
     this.rtaCeilingDb = 0,
@@ -78,6 +122,54 @@ class EqCurvePainter extends CustomPainter {
     20000
   ];
   static const _dbTicks = <double>[15, 10, 5, 0, -5, -10, -15];
+
+  void _paintHistory(Canvas canvas, Size size, AudioSpectrumHistory history) {
+    final frame = history.rows.firstOrNull;
+    if (frame == null ||
+        !identical(frame, audioSpectrum) ||
+        !frame.isFresh ||
+        rtaCeilingDb <= rtaFloorDb) {
+      return;
+    }
+    final x = [
+      for (final edge in frame.bandEdgesHz)
+        EqGraphGeom.xOf(edge.clamp(20.0, 20000.0)) * size.width / EqGraphGeom.w
+    ];
+    final colors = [
+      palette.processingPurple.withValues(alpha: 0),
+      palette.processingPurple.withValues(alpha: .32),
+      palette.processingBlue.withValues(alpha: .58),
+      palette.meter.withValues(alpha: .69),
+      palette.meterAmber.withValues(alpha: .83),
+      palette.mute.withValues(alpha: .9),
+    ];
+    final ramp = [
+      for (var i = 1; i < colors.length; i++)
+        for (var j = 0; j < 8; j++)
+          Paint()
+            ..isAntiAlias = false
+            ..color = Color.lerp(colors[i - 1], colors[i], j / 8)!,
+    ];
+    final dy = size.height / AudioSpectrumHistory.capacity;
+    final scale = (ramp.length - 1) / (rtaCeilingDb - rtaFloorDb);
+    // The newest measurement enters along the top edge. Combine adjacent
+    // bands of the same color without interpolating unmeasured frequencies.
+    for (final (row, sample) in history.rows.indexed) {
+      final bins = sample.binsDb;
+      int shade(int band) =>
+          ((bins[band] - rtaFloorDb) * scale).clamp(0, ramp.length - 1).round();
+      for (var i = 0; i < bins.length;) {
+        final first = i;
+        final index = shade(i++);
+        while (i < bins.length && shade(i) == index) {
+          i++;
+        }
+        if (index == 0 || x[first] >= x[i]) continue;
+        canvas.drawRect(Rect.fromLTRB(x[first], dy * row, x[i], dy * (row + 1)),
+            ramp[index]);
+      }
+    }
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -98,6 +190,8 @@ class EqCurvePainter extends CustomPainter {
               Offset(centered ? painter.width / 2 : 0, painter.height / 2));
     }
 
+    final history = spectrograph;
+    if (rtaActive && history != null) _paintHistory(canvas, size, history);
     final grid = Paint()
       ..color = palette.linePanel
       ..strokeWidth = 1;
@@ -187,7 +281,10 @@ class EqCurvePainter extends CustomPainter {
             ..strokeWidth = .7);
     }
 
-    if (rtaActive && frame != null && rtaCeilingDb > rtaFloorDb) {
+    if (rtaActive &&
+        history == null &&
+        frame != null &&
+        rtaCeilingDb > rtaFloorDb) {
       // One block per measured band, clipped to the graph's 20 Hz–20 kHz
       // log-frequency axis. The analyser's dB scale is independent of EQ gain.
       // Returns the band's left/right edges and inner gap, or null when the
@@ -227,7 +324,10 @@ class EqCurvePainter extends CustomPainter {
               Offset(left + gap / 2, y), Offset(right - gap / 2, y), marker);
         }
       }
-    } else if (rtaActive && bins != null && bins.isNotEmpty) {
+    } else if (rtaActive &&
+        history == null &&
+        bins != null &&
+        bins.isNotEmpty) {
       final count = math.min(32, bins.length);
       final width = size.width / count;
       for (var bar = 0; bar < count; bar++) {
@@ -263,8 +363,18 @@ class EqCurvePainter extends CustomPainter {
     }
     canvas.restore();
     final positions = _eqNodePositions(eq, size, responseDb);
-    void node(Offset anchor, int band, bool on) {
-      final point = positions[band] ?? anchor;
+    final radius = _handleRadius(size);
+    for (final entry in positions.entries) {
+      final position = entry.value;
+      if ((position.anchor - position.handle).distance < radius) continue;
+      final leader = Paint()
+        ..color = palette.bandColor(entry.key).withValues(alpha: .8)
+        ..strokeWidth = 1.5;
+      canvas.drawLine(position.anchor, position.handle, leader);
+      canvas.drawCircle(position.anchor, 2, leader);
+    }
+    void node(int band, bool on) {
+      final point = positions[band]!.handle;
       final color = palette.bandColor(band);
       paintGraphNode(canvas, palette, point,
           label: band == 0 ? 'H' : '$band',
@@ -282,19 +392,9 @@ class EqCurvePainter extends CustomPainter {
       ...eq.bands.where((band) => band.band != eq.selectedBand),
       ...eq.bands.where((band) => band.band == eq.selectedBand),
     ]) {
-      node(
-          Offset(EqGraphGeom.xOf(band.f.clamp(20, 20000)) * sx,
-              EqGraphGeom.yOf(band.graphGain.clamp(-15, 15)) * sy),
-          band.band,
-          band.on);
+      node(band.band, band.on);
     }
-    if (eq.hpfRange != null || eq.hpfOn) {
-      node(
-          Offset(EqGraphGeom.xOf(eq.hpfF.clamp(20, 20000)) * sx,
-              EqGraphGeom.yOf(0) * sy),
-          0,
-          eq.hpfOn);
-    }
+    if (positions.containsKey(0)) node(0, eq.hpfOn);
   }
 
   @override
@@ -304,6 +404,7 @@ class EqCurvePainter extends CustomPainter {
       old.responseDb != responseDb ||
       old.eq != eq ||
       old.audioSpectrum != audioSpectrum ||
+      old.spectrograph != spectrograph ||
       old.audioSpectrumPeaks != audioSpectrumPeaks ||
       old.audioSpectrum?.bandEdgesHz != audioSpectrum?.bandEdgesHz ||
       old.rtaFloorDb != rtaFloorDb ||
@@ -314,11 +415,18 @@ class EqCurvePainter extends CustomPainter {
 
 /// HPF drags edit frequency only.
 class U4EqGraph extends StatefulWidget {
+  final Widget? sourceBadge;
+  final bool showFeedbackHint;
+  final FeedbackEqStore? feedbackEq;
+  final EqGesture? Function(EqBandVm)? beginEqGesture;
+  final Object? hpfContext;
+  final ParameterGrid? hpfGrid;
   final ChannelEqVm eq;
   final List<double> responseDb;
   final List<double>? rtaBins;
   final bool rtaActive;
   final AudioSpectrumFrame? audioSpectrum;
+  final AudioSpectrumHistory? spectrograph;
   final AudioSpectrumPeaks audioSpectrumPeaks;
   final double rtaFloorDb;
   final double rtaCeilingDb;
@@ -336,11 +444,18 @@ class U4EqGraph extends StatefulWidget {
 
   const U4EqGraph({
     super.key,
+    this.sourceBadge,
+    this.showFeedbackHint = true,
+    this.feedbackEq,
+    this.beginEqGesture,
+    this.hpfContext,
+    this.hpfGrid,
     required this.eq,
     required this.responseDb,
     this.rtaBins,
     this.rtaActive = false,
     this.audioSpectrum,
+    this.spectrograph,
     this.audioSpectrumPeaks = const AudioSpectrumPeaks.empty(),
     this.rtaFloorDb = -90,
     this.rtaCeilingDb = 0,
@@ -375,10 +490,12 @@ class _U4EqGraphState extends State<U4EqGraph> {
       builder: (context, constraints) {
         final outerWidth =
             constraints.maxWidth.isFinite ? constraints.maxWidth : 340.0;
-        final w = outerWidth - (_padL + _padR);
+        final w = math.max(0.0, outerWidth - (_padL + _padR));
         final graphHeight =
             constraints.hasBoundedHeight ? constraints.maxHeight : widget.height;
-        final h = graphHeight - (_padT + _padB);
+        final h = math.max(0.0, graphHeight - (_padT + _padB));
+        final frame = widget.audioSpectrum;
+        final spectrograph = widget.spectrograph;
         return Semantics(
             container: true,
             label: 'EQ graph',
@@ -394,31 +511,70 @@ class _U4EqGraphState extends State<U4EqGraph> {
                         border: Border.all(
                             color: ConsolePalette.of(context).linePanel))
                     : null,
-                child: _EqGraphGesture(
-                  width: w,
-                  height: h,
-                  eq: widget.eq,
-                  responseDb: widget.responseDb,
-                  held: _held,
-                  onResetGain: widget.onResetGain,
-                  onSelectBand: widget.onSelectBand,
-                  onNode: widget.onNode,
-                  onQ: widget.onQ,
-                  child: CustomPaint(
-                    size: Size(w, h),
-                    painter: EqCurvePainter(
-                      palette: ConsolePalette.of(context),
-                      held: _held,
-                      responseDb: widget.responseDb,
+                child: Stack(
+                  fit: StackFit.passthrough,
+                  clipBehavior: Clip.none,
+                  children: [
+                    _EqGraphGesture(
+                      width: w,
+                      height: h,
                       eq: widget.eq,
-                      rtaBins: widget.rtaBins,
-                      audioSpectrum: widget.audioSpectrum,
-                      audioSpectrumPeaks: widget.audioSpectrumPeaks,
-                      rtaFloorDb: widget.rtaFloorDb,
-                      rtaCeilingDb: widget.rtaCeilingDb,
-                      rtaActive: widget.rtaActive,
+                      held: _held,
+                      beginEqGesture: widget.beginEqGesture,
+                      hpfContext: widget.hpfContext,
+                      hpfGrid: widget.hpfGrid,
+                      responseDb: widget.responseDb,
+                      onResetGain: widget.onResetGain,
+                      onSelectBand: widget.onSelectBand,
+                      onNode: widget.onNode,
+                      onQ: widget.onQ,
+                      graph: (display) => CustomPaint(
+                        size: Size(w, h),
+                        painter: EqCurvePainter(
+                          palette: ConsolePalette.of(context),
+                          held: _held,
+                          responseDb: identical(display, widget.eq)
+                              ? widget.responseDb
+                              : eqResponseDb(display),
+                          eq: display,
+                          rtaBins: widget.rtaBins,
+                          audioSpectrum: frame,
+                          spectrograph: spectrograph,
+                          audioSpectrumPeaks: widget.audioSpectrumPeaks,
+                          rtaFloorDb: widget.rtaFloorDb,
+                          rtaCeilingDb: widget.rtaCeilingDb,
+                          rtaActive: widget.rtaActive,
+                        ),
+                      ),
                     ),
-                  ),
+                    if (widget.rtaActive && widget.sourceBadge != null && w >= 120 && h >= 60)
+                      Positioned(
+                        top: 2,
+                        right: 2,
+                        child: IgnorePointer(
+                          child: ConstrainedBox(
+                            constraints: BoxConstraints(maxWidth: w * .54),
+                            child: widget.sourceBadge,
+                          ),
+                        ),
+                      ),
+                    if (widget.rtaActive &&
+                        widget.showFeedbackHint &&
+                        frame != null &&
+                        frame.feedbackCandidateBin != null &&
+                        (spectrograph == null ||
+                            identical(spectrograph.rows.firstOrNull, frame)))
+                      Positioned.fill(
+                        child: _FeedbackHint(
+                          store: widget.feedbackEq,
+                          frame: frame,
+                          eq: widget.eq,
+                          size: Size(w, h),
+                          response: widget.responseDb,
+                          onSelectBand: widget.onSelectBand,
+                        ),
+                      ),
+                  ],
                 )));
       },
     );
@@ -426,6 +582,9 @@ class _U4EqGraphState extends State<U4EqGraph> {
 }
 
 class _EqGraphGesture extends StatefulWidget {
+  final EqGesture? Function(EqBandVm)? beginEqGesture;
+  final Object? hpfContext;
+  final ParameterGrid? hpfGrid;
   final List<double> responseDb;
   final double width;
   final double height;
@@ -435,9 +594,12 @@ class _EqGraphGesture extends StatefulWidget {
   final ValueChanged<int>? onResetGain;
   final void Function(int band, double f, double g) onNode;
   final void Function(int band, double q) onQ;
-  final Widget child;
+  final Widget Function(ChannelEqVm) graph;
 
   const _EqGraphGesture({
+    this.beginEqGesture,
+    this.hpfContext,
+    this.hpfGrid,
     required this.responseDb,
     required this.width,
     required this.height,
@@ -447,7 +609,7 @@ class _EqGraphGesture extends StatefulWidget {
     this.onResetGain,
     required this.onNode,
     required this.onQ,
-    required this.child,
+    required this.graph,
   });
 
   @override
@@ -461,6 +623,40 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
   set _dragBand(int? band) {
     __dragBand = band;
     widget.held.value = band;
+  }
+
+  double? _hpfPreview;
+  EqGesture? _motion;
+  EqBandVm? _preview;
+
+  @override
+  void dispose() {
+    _motion?.finish(cancel: true);
+    super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(_EqGraphGesture oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final tapped = _lastTapBand;
+    if (tapped != null) {
+      final before = oldWidget.eq.bands.where((b) => b.band == tapped).firstOrNull;
+      final after = widget.eq.bands.where((b) => b.band == tapped).firstOrNull;
+      if (before?.type != after?.type || before?.g != after?.g ||
+          before?.f != after?.f || before?.q != after?.q) {
+        _lastTapTime = null;
+      }
+    }
+    if (_motion?.active == false && _dragBand != 0) {
+      _dragBand = null;
+      _preview = null;
+    }
+    if (_dragBand == 0 &&
+        (oldWidget.hpfContext != widget.hpfContext ||
+            widget.eq.hpfRange == null)) {
+      _dragBand = null;
+      _hpfPreview = null;
+    }
   }
 
   double _f = 20;
@@ -486,7 +682,7 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
     final positions = _eqNodePositions(
         widget.eq, Size(widget.width, widget.height), widget.responseDb);
     for (final entry in positions.entries) {
-      final d = (entry.value - local).distance;
+      final d = (entry.value.handle - local).distance;
       if (d < bestD) {
         bestD = d;
         best = entry.key;
@@ -506,6 +702,8 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
     _g = band == 0 ? 0 : (_band?.g ?? 0);
     _q = _band?.q ?? 1;
     widget.onSelectBand(band);
+    final current = _band;
+    _motion = current == null ? null : widget.beginEqGesture?.call(current);
   }
 
   double? get _pointerSpan {
@@ -549,7 +747,12 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
       if (range == null) return;
       // Spread fingers to broaden the band (lower Q).
       _q = (_q * oldSpan / span).clamp(range.first, range.last);
-      widget.onQ(band, _q);
+      if (_motion != null) {
+        final preview = _motion!.move(q: _q);
+        setState(() => _preview = preview);
+      } else {
+        widget.onQ(band, _q);
+      }
     } else if (_pointers.length == 1 && widget.width > 0 && widget.height > 0) {
       final delta = event.localPosition - previous;
       final fRange = band == 0 ? widget.eq.hpfRange : _band?.fRange;
@@ -564,7 +767,16 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
         _g = (_g - delta.dy / widget.height * 30)
             .clamp(gRange.first, gRange.last);
       }
-      widget.onNode(band, _f, _g);
+      if (band == 0 && widget.hpfContext != null) {
+        final preview = widget.hpfGrid?.snap(_f) ?? _f;
+        if (preview != _hpfPreview) setState(() => _hpfPreview = preview);
+      } else if (_motion != null) {
+        final preview = _motion!.move(
+            f: fRange == null ? null : _f, g: gRange == null ? null : _g);
+        setState(() => _preview = preview);
+      } else {
+        widget.onNode(band, _f, _g);
+      }
     }
   }
 
@@ -593,10 +805,24 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
     _tapCandidate = false;
     _pointers.remove(event.pointer);
     _span = _pointerSpan;
-    if (_pointers.isEmpty) _dragBand = null;
+    if (_pointers.isEmpty) {
+      _dragBand = null;
+      _motion?.finish();
+      if (_preview != null) setState(() => _preview = null);
+      final preview = _hpfPreview;
+      if (preview != null) {
+        setState(() => _hpfPreview = null);
+        if (band == 0 && preview != widget.eq.hpfF) {
+          widget.onNode(0, preview, 0);
+        }
+      }
+    }
   }
 
   void _cancel(PointerCancelEvent event) {
+    _motion?.finish(cancel: true);
+    if (_preview != null) setState(() => _preview = null);
+    if (_hpfPreview != null) setState(() => _hpfPreview = null);
     _lastTapTime = null;
     _tapCandidate = false;
     _pointers.clear();
@@ -616,7 +842,9 @@ class _EqGraphGestureState extends State<_EqGraphGesture> {
       onMove: _move,
       onUp: _up,
       onCancel: _cancel,
-      child: widget.child,
+      child: widget.graph(_hpfPreview != null
+          ? widget.eq.previewHpf(_hpfPreview!)
+          : _preview == null ? widget.eq : widget.eq.previewBand(_preview!)),
     );
   }
 }

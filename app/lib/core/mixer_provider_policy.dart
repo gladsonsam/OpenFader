@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'channel_views.dart';
+import 'destination_controls.dart';
+import 'output_processing.dart';
 
 typedef ProviderSourceMode = ({
   String target,
@@ -8,7 +10,19 @@ typedef ProviderSourceMode = ({
   String port,
   int mode
 });
+typedef ProviderCompensatedInput = ({
+  String label,
+  bool independentHead,
+  bool phantomOff,
+});
 typedef ProviderDelayUnit = ({String label, int precision});
+typedef ProviderMonitorProcessor = ({
+  String surface,
+  String control,
+  double send,
+  bool? Function(Map guard) local,
+});
+typedef ProviderMeterPort = ({String group, String label, bool? stereo});
 typedef ProviderDelay = ({
   int unit,
   int steps,
@@ -23,14 +37,59 @@ typedef ProviderDelay = ({
 /// Unknown providers never acquire an analyser or infer a master DSP target.
 abstract class MixerProviderPolicy {
   const MixerProviderPolicy();
+
+  String? commonModeLabel(String group, int index) => null;
+  // Direct commands are opt-in. A missing guarded descriptor must never
+  // turn a group switch into an unchecked master write.
+  bool get directMuteGroupSwitches => false;
+  // A missing inspection cannot silently change a reviewed send into a
+  // selected-mix fader. Keep its tile locked until the provider responds.
+  bool get reviewMonitorTiles => false;
+  // A routed source pins the same observed row as its input stage.
+  String? monitorRouteField(String key) => null;
+  ProviderMonitorProcessor? monitorProcessor(String key) => null;
+  // Unknown advertised socket families keep their own labels. Only a
+  // provider can declare a fixed width before the first sample arrives.
+  ProviderMeterPort? physicalMeterPort(String target) {
+    final parts = target.split('/');
+    if (parts.length < 2 ||
+        (parts.first != 'input' && parts.first != 'physical')) {
+      return null;
+    }
+    final family = parts[1];
+    final side = parts.first == 'input' ? 'Input' : 'Physical';
+    final suffix =
+        parts.length > 2 ? ' ${int.tryParse(parts.last) ?? parts.last}' : '';
+    return (group: '$side $family', label: '$family$suffix', stereo: null);
+  }
+
+  AutomixGainState automixGainState(
+          double group, List<DestinationControlVm> settings) =>
+      AutomixGainState.unavailable;
+  // Match both the control and its dispatch contract. A missing selector
+  // must never route a shared physical change through a legacy command.
+  ProviderCompensatedInput? compensatedInput(String field, String? selector) =>
+      null;
   bool get requiresRoutedPreamp => false;
   String? get preampStateLeaf => null;
+  String? get gainMatchApproval => null;
+
+  /// An empty list permits normal gain edits. Null rejects malformed data.
+  List<PreampGainVm>? gainMatchChoices(Map<String, dynamic> state) => const [];
+  String? inputStageLeaf(String field) => null;
+  ({String target, String guard, String observed})? inputRouteStage(
+          String field) =>
+      null;
   bool get meterSpectrumTarget => false;
-  bool get channelSpectrumTarget => false;
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => false;
   String get channelSpectrumUnavailableReason => 'No RTA data for this channel.';
   bool get masterChannelProcessing => false;
+  OutputEqSelector? outputEqSelector(
+      Iterable<DestinationControlVm> controls) => null;
   bool get syntheticSpectrum => false;
   bool get offlineValues => false;
+  bool get additiveControlGroups => false;
+  String? get controlGroupLaw => null;
   int get legacyAuxCount => 0;
   EqCutModel get cutModel => EqCutModel.unavailable;
   EqBellModel get bellModel => EqBellModel.standard;
@@ -42,13 +101,14 @@ abstract class MixerProviderPolicy {
   String? get eqBandCountLeaf => null;
   bool isProviderDspRange(String leaf) => false;
   bool isInputRoutingField(String leaf) => false;
+  // Some providers version taps independently from their source socket.
+  bool routingControlMatches(DestinationControlVm control, Object? guard) =>
+      true;
   bool isDspField(String leaf) => false;
   Object quantizeParameter(String leaf, Object value) => value;
   int? eqPresentationType(int? native) => native;
   int eqNativeType(EqFilterShape shape) => shape.value;
   int sourceSelection(int value) => value;
-  int compKnee(bool soft) => soft ? 3 : 0;
-  bool isSoftKnee(double value) => value > 0;
   int hpfSlope(double? native) => 12;
   int eqBandCount(double? reported, bool hasSix) =>
       reported != null &&
@@ -72,16 +132,180 @@ abstract class MixerProviderPolicy {
 class XairProviderPolicy extends MixerProviderPolicy {
   const XairProviderPolicy();
   @override
+  bool get reviewMonitorTiles => true;
+  @override
+  String? monitorRouteField(String key) =>
+      key == 'aux' || monitorProcessor(key) != null
+          ? parameterLeaf('provider:return_trim')
+          : null;
+  @override
+  ProviderMonitorProcessor? monitorProcessor(String key) =>
+      key.startsWith('fxret/')
+          ? (surface: 'fx', control: 'insert_mode', send: 0, local: _localReturn)
+          : null;
+
+  static bool? _localReturn(Map guard) => switch (guard) {
+        {'return_bank': 0, 'active': false} => true,
+        {'return_bank': 1, 'active': true} => false,
+        _ => null,
+      };
+
+  @override
+  ProviderMeterPort? physicalMeterPort(String target) {
+    if (target == 'physical/main' || target == 'physical/phones') {
+      return (
+        group: 'Main and phones',
+        label: target == 'physical/main' ? 'Main' : 'Phones',
+        stereo: true,
+      );
+    }
+    final leaf = target.lastIndexOf('/');
+    final number = int.tryParse(target.substring(leaf + 1));
+    if (leaf <= 0 || number == null || number <= 0) {
+      return super.physicalMeterPort(target);
+    }
+    final port = switch (target.substring(0, leaf)) {
+      'input/mic' => ('Mic inputs', 'Mic'),
+      'input/aux' => ('Aux inputs', 'Aux'),
+      'input/usb' => ('USB returns', 'USB'),
+      'physical/aux' => ('Aux outputs', 'Aux'),
+      'physical/p16' => ('P16 outputs', 'P16'),
+      'physical/usb' => ('USB sends', 'USB'),
+      _ => null,
+    };
+    if (port == null) return super.physicalMeterPort(target);
+    return (group: port.$1, label: '${port.$2} $number', stereo: false);
+  }
+
+  @override
+  bool routingControlMatches(DestinationControlVm control, Object? guard) =>
+      guard is Map &&
+      control.authority == 'verified' &&
+      control.revision != null &&
+      control.revision == guard['revision'] &&
+      control.generation != null &&
+      control.generation == guard['generation'];
+
+  @override
+  AutomixGainState automixGainState(
+      double group, List<DestinationControlVm> settings) {
+    if (group == 0) return AutomixGainState.off;
+    final id = switch (group) { 1 => 'enable_x', 2 => 'enable_y', _ => null };
+    final enable = settings
+        .where((row) => row.target == 'automix' && row.id == id)
+        .firstOrNull;
+    if (enable == null || !enable.available || enable.authority != 'verified') {
+      return AutomixGainState.unavailable;
+    }
+    return switch (enable.value) {
+      0 => AutomixGainState.disabled,
+      1 => AutomixGainState.metering,
+      _ => AutomixGainState.unavailable,
+    };
+  }
+
+  @override
+  bool isDspField(String leaf) => leaf == 'xair:return_trim';
+  @override
+  String? commonModeLabel(String group, int index) =>
+      group == 'ReturnBank' && index == 1 ? 'Local' : null;
+  @override
   bool get requiresRoutedPreamp => true;
   @override
-  String parameterLeaf(String leaf) =>
-      leaf == 'provider:automix_gain' ? 'xair:automix_gain' : leaf;
+  String parameterLeaf(String leaf) => switch (leaf) {
+        'provider:automix_gain' => 'xair:automix_gain',
+        'provider:return_trim' => 'xair:return_trim',
+        _ => leaf,
+      };
+  @override
+  ProviderCompensatedInput? compensatedInput(String field, String? selector) =>
+      switch ((field, selector)) {
+        ('trim', null) =>
+          (label: 'Trim', independentHead: false, phantomOff: false),
+        ('gain', 'gain') =>
+          (label: 'Gain', independentHead: true, phantomOff: true),
+        _ => null,
+      };
   @override
   String get preampStateLeaf => 'xair:preamp_state';
   @override
+  String get gainMatchApproval => 'xair:gain_sync';
+
+  @override
+  List<PreampGainVm>? gainMatchChoices(Map<String, dynamic> state) {
+    if (!state.containsKey('gain_sync') && !state.containsKey('gain_revisions')) {
+      return const [];
+    }
+    final rows = state['gain_sync'];
+    final revisions = state['gain_revisions'];
+    final members = state['members'];
+    final min = state['gain_min'];
+    final max = state['gain_max'];
+    if (state['guard_value'] != true ||
+        state['preamp_link'] != true ||
+        state['gain_available'] != true ||
+        min is! num || max is! num ||
+        rows is! List || members is! List ||
+        rows.length < 2 || rows.length > members.length ||
+        revisions is! List || revisions.length != rows.length ||
+        revisions.any((r) => r is! int || r < 0)) {
+      return null;
+    }
+    final result = <PreampGainVm>[];
+    final sources = <String>{};
+    for (final row in rows) {
+      if (row is! Map) return null;
+      final source = row['source'];
+      final gain = row['gain_db'];
+      if (source is! String || source.trim().isEmpty || !sources.add(source) ||
+          gain is! num || !gain.isFinite || gain < min || gain > max) {
+        return null;
+      }
+      result.add((source: source, gain: gain.toDouble()));
+    }
+    if (!sources.contains(state['source']) ||
+        result.every((r) => r.gain == result.first.gain)) {
+      return null;
+    }
+    return List.unmodifiable(result);
+  }
+
+  @override
+  ({String target, String guard, String observed})? inputRouteStage(
+          String field) =>
+      field == 'xair:return_trim'
+          ? (
+              target: 'return_usb',
+              guard: 'xair:return_scope',
+              observed: 'trim_db',
+            )
+          : null;
+  @override
+  String? inputStageLeaf(String field) => switch (field) {
+        'trim' || 'polarity' || 'hpf_on' || 'hpf_freq' => 'xair:input_stage',
+        _ => null,
+      };
+  @override
   bool get meterSpectrumTarget => true;
   @override
-  bool get channelSpectrumTarget => true;
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) =>
+      controls.any((row) => row.surface == 'output_rta' && row.target == 'rta');
+  @override
+  OutputEqSelector? outputEqSelector(
+      Iterable<DestinationControlVm> controls) {
+    final mode = controls
+        .where((c) => c.surface == 'output_geq' && c.id == 'eq_mode')
+        .singleOrNull;
+    if (mode == null) return null;
+    final active = mode.authority == 'verified' && mode.available
+        ? switch (mode.value) {
+            0 => OutputEqKind.parametric,
+            1 || 2 => OutputEqKind.graphic,
+            _ => null,
+          }
+        : null;
+    return (control: mode, active: active);
+  }
   @override
   bool get masterChannelProcessing => true;
   @override
@@ -96,6 +320,13 @@ class XairProviderPolicy extends MixerProviderPolicy {
 
 class X32ProviderPolicy extends MixerProviderPolicy {
   const X32ProviderPolicy();
+  @override
+  bool get directMuteGroupSwitches => true;
+  @override
+  AutomixGainState automixGainState(
+          double group, List<DestinationControlVm> settings) =>
+      group == 0 ? AutomixGainState.off : AutomixGainState.metering;
+
   @override
   bool get masterChannelProcessing => true;
   @override
@@ -135,7 +366,13 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
   String get channelSpectrumUnavailableReason =>
       'RTA is waiting for this channel’s analyzer feed.';
   @override
-  bool get channelSpectrumTarget => true;
+  bool channelSpectrumTarget(Iterable<DestinationControlVm> controls) => true;
+  @override
+  bool get directMuteGroupSwitches => true;
+  // DL32S control reference pp. 54–55. A fully closed member or VCA
+  // overrides the algebraic dB sum for control indication.
+  @override
+  bool get additiveControlGroups => true;
   @override
   int get legacyAuxCount => 8;
   @override
@@ -154,10 +391,6 @@ class Dl32sProviderPolicy extends MixerProviderPolicy {
       shape == EqFilterShape.lowShelf ? 3 : shape.value;
   @override
   int sourceSelection(int value) => 1 - value;
-  @override
-  int compKnee(bool soft) => soft ? 0 : 1;
-  @override
-  bool isSoftKnee(double value) => value == 0;
   @override
   bool eqQEditable(EqFilterShape? shape) => shape == EqFilterShape.bell;
   @override
@@ -178,6 +411,8 @@ class WingProviderPolicy extends MixerProviderPolicy {
   const WingProviderPolicy();
   @override
   bool get masterChannelProcessing => true;
+  @override
+  bool get directMuteGroupSwitches => true;
   @override
   bool get meterSpectrumTarget => true;
   @override
@@ -327,6 +562,12 @@ class WingProviderPolicy extends MixerProviderPolicy {
 
 class SimProviderPolicy extends MixerProviderPolicy {
   const SimProviderPolicy();
+  @override
+  bool get directMuteGroupSwitches => true;
+  @override
+  String get controlGroupLaw => 'design';
+  @override
+  bool get additiveControlGroups => true;
   // The native simulator advertises Main and bus strips with canonical DSP
   // parameters. The fallback still needs an actual target strip to open it.
   @override

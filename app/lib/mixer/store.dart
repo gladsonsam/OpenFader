@@ -7,6 +7,23 @@ import 'package:flutter/foundation.dart';
 
 import '../engine.dart';
 
+typedef MixerActionReview = ({
+  String title,
+  String detail,
+  String action,
+  VoidCallback confirm,
+});
+
+typedef MixerSoloReview = MixerActionReview;
+typedef MixerMuteGroup = ({
+  bool? muted,
+  String? reason,
+  VoidCallback? toggle,
+  MixerActionReview? review,
+});
+
+typedef MixerGroupNote = ({String detail, String? mutedBy});
+
 /// One bank-rail segment (bankDefs in the web layer).
 class MixerBank {
   final String key;
@@ -45,6 +62,7 @@ class MixerBusRow {
   final bool muted;
   final bool active;
   final MixerBusRole role;
+  final bool insert;
   final ValueNotifier<double> meter; // 0..1 fill fraction
 
   const MixerBusRow({
@@ -53,6 +71,7 @@ class MixerBusRow {
     required this.sub,
     required this.muted,
     required this.active,
+    this.insert = false,
     required this.meter,
     this.role = MixerBusRole.other,
   });
@@ -98,11 +117,12 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   String get emptyBankMessage;
   bool get bankLoading => strips.isEmpty;
   List<MixerBusRow> get busRows;
+  bool get sendsOnFaders;
 
   /// Stable per-strip control notifiers, updated in place on the hot path
   /// (fader/mute/pan drags and taps) without a global notify. Strips listen
   /// to their own ch only.
-  ValueListenable<String> controlGroupNoteOf(int ch);
+  ValueListenable<MixerGroupNote> controlGroupNoteOf(int ch);
   ValueNotifier<double> faderOf(int ch);
 
   /// Surface send fader when a mix is selected; separate from channel LR.
@@ -121,9 +141,11 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   void setFader(int ch, double v); // cmdFader
   void setMute(int ch, bool muted); // Mute
   void toggleSolo(int ch); // Solo
+  MixerSoloReview? soloReview(int? ch);
+  MixerMuteGroup muteGroup(int index);
   bool get canClearSolos;
   void clearSolos(); // ClearSolo
-  void setPan(int ch, double v); // cmdParam pan
+  void setPan(int ch, double v); // Surface pan for the selected mix.
   void setMasterFader(double v); // MainFader
   void setMasterMuted(bool muted);
   void selectBus(String id); // bus master pick

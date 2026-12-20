@@ -24,6 +24,7 @@ Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
 
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;
+  final List<MixerMember> members;
   final double iconHeight, nameHeight, nameOffset, fontSize;
   final double artworkLift;
   final bool compact;
@@ -37,6 +38,7 @@ class MixerNameplate extends StatelessWidget {
   const MixerNameplate(
       {super.key,
       required this.channel,
+      this.members = const [],
       required this.iconHeight,
       this.artworkLift = 0,
       this.compact = false,
@@ -55,6 +57,7 @@ class MixerNameplate extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
       button: !readOnly,
       selected: channel.selected,
+      explicitChildNodes: members.length > 1,
       customSemanticsActions: onRename == null
           ? null
           : {
@@ -63,7 +66,7 @@ class MixerNameplate extends StatelessWidget {
               const CustomSemanticsAction(label: 'Change icon'): () =>
                   _rename(context, icons: true),
             },
-      label: '${channel.name}, channel ${channel.number}',
+      label: '${channel.name}, channel ${members.where((m) => m.active).singleOrNull?.number ?? channel.number}',
       child: GestureDetector(
           onTap: readOnly ? null : () {
             onSelect();
@@ -80,12 +83,21 @@ class MixerNameplate extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           child: LayoutBuilder(builder: (context, box) {
             final sx = box.maxWidth / (compact ? 104.2 : 192.2);
-            final tape = mixerTapeColor(ConsolePalette.of(context), channel);
+            final palette = ConsolePalette.of(context);
+            final hue = mixerTapeColor(palette, channel);
+            final contrast = palette.inkOn(hue);
+            final inverted = channel.colorChoice?.inverted == true;
+            final tape = inverted ? contrast : hue;
+            final ink = inverted ? hue : contrast;
             // The number overlays the top-left corner; it consumes no artwork
             // row. Center the icon with equal clearance above and below it.
             final identityHeight = math.min(iconHeight, nameOffset);
-            final numberHeight =
-                math.min(identityHeight, (compact ? 20 : 26) * sx);
+            final numberHeight = math.min(
+              identityHeight,
+              members.length > 1
+                  ? AppDesign.touchTarget
+                  : (compact ? 20 : 26) * sx,
+            );
             final tabHeight = math.min(identityHeight, (compact ? 18 : 26) * sx);
             final artworkSize = math.min((compact ? 48 : 86) * sx,
                 math.max(0.0, identityHeight - AppDesign.spaceXs * 2));
@@ -95,7 +107,7 @@ class MixerNameplate extends StatelessWidget {
                         wrappedLineHeight * 2 <=
                     nameHeight;
             return Stack(clipBehavior: Clip.none, children: [
-              if (showNumber && !channel.master)
+              if (showNumber && !channel.master && members.isEmpty)
                 Positioned(
                     left: (compact ? 10 : 12) * sx,
                     right: (compact ? 10 : 12) * sx,
@@ -126,6 +138,13 @@ class MixerNameplate extends StatelessWidget {
                                             ChannelIconKind.followProvider
                                     ? const MixerMainArtwork()
                                     : ChannelIconArtwork(channel.icon))))),
+              if (members.isNotEmpty)
+                Positioned(
+                    left: 1,
+                    right: 1,
+                    top: 0,
+                    height: numberHeight,
+                    child: _MemberNumbers(members)),
               Positioned(
                   left: 0,
                   right: 0,
@@ -142,8 +161,7 @@ class MixerNameplate extends StatelessWidget {
                                   textAlign: TextAlign.center,
                                   overflow: TextOverflow.ellipsis,
                                   style: mixerType(context, fontSize,
-                                      color: ConsolePalette.of(context)
-                                          .inkOn(tape),
+                                      color: ink,
                                       weight: FontWeight.w600).copyWith(
                                           height: wrapName ? wrappedLineHeight : null)))))),
               if (showNumber && channel.master)
@@ -160,8 +178,7 @@ class MixerNameplate extends StatelessWidget {
                             child: Text(channel.number,
                                 style: mixerType(
                                     context, (compact ? 10 : 14) * sx,
-                                    color:
-                                        ConsolePalette.of(context).inkOn(tape),
+                                    color: ink,
                                     weight: FontWeight.w700))))),
             ]);
           })));
@@ -172,6 +189,66 @@ class MixerNameplate extends StatelessWidget {
     onRename?.call(
         context, icons ? Offset.zero & box.size : Rect.fromLTWH(0, nameOffset, box.size.width, nameHeight),
         icons: icons);
+  }
+}
+
+class _MemberNumbers extends StatelessWidget {
+  final List<MixerMember> members;
+  const _MemberNumbers(this.members);
+
+  Widget _number(BuildContext context, MixerMember member) {
+    final p = ConsolePalette.of(context);
+    final badge = Container(
+        margin: const EdgeInsets.symmetric(horizontal: 5),
+        height: 23,
+        decoration: BoxDecoration(
+            color: member.active ? p.selectionFill : p.well,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+                color: member.active ? p.selectedLine : p.linePanel)),
+        alignment: Alignment.center,
+        child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(member.number,
+                style: mixerType(context, 14,
+                    color: member.active ? p.text : p.mutedText,
+                    weight: FontWeight.w600))));
+    return Expanded(
+        child: Semantics(
+            container: true,
+            button: true,
+            selected: member.active,
+            inMutuallyExclusiveGroup: true,
+            label: 'Linked channel ${member.number}${member.name.isEmpty ? '' : ', ${member.name}'}',
+            onTap: member.select,
+            child: ExcludeSemantics(
+                child: InkWell(
+                    onTap: member.select,
+                    onLongPress: member.select,
+                    child: Center(child: badge)))));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    if (members.length == 1) {
+      return ExcludeSemantics(child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text(members.single.number,
+                style: mixerType(context, 14, color: palette.mutedText)),
+            const SizedBox(width: 4),
+            Icon(Icons.link, size: 14, color: palette.mutedText),
+          ])));
+    }
+    return Stack(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (final member in members) _number(context, member),
+      ]),
+      IgnorePointer(
+          child: Center(
+              child: Icon(Icons.link, size: 12, color: palette.mutedText))),
+    ]);
   }
 }
 

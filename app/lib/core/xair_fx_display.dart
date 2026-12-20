@@ -19,8 +19,9 @@ class XairHallScale implements FxPositionScale {
     this.steps,
     this.logarithmic,
     this.unit,
-    this.precision,
-  );
+    this.precision, {
+    this.format,
+  });
   @override
   final double min;
   @override
@@ -31,6 +32,7 @@ class XairHallScale implements FxPositionScale {
   @override
   final String unit;
   final int precision;
+  final String? format;
 
   static XairHallScale? fromMetadata(Map? metadata) {
     final legacy = forMarker(metadata?['scale']);
@@ -49,6 +51,7 @@ class XairHallScale implements FxPositionScale {
     final steps = position['steps'];
     final precision = position['precision'];
     final curve = position['curve'];
+    final format = position['format'];
     if (!min.isFinite ||
         !max.isFinite ||
         max <= min ||
@@ -58,6 +61,8 @@ class XairHallScale implements FxPositionScale {
         precision is! int ||
         precision < 0 ||
         precision > 6 ||
+        (format != null && format != 'signed' && format != 'kilo') ||
+        (format == 'kilo' && (unit != 'Hz' || min < 0 || precision > 1)) ||
         (curve != 'linear' && curve != 'log') ||
         (curve == 'log' && min <= 0)) {
       return null;
@@ -82,6 +87,7 @@ class XairHallScale implements FxPositionScale {
       curve == 'log',
       unit,
       precision,
+      format: format as String?,
     );
   }
 
@@ -124,9 +130,92 @@ class XairHallScale implements FxPositionScale {
     return _f32(raw + 0.5).truncate().clamp(0, steps) / steps;
   }
 
+  // Some adjacent positions have the same rack label. Keep the editor in
+  // base units and use enough digits to select the original position.
+  @override
+  String entryText(int p) {
+    final bound = p == 0 ? min : p == steps ? max : null;
+    final value = bound ?? display(p).clamp(min, max).toDouble();
+    for (var digits = precision; digits <= 10; digits++) {
+      final text = value.toStringAsFixed(digits);
+      final parsed = double.parse(text);
+      if (bound != null && parsed != bound) continue;
+      if (parsed >= min && parsed <= max && position(entry(parsed)) == p) {
+        return text;
+      }
+    }
+    return value.toString();
+  }
+
   @override
   String text(int p) {
-    final number = display(p).toStringAsFixed(precision);
+    final value = display(p);
+    if (format == 'kilo') {
+      // Edit rounds in Hz before switching to a k separator and one
+      // extra digit. Numeric entry always stays in the original Hz.
+      final rounded = value + _f32(0.5 / math.pow(10, precision));
+      if (rounded >= 1000) {
+        final digits = precision + 1;
+        final kilo = rounded / 1000;
+        final fraction = ((kilo - kilo.truncate()) * math.pow(10, digits))
+            .truncate()
+            .toString()
+            .padLeft(digits, '0');
+        return '${kilo.truncate()}k$fraction $unit';
+      }
+    }
+    final prefix = format == 'signed' && !value.isNegative ? '+' : '';
+    final number = '$prefix${value.toStringAsFixed(precision)}';
     return unit.isEmpty ? number : '$number $unit';
+  }
+
+  @override
+  FxTapSequence? startTapping() {
+    if (min <= 0 || max <= min) return null;
+    final speed = unit == 'Hz' && logarithmic;
+    if (!speed && (unit != 'ms' || logarithmic || max - min != steps)) {
+      return null;
+    }
+    final shortest = speed ? 1000 / max : min;
+    final longest = math.min(5000.0, speed ? 1000 / min : max);
+    if (longest < 500 || shortest > longest) return null;
+    return _XairTaps(this, shortest, longest);
+  }
+}
+
+/// Edit 1.8 seeds all four intervals from the first valid pair. After a
+/// tempo change the current tap starts a new pair. Short double taps are
+/// ignored without losing the established average.
+class _XairTaps implements FxTapSequence {
+  _XairTaps(this.scale, this.shortest, this.longest);
+  final XairHallScale scale;
+  final double shortest, longest;
+  final _intervals = <int>[];
+  int? _last;
+
+  int get _mean => _intervals.reduce((a, b) => a + b) ~/ _intervals.length;
+
+  @override
+  double? tap(int elapsedMilliseconds) {
+    final last = _last;
+    _last = elapsedMilliseconds;
+    if (last == null) return null;
+    final period = elapsedMilliseconds - last;
+    if (period < shortest) return null;
+    final previous = _intervals.isEmpty ? period : _mean;
+    if (period > longest || (period - previous).abs() * 10 > previous) {
+      _intervals.clear();
+      return null;
+    }
+    if (_intervals.isEmpty) {
+      _intervals.addAll(List.filled(4, period));
+    } else {
+      _intervals.removeAt(0);
+      _intervals.add(period);
+    }
+    final ms = _mean;
+    final value = scale.unit == 'Hz' ? 1000 / ms : ms.toDouble();
+    if (value < scale.min || value > scale.max) return null;
+    return scale.entry(value);
   }
 }

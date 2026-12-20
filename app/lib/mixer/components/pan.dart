@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../u4law.dart';
 import '../controller.dart';
 import '../design.dart';
+import '../pan_control.dart';
 
 /// Strip-level pan row. Master strips and outputs without a channel identity
 /// keep the control visible but inert; a channel follows its live pan notifier
@@ -57,6 +58,10 @@ class MixerPanCell extends StatelessWidget {
             : '$name send to ${controller.sendsOnFadersBusName}',
         value: pan,
         faceHeight: faceHeight,
+        scale: controller.store.mixerPanScale(chIndex),
+        beginDrag: () => personalMixValid?.call() != false
+            ? controller.beginPan(channel)
+            : null,
         onTouch: () => onControlFocus?.call(MixerReadoutControl.pan),
         leadingHitInset: leadingHitInset,
         onMeterTap: onMeterTap,
@@ -81,11 +86,15 @@ class MixerPan extends StatefulWidget {
   final ValueChanged<double>? onChanged;
   final VoidCallback? onTouch;
   final VoidCallback? onMeterTap;
+  final MixerPanScale? scale;
+  final MixerPanDrag? Function()? beginDrag;
   const MixerPan({
     super.key,
     required this.name,
     required this.value,
     required this.faceHeight,
+    this.scale,
+    this.beginDrag,
     this.leadingHitInset = 0,
     this.onTouch,
     this.onMeterTap,
@@ -97,9 +106,27 @@ class MixerPan extends StatefulWidget {
 
 class _MixerPanState extends State<MixerPan> {
   double? _drag;
-  double _snap(double value) => value.abs() < .03 ? 0 : value.clamp(-1, 1);
-  void _release() => setState(() => _drag = null);
-  void _send(double value) => widget.onChanged?.call(_snap(value));
+  MixerPanDrag? _gesture;
+  double _snap(double value) =>
+      widget.scale?.discrete == true
+          ? widget.scale!.snap(value)
+          : value.abs() < .03
+              ? 0
+              : value.clamp(-1, 1);
+  double _nudge(int direction) =>
+      widget.scale?.nudge(widget.value, direction) ?? widget.value;
+  void _release({bool cancel = false}) {
+    _gesture?.finish(cancel);
+    _gesture = null;
+    if (mounted) setState(() => _drag = null);
+  }
+
+  @override
+  void dispose() {
+    _gesture?.finish(true);
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) => Semantics(
@@ -107,16 +134,16 @@ class _MixerPanState extends State<MixerPan> {
       value: widget.onChanged == null
           ? 'Pan unavailable'
           : panText(widget.value),
-      increasedValue: panText((widget.value + .05).clamp(-1.0, 1.0)),
-      decreasedValue: panText((widget.value - .05).clamp(-1.0, 1.0)),
+      increasedValue: widget.onChanged == null ? null : panText(_nudge(1)),
+      decreasedValue: widget.onChanged == null ? null : panText(_nudge(-1)),
       slider: true,
       enabled: widget.onChanged != null,
       onIncrease: widget.onChanged == null
           ? null
-          : () => _send(widget.value + .05),
+          : () => widget.onChanged!(_nudge(1)),
       onDecrease: widget.onChanged == null
           ? null
-          : () => _send(widget.value - .05),
+          : () => widget.onChanged!(_nudge(-1)),
       child: Tooltip(
         message: widget.onChanged == null
             ? 'Pan unavailable'
@@ -125,21 +152,29 @@ class _MixerPanState extends State<MixerPan> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           excludeFromSemantics: true,
-          onHorizontalDragStart: widget.onChanged == null
+          onHorizontalDragStart:
+              widget.onChanged == null || widget.beginDrag == null
               ? null
-              : (_) => setState(() => _drag = widget.value),
-          onHorizontalDragUpdate: widget.onChanged == null
+              : (_) {
+                  _gesture = widget.beginDrag!();
+                  if (_gesture != null) {
+                    setState(() => _drag = widget.value);
+                  }
+                },
+          onHorizontalDragUpdate:
+              widget.onChanged == null || widget.beginDrag == null
               ? null
               : (d) {
+                  if (_gesture == null) return;
                   final next =
                       ((_drag ?? widget.value) +
                               d.delta.dx / ((box.maxWidth - 24) * .36))
                           .clamp(-1.0, 1.0);
                   setState(() => _drag = next);
-                  _send(next);
+                  _gesture!.move(_snap(next));
                 },
           onHorizontalDragEnd: (_) => _release(),
-          onHorizontalDragCancel: _release,
+          onHorizontalDragCancel: () => _release(cancel: true),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -165,7 +200,9 @@ class _MixerPanState extends State<MixerPan> {
     child: GestureDetector(
       behavior: HitTestBehavior.opaque,
       excludeFromSemantics: true,
-      onDoubleTap: widget.onChanged == null ? null : () => _send(0),
+      onDoubleTap: widget.onChanged == null
+          ? null
+          : () => widget.onChanged!(_snap(0)),
       child: Center(
         child: SizedBox(
           width: double.infinity,

@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import '../core/remote_access.dart' show remoteClientCode;
 import '../engine_protocol.dart';
 import 'host_transport.dart';
 
@@ -17,17 +18,25 @@ class RemoteServer {
   bool get identityChanged => false;
 }
 
+class _SignInRequired implements Exception {
+  const _SignInRequired();
+  @override
+  String toString() => 'Sign-in changed or expired. Reload this tab to sign in.';
+}
+
 /// Same-origin browser transport. The server owns the HttpOnly session cookie;
 /// passwords and bearer credentials are never saved in browser storage.
-class RemoteHost implements HostTransport {
+class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   RemoteHost._(this.endpoint, this.clientId);
   @override
   final Uri endpoint;
   final String clientId;
+  @override
+  String get publicSessionCode => remoteClientCode(clientId);
   WebSocketChannel? _socket;
   Future<void>? _connecting;
-  final _events = <String>[];
   bool _disposed = false;
+  bool _signInRequired = false;
 
   static Uri parseAddress(String address) {
     final origin = Uri.parse(Uri.base.origin);
@@ -66,17 +75,24 @@ class RemoteHost implements HostTransport {
 
   static Future<Map<String, dynamic>> _request(Uri endpoint, String path,
       {Map<String, dynamic>? body,
+      String? expectedClient,
       Duration timeout = const Duration(seconds: 4)}) async {
     final uri = endpoint.replace(path: path);
+    final headers = {
+      'Accept': 'application/json',
+      'X-OpenFader-Client': ?expectedClient,
+      if (body != null) 'Content-Type': 'application/json',
+    };
     final response = await (body == null
-            ? http.get(uri, headers: {'Accept': 'application/json'})
-            : http.post(uri,
-                headers: {
-                  'Content-Type': 'application/json',
-                  'Accept': 'application/json'
-                },
-                body: jsonEncode(body)))
+            ? http.get(uri, headers: headers)
+            : http.post(uri, headers: headers, body: jsonEncode(body)))
         .timeout(timeout);
+    if (expectedClient != null && response.statusCode == 401) {
+      throw const _SignInRequired();
+    }
+    if (expectedClient != null && response.statusCode == 403) {
+      throw StateError('Server access denied.');
+    }
     if (response.statusCode == 401 || response.statusCode == 403) {
       throw StateError('Server password incorrect, or session expired.');
     }
@@ -91,6 +107,30 @@ class RemoteHost implements HostTransport {
     return Map<String, dynamic>.from(decoded);
   }
 
+  Future<Map<String, dynamic>> _sessionRequest(String path,
+      {Map<String, dynamic>? body,
+      Duration timeout = const Duration(seconds: 4)}) async {
+    if (_signInRequired) throw const _SignInRequired();
+    if (_disposed) throw StateError('Server disconnected');
+    try {
+      final result = await _request(endpoint, path,
+          body: body, expectedClient: clientId, timeout: timeout);
+      if (_signInRequired) throw const _SignInRequired();
+      return result;
+    } on _SignInRequired {
+      // A different tab can replace the cookie while this socket remains
+      // open. Stop the old actor and never auto-adopt the new sign-in.
+      if (!_signInRequired) {
+        _signInRequired = true;
+        final socket = _socket;
+        _socket = null;
+        resetMailbox();
+        unawaited(socket?.sink.close().then<void>((_) {}, onError: (Object _) {}));
+      }
+      rethrow;
+    }
+  }
+
   Future<void> _connect() =>
       _connecting ??= _open().whenComplete(() => _connecting = null);
 
@@ -99,9 +139,11 @@ class RemoteHost implements HostTransport {
     if (_socket != null) return;
     // Fetch exposes an expired session reliably; browser WebSocket failures
     // deliberately hide the HTTP authentication response.
-    await _request(endpoint, '/api/recorder/v1/state');
+    await _sessionRequest('/api/recorder/v1/state');
     final socket = WebSocketChannel.connect(endpoint.replace(
-        scheme: endpoint.scheme == 'https' ? 'wss' : 'ws', path: '/ws'));
+        scheme: endpoint.scheme == 'https' ? 'wss' : 'ws',
+        path: '/ws',
+        queryParameters: {'client_id': clientId}));
     try {
       await socket.ready.timeout(const Duration(seconds: 5));
     } catch (_) {
@@ -112,13 +154,15 @@ class RemoteHost implements HostTransport {
       throw StateError(
           'Server unavailable or session expired. Reload this page to sign in again.');
     }
-    if (_disposed) {
+    if (_disposed || _signInRequired) {
       await socket.sink.close();
+      if (_signInRequired) throw const _SignInRequired();
       return;
     }
+    resetMailbox();
     _socket = socket;
     socket.stream.listen((event) {
-      if (event is String) _events.add(event);
+      if (identical(_socket, socket) && event is String) receiveHostFrame(event);
     }, onDone: () {
       if (identical(_socket, socket)) _socket = null;
     }, onError: (Object error) {
@@ -139,7 +183,7 @@ class RemoteHost implements HostTransport {
     if (!RegExp(r'^[a-z]+(?:/[a-z]+)*$').hasMatch(path)) {
       throw ArgumentError.value(path);
     }
-    return _request(endpoint, '/api/recorder/v1/$path',
+    return _sessionRequest('/api/recorder/v1/$path',
         body: body, timeout: timeout);
   }
 
@@ -151,17 +195,19 @@ class RemoteHost implements HostTransport {
 
   @override
   Future<void> cmd(String clientId, String json) async {
-    await _connect();
-    _socket!.sink.add(json);
+    if (_signInRequired) throw const _SignInRequired();
+    final socket = _socket;
+    if (_disposed || socket == null || socket.closeCode != null) {
+      throw StateError('Host disconnected. No command sent.');
+    }
+    checkHostCommand(json);
+    socket.sink.add(json);
   }
 
   @override
-  Future<List<String>> poll(String clientId, int cap) async {
+  Future<List<Object>> poll(String clientId, int cap) async {
     await _connect();
-    final count = cap.clamp(0, _events.length);
-    final result = _events.sublist(0, count);
-    _events.removeRange(0, count);
-    return result;
+    return drainHostFrames(cap);
   }
 
   @override
@@ -177,7 +223,10 @@ class RemoteHost implements HostTransport {
     _disposed = true;
     await _socket?.sink.close();
     _socket = null;
-    _events.clear();
-    await _request(endpoint, '/web/disconnect', body: {});
+    resetMailbox();
+    if (!_signInRequired) {
+      await _request(endpoint, '/web/disconnect',
+          body: {}, expectedClient: clientId);
+    }
   }
 }

@@ -19,7 +19,7 @@ enum AccessFamily {
     'Channel mute',
     'Input/return strip mute controls (send and master mutes remain independent)',
   ),
-  channelSolo('Channel solo', 'Strip solo and clear solo'),
+  channelSolo('Channel solo', 'Strip solo, clear solo and key listen'),
   pan('Pan', 'Strip pan and send pan'),
   channelId('Channel ID', 'Channel names, colors and icons'),
   fx(
@@ -48,6 +48,7 @@ class AccessLimitOption {
 
 abstract interface class AccessLimitsStore {
   Set<String> get blockedAccess;
+  String? get serverAccessSummary;
   List<AccessLimitOption> get accessOptions;
   bool get accessLocked;
   bool get accessHasPasscode;

@@ -11,11 +11,13 @@ import '../palette.dart';
 class OutputLevelMeter extends StatelessWidget {
   final ValueListenable<OutputMeterVm> meter;
   final bool showCompressorGr;
+  final bool compact;
   final String label;
   const OutputLevelMeter({
     super.key,
     required this.meter,
     this.showCompressorGr = false,
+    this.compact = false,
     this.label = 'Output level',
   });
 
@@ -34,9 +36,8 @@ class OutputLevelMeter extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    value.available ? label : '$label unavailable',
-                  ),
+                  if (!compact || !value.available)
+                    Text(value.available ? label : '$label unavailable'),
                   if (showCompressorGr && value.compressorGr != null)
                     Tooltip(
                       message: value.compressorGr!.reductionDb == null
@@ -58,24 +59,28 @@ class OutputLevelMeter extends StatelessWidget {
                   for (var i = 0; i < value.levels.length; i++)
                     Row(
                       children: [
-                        if (value.levels.length == 2)
+                        if (!compact && value.levels.length == 2)
                           SizedBox(width: 20, child: Text(i == 0 ? 'L' : 'R')),
                         Expanded(
                           child: LinearProgressIndicator(
+                            semanticsLabel: value.levels.length == 2
+                                ? '$label ${i == 0 ? "L" : "R"}'
+                                : label,
                             value: value.levels[i],
                             color: palette.meter,
                             backgroundColor: palette.panel,
                           ),
                         ),
-                        SizedBox(
-                          width: 76,
-                          child: Text(
-                            value.levels[i] > 0
-                                ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
-                                : '−∞ dB',
-                            textAlign: TextAlign.end,
+                        if (!compact)
+                          SizedBox(
+                            width: 76,
+                            child: Text(
+                              value.levels[i] > 0
+                                  ? '${(20 * math.log(value.levels[i]) / math.ln10).toStringAsFixed(1)} dB'
+                                  : '−∞ dB',
+                              textAlign: TextAlign.end,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                 ],

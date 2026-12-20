@@ -1,0 +1,141 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../core/channel_preset.dart';
+
+const kChannelPresetStorageKey = 'openfader.channelPresets';
+const _maxCount = 128;
+const _maxBytes = 1024 * 1024;
+const _corrupt = FormatException('Could not read channel presets.');
+
+/// All local readers and writers share the same ordered, uncached library.
+/// A stale picker cannot replace a newer record or repair a corrupt document.
+final class ChannelPresetLibrary {
+  const ChannelPresetLibrary();
+  static Future<void> _tail = Future.value();
+  static int _revision = 0;
+  int get revision => _revision;
+
+  Future<T> _ordered<T>(Future<T> Function(SharedPreferencesAsync) action) {
+    final next = _tail.then((_) async {
+      try {
+        return await action(SharedPreferencesAsync());
+      } on FormatException {
+        throw _corrupt;
+      } on StateError {
+        rethrow;
+      } catch (_) {
+        throw StateError('Channel presets unavailable.');
+      }
+    });
+    _tail = next.then<void>((_) {}, onError: (_) {});
+    return next;
+  }
+
+  bool _unique(List<SavedChannelPreset> items) {
+    final ids = <String>{};
+    final names = <(String, String, String, String)>{};
+    return items.every(
+      (item) =>
+          ids.add(item.id) &&
+          names.add((
+            item.driver,
+            item.family,
+            item.domain,
+            item.name.toLowerCase(),
+          )),
+    );
+  }
+
+  Future<List<SavedChannelPreset>> load() => _ordered(_read);
+
+  Future<List<SavedChannelPreset>> _read(SharedPreferencesAsync prefs) async {
+    final raw = await prefs.getString(kChannelPresetStorageKey);
+    if (raw == null) {
+      if (await prefs.containsKey(kChannelPresetStorageKey)) throw _corrupt;
+      return const [];
+    }
+    if (raw.length > _maxBytes || utf8.encode(raw).length > _maxBytes) {
+      throw _corrupt;
+    }
+    final doc = jsonDecode(raw);
+    if (doc is! Map ||
+        doc.length != 2 ||
+        doc['version'] is! int ||
+        doc['version'] != 1 ||
+        doc['items'] is! List ||
+        (doc['items'] as List).length > _maxCount) {
+      throw _corrupt;
+    }
+    final items = List<SavedChannelPreset>.unmodifiable(
+      (doc['items'] as List).map(SavedChannelPreset.fromJson),
+    );
+    if (!_unique(items)) throw _corrupt;
+    return items;
+  }
+
+  Future<void> _change(
+    SavedChannelPreset? before,
+    SavedChannelPreset? after,
+    void Function() check,
+  ) => _ordered((prefs) async {
+    final items = (await _read(prefs)).toList();
+    if (before == null) {
+      items.add(after!);
+    } else {
+      final index = items.indexWhere(before.sameRecord);
+      if (index < 0) throw StateError('Preset changed. Reopen it.');
+      if (after == null) {
+        items.removeAt(index);
+      } else {
+        items[index] = after;
+      }
+    }
+    if (!_unique(items)) throw StateError('Name already used.');
+    final data = jsonEncode({
+      'version': 1,
+      'items': [for (final item in items) item.toJson()],
+    });
+    if (items.length > _maxCount || utf8.encode(data).length > _maxBytes) {
+      throw StateError('Channel preset library full.');
+    }
+    check();
+    _revision++;
+    await prefs.setString(kChannelPresetStorageKey, data);
+    if (await prefs.getString(kChannelPresetStorageKey) != data) {
+      throw StateError('Channel preset save unconfirmed.');
+    }
+    check();
+  });
+
+  Future<void> save(SavedChannelPreset item, void Function() check) =>
+      _change(null, item, check);
+
+  Future<void> rename(
+    SavedChannelPreset item,
+    String name,
+    void Function() check,
+  ) {
+    final error = validateChannelPresetName(name);
+    if (error != null) throw StateError(error);
+    return _change(item, item.renamed(name), check);
+  }
+
+  Future<void> delete(SavedChannelPreset item, void Function() check) =>
+      _change(item, null, check);
+
+  Future<int> bytes() => _ordered(
+    (prefs) async => utf8
+        .encode(await prefs.getString(kChannelPresetStorageKey) ?? '')
+        .length,
+  );
+
+  Future<void> clear() => _ordered((prefs) async {
+    _revision++;
+    await prefs.remove(kChannelPresetStorageKey);
+    if (await prefs.containsKey(kChannelPresetStorageKey)) {
+      throw StateError('Could not clear channel presets.');
+    }
+  });
+}

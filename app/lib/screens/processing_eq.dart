@@ -1,5 +1,9 @@
 part of 'channel.dart';
 
+enum _RtaView { overlay, spectrograph, off, settings }
+
+typedef _RtaChoice = ({SpectrumSelection receipt, String position});
+
 class _EqTab extends StatefulWidget {
   final ChannelStore store;
   final ValueChanged<ChannelFocus> onFocus;
@@ -9,28 +13,265 @@ class _EqTab extends StatefulWidget {
 }
 
 class _EqTabState extends State<_EqTab> {
-  bool _showRta = true;
-  int? _spectrumSession;
+  _RtaView _view = _RtaView.overlay;
+  bool _loadedView = false;
+  bool _sawMeasurement = false;
+  int? _displaySession;
+  AudioSpectrumHistory _history = const AudioSpectrumHistory.empty();
+  (int, String)? _spectrumSession;
+  int _rangeDb = 90;
+  int _displayGain = 0;
+  bool get _showRta => _view != _RtaView.off;
+  Object get _viewKey => ('eq-analyzer', widget.store.connectionEpoch);
 
   void _followSpectrumSession() {
-    final session = widget.store.connectionEpoch;
+    final store = widget.store;
+    if (_displaySession != store.connectionEpoch) {
+      _displaySession = store.connectionEpoch;
+      _sawMeasurement = false;
+      _history = const AudioSpectrumHistory.empty();
+    }
+    final session = _showRta && store.canTargetSpectrum
+        ? (store.connectionEpoch, store.stripKey)
+        : null;
     if (_spectrumSession == session) return;
     _spectrumSession = session;
-    widget.store.setChannelSpectrumActive(_showRta, owner: this);
+    _history = const AudioSpectrumHistory.empty();
+    store.setChannelSpectrumActive(session != null, owner: this);
   }
+
+  // Listen to the shell's measured-frame notifier. Ordinary EQ rebuilds and
+  // the separate synthetic display feed never append spectrograph rows.
+  void _captureSpectrum() {
+    final frame = widget.store.audioSpectrum.value;
+    if (frame != null && frame.isFresh) _sawMeasurement = true;
+    if (_view == _RtaView.spectrograph) _history = _history.include(frame);
+  }
+
+  void _setView(_RtaView next) {
+    if (next == _view) return;
+    PageStorage.maybeOf(context)
+        ?.writeState(context, next, identifier: _viewKey);
+    setState(() {
+      _view = next;
+      _history = const AudioSpectrumHistory.empty();
+    });
+    widget.store.resetAudioSpectrumPeaks();
+    _followSpectrumSession();
+    _captureSpectrum();
+  }
+
+  // Only the plot's vertical scale changes. Measured bins, peak holds and
+  // feedback candidates stay in their original engineering units.
+  Widget _displayControls(BuildContext dialog, bool Function() active) =>
+      StatefulBuilder(
+        builder: (context, refresh) {
+          Widget choice(String label, int current, List<int> values,
+                  ValueChanged<int> change) =>
+              PopupMenuButton<int>(
+                popUpAnimationStyle: AnimationStyle.noAnimation,
+                initialValue: current,
+                tooltip: label,
+                color: ConsolePalette.of(context).processingPanel,
+                onSelected: (value) {
+                  if (!active() || !dialog.mounted || !context.mounted) return;
+                  setState(() => change(value));
+                  refresh(() {});
+                },
+                itemBuilder: (_) => [
+                  for (final v in values)
+                    PopupMenuItem(value: v, child: Text('$v dB')),
+                ],
+                child: _ProcessingButton(
+                    label: '$label  $current dB', enabled: true),
+              );
+          return ConsoleActionGroup(children: [
+            choice('Range', _rangeDb, const [30, 60, 90],
+                (v) => _rangeDb = v),
+            choice('Display gain', _displayGain, const [-12, 0, 12, 24],
+                (v) => _displayGain = v),
+          ]);
+        },
+      );
 
   @override
   void initState() {
     super.initState();
     widget.store.addListener(_followSpectrumSession);
+    widget.store.audioSpectrum.addListener(_captureSpectrum);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_loadedView) return;
+    _loadedView = true;
+    final saved =
+        PageStorage.maybeOf(context)?.readState(context, identifier: _viewKey);
+    if (saved is _RtaView) _view = saved;
     _followSpectrumSession();
+    _captureSpectrum();
   }
 
   @override
   void dispose() {
     widget.store.removeListener(_followSpectrumSession);
-    widget.store.setChannelSpectrumActive(false, owner: this);
+    widget.store.audioSpectrum.removeListener(_captureSpectrum);
+    if (_spectrumSession != null) {
+      widget.store.setChannelSpectrumActive(false, owner: this);
+    }
     super.dispose();
+  }
+
+  Widget _analyzerMenu(BuildContext context) {
+    final store = widget.store;
+    final frame = store.audioSpectrum.value;
+    final measured = frame != null && frame.isFresh;
+    final demo = store.spectrum.value.isNotEmpty;
+    if (!measured && !demo && !store.canTargetSpectrum && !_sawMeasurement) {
+      return const SizedBox.shrink();
+    }
+    final epoch = store.connectionEpoch;
+    final access = store.controlAccessEpoch;
+    final key = store.stripKey;
+    final selection = store.spectrumSelection;
+    final source = _showRta ? store.spectrumSource(this) : null;
+    final display = measured || _sawMeasurement || store.canTargetSpectrum;
+    bool current() => mounted && widget.store == store &&
+        store.connectionEpoch == epoch &&
+        store.controlAccessEpoch == access &&
+        store.stripKey == key;
+    final palette = ConsolePalette.of(context);
+    final active = _showRta && (measured || demo);
+    final resume = _showRta && !active ? store.spectrumResumeToken(this) : null;
+    final label = !_showRta
+        ? 'RTA off'
+        : !active
+            ? 'RTA idle'
+            : frame?.isShared == true || store.spectrumNotice != null
+                ? 'Shared'
+                : selection?.position ?? 'RTA';
+    return PopupMenuButton<Object>(
+        key: ValueKey((epoch, access, key)),
+        popUpAnimationStyle: AnimationStyle.noAnimation,
+        color: palette.processingPanel,
+        tooltip: measured
+            ? '${frame.label} · ${frame.position}'
+            : store.spectrumNotice ?? label,
+        initialValue: _view,
+        onSelected: (view) {
+          if (!current()) return;
+          if (view is int && _showRta && view == resume) {
+            store.resumeSpectrum(view, owner: this);
+            return;
+          }
+          if (view is SpectrumSourceView) {
+            if (view != store.spectrumSource(this)) return;
+            _showSourcePicker(context, store, this, view, current);
+            return;
+          }
+          if (view is _RtaChoice) {
+            store.setSpectrumPosition(view.receipt, view.position, owner: this);
+            return;
+          }
+          if (view is! _RtaView) return;
+          if (view != _RtaView.settings) {
+            _setView(view);
+            return;
+          }
+          showConsoleDialog<void>(
+            context,
+            builder: (dialog) => ConsoleDialog(
+              title: 'Analyzer',
+              content: ListenableBuilder(
+                listenable: store,
+                builder: (_, _) => current()
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (display) _displayControls(dialog, current),
+                          if (store.rtaSettings.isNotEmpty) ...[
+                            const SizedBox(height: 12),
+                            const ConsoleText('Shared RTA',
+                                role: ConsoleTextRole.controlLabel),
+                            const SizedBox(height: 6),
+                            _RtaSettings(store: store),
+                          ],
+                        ],
+                      )
+                    : const ConsoleText('RTA unavailable',
+                        role: ConsoleTextRole.body),
+              ),
+              actions: [
+                ConsoleButton(
+                    label: 'Done',
+                    variant: ConsoleButtonVariant.primary,
+                    size: ConsoleButtonSize.regular,
+                    onPressed: () => Navigator.pop(dialog)),
+              ],
+            ),
+          );
+        },
+        itemBuilder: (_) => [
+              if (resume != null) ...[
+                PopupMenuItem(
+                    value: resume,
+                    child: const Row(children: [
+                      Icon(Icons.refresh, size: 18),
+                      SizedBox(width: 8),
+                      Text('Resume RTA'),
+                    ])),
+                const PopupMenuDivider(),
+              ],
+              if (source != null)
+                PopupMenuItem(
+                  value: source,
+                  child: const Row(children: [
+                    Icon(Icons.push_pin_outlined, size: 18),
+                    SizedBox(width: 8),
+                    Text('Source'),
+                  ]),
+                ),
+              const PopupMenuItem(
+                  value: _RtaView.overlay, child: Text('Spectrum')),
+              if (display)
+                const PopupMenuItem(
+                    value: _RtaView.spectrograph, child: Text('Spectrograph')),
+              const PopupMenuItem(value: _RtaView.off, child: Text('Off')),
+              if (_showRta && selection != null) ...[
+                const PopupMenuDivider(),
+                for (final position in selection.choices)
+                  CheckedPopupMenuItem(
+                      checked: position == selection.position,
+                      value: (receipt: selection, position: position),
+                      child: Text(position)),
+              ] else if (_showRta && !active && store.spectrumNotice != null)
+                PopupMenuItem(
+                    enabled: false, child: Text(store.spectrumNotice!)),
+              if (display || store.rtaSettings.isNotEmpty) ...[
+                const PopupMenuDivider(),
+                const PopupMenuItem(
+                    value: _RtaView.settings, child: Text('Settings')),
+              ],
+            ],
+        child: Container(
+            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+                color: active ? palette.processingSelected : palette.chip,
+                borderRadius: AppDesign.radius),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(
+                  _view == _RtaView.spectrograph
+                      ? Icons.gradient
+                      : Icons.graphic_eq,
+                  color: active ? palette.accent : palette.mutedText,
+                  size: 19),
+              const SizedBox(width: 5),
+              Text(label, style: AppDesign.type(14, color: palette.text)),
+              Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
+            ])));
   }
 
   void _pick(int band) {
@@ -61,6 +302,8 @@ class _EqTabState extends State<_EqTab> {
   }
 
   Widget _freqTile(EqBandVm band, Color color) {
+    final leaf = 'eq${band.band}_f';
+    final captured = widget.store.linkedEditContext(leaf);
     final range = band.fRange;
     return _EqValueTile(
         icon: const Icon(Icons.swap_horiz),
@@ -78,12 +321,15 @@ class _EqTabState extends State<_EqTab> {
           widget.onFocus(eqFreqFocus(widget.store, band.band));
         },
         onChanged: (v) {
+          if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'f', v);
           widget.onFocus(eqFreqFocus(widget.store, band.band));
         });
   }
 
   Widget _gainTile(EqBandVm band, Color color) {
+    final leaf = 'eq${band.band}_g';
+    final captured = widget.store.linkedEditContext(leaf);
     final range = band.gRange;
     final min = range?.first ?? 0;
     final max = range?.last ?? 1;
@@ -105,12 +351,15 @@ class _EqTabState extends State<_EqTab> {
           widget.onFocus(_eqGainFocus(widget.store, band.band));
         },
         onChanged: (v) {
+          if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'g', v);
           widget.onFocus(_eqGainFocus(widget.store, band.band));
         });
   }
 
   Widget _qTile(EqBandVm band, Color color) {
+    final leaf = 'eq${band.band}_q';
+    final captured = widget.store.linkedEditContext(leaf);
     final range = band.qRange;
     final unused = _qUnused(band);
     final nativeDefault =
@@ -136,6 +385,7 @@ class _EqTabState extends State<_EqTab> {
           widget.onFocus(_eqQFocus(widget.store, band.band));
         },
         onChanged: (v) {
+          if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'q', v);
           widget.onFocus(_eqQFocus(widget.store, band.band));
         });
@@ -145,8 +395,13 @@ class _EqTabState extends State<_EqTab> {
 
   Widget _shapeKeys(EqBandVm band, Color color, {required bool large}) {
     final value = band.typeControlValue ?? band.type;
-    final enabled =
-        value != null && widget.store.supports('eq${band.band}_type');
+    final leaf = 'eq${band.band}_type';
+    final store = widget.store;
+    Object token() => (store.stripKey, store.connectionEpoch,
+        store.controlAccessEpoch, leaf, store.paramNum(leaf),
+        store.linkedEditContext(leaf));
+    final captured = token();
+    final enabled = value != null && store.supports(leaf);
     final first = band.band == widget.store.eq.bands.first.band;
     final last = band.band == widget.store.eq.bands.last.band;
     Widget key(ParameterChoice choice) {
@@ -162,8 +417,11 @@ class _EqTabState extends State<_EqTab> {
           glyph: glyph == null ? null : EqShapeGlyph(glyph),
           unavailableReason: 'Shape is read only on this mixer',
           onPressed: enabled
-              ? () =>
-                  widget.store.setEqBandType(band.band, choice.value.toInt())
+              ? () {
+                  if (captured == token() && store.supports(leaf)) {
+                    store.setEqBandType(band.band, choice.value.toInt());
+                  }
+                }
               : null);
     }
 
@@ -276,6 +534,8 @@ class _EqTabState extends State<_EqTab> {
     final eq = store.eq;
     final color = ConsolePalette.of(context).bandColor(0);
     final range = eq.hpfRange;
+    final bypass = store.inputStageContext('hpf_on');
+    final frequency = store.inputStageContext('hpf_freq');
     return _panelFrame(
         band: 0,
         header: _header('HPF', color),
@@ -304,6 +564,9 @@ class _EqTabState extends State<_EqTab> {
                     widget.onFocus(eqFreqFocus(store, 0));
                   },
                   onChanged: (v) {
+                    if (frequency != store.inputStageContext('hpf_freq')) {
+                      return;
+                    }
                     store.setEqParam(0, 'f', v);
                     widget.onFocus(eqFreqFocus(store, 0));
                   }),
@@ -320,7 +583,11 @@ class _EqTabState extends State<_EqTab> {
                       : ConsoleKeySize.compact,
                   unavailableReason: 'High-pass switch is read only',
                   onPressed: store.supports('hpf_on')
-                      ? () => store.setEqBandOn(0, !eq.hpfOn)
+                      ? () {
+                          if (bypass == store.inputStageContext('hpf_on')) {
+                            store.setEqBandOn(0, !eq.hpfOn);
+                          }
+                        }
                       : null),
             ]));
   }
@@ -373,6 +640,7 @@ class _EqTabState extends State<_EqTab> {
   // --- plot card -----------------------------------------------------------
 
   Widget _footer(ChannelStore store, bool large) {
+    final bypass = store.linkedEditContext('eq_on');
     final size = large ? ConsoleKeySize.regular : ConsoleKeySize.compact;
     return Container(
         padding: const EdgeInsets.symmetric(
@@ -393,7 +661,15 @@ class _EqTabState extends State<_EqTab> {
                   on: store.eq.on,
                   tone: ConsoleKeyTone.accent,
                   size: size,
-                  onPressed: () => store.setEqOn(!store.eq.on))),
+                  onPressed: store.supports('eq_on') &&
+                          store.paramBool('eq_on') != null
+                      ? () {
+                          if (bypass == store.linkedEditContext('eq_on') &&
+                              store.eq.on == store.paramBool('eq_on')) {
+                            store.setEqOn(!store.eq.on);
+                          }
+                        }
+                      : null)),
           const SizedBox(width: AppDesign.spaceSm),
           SizedBox(
               width: math.min(AppDesign.touchTarget * 3, unit * 3),
@@ -418,33 +694,17 @@ class _EqTabState extends State<_EqTab> {
           ListenableBuilder(
               listenable:
                   Listenable.merge([store.spectrum, store.audioSpectrum]),
-              builder: (context, _) {
-                final available = store.audioSpectrum.value != null ||
-                    store.spectrum.value.isNotEmpty;
-                return SizedBox(
-                    width: math.min(AppDesign.touchTarget * 3, unit * 3),
-                    child: ConsoleKey(
-          expand: true,
-                        label: store.audioSpectrum.value?.isShared == true
-                            ? 'Shared RTA'
-                            : 'RTA',
-                        toggle: true,
-                        on: available && _showRta,
-                        tone: ConsoleKeyTone.accent,
-                        size: size,
-                        unavailableReason: store.spectrumUnavailableReason,
-                        onPressed: !available && !store.canTargetChannelSpectrum ? null : () {
-                          store.resetAudioSpectrumPeaks();
-                          setState(() => _showRta = !_showRta);
-                          store.setChannelSpectrumActive(_showRta, owner: this);
-                        }));
-              }),
+              builder: (context, _) => _analyzerMenu(context)),
         ]);
         }));
   }
 
   Widget _plot(ChannelStore store, ChannelEqVm eq, bool large) {
     final p = ConsolePalette.of(context);
+    final hpf = store.inputStageContext('hpf_freq');
+    final target =
+        (store.connectionEpoch, store.controlAccessEpoch, store.stripKey);
+    final bypass = store.linkedEditContext('eq_on');
     return Opacity(
         opacity: eq.on || p.isLight ? 1 : .55,
         child: DecoratedBox(
@@ -465,15 +725,52 @@ class _EqTabState extends State<_EqTab> {
                           builder: (context, _) {
                             final bins = store.spectrum.value;
                             final frame = store.audioSpectrum.value;
+                            final matches = store.spectrumMatchesEq;
+                            final source =
+                                _showRta ? store.spectrumSource(this) : null;
+                            final pinned = source?.pinned != null;
                             return U4EqGraph(
+                              key: ValueKey((target, bypass)),
+                              sourceBadge: frame != null &&
+                                      !frame.isShared &&
+                                      (!matches ||
+                                          pinned &&
+                                              frame.feedbackCandidateBin ==
+                                                  null)
+                                  ? _RtaBadge(
+                                      frame: frame,
+                                      pinned: pinned,
+                                      name: frame.ch != null &&
+                                              source?.actual == frame.ch
+                                          ? store
+                                              .captureNameTarget(frame.ch)
+                                              ?.name
+                                          : null,
+                                    )
+                                  : null,
+                              showFeedbackHint: matches,
+                              beginEqGesture: store.beginEqGesture,
+                              feedbackEq: store.canTargetSpectrum &&
+                                      store.spectrumSelection == null
+                                  ? null
+                                  : store.feedbackEq,
+                              hpfContext: hpf,
+                              hpfGrid: ParameterGrid.fromMetadata(
+                                  store.paramMetadata('hpf_freq')),
                               height: 180,
                               framed: false,
                               eq: eq,
                               responseDb: eqResponseDb(eq),
                               rtaBins: bins,
                               audioSpectrum: frame,
+                              spectrograph: _view == _RtaView.spectrograph
+                                  ? _history
+                                  : null,
                               audioSpectrumPeaks:
                                   store.audioSpectrumPeaks.value,
+                              rtaFloorDb:
+                                  -(_rangeDb + _displayGain).toDouble(),
+                              rtaCeilingDb: -_displayGain.toDouble(),
                               rtaActive: _showRta &&
                                   (frame != null || bins.isNotEmpty),
                               onSelectBand: _pick,
@@ -482,8 +779,16 @@ class _EqTabState extends State<_EqTab> {
                                 widget.onFocus(_eqGainFocus(store, band));
                               },
                               onNode: (band, f, g) {
-                                store.setEqParam(band, 'f', f);
-                                if (band != 0) store.setEqParam(band, 'g', g);
+                                if (band == 0) {
+                                  if (hpf !=
+                                      store.inputStageContext('hpf_freq')) {
+                                    return;
+                                  }
+                                  store.setEqParam(0, 'f', f);
+                                } else {
+                                  store.setEqParam(band, 'f', f);
+                                  store.setEqParam(band, 'g', g);
+                                }
                                 widget.onFocus(eqFreqFocus(store, band));
                               },
                               onQ: (band, q) {
@@ -651,16 +956,28 @@ class _RtaSettings extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    final epoch = store.connectionEpoch;
+    final accessEpoch = store.controlAccessEpoch;
+    final key = store.stripKey;
+    bool current(DestinationControlVm row) =>
+        context.mounted &&
+        store.connectionEpoch == epoch &&
+        store.controlAccessEpoch == accessEpoch &&
+        store.stripKey == key &&
+        row.authority == 'verified' &&
+        store.destinationControlIsCurrent(row);
     return ConsoleActionGroup(children: [
       for (final row in store.rtaSettings)
         if (row.choices.isNotEmpty)
           PopupMenuButton<double>(
             popUpAnimationStyle: AnimationStyle.noAnimation,
-            enabled: store.destinationControlIsCurrent(row),
+            enabled: current(row),
+            initialValue: row.value,
             tooltip: 'Shared RTA ${row.label}',
             color: palette.processingPanel,
             onSelected: (value) {
-              if (store.destinationControlIsCurrent(row) &&
+              if (current(row) &&
+                  value != row.value &&
                   row.allowsValue(value)) {
                 store.setDestinationControl(row, value);
               }
@@ -670,13 +987,13 @@ class _RtaSettings extends StatelessWidget {
                 PopupMenuItem(value: choice.value, child: Text(choice.label)),
             ],
             child: _ProcessingButton(
-                label: '${row.label}: ${row.valueLabel ?? '-'}',
-                enabled: store.destinationControlIsCurrent(row)),
+                label: '${row.label}  ${row.valueLabel ?? '–'}',
+                enabled: current(row)),
           )
         else if (row.numeric)
           _ProcessingButton(
-            label: '${row.label}: ${row.valueLabel ?? '-'}',
-            onTap: !store.destinationControlIsCurrent(row)
+            label: '${row.label}  ${row.valueLabel ?? '–'}',
+            onTap: !current(row)
                 ? null
                 : () async {
                     var value = row.value!;
@@ -712,7 +1029,7 @@ class _RtaSettings extends StatelessWidget {
                               )),
                     );
                     if (selected != null &&
-                        store.destinationControlIsCurrent(row) &&
+                        current(row) &&
                         row.allowsValue(selected)) {
                       await store.setDestinationControl(row, selected);
                     }

@@ -65,12 +65,35 @@ class ChannelToolbar extends StatelessWidget {
         final palette = ConsolePalette.of(context);
         final labelStyle =
             AppDesign.type(compact ? 12 : 14, color: palette.mutedText);
-        final bus = store.stripKey.startsWith('bus/')
-            ? 'Bus ${int.tryParse(store.stripKey.split('/').last) ?? store.channelNumber}'
-            : null;
+        final target = store.captureNameTarget();
         final identity = store.stripKey == 'main'
             ? 'Main LR'
-            : bus ?? 'channel ${store.channelNumber}';
+            : target?.label ?? 'Channel ${store.channelNumber}';
+        final named = store.stripKey != 'main' &&
+            (target?.name?.trim().isNotEmpty ?? false);
+        final title = named ? '$identity, ${store.displayName}' : identity;
+        final shortId = target?.compactLabel;
+        final heading = !compact || !named
+            ? title
+            : shortId == null
+                ? store.displayName
+                : '$shortId, ${store.displayName}';
+        final caption = focus == null
+            ? 'Fader'
+            : compact
+                ? focus.compactLabel ?? focus.label
+                : '${focus.title}, ${focus.label}';
+        void rename() {
+          final current = store.captureNameTarget();
+          if (current != null &&
+              current.session == target?.session &&
+              current.key == target?.key &&
+              current.accessEpoch == target?.accessEpoch) {
+            showChannelNameEditor(context, store, current);
+          }
+        }
+        final renameAction = target == null ? null : rename;
+        final description = target == null ? title : 'Rename $title';
         final readout = Container(
             padding: embedded
                 ? EdgeInsets.zero
@@ -92,21 +115,15 @@ class ChannelToolbar extends StatelessWidget {
                   child: FractionallySizedBox(
                       widthFactor: compact ? .45 : .30,
                       child: Tooltip(
-                          message: 'Rename $identity',
+                          message: description,
+                          excludeFromSemantics: true,
                           child: Semantics(
-                              button: true,
-                              label: 'Rename $identity',
+                              button: renameAction != null,
+                              excludeSemantics: true,
+                              label: description,
+                              onTap: renameAction,
                               child: InkWell(
-                                  onTap: store.captureNameTarget() == null
-                                      ? null
-                                      : () {
-                                          final target =
-                                              store.captureNameTarget();
-                                          if (target != null) {
-                                            showChannelNameEditor(
-                                                context, store, target);
-                                          }
-                                        },
+                                  onTap: renameAction,
                                   child: SizedBox(
                                       height: AppDesign.touchTarget,
                                       child: Column(
@@ -116,16 +133,12 @@ class ChannelToolbar extends StatelessWidget {
                                               CrossAxisAlignment.start,
                                           children: [
                                             Text(
-                                                store.stripKey == 'main'
-                                                    ? 'Main LR'
-                                                    : '${bus ?? 'Ch ${store.channelNumber}'}, ${store.displayName}',
+                                                heading,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: labelStyle),
                                             Text(
-                                                focus == null
-                                                    ? 'Fader'
-                                                    : '${focus.title}, ${focus.label}',
+                                                caption,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: labelStyle),
@@ -223,12 +236,36 @@ class _FocusedValueState extends State<_FocusedValue> {
   final _controller = TextEditingController();
   final _inputFocus = FocusNode();
   bool _editing = false;
+  Object? _entry;
   String? _error;
+
+  bool get _currentEntry =>
+      _editing &&
+      widget.isCurrent() &&
+      widget.focus.enabled &&
+      _entry == widget.focus.editIdentity?.call();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.focus.valueListenable?.addListener(_refresh);
+  }
+
+  void _refresh() {
+    if (_editing && !_currentEntry) {
+      _editing = false;
+      _error = null;
+      _inputFocus.unfocus();
+    }
+    setState(() {});
+  }
 
   @override
   void didUpdateWidget(covariant _FocusedValue oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.focus, widget.focus)) {
+      oldWidget.focus.valueListenable?.removeListener(_refresh);
+      widget.focus.valueListenable?.addListener(_refresh);
       _editing = false;
       _error = null;
       _inputFocus.unfocus();
@@ -237,6 +274,7 @@ class _FocusedValueState extends State<_FocusedValue> {
 
   @override
   void dispose() {
+    widget.focus.valueListenable?.removeListener(_refresh);
     _controller.dispose();
     _inputFocus.dispose();
     super.dispose();
@@ -244,6 +282,7 @@ class _FocusedValueState extends State<_FocusedValue> {
 
   void _start() {
     if (!widget.focus.enabled || !widget.isCurrent()) return;
+    _entry = widget.focus.editIdentity?.call();
     _controller.text = widget.focus.entryText?.call() ?? widget.focus.text();
     _controller.selection =
         TextSelection(baseOffset: 0, extentOffset: _controller.text.length);
@@ -256,11 +295,12 @@ class _FocusedValueState extends State<_FocusedValue> {
 
   void _submit() {
     final focus = widget.focus;
-    if (!focus.enabled || !widget.isCurrent()) {
+    if (!_currentEntry) {
       setState(() => _editing = false);
       return;
     }
-    var input = _controller.text.trim().toLowerCase().replaceAll(',', '.');
+    var input = _controller.text.trim().toLowerCase()
+        .replaceAll(',', '.').replaceAll('−', '-');
     final frequency = focus.label == 'Frequency';
     final kilo = frequency && (input.endsWith('k') || input.endsWith('khz'));
     if (frequency) input = input.replaceFirst(RegExp(r'\s*(khz|hz|k)$'), '');
@@ -269,12 +309,21 @@ class _FocusedValueState extends State<_FocusedValue> {
     final parsed = negativeInfinity
         ? double.negativeInfinity
         : double.tryParse(input.trim());
-    final value = parsed == null ? null : parsed * (kilo ? 1000 : 1);
+    var value = parsed == null ? null : parsed * (kilo ? 1000 : 1);
+    if (focus.resolveChoice case final resolve?) {
+      value = value == null ? null : resolve(value);
+      if (value == null) {
+        setState(() => _error = focus.choiceError);
+        return;
+      }
+    }
     if (value == null ||
         (!negativeInfinity &&
             (!value.isFinite || value < focus.min || value > focus.max))) {
-      setState(() => _error =
-          'Range ${focus.min.toStringAsFixed(1)}–${focus.max.toStringAsFixed(1)}');
+      String bound(double v) => v != 0 && v.abs() < .1
+          ? double.parse(v.toStringAsPrecision(3)).toString()
+          : v.toStringAsFixed(1);
+      setState(() => _error = 'Range ${bound(focus.min)}–${bound(focus.max)}');
       return;
     }
     focus.apply(value);
@@ -289,13 +338,6 @@ class _FocusedValueState extends State<_FocusedValue> {
 
   @override
   Widget build(BuildContext context) {
-    final live = widget.focus.valueListenable;
-    if (live == null) return _value(context);
-    return ListenableBuilder(
-        listenable: live, builder: (context, child) => _value(context));
-  }
-
-  Widget _value(BuildContext context) {
     final focus = widget.focus;
     final style = AppDesign.type(
         widget.compact
@@ -303,7 +345,7 @@ class _FocusedValueState extends State<_FocusedValue> {
             : AppDesign.parameterValue,
         color: ConsolePalette.of(context).accent,
         weight: FontWeight.w700);
-    if (_editing && focus.enabled) {
+    if (_currentEntry) {
       return TextField(
         controller: _controller,
         focusNode: _inputFocus,
@@ -329,15 +371,20 @@ class _FocusedValueState extends State<_FocusedValue> {
         },
       );
     }
+    final enabled = focus.enabled && widget.isCurrent();
+    final text = focus.text();
     return Semantics(
-      button: focus.enabled,
-      label: '${focus.title} ${focus.label}, ${focus.text()}, edit value',
+      button: enabled,
+      excludeSemantics: true,
+      label: '${focus.title} ${focus.label}, $text',
+      hint: enabled ? 'Edit value' : null,
+      onTap: enabled ? _start : null,
       child: InkWell(
-        onTap: focus.enabled ? _start : null,
+        onTap: enabled ? _start : null,
         child: SizedBox(
             height: AppDesign.touchTarget,
             child: Center(
-                child: Text(focus.text(),
+                child: Text(text,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: style))),
@@ -462,14 +509,24 @@ class _FaderValueState extends State<_FaderValue> {
       label: 'Level',
       text: () => '${fmtDb(widget.store.faderNote().value)} dB',
       entryText: () => fmtDb(widget.store.faderNote().value),
-      valueListenable: widget.store.faderNote(),
+      valueListenable:
+          Listenable.merge([widget.store, widget.store.faderNote()]),
+      editIdentity: () => (
+            widget.store.controlAccessEpoch,
+            widget.store.channelFaderIdentity,
+            widget.store.faderNote().value,
+          ),
       min: 0,
       max: 1,
-      resolveRange: () => _current() && widget.store.faderNote().value.isFinite
+      resolveRange: () => _current() &&
+              widget.store.channelFaderIdentity != null &&
+              widget.store.faderNote().value.isFinite
           ? widget.store.faderEntryRange
           : null,
       apply: (value) {
-        if (_current()) widget.store.setFaderDb(value.isFinite ? value : -90);
+        if (_current() && widget.store.channelFaderIdentity != null) {
+          widget.store.setFaderDb(value);
+        }
       });
 
   @override

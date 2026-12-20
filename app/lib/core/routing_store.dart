@@ -6,21 +6,32 @@ class RouteStrip {
   final String id;
   final String name;
   final String src;
+  final (String, int)? sourceKey;
+  bool isRoutedFrom(RouteSrcTile source) =>
+      sourceKey == (source.group, source.index);
+  final String? tapLabel;
+  // The same mode index can select a different local source on every row.
+  final List<RouteSrcTile> modes;
+  final bool hasOptions;
+  String get sourceDetail => tapLabel == null ? src : '$src · $tapLabel';
 
   const RouteStrip({
     required this.strip,
     required this.id,
     required this.name,
     required this.src,
+    required this.sourceKey,
+    this.tapLabel,
+    this.modes = const [],
+    this.hasOptions = true,
   });
 }
 
 class RouteSrcTile {
   final String label;
-
+  final String? batchLabel;
   final String group;
   final int index;
-
   final bool current;
   final bool mode;
   final String? operationKey;
@@ -29,6 +40,7 @@ class RouteSrcTile {
     required this.label,
     required this.group,
     required this.index,
+    this.batchLabel,
     this.operationKey,
     this.current = false,
     this.mode = false,
@@ -46,6 +58,13 @@ class RouteChange {
   final RouteSrcTile source;
   final String guard;
   const RouteChange(this.destination, this.source, this.guard);
+  bool get changes => !destination.isRoutedFrom(source);
+}
+
+class RouteProgress {
+  final int applied;
+  final String? issue;
+  const RouteProgress(this.applied, [this.issue]);
 }
 
 // Implemented by the shell over the engine or a fixture sim.
@@ -91,5 +110,7 @@ abstract class RoutingStore extends ChangeNotifier {
   void clearPatch(int strip, {String? operationKey});
   List<RouteChange>? planMappings(List<(int, RouteSrcTile)> mappings);
   bool planIsCurrent(List<RouteChange> plan);
-  bool applyPlan(List<RouteChange> plan);
+  Future<RouteProgress> applyPlan(List<RouteChange> plan,
+      {required bool Function() stopped,
+      required ValueChanged<int> onProgress});
 }

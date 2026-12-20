@@ -11,6 +11,11 @@ abstract interface class _AppStoreMetersContract {
   void _syncSpectrum();
   void _syncSelectedChannelMeters();
   ValueNotifier<double> get _masterMeter;
+  bool _receiveSpectrumTarget(Map<String, dynamic> event);
+  bool _expireSpectrumRequest(double now);
+  void _forgetSpectrumTarget();
+  bool _spectrumCommandAllowed(Map command);
+  void _releaseSpectrumAccess();
   Map<String, ValueNotifier<double>> get _busMeters;
   ValueNotifier<double> get _levelDb;
   ValueNotifier<double> get levelDb;
@@ -23,6 +28,10 @@ void _setMeterLevel(ValueNotifier<double> notifier, double value) {
   if (value.isNaN && notifier.value.isNaN) return;
   notifier.value = value;
 }
+typedef _SpectrumReceipt = ({
+  int request, int access, int epoch, int target,
+  List<int> sources, bool? priority, String position,
+});
 
 mixin _AppStoreMeters on _AppStoreContext {
   // --- meter notifiers (stable, updated in place) ---
@@ -35,6 +44,20 @@ mixin _AppStoreMeters on _AppStoreContext {
   final Map<int, double> _peakAtMs = {};
 
   final Map<String, ValueNotifier<OutputMeterVm>> _outputMeters = {};
+  final _reductions = <int, ValueNotifier<MeterReduction?>>{};
+
+  MeterReduction? _reduction(int ch) {
+    if (!engine.connected) return null;
+    final gate = engine.grGate[ch];
+    final comp = engine.grComp[ch];
+    return gate == null || comp == null ? null : (gate: gate, comp: comp);
+  }
+
+  ValueListenable<MeterReduction?> reductionOf(int ch) =>
+      _reductions.putIfAbsent(ch, () => ValueNotifier(_reduction(ch)));
+
+  @override
+  Listenable get reductionChanges => reductionOf(_channel);
 
   @override
   ValueListenable<OutputMeterVm> outputMeterFor(String target) => _outputMeters
@@ -56,6 +79,10 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   void _syncMeters(double nowMs) {
+    engine.expireMeterSamples();
+    for (final entry in _reductions.entries) {
+      entry.value.value = _reduction(entry.key);
+    }
     while (_meters.length < engine.strips.length) {
       _meters.add(ValueNotifier(double.nan));
     }
@@ -87,21 +114,19 @@ mixin _AppStoreMeters on _AppStoreContext {
       }
       tap.clip.value = db.isFinite && db >= -0.5;
     }
-    final masterKey = masterProcessingTarget;
-    final master = engine.outputMeter(masterKey);
-    _setMeterLevel(_masterMeter, master.available ? master.peak : double.nan);
-    for (final entry in _busMeters.entries) {
-      final id = entry.key;
-      final target = id.startsWith('solo:')
-          ? id.split(':')[1]
-          : id.startsWith('subgroup')
-          ? 'subgroup/${((int.tryParse(id.substring(8)) ?? 0) + 1).toString().padLeft(2, '0')}'
-          : 'bus/${((int.tryParse(id.replaceFirst('bus', '')) ?? 0) + 1).toString().padLeft(2, '0')}';
+    double rowMeter(String id) {
+      final target = _processingTargetForAccessBus(id);
+      if (id.startsWith('send:')) {
+        final index = engine.strips.indexWhere((strip) => strip.key == target);
+        return index < 0 ? double.nan : _meters[index].value;
+      }
       final measured = engine.outputMeter(target);
-      _setMeterLevel(
-        entry.value,
-        measured.available ? measured.peak : double.nan,
-      );
+      return measured.available ? measured.peak : double.nan;
+    }
+
+    _setMeterLevel(_masterMeter, rowMeter(_busId));
+    for (final entry in _busMeters.entries) {
+      _setMeterLevel(entry.value, rowMeter(entry.key));
     }
     for (final entry in _outputMeters.entries) {
       entry.value.value = engine.outputMeter(entry.key);
@@ -149,11 +174,11 @@ mixin _AppStoreMeters on _AppStoreContext {
     }
     final frame = engine.audioSpectrum;
     if (frame != null && !frame.isFresh) engine.clearAudioSpectrum();
-    _audioSpectrum.value =
-        engine.connected &&
+    _audioSpectrum.value = engine.connected &&
+            _spectrumRequest == null &&
             frame != null &&
             frame.isFresh &&
-            (frame.ch == null || frame.ch == _channel)
+            _acceptSpectrum(frame)
         ? frame
         : null;
     final measured = _audioSpectrum.value;
@@ -208,13 +233,17 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   bool monitorControlIsCurrent(DestinationControlVm control) =>
+      control.surface == 'output_monitor' &&
+      control.authority == 'verified' &&
+      !_destinationHasPending(control.target) &&
       destinationControlIsCurrent(control);
 
   @override
   Future<String?> setMonitorControl(
-    DestinationControlVm control,
-    double value,
-  ) => setDestinationControl(control, value);
+          DestinationControlVm control, double value) =>
+      monitorControlIsCurrent(control)
+          ? setDestinationControl(control, value)
+          : Future.value('Monitor settings changed.');
 
   // MetersStore
   // ------------------------------------------------------------------
@@ -228,6 +257,16 @@ mixin _AppStoreMeters on _AppStoreContext {
   List<BridgeGroup> get groups {
     final cached = _groupsCache;
     if (cached != null) return cached;
+    BridgeLadder ladder(Strip strip) {
+      final identity = captureNameTarget(strip.ch);
+      final tag = identity?.compactLabel ?? identity?.label ?? strip.key;
+      final name = strip.name.trim();
+      final named = name.isNotEmpty && name != '-' && name != tag;
+      return BridgeLadder(
+          ch: strip.ch,
+          label: named ? name : tag,
+          sub: named ? tag : '');
+    }
     final built = (!_online || engine.strips.isEmpty)
         ? const [
             BridgeGroup(
@@ -242,12 +281,7 @@ mixin _AppStoreMeters on _AppStoreContext {
               key: 'in',
               title: 'Channels',
               ladders: [
-                for (final s in engine.strips)
-                  BridgeLadder(
-                    ch: s.ch,
-                    label: s.name.isEmpty ? null : s.name,
-                    sub: '${s.ch + 1}',
-                  ),
+                for (final s in engine.strips) ladder(s),
               ],
             ),
           ]);
@@ -260,42 +294,14 @@ mixin _AppStoreMeters on _AppStoreContext {
 
   @override
   List<BridgeOutputGroup> get physicalOutputGroups {
-    // Providers advertise the available targets, including unfamiliar families.
+    final policy = mixerProviderPolicy(engine.driver);
     final groups = <String, List<BridgeOutputMeter>>{};
     for (final target in engine.outputMeterTargets) {
-      final parts = target.split('/');
-      if (parts.length < 2 ||
-          (parts.first != 'input' && parts.first != 'physical')) {
-        continue;
-      }
-      final family = parts[1];
-      final group = switch ((parts.first, family)) {
-        ('input', 'mic') => 'Physical mic inputs',
-        ('input', 'aux') => 'Physical aux inputs',
-        ('input', 'usb') => 'USB return inputs',
-        ('physical', 'aux') => 'Physical aux outputs',
-        ('physical', 'main' || 'phones') => 'Physical main and phones',
-        ('physical', 'p16') => 'Ultranet outputs',
-        ('physical', 'usb') => 'USB outputs',
-        _ => '${parts.first == 'input' ? 'Input' : 'Physical'} $family',
-      };
-      final label = switch ((parts.first, family)) {
-        ('input', 'mic') => 'Mic',
-        ('input', 'aux') => 'Aux in',
-        ('input', 'usb') => 'USB in',
-        ('physical', 'aux') => 'Aux out',
-        ('physical', 'main') => 'Main output L/R',
-        ('physical', 'phones') => 'Phones L/R',
-        ('physical', 'p16') => 'P16',
-        ('physical', 'usb') => 'USB',
-        _ => family,
-      };
-      final suffix = parts.length > 2
-          ? ' ${int.tryParse(parts.last) ?? parts.last}'
-          : '';
+      final port = policy.physicalMeterPort(target);
+      if (port == null) continue;
       groups
-          .putIfAbsent(group, () => [])
-          .add(BridgeOutputMeter(target, '$label$suffix'));
+          .putIfAbsent(port.group, () => [])
+          .add(BridgeOutputMeter(target, port.label, stereo: port.stereo));
     }
     return [
       for (final entry in groups.entries)
@@ -303,35 +309,369 @@ mixin _AppStoreMeters on _AppStoreContext {
     ];
   }
 
-  @override
-  void setSpectrumTarget(int? ch) {
-    if (!mixerProviderPolicy(engine.driver).meterSpectrumTarget) return;
+  void _resetSpectrumTarget() {
     engine.clearAudioSpectrum();
     engine.spectrum.clear();
     _spectrum.value = const [];
     _audioSpectrum.value = null;
     _clearAudioSpectrumPeaks();
-    _send(Cmds.spectrumTarget(ch));
   }
 
   @override
+  void setSpectrumTarget(int? ch) {
+    if (!mixerProviderPolicy(engine.driver).meterSpectrumTarget) return;
+    // Meter and EQ pages can overlap during a route transition. A retiring
+    // meter page must not release the new EQ page's subscription.
+    if (ch == null && _channelSpectrumOwner != null) return;
+    _forgetSpectrumTarget();
+    _resetSpectrumTarget();
+    _send(Cmds.spectrumTarget(ch));
+  }
+
   bool get canTargetChannelSpectrum =>
-      mixerProviderPolicy(engine.driver).channelSpectrumTarget &&
+      canTargetSpectrum &&
       accessFamilyAllowed(AccessFamily.masterDsp) && !locked;
 
   Object? _channelSpectrumOwner;
+  int? _channelSpectrumSession;
+  int? _channelSpectrumStrip;
+  int _spectrumSequence = 0;
+  ({int id, int target, int? pin, bool priority, int access})? _spectrumRequest;
+  double _spectrumDeadline = 0;
+  SpectrumSelection? _spectrumSelection;
+  _SpectrumReceipt? _sourceReceipt;
+  int? _spectrumPin;
+  bool _soloPriority = false;
+  (int, int, int?)? _sourceScope;
+  (int, int, int?) get _liveSpectrumScope =>
+      (engine.session, controlAccessEpoch, engine.syncEpoch);
+  String? _spectrumNotice;
+
+  @override
+  String? get spectrumNotice => _spectrumNotice;
+
+  @override
+  void _forgetSpectrumTarget({bool clearPin = true}) {
+    _channelSpectrumOwner = null;
+    _channelSpectrumSession = null;
+    _channelSpectrumStrip = null;
+    _spectrumSelection = null;
+    _spectrumRequest = null;
+    _sourceReceipt = null;
+    _spectrumNotice = null;
+    if (clearPin) {
+      _sourceScope = null;
+      _spectrumPin = null;
+      _soloPriority = false;
+    }
+  }
+
+  @override
+  void _releaseSpectrumAccess() {
+    _sourceScope = null;
+    _spectrumPin = null;
+    _soloPriority = false;
+    if (_channelSpectrumOwner == null) return;
+    _spectrumSelection = null;
+    _spectrumRequest = null;
+    _sourceReceipt = null;
+    _resetSpectrumTarget();
+    if (_channelSpectrumSession == engine.session && engine.connected &&
+        !PrefsService.instance.accessSaving && engine.clientPolicy?.waiting != true) {
+      _send(Cmds.spectrumTarget(null, epoch: engine.syncEpoch));
+    }
+  }
+
+  @override
+  bool get canTargetSpectrum =>
+      engine.connected && engine.syncEpoch != null &&
+      mixerProviderPolicy(engine.driver)
+          .channelSpectrumTarget(engine.destinationControls);
+
+  bool _sourceAllowed(int ch) {
+    final strip = engine.strips.where((s) => s.ch == ch).singleOrNull;
+    final lock = engine.locks[ch];
+    return strip != null && strip.key.isNotEmpty &&
+        accessTargetAllowed(strip.key) && (lock == null || lock == engine.clientId);
+  }
+
+  bool _spectrumPositionAllowed() {
+    if (!canTargetSpectrum || !_sourceAllowed(_channel) ||
+        PrefsService.instance.accessSaving ||
+        engine.clientPolicy?.allowMain == false) {
+      return false;
+    }
+    final settings = rtaSettings;
+    return settings.isNotEmpty && settings.every(_accessDestinationAllowed);
+  }
+
+  @override
+  bool _spectrumCommandAllowed(Map command) {
+    final request = _spectrumRequest;
+    return request != null && command['request_id'] == request.id &&
+        command['epoch'] == engine.syncEpoch && command['ch'] == request.target &&
+        request.access == controlAccessEpoch && _sourceScope == _liveSpectrumScope &&
+        (command['solo_priority'] == true) == request.priority &&
+        _spectrumPositionAllowed() && _sourceAllowed(request.target) &&
+        (!request.priority || accessFamilyAllowed(AccessFamily.channelSolo));
+  }
+
+  bool _acceptSpectrum(AudioSpectrumFrame frame) {
+    final receipt = _sourceReceipt;
+    if (receipt == null) {
+      // Shared meters and earlier hosts can still display their own strip.
+      final position = _spectrumSelection;
+      return frame.priorityBase == null &&
+          (frame.ch == null || frame.ch == _channel) &&
+          (position == null || frame.epoch > position.epoch ||
+              frame.epoch == position.epoch && frame.position == position.position);
+    }
+    final ch = frame.ch;
+    if (ch == null || _sourceScope != _liveSpectrumScope ||
+        frame.selectorEpoch != receipt.epoch || frame.epoch < receipt.epoch ||
+        !receipt.sources.contains(ch) || !_sourceAllowed(ch)) {
+      return false;
+    }
+    if (receipt.priority == true) return frame.priorityBase == receipt.target;
+    return frame.priorityBase == null && ch == receipt.target &&
+        frame.position == receipt.position;
+  }
+
+  @override
+  bool get spectrumMatchesEq {
+    final frame = _audioSpectrum.value;
+    return frame != null && frame.isFresh && frame.ch == _channel &&
+        frame.priorityBase == null && _spectrumRequest == null &&
+        (!canTargetSpectrum || spectrumSelection != null) &&
+        !_soloPriority && (_spectrumPin == null || _spectrumPin == _channel);
+  }
+
+  @override
+  SpectrumSourceView? spectrumSource(Object owner) {
+    final receipt = _sourceReceipt;
+    if (receipt == null || !identical(owner, _channelSpectrumOwner) ||
+        _channelSpectrumSession != engine.session ||
+        _channelSpectrumStrip != _channel || _sourceScope != _liveSpectrumScope ||
+        _spectrumRequest != null || !_spectrumPositionAllowed() ||
+        !_sourceAllowed(receipt.target)) {
+      return null;
+    }
+    final frame = _audioSpectrum.value;
+    if (frame == null) {
+      // No ambiguous solo can authorize a retarget. Permit only turning
+      // priority off on the same confirmed lease.
+      if (receipt.priority != true || engine.audioSpectrum?.isFresh == true) {
+        return null;
+      }
+    } else if (!frame.isFresh || !_acceptSpectrum(frame)) {
+      return null;
+    }
+    return (
+      request: receipt.request,
+      epoch: frame?.epoch ?? receipt.epoch,
+      access: receipt.access,
+      base: receipt.target,
+      pinned: _spectrumPin,
+      actual: frame?.ch,
+      priority: receipt.priority == true || accessFamilyAllowed(AccessFamily.channelSolo)
+          ? receipt.priority : null,
+    );
+  }
+
+  @override
+  List<SpectrumSourceOption> spectrumSourceOptions(SpectrumSourceView view,
+      {required Object owner}) {
+    final receipt = _sourceReceipt;
+    if (receipt == null || view.actual == null || spectrumSource(owner) != view) {
+      return const [];
+    }
+    final options = <SpectrumSourceOption>[];
+    for (final ch in receipt.sources) {
+      if (!_sourceAllowed(ch)) continue;
+      final identity = captureNameTarget(ch);
+      if (identity == null) continue;
+      options.add((
+        ch: ch,
+        key: identity.key,
+        label: identity.label ?? identity.key,
+        name: identity.name?.trim() ?? '',
+      ));
+    }
+    return options;
+  }
+
+  @override
+  void setSpectrumSource(SpectrumSourceView view,
+      {required Object owner, SpectrumSourceOption? pin, bool? priority}) {
+    if (view != spectrumSource(owner)) return;
+    final target = priority == null ? pin?.ch : _spectrumPin;
+    final solo = priority ?? _soloPriority;
+    if (priority != null && (view.priority == null || pin != null)) return;
+    if (target == _spectrumPin && solo == _soloPriority) return;
+    if (view.actual == null && (priority != false || target != _spectrumPin)) return;
+    if (pin != null && !spectrumSourceOptions(view, owner: owner).contains(pin)) return;
+    if (_sourceReceipt?.sources.contains(target ?? _channel) != true) return;
+    _requestSpectrum(spectrumEpoch: view.epoch, change: (pin: target, priority: solo));
+  }
+
+  // The private position receipt belongs to the measured strip. The
+  // open EQ may be showing a different strip's pinned analyzer.
+  @override
+  SpectrumSelection? get spectrumSelection {
+    final selection = _spectrumSelection;
+    final frame = _audioSpectrum.value;
+    if (selection == null || frame == null || !frame.isFresh || frame.isShared ||
+        _channelSpectrumOwner == null || _spectrumRequest != null ||
+        _sourceScope != _liveSpectrumScope || _soloPriority ||
+        _channelSpectrumStrip != _channel || frame.ch != (_spectrumPin ?? _channel) ||
+        (frame.selectorEpoch ?? frame.epoch) != selection.epoch ||
+        frame.position != selection.position || !_spectrumPositionAllowed() ||
+        !_sourceAllowed(frame.ch!)) {
+      return null;
+    }
+    return (epoch: frame.epoch, position: selection.position, choices: selection.choices);
+  }
+
+  @override
+  void setSpectrumPosition(SpectrumSelection current, String position,
+      {required Object owner}) {
+    if (!identical(owner, _channelSpectrumOwner) ||
+        current != spectrumSelection || current.position == position ||
+        !current.choices.contains(position)) {
+      return;
+    }
+    _requestSpectrum(position: position, spectrumEpoch: current.epoch);
+  }
+
+  @override
+  int? spectrumResumeToken(Object owner) {
+    if (!identical(owner, _channelSpectrumOwner) ||
+        _channelSpectrumSession != engine.session ||
+        _channelSpectrumStrip != _channel ||
+        (_sourceScope != null && _sourceScope != _liveSpectrumScope) ||
+        _spectrumRequest != null ||
+        _audioSpectrum.value?.isFresh == true ||
+        engine.audioSpectrum?.isFresh == true ||
+        !_spectrumPositionAllowed() || !_sourceAllowed(_spectrumPin ?? _channel)) {
+      return null;
+    }
+    return _spectrumSequence;
+  }
+
+  @override
+  void resumeSpectrum(int token, {required Object owner}) {
+    if (spectrumResumeToken(owner) == token) _requestSpectrum(resume: true);
+  }
+
+  void _requestSpectrum({String? position, int? spectrumEpoch,
+      bool resume = false, ({int? pin, bool priority})? change}) {
+    final pin = change == null ? _spectrumPin : change.pin;
+    final priority = change?.priority ?? _soloPriority;
+    final target = pin ?? _channel;
+    if (!_sourceAllowed(target) ||
+        ((priority || pin != null) && !_spectrumPositionAllowed()) ||
+        (priority && !accessFamilyAllowed(AccessFamily.channelSolo))) {
+      _spectrumNotice = 'Source unavailable';
+      _releaseSpectrumAccess();
+      return;
+    }
+    _sourceScope = _liveSpectrumScope;
+    final request = _spectrumRequest = (id: ++_spectrumSequence, target: target,
+        pin: pin, priority: priority, access: controlAccessEpoch);
+    _spectrumDeadline = _nowMs() + 4000;
+    _spectrumNotice = null;
+    _spectrumSelection = null;
+    _sourceReceipt = null;
+    _resetSpectrumTarget();
+    _send(Cmds.spectrumTarget(target, requestId: request.id, epoch: engine.syncEpoch,
+        spectrumEpoch: spectrumEpoch, resume: resume, position: position,
+        soloPriority: priority));
+  }
+
+  @override
+  bool _expireSpectrumRequest(double now) {
+    if (_spectrumRequest == null || now < _spectrumDeadline) return false;
+    _spectrumRequest = null;
+    _spectrumNotice = 'RTA unconfirmed';
+    return true;
+  }
+
+  @override
+  bool _receiveSpectrumTarget(Map<String, dynamic> event) {
+    final request = _spectrumRequest;
+    if (request == null || event['request_id'] != request.id ||
+        _sourceScope != _liveSpectrumScope || _channelSpectrumSession != engine.session ||
+        event['epoch'] != engine.syncEpoch || event['ch'] != request.target ||
+        _channelSpectrumStrip != _channel) {
+      return false;
+    }
+    _spectrumRequest = null;
+    final message = event['message'];
+    _spectrumNotice = message is String && message.isNotEmpty ? message : null;
+    final result = event['selection'];
+    if (result is Map && _spectrumNotice == null) {
+      final epoch = result['epoch'];
+      final position = result['position'];
+      final choices = result['choices'];
+      final sources = result['sources'];
+      final priority = result['solo_priority'];
+      if (epoch is int && epoch >= 0 && position is String &&
+          position.trim().isNotEmpty && choices is List &&
+          choices.every((v) => v is String && v.trim().isNotEmpty) &&
+          choices.toSet().length == choices.length &&
+          (choices.isEmpty || choices.contains(position))) {
+        if (sources is List && sources.isNotEmpty &&
+            sources.every((ch) => ch is int && engine.strips.any((s) => s.ch == ch)) &&
+            sources.toSet().length == sources.length && sources.contains(request.target) &&
+            (priority == null || priority is bool) && (priority ?? false) == request.priority) {
+          _sourceReceipt = (request: request.id, epoch: epoch, access: request.access,
+              target: request.target, sources: List<int>.unmodifiable(sources),
+              position: position, priority: priority as bool?);
+          _spectrumPin = request.pin;
+          _soloPriority = request.priority;
+        }
+        if (choices.length > 1 && !request.priority &&
+            (sources == null || _sourceReceipt != null)) {
+          _spectrumSelection = (epoch: epoch, position: position,
+              choices: List<String>.unmodifiable(choices));
+        }
+      }
+    }
+    if ((request.priority || request.pin != null) && _sourceReceipt == null) {
+      _spectrumNotice ??= 'Source unconfirmed';
+    }
+    _syncSpectrum();
+    return true;
+  }
 
   @override
   void setChannelSpectrumActive(bool active, {Object? owner}) {
-    // New and retiring EQ pages can overlap for one frame when swiping
-    // channels. Only the current owner may stop the analyzer subscription.
     if (!active && owner != null && !identical(owner, _channelSpectrumOwner)) {
       return;
     }
-    _channelSpectrumOwner = active ? owner : null;
-    if (!mixerProviderPolicy(engine.driver).channelSpectrumTarget) return;
     if (active && !canTargetChannelSpectrum) return;
-    _send(Cmds.spectrumTarget(active ? _channel : null));
+    final current = _channelSpectrumSession == engine.session;
+    if (!active) {
+      _forgetSpectrumTarget(clearPin: !current);
+      if (!current || !engine.connected) return;
+      _resetSpectrumTarget();
+      _send(Cmds.spectrumTarget(null, epoch: engine.syncEpoch));
+      return;
+    }
+    if (_sourceScope != null && _sourceScope != _liveSpectrumScope) {
+      _forgetSpectrumTarget();
+    }
+    _channelSpectrumOwner = owner;
+    if (current && _channelSpectrumStrip == _channel) return;
+    _channelSpectrumSession = engine.session;
+    _channelSpectrumStrip = _channel;
+    if (current && _spectrumPin != null && _sourceReceipt != null) {
+      // A pin follows its measured source across EQ swipes without touching
+      // the shared selector, or reclaiming it after a peer takeover.
+      _syncSpectrum();
+      return;
+    }
+    _requestSpectrum();
   }
 
   @override
@@ -361,10 +701,6 @@ mixin _AppStoreMeters on _AppStoreContext {
         ? 'Waiting for processor meter data.'
         : null;
   }
-
-  @override
-  String get spectrumUnavailableReason =>
-      mixerProviderPolicy(engine.driver).channelSpectrumUnavailableReason;
 
   @override
   ValueListenable<ChannelDynamicsMetersVm?> get dynamicsMeters =>

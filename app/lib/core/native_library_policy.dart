@@ -1,10 +1,19 @@
+import 'native_library.dart';
+
 /// Provider-specific descriptions of native operations. The fallback makes no
 /// claim about file formats, readback, or the effects of an unfamiliar desk.
 abstract class NativeLibraryPolicy {
   const NativeLibraryPolicy();
+
+  // Stepping requires a read-only slot refresh and a provider that can
+  // guard the last selection and the target's exact name and scope.
+  bool get supportsSnapshotSteps => false;
+  bool acceptsStepInventory(NativeLibraryVm view) => false;
+
   String get refreshTitle => 'Refresh provider reports?';
   String get refreshDescription =>
       'Request the current provider library reports. Current mixer edits and restoration are not verified.';
+  String get recallDescription => 'This can change live levels and routing.';
   String get replaceLabel => 'Replace';
   String replaceDescription(bool mixer) => mixer
       ? 'Replace this provider snapshot with current mixer settings. Coverage and audio state are not verified. No automatic retry.'
@@ -16,11 +25,39 @@ abstract class NativeLibraryPolicy {
 
 class XairNativeLibraryPolicy extends NativeLibraryPolicy {
   const XairNativeLibraryPolicy();
+
+  @override
+  bool get supportsSnapshotSteps => true;
+
+  @override
+  bool acceptsStepInventory(NativeLibraryVm view) {
+    final last = view.guard['last_slot'];
+    final reserved = view.guard['restricted_slots'];
+    // Only the ordinary, contiguous rows preceding the protected last
+    // position can be stepped. Never consult a private slot review here.
+    return view.authority == 'mixer' &&
+        view.connected &&
+        view.readOnlyRefresh &&
+        view.supports('recall') &&
+        last is int && last >= 1 && last <= view.capacity &&
+        reserved is List && reserved.length == 1 &&
+        reserved.single['slot'] == view.capacity &&
+        view.slots.length == view.capacity - 1 &&
+        view.slots.indexed.every((item) =>
+            item.$2['slot'] == item.$1 + 1 &&
+            item.$2['write_warning'] == null &&
+            item.$2['needs_review'] != true &&
+            view.hasScope(item.$2));
+  }
+
   @override
   String get refreshTitle => 'Read snapshot names and scopes?';
   @override
   String get refreshDescription =>
-      'Read the names and recall scopes of all 64 mixer snapshot slots.';
+      'Read snapshot names and recall scopes reported by the mixer.';
+  @override
+  String get recallDescription =>
+      'Levels and routing may change. Stored FX paths can’t be checked for feedback.';
   @override
   String get replaceLabel => 'Save to slot';
   @override

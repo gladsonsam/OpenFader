@@ -128,19 +128,21 @@ class _SavedMixerRow extends StatelessWidget {
                     color: palette.text,
                   ),
                 ),
-                SizedBox(height: wide ? 7 : 4),
-                Text(
-                  addr,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.body,
-                    height: wide ? 1.4 : 1.5,
-                    color: palette.mutedText,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                if (name != addr) ...[
+                  SizedBox(height: wide ? 7 : 4),
+                  Text(
+                    addr,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontFamily: AppDesign.font,
+                      fontSize: AppDesign.body,
+                      height: wide ? 1.4 : 1.5,
+                      color: palette.mutedText,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

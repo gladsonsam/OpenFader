@@ -4,17 +4,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import '../engine.dart';
+import '../ffi_engine_native.dart';
 import 'host_transport.dart';
 
 /// Connects the desktop UI to the independently running local host.
-class DesktopHost implements HostTransport {
+class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngine, LocalMidiEngine {
   DesktopHost._(this.endpoint, this.token, this.instanceId);
   @override
   Uri endpoint;
   String token;
   String instanceId;
   WebSocket? _socket;
-  List<Object> _events = [];
   Future<void>? _connecting;
   bool _stopping = false;
 
@@ -41,6 +41,21 @@ class DesktopHost implements HostTransport {
         client.close(force: true);
       }
     }
+  }
+
+  // Only load the local library on explicit MIDI use. Never boot a second
+  // engine or forward device data to the desktop host.
+  FfiEngine? _midi;
+  @override
+  bool get midiSupported => true;
+  @override
+  Object? get midiOwner =>
+      !_stopping && _socket?.readyState == WebSocket.open ? _socket : null;
+  @override
+  Future<String> surfaceMidi(String request) async {
+    final local = _midi ??= await FfiEngine.create();
+    if (local == null) throw StateError('Native MIDI unavailable.');
+    return local.surfaceMidi(request);
   }
 
   static String get _directory => Platform.isMacOS
@@ -226,10 +241,15 @@ class DesktopHost implements HostTransport {
     Map<String, dynamic>? body,
     Duration timeout = const Duration(seconds: 4),
   }) => _withClient(body == null, (client) async {
+      // A long verification only delays response headers. Connection setup
+      // and the small JSON acknowledgement still need short deadlines.
+      final ioTimeout = timeout > const Duration(minutes: 1)
+          ? const Duration(seconds: 10)
+          : timeout;
       final uri = endpoint.resolve('/api/recorder/v1/$path');
       final request =
           await (body == null ? client.getUrl(uri) : client.postUrl(uri))
-              .timeout(timeout);
+              .timeout(ioTimeout);
       request.headers.set(HttpHeaders.acceptHeader, 'application/json');
       request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $token');
       if (body != null) {
@@ -237,7 +257,7 @@ class DesktopHost implements HostTransport {
         request.write(jsonEncode(body));
       }
       final response = await request.close().timeout(timeout);
-      final text = await utf8.decoder.bind(response).join().timeout(timeout);
+      final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw HttpException(
           'Recorder host returned HTTP ${response.statusCode}: $text',
@@ -348,13 +368,14 @@ class DesktopHost implements HostTransport {
       endpoint.replace(scheme: 'ws', path: '/ws').toString(),
       headers: {HttpHeaders.authorizationHeader: 'Bearer $token'},
     ).timeout(const Duration(seconds: 3));
+    resetMailbox();
     _socket = socket;
     var binary = true;
     socket.listen(
       (data) {
         if (!identical(_socket, socket)) return;
         if (data is String) {
-          _events.add(data);
+          receiveHostFrame(data);
         } else if (data is List<int>) {
           // A WS message is a single frame, without the native batch prefix.
           // Preserve its position relative to sync_epoch and disconnect.
@@ -362,7 +383,7 @@ class DesktopHost implements HostTransport {
             data is Uint8List ? data : Uint8List.fromList(data),
           );
           if (frame != null) {
-            _events.add(frame);
+            receiveHostFrame(frame);
           } else if (binary) {
             // An independently running host may use a different wire version.
             binary = false;
@@ -388,22 +409,18 @@ class DesktopHost implements HostTransport {
 
   @override
   Future<void> cmd(String clientId, String json) async {
-    await _connect();
-    _socket!.add(json);
+    final socket = _socket;
+    if (_stopping || socket == null || socket.readyState != WebSocket.open) {
+      throw StateError('Host disconnected. No command sent.');
+    }
+    checkHostCommand(json);
+    socket.add(json);
   }
 
   @override
   Future<List<Object>> poll(String clientId, int cap) async {
     if (_socket == null || _stopping) await _connect();
-    if (_events.isEmpty) return const [];
-    if (_events.length <= cap) {
-      final result = _events;
-      _events = [];
-      return result;
-    }
-    final result = _events.sublist(0, cap);
-    _events.removeRange(0, cap);
-    return result;
+    return drainHostFrames(cap);
   }
 
   @override
