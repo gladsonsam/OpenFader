@@ -5,11 +5,28 @@ import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'package:flutter/services.dart';
 import '../screens/recorder.dart';
+import '../core/remote_access.dart';
 import '../boot/host_transport.dart';
 import 'recorder_command_gate.dart';
 
 class ShellRecorderStore extends RecorderStore {
-  ShellRecorderStore({required this.host, required this.names});
+  ShellRecorderStore({
+    required this.host,
+    required this.names,
+    required this.controlAllowed,
+    required this.automaticContext,
+  });
+  final bool Function() controlAllowed;
+  final Object? Function() automaticContext;
+  @override
+  Object? get automaticOwner =>
+      !_disposed && canOperate ? automaticContext() : null;
+  int _playbackEpoch = 0;
+  @override
+  int get playbackEpoch => _playbackEpoch;
+  @override
+  bool get canOperate => controlAllowed();
+  bool? _lastCanOperate;
   final HostTransport? host;
   final Map<int, String> Function() names;
   @override
@@ -32,16 +49,23 @@ class ShellRecorderStore extends RecorderStore {
 
   bool _connected = false,
       _pending = false,
-      _refreshing = false,
       _stateRefreshing = false,
       _disposed = false;
+  Future<bool>? _refreshing;
+  int _stateGeneration = 0;
+  final _progressAge = Stopwatch();
   String? _error;
+  String? _recordingAccessHint;
+  @override
+  String? get recordingAccessHint => _recordingAccessHint;
   Map<String, dynamic> _state = {};
   List<Map<String, dynamic>> _devices = [], _takes = [];
   DateTime _lastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
   late final RecorderCommandGate _gate = RecorderCommandGate(_notify);
   bool _uncertain = false;
   bool _transferring = false;
+  bool _uncertainAutomatic = false;
+  Completer<void>? _verification;
   bool _observedUncertainPending = false;
   String? _uncertainTransferInstance;
   final _random = Random.secure();
@@ -81,11 +105,15 @@ class ShellRecorderStore extends RecorderStore {
   @override
   List<String> get remoteClients => _remoteClients;
   @override
+  RemoteAccessView? get remoteAccess => _remoteAccess;
+  @override
   String? get remoteError => _remoteError;
   @override
   bool get remotePending => _remotePending;
   Map<String, dynamic> _remoteStatus = {};
   List<String> _remoteClients = [];
+  RemoteAccessView? _remoteAccess;
+  int _remoteMutation = 0;
   String? _remoteError;
   String _accessError(Object error) {
     if (error is HostRequestException) return error.message;
@@ -103,13 +131,24 @@ class ShellRecorderStore extends RecorderStore {
     final status = await const MethodChannel('openfader/audio_permission')
         .invokeMethod<String>(
             request ? 'requestMicrophone' : 'microphoneStatus');
+    _recordingAccessHint = switch (status) {
+      'authorized' || 'notDetermined' => null,
+      'pending' => 'Respond to the macOS microphone prompt, then retry.',
+      'denied' =>
+        'Enable OpenFader in System Settings → Privacy & Security → Microphone.',
+      'restricted' => 'macOS restricts microphone access. Contact your administrator.',
+      _ => 'Could not verify microphone access. Check System Settings.',
+    };
     await (host as DesktopHost).remoteAdminRequest('microphone',
         body: {'authorized': status == 'authorized'});
     return status;
   }
 
   Future<void> _refreshRemote({bool permissionOnly = false}) async {
-    if (!canAdminRemote || _remoteRefreshing || _disposed) return;
+    if (!canAdminRemote || _remoteRefreshing || _remotePending || _disposed) {
+      return;
+    }
+    final mutation = _remoteMutation;
     _remoteRefreshing = true;
     _remoteLastRefresh = DateTime.now();
     try {
@@ -118,12 +157,15 @@ class ShellRecorderStore extends RecorderStore {
       final desktop = host as DesktopHost;
       final status = await desktop.remoteAdminRequest('status');
       final clients = await desktop.remoteAdminRequest('clients');
-      if (_disposed) return;
+      if (_disposed || mutation != _remoteMutation) return;
       _remoteStatus = status;
       _remoteClients = (clients['clients'] is List)
           ? (clients['clients'] as List).whereType<String>().toList()
           : [];
+      _remoteAccess = RemoteAccessView.read(clients);
     } catch (e) {
+      if (_disposed || mutation != _remoteMutation) return;
+      _remoteAccess = null;
       _remoteError = _accessError(e);
     } finally {
       _remoteRefreshing = false;
@@ -132,8 +174,46 @@ class ShellRecorderStore extends RecorderStore {
   }
 
   @override
+  Future<void> setRemoteAccess(RemoteAccessEdit edit) async {
+    if (_disposed || !canAdminRemote || _remotePending) return;
+    if (!edit.current(_remoteAccess)) {
+      _remoteError = 'Client access changed. Reopen the editor.';
+      _notify();
+      return;
+    }
+    _remoteMutation++;
+    _remotePending = true;
+    _remoteError = null;
+    _notify();
+    try {
+      final response = await (host as DesktopHost).remoteAdminRequest(
+        'access',
+        body: edit.body,
+      );
+      if (_disposed) return;
+      final view = RemoteAccessView.read(response);
+      if (!edit.applied(view)) {
+        throw const FormatException('Unconfirmed client access');
+      }
+      _remoteAccess = view;
+      _remoteClients = [for (final client in view!.clients) client.id];
+    } catch (_) {
+      _remoteAccess = null;
+      _remoteError =
+          'Access unconfirmed. Check the client list before retrying.';
+    } finally {
+      _remotePending = false;
+      _notify();
+      if (_remoteAccess == null) await _refreshRemote();
+    }
+  }
+
+  @override
   Future<void> remoteAction(String action, [String? value]) async {
-    if (!canAdminRemote || _remotePending) return;
+    if (_disposed || !canAdminRemote || _remotePending || action == 'access') {
+      return;
+    }
+    _remoteMutation++;
     _remotePending = true;
     _remoteError = null;
     _notify();
@@ -143,11 +223,7 @@ class ShellRecorderStore extends RecorderStore {
           throw StateError(
               'Microphone access is managed by the operating system and audio interface driver.');
         }
-        final status = await _microphonePermission(request: true);
-        if (status != 'authorized') {
-          throw StateError(
-              'Enable OpenFader in macOS Privacy & Security → Microphone ($status).');
-        }
+        await _microphonePermission(request: true);
         return;
       }
       final Map<String, dynamic> body;
@@ -209,6 +285,12 @@ class ShellRecorderStore extends RecorderStore {
   String? _deviceHost;
 
   void tick({required bool workspaceOpen}) {
+    final allowed = canOperate;
+    if (_lastCanOperate != allowed) {
+      if (_lastCanOperate != null) _playbackEpoch++;
+      _lastCanOperate = allowed;
+      _notify();
+    }
     if (workspaceOpen && !_workspaceOpen) {
       // Make a full refresh due even if a status request is still in flight.
       _lastRefresh = _remoteLastRefresh = DateTime.fromMillisecondsSinceEpoch(0);
@@ -228,6 +310,8 @@ class ShellRecorderStore extends RecorderStore {
     if (_meterWanted && now.difference(_meterSentAt) >= _meterRenewal) {
       unawaited(_sendInputMeter(true));
     }
+    final verifying = _state['soundcheck_pending'] == true &&
+        (!_progressAge.isRunning || _progressAge.elapsedMilliseconds >= 400);
     final active = _meterWanted ||
         _state['transport'] == 'recording' ||
         _state['transport'] == 'playing' ||
@@ -239,9 +323,14 @@ class ShellRecorderStore extends RecorderStore {
         ? const Duration(milliseconds: 500)
         : const Duration(seconds: 2);
     if (_stateRefreshing) return;
-    if (!_refreshing && now.difference(_lastRefresh) >= interval) {
+    if (_refreshing == null && now.difference(_lastRefresh) >= interval) {
       unawaited(refresh());
-    } else if (active && workspaceOpen) {
+    } else if ((active && workspaceOpen) || verifying) {
+      if (verifying) {
+        _progressAge
+          ..reset()
+          ..start();
+      }
       // A slow take list must not stall transport and level updates.
       unawaited(_refreshLiveState());
     }
@@ -249,10 +338,17 @@ class ShellRecorderStore extends RecorderStore {
 
   Future<void> _refreshLiveState() async {
     _stateRefreshing = true;
+    final version = _stateGeneration;
     try {
       final result = await _request('state');
-      if (!_disposed) {
-        _state = {..._state, ...result};
+      if (!_disposed && version == _stateGeneration) {
+        // State is a full transport snapshot. Only device-scan metadata is
+        // sourced separately. Discard old signal and helper diagnostics.
+        _state = {
+          'device_scan_pending': _state['device_scan_pending'],
+          'device_scan_error': _state['device_scan_error'],
+          ...result,
+        };
         _connected = true;
         _notify();
       }
@@ -263,9 +359,21 @@ class ShellRecorderStore extends RecorderStore {
     }
   }
 
-  Future<void> refresh() async {
-    if (_refreshing || _disposed) return;
-    _refreshing = true;
+  Future<bool> refresh() {
+    if (_disposed) return Future.value(false);
+    return _refreshing ??= _readSnapshot().whenComplete(() => _refreshing = null);
+  }
+
+  // A snapshot started before selection, a command response or a device scan
+  // cannot establish that operation's outcome.
+  Future<bool> _freshSnapshot() async {
+    final earlier = _refreshing;
+    if (earlier != null) await earlier;
+    return refresh();
+  }
+
+  Future<bool> _readSnapshot() async {
+    _stateGeneration++;
     final transferInstance = _uncertainTransferInstance;
     _lastRefresh = DateTime.now();
     Future<(Map<String, dynamic>?, String?)> read(String path) async {
@@ -296,7 +404,7 @@ class ShellRecorderStore extends RecorderStore {
           read('devices'),
         if (details) read('takes'),
       ]);
-      if (_disposed) return;
+      if (_disposed) return false;
       final state = results[0].$1;
       _connected = state != null;
       if (state != null) {
@@ -317,6 +425,7 @@ class ShellRecorderStore extends RecorderStore {
             _observedUncertainPending &&
             state['soundcheck_pending'] == false) {
           _uncertain = false;
+          _uncertainAutomatic = false;
           _observedUncertainPending = false;
         }
       }
@@ -352,8 +461,11 @@ class ShellRecorderStore extends RecorderStore {
         _error =
             failures.isEmpty ? null : 'Recorder host: ${failures.first}';
       }
+      return failures.isEmpty &&
+          state?['available'] == true &&
+          (deviceResult == null || deviceResult['devices'] is List) &&
+          (takes == null || takes['takes'] is List);
     } finally {
-      _refreshing = false;
       _notify();
     }
   }
@@ -364,6 +476,9 @@ class ShellRecorderStore extends RecorderStore {
   @override
   Future<void> command(String action, [Map<String, dynamic> args = const {}]) {
     if ((pending && action != 'stop') || _disposed) return Future.value();
+    final automatic = action == 'enter_soundcheck';
+    final owner = automatic ? automaticOwner : null;
+    final epoch = ++_playbackEpoch;
     return _gate.run(action, () async {
       if (_disposed) {
         return;
@@ -377,6 +492,11 @@ class ShellRecorderStore extends RecorderStore {
           host is DesktopHost ? (host as DesktopHost).instanceId : null;
       final transferring = action == 'import_take' || action == 'export_take';
       _transferring = transferring;
+      final verification = automatic ? Completer<void>() : null;
+      final stopping = action == 'stop' && _state['soundcheck_pending'] == true
+          ? _verification
+          : null;
+      var stopped = false;
       try {
         if (!kIsWeb &&
             action == 'start_recording' &&
@@ -384,52 +504,83 @@ class ShellRecorderStore extends RecorderStore {
             Platform.isMacOS) {
           final status = await _microphonePermission(request: true);
           if (status != 'authorized') {
-            final message = switch (status) {
-              'pending' =>
-                'The macOS microphone request is still pending. Respond to the system prompt, then retry recording.',
-              'denied' =>
-                'Microphone access was denied. Enable OpenFader in macOS Privacy & Security → Microphone, then retry.',
-              'restricted' => 'Microphone access is restricted by macOS.',
-              'notDetermined' =>
-                'Microphone access has not yet been decided. Retry recording to request access.',
-              _ => 'Could not determine microphone permission ($status).',
-            };
-            throw StateError(message);
+            if (_recordingAccessHint == null) {
+              _error = 'Microphone access unconfirmed. Try Record again.';
+            }
+            // A pending system prompt never starts a recording on its own.
+            return;
           }
         }
-        Map<String, dynamic> result;
-        while (true) {
-          try {
-            result = await _request(
-              'command',
-              body: {'request_id': id, 'action': action, 'args': args},
-              timeout: const Duration(seconds: 60),
-            );
-            break;
-          } on TimeoutException {
-            if (!transferring ||
-                _disposed ||
-                commandInstance == null ||
-                host is! DesktopHost ||
-                (host as DesktopHost).instanceId != commandInstance) {
-              rethrow;
+        // Includes Stop and callbacks returning from a previously opened
+        // dialog. Recorder commands use HTTP rather than the mixer socket.
+        if (!canOperate) {
+          throw StateError('Recorder control is restricted by the host.');
+        }
+        if (automatic &&
+            (owner == null || owner != automaticOwner || epoch != _playbackEpoch)) {
+          throw StateError('Routing access changed. Review playback.');
+        }
+        // Only the original automatic take can need a full PCM read. The
+        // helper enforces a 30-minute ceiling plus setup and cleanup time.
+        if (verification != null) _verification = verification;
+        Future<Map<String, dynamic>> send() async {
+          while (true) {
+            try {
+              return await _request(
+                'command',
+                body: {'request_id': id, 'action': action, 'args': args},
+                timeout: automatic
+                    ? const Duration(minutes: 32)
+                    : const Duration(seconds: 60),
+              );
+            } on TimeoutException {
+              if (!transferring ||
+                  _disposed ||
+                  commandInstance == null ||
+                  host is! DesktopHost ||
+                  (host as DesktopHost).instanceId != commandInstance) {
+                rethrow;
+              }
+              // Keep waiting for the same operation. The host caches results
+              // by request ID, so this cannot export/import twice.
             }
-            // Keep waiting for the same operation. The host caches results by
-            // request ID, so this cannot export/import twice or overwrite data.
           }
+        }
+
+        final response = send();
+        // A positively acknowledged Stop for this observed verification
+        // releases the gate even if the long request's response was lost.
+        final result = verification == null
+            ? await response
+            : await Future.any<Map<String, dynamic>?>([
+                response,
+                verification.future.then((_) => null),
+              ]);
+        if (result == null) return;
+        if (automatic &&
+            result['request_id'] == id &&
+            result['error'] == 'Verification cancelled') {
+          return;
         }
         if (result['request_id'] != id || result['ok'] != true) {
           throw StateError(
               '${result['error'] ?? 'Command was not acknowledged'}');
         }
+        stopped = action == 'stop';
       } on TimeoutException catch (e) {
         _uncertain = true;
+        if (automatic) {
+          _uncertainAutomatic = true;
+          _observedUncertainPending = _state['soundcheck_pending'] == true;
+        }
         if ((action == 'import_take' || action == 'export_take') &&
             commandInstance != null) {
           _uncertainTransferInstance = commandInstance;
         }
         debugPrint('Recorder command $action timed out: $e');
-        _error = 'The recorder is taking longer than expected. Waiting for its status before allowing another action.';
+        _error = automatic
+            ? 'Playback unconfirmed. Stop and check the mixer.'
+            : 'The recorder is taking longer than expected. Waiting for its status before allowing another action.';
       } catch (e) {
         // Permission and command validation failures do not disconnect a
         // reachable host. The refresh below still detects a lost transport.
@@ -445,8 +596,26 @@ class ShellRecorderStore extends RecorderStore {
             : detail;
       } finally {
         _transferring = false;
+        if (verification != null && identical(verification, _verification)) {
+          _verification = null;
+        }
         _notify();
-        await refresh();
+        await _freshSnapshot();
+        if (stopped &&
+            connected &&
+            _state['soundcheck_pending'] == false &&
+            _state['transport'] == 'stopped') {
+          if (stopping != null &&
+              identical(stopping, _verification) &&
+              !stopping.isCompleted) {
+            stopping.complete();
+          }
+          if (_uncertainAutomatic) {
+            _uncertain = false;
+            _uncertainAutomatic = false;
+            _observedUncertainPending = false;
+          }
+        }
       }
     });
   }
@@ -481,19 +650,42 @@ class ShellRecorderStore extends RecorderStore {
   }
 
   @override
-  Future<void> refreshDevices() async {
-    if (_pending || _disposed) return;
+  Future<bool> refreshDevices() async {
+    if (pending || _disposed || !canOperate) return false;
+    final epoch = _playbackEpoch;
+    bool current() => !_disposed && canOperate && _playbackEpoch == epoch;
     _pending = true;
     _error = null;
     _notify();
     try {
-      await _request('devices/refresh', body: {});
+      // Refresh starts an asynchronous host scan. Its immediate reply still
+      // contains the previous device list. Only use a completed, current scan.
+      var scan = await _request('devices/refresh', body: {});
+      final age = Stopwatch()..start();
+      while (scan['scan_pending'] == true && current()) {
+        if (age.elapsed >= const Duration(seconds: 12)) {
+          throw TimeoutException('Audio interface scan timed out');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 160));
+        if (!current()) return false;
+        scan = await _request('devices');
+      }
+      if (!current()) return false;
+      if (scan['scan_pending'] != false ||
+          scan['scan_error'] != null ||
+          scan['error'] != null) {
+        throw StateError('${scan['scan_error'] ?? 'Audio scan unavailable'}');
+      }
+      return await _freshSnapshot() &&
+          current() &&
+          _state['device_scan_pending'] == false &&
+          _state['device_scan_error'] == null;
     } catch (e) {
-      _error = 'Could not refresh audio devices: $e';
+      if (current()) _error = 'Could not refresh audio devices: $e';
+      return false;
     } finally {
       _pending = false;
       _notify();
-      await refresh();
     }
   }
 

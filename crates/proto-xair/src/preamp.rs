@@ -2,6 +2,14 @@
 //! guarded writes pin the physical address and re-read the route before send.
 use super::*;
 use std::collections::BTreeMap;
+use std::time::Instant;
+
+pub(crate) mod observations;
+pub(crate) mod scope;
+pub(crate) mod signal;
+pub(crate) mod stage;
+
+const GAIN_SYNC: &str = "xair:gain_sync";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ActiveSource {
@@ -62,6 +70,16 @@ impl XAirDriver {
     pub(super) async fn active_preamp_state(&self, strip: StripId) -> anyhow::Result<String> {
         let source = self.active_source(strip).await?;
         let target = source.preamp().ok();
+        if self.has_xr18_profile() && target.is_some() {
+            let scope = self.display_preamp_scope(strip, &source).await?;
+            let mut values = Vec::new();
+            if scope.gain && scope.heads.len() > 1 {
+                let session = self.session().await?.as_ref().unwrap().clone();
+                values = scope.values(&session, "gain", None).await?;
+                anyhow::ensure!(scope.current(self), "xair: preamp routing changed");
+            }
+            return scope.descriptor(self, &values);
+        }
         Ok(serde_json::json!({
             "source": source.label(),
             "gain_available": target.is_some(),
@@ -101,6 +119,9 @@ impl XAirDriver {
             self.active_source(strip).await? == source,
             "xair: input source changed during preamp read"
         );
+        if self.has_xr18_profile() {
+            return target.native_value(param, &reply);
+        }
         match param {
             "gain" => {
                 let wire = osc::fader_value(&reply)?;
@@ -112,6 +133,27 @@ impl XAirDriver {
             }
             _ => osc::is_on(&reply).map(ParamValue::Bool),
         }
+    }
+
+    /// A synchronization approval cannot accompany a different control,
+    /// a scene-only source, or an edit without its original gain and review.
+    pub fn validate_gain_sync(
+        &self,
+        param: &str,
+        expected: &BTreeMap<String, ParamValue>,
+    ) -> anyhow::Result<()> {
+        if let Some(flag) = expected.get(GAIN_SYNC) {
+            anyhow::ensure!(
+                param == "gain"
+                    && self.has_xr18_profile()
+                    && flag == &ParamValue::Bool(true)
+                    && matches!(expected.get("gain"), Some(ParamValue::Float(_)))
+                    && matches!(expected.get("source"), Some(ParamValue::Text(_)))
+                    && matches!(expected.get("xair:preamp_state"), Some(ParamValue::Text(_))),
+                "xair: expected a reviewed gain match"
+            );
+        }
+        Ok(())
     }
 
     pub async fn write_active_preamp_guarded(
@@ -133,6 +175,7 @@ impl XAirDriver {
         expected: &BTreeMap<String, ParamValue>,
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        self.validate_gain_sync(param, expected)?;
         let expected_source = expected
             .get("source")
             .ok_or_else(|| anyhow::anyhow!("xair: preamp write requires captured active source"))?;
@@ -140,6 +183,12 @@ impl XAirDriver {
         let generation = self
             .connection_generation
             .load(std::sync::atomic::Ordering::Acquire);
+        if self.has_xr18_profile() {
+            return self
+                .write_verified_preamp(strip, param, value, expected, check, false)
+                .await
+                .map(drop);
+        }
         let source = self.active_source(strip).await?;
         let target = source.preamp()?;
         let members = self.preamp_control_members(strip).await?;
@@ -200,6 +249,9 @@ impl XAirDriver {
         &self,
         strip: StripId,
     ) -> anyhow::Result<Vec<StripId>> {
+        if self.has_xr18_profile() {
+            return Ok(self.fresh_preamp_scope(strip).await?.members);
+        }
         let source = self.active_source(strip).await?;
         let target = source.preamp()?;
         let mut members = self.stereo_control_members(strip, "gain")?;
@@ -231,5 +283,334 @@ impl XAirDriver {
             return Ok(false);
         }
         Ok(param != "phantom" || source.index < 16)
+    }
+}
+
+pub(crate) fn mic_gain_db(wire: f32) -> anyhow::Result<f32> {
+    native_gain_db(wire, headamp::GAIN_MAX_DB)
+}
+
+fn native_gain_db(wire: f32, max: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!((0.0..=1.0).contains(&wire), "xair: invalid gain position");
+    let db = headamp::GAIN_MIN_DB + (max - headamp::GAIN_MIN_DB) * wire;
+    let native = (db / headamp::GAIN_STEP_DB).round() * headamp::GAIN_STEP_DB;
+    anyhow::ensure!((db - native).abs() < 0.0001, "xair: invalid gain position");
+    Ok(native)
+}
+
+impl PreampTarget {
+    fn native_value(self, param: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
+        match (param, msg.args.as_slice()) {
+            ("gain", [OscType::Float(wire)]) => {
+                let db = if self.max_db == headamp::GAIN_MAX_DB {
+                    mic_gain_db(*wire)?
+                } else {
+                    native_gain_db(*wire, self.max_db)?
+                };
+                Ok(ParamValue::Float(db))
+            }
+            ("phantom", [OscType::Int(on @ 0..=1)]) if self.phantom => {
+                Ok(ParamValue::Bool(*on == 1))
+            }
+            _ => anyhow::bail!("xair: invalid physical preamp readback"),
+        }
+    }
+}
+
+impl scope::Scope {
+    /// Read distinct physical addresses even when several strips select
+    /// the same headamp. Only like-for-like mic gains can form a component.
+    async fn values(
+        &self,
+        session: &OscSession,
+        param: &str,
+        publishing_gain: Option<&ParamValue>,
+    ) -> anyhow::Result<Vec<ParamValue>> {
+        let target = self.source.preamp()?;
+        let mut values = Vec::with_capacity(self.heads.len());
+        for &head in &self.heads {
+            let path = match param {
+                "gain" if self.gain => headamp::headamp_gain(head),
+                "phantom" if self.phantom && self.heads.len() == 1 => {
+                    headamp::headamp_phantom(head)
+                }
+                _ => anyhow::bail!("xair: preamp control unavailable for this source or link"),
+            };
+            let reply = if let Some(desired) = publishing_gain {
+                let desired = desired.clone();
+                session
+                    .query_write_readback(&path, move |msg| {
+                        target.native_value("gain", msg).is_ok_and(|v| v == desired)
+                    })
+                    .await?
+            } else {
+                session.query(&path).await?
+            };
+            values.push(target.native_value(param, &reply)?);
+        }
+        Ok(values)
+    }
+
+    fn gain_revisions(&self, driver: &XAirDriver) -> Vec<u64> {
+        self.heads
+            .iter()
+            .map(|&head| {
+                driver.preamp_scope.gain_revisions[usize::from(head - 1)]
+                    .load(std::sync::atomic::Ordering::Acquire)
+            })
+            .collect()
+    }
+
+    // The raw descriptor is the reviewed preimage. Equal gain changes
+    // keep the normal guard stable, while a mismatch names every endpoint.
+    fn descriptor(&self, driver: &XAirDriver, values: &[ParamValue]) -> anyhow::Result<String> {
+        let mut state = self.state.clone();
+        if values.windows(2).any(|v| v[0] != v[1]) {
+            let mut gains = Vec::new();
+            for (&head, value) in self.heads.iter().zip(values) {
+                let ParamValue::Float(db) = value else {
+                    anyhow::bail!("xair: invalid linked gain readback");
+                };
+                gains.push(serde_json::json!({
+                    "source": input::source_label(0, i32::from(head - 1)),
+                    "gain_db": db,
+                }));
+            }
+            state["gain_sync"] = serde_json::Value::Array(gains);
+            state["gain_revisions"] = serde_json::json!(self.gain_revisions(driver));
+        }
+        Ok(state.to_string())
+    }
+}
+
+// A cancelled confirmation still invalidates every affected review. A
+// successful gain match must refresh the initiating descriptor as well.
+struct RefreshAfterWrite<'a> {
+    driver: &'a XAirDriver,
+    scope: &'a scope::Scope,
+    skip: Option<StripId>,
+}
+
+impl Drop for RefreshAfterWrite<'_> {
+    fn drop(&mut self) {
+        for &strip in &self.scope.members {
+            if !self.scope.current(self.driver) || self.skip == Some(strip) {
+                continue;
+            }
+            let _ = self.driver.update_tx.send(openfader_core::ParamUpdate {
+                received_at: std::time::Instant::now(),
+                strip,
+                param: "_preamp_dirty".into(),
+                value: ParamValue::Bool(true),
+            });
+        }
+    }
+}
+
+impl XAirDriver {
+    /// Keep an independent gain receipt tied to the physical head that
+    /// was reviewed. A subsequent channel read might select another head.
+    pub async fn write_live_gain(
+        &self,
+        strip: StripId,
+        value: ParamValue,
+        expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<Option<(Instant, ParamValue)>> {
+        self.validate_gain_sync("gain", expected)?;
+        let _lane = self.preamp_write.lock().await;
+        anyhow::ensure!(
+            self.has_xr18_profile()
+                && expected.contains_key("xair:preamp_state")
+                && expected.contains_key("gain"),
+            "xair: reopen the gain control"
+        );
+        self.write_verified_preamp(strip, "gain", value, expected, check, true)
+            .await
+    }
+
+    /// Caller holds the same lane as patch, link and preamp-policy writes.
+    async fn write_verified_preamp(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+        publish_gain: bool,
+    ) -> anyhow::Result<Option<(Instant, ParamValue)>> {
+        let scope = self.fresh_preamp_scope(strip).await?;
+        let target = scope.source.preamp()?;
+        let authorize = || {
+            anyhow::ensure!(
+                scope.current(self),
+                "xair: preamp scope or connection changed"
+            );
+            check(&scope.members)
+        };
+        authorize()?;
+        anyhow::ensure!(
+            expected.get("source") == Some(&ParamValue::Text(scope.source.label())),
+            "xair: input source changed; reopen the control"
+        );
+        let prior = expected.get(param);
+        let approval = expected.get(GAIN_SYNC);
+        if expected.len() > 1 {
+            anyhow::ensure!(
+                prior.is_some() && expected.contains_key("xair:preamp_state"),
+                "xair: preamp review incomplete"
+            );
+            for (id, before) in expected {
+                if id != "source" && id != "xair:preamp_state" && id != param && id != GAIN_SYNC {
+                    anyhow::ensure!(
+                        id == "usbreturn" && self.get_param(strip, id).await? == *before,
+                        "xair: preamp context changed; reopen the control"
+                    );
+                }
+            }
+        }
+        let (address, argument) = match (param, &value) {
+            ("gain", ParamValue::Float(db)) if scope.gain => {
+                anyhow::ensure!(
+                    (headamp::GAIN_MIN_DB..=target.max_db).contains(db)
+                        && (db / headamp::GAIN_STEP_DB).fract() == 0.0,
+                    "xair: invalid gain position"
+                );
+                let wire = (db - headamp::GAIN_MIN_DB) / (target.max_db - headamp::GAIN_MIN_DB);
+                (headamp::headamp_gain(target.headamp), OscType::Float(wire))
+            }
+            ("phantom", ParamValue::Bool(on)) if scope.phantom => (
+                headamp::headamp_phantom(target.headamp),
+                codec::bool_arg(*on),
+            ),
+            _ => anyhow::bail!("xair: preamp control unavailable for this source or link"),
+        };
+        let session = self.session().await?.as_ref().unwrap().clone();
+        let read = || scope.values(&session, param, None);
+        let before = read().await?;
+        let index = scope
+            .heads
+            .iter()
+            .position(|&head| head == target.headamp)
+            .ok_or_else(|| anyhow::anyhow!("xair: missing physical preamp"))?;
+        anyhow::ensure!(
+            prior.is_none_or(|v| v == &before[index]),
+            "xair: preamp value changed; reopen the control"
+        );
+        let reviewed = if before.iter().any(|v| v != &before[index]) {
+            Some(scope.gain_revisions(self))
+        } else {
+            None
+        };
+        // Stored scenes carry source alone. Only a reviewed live edit
+        // may collapse unequal gains, and only to a reviewed level.
+        if expected.len() > 1 {
+            anyhow::ensure!(
+                expected.get("xair:preamp_state")
+                    == Some(&ParamValue::Text(scope.descriptor(self, &before)?)),
+                "xair: shared preamp or link changed; reopen the control"
+            );
+        }
+        if reviewed.is_some() {
+            anyhow::ensure!(
+                param == "gain"
+                    && approval == Some(&ParamValue::Bool(true))
+                    && before.contains(&value),
+                "xair: review unequal preamps and choose a gain to match"
+            );
+        } else {
+            anyhow::ensure!(approval.is_none(), "xair: gain match no longer applies");
+        }
+        let direct_receipt = publish_gain && param == "gain" && scope.gain_independent;
+        let receipt = |started, observed: &[ParamValue]| {
+            direct_receipt.then(|| (started, observed[index].clone()))
+        };
+        anyhow::ensure!(
+            self.fresh_preamp_scope(strip).await? == scope,
+            "xair: preamp scope changed; reopen the control"
+        );
+        if expected.contains_key("xair:preamp_state") {
+            scope.confirm_configs(&session, param).await?;
+        }
+        let started = Instant::now();
+        anyhow::ensure!(
+            self.active_source(strip).await? == scope.source && read().await? == before,
+            "xair: preamp scope or value changed; reopen the control"
+        );
+        authorize()?;
+        let desired = vec![value; before.len()];
+        if before == desired {
+            return Ok(receipt(started, &before));
+        }
+        session
+            .send_checked(&address, vec![argument], &|| {
+                authorize()?;
+                if let Some(revisions) = &reviewed {
+                    anyhow::ensure!(
+                        scope.gain_revisions(self) == *revisions,
+                        "xair: linked gain changed before dispatch"
+                    );
+                }
+                Ok(())
+            })
+            .await?;
+        if reviewed.is_some() {
+            // A datagram has left the process. Spend the approval even
+            // when the desk never echoes it or confirmation is cancelled.
+            for &head in &scope.heads {
+                self.preamp_scope.gain_revisions[usize::from(head - 1)]
+                    .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+            }
+        }
+        let mut refresh = RefreshAfterWrite {
+            driver: self,
+            scope: &scope,
+            skip: None,
+        };
+        let confirm = async {
+            // The engine consumes this receipt directly. RefreshAfterWrite
+            // retires an interrupted write. Other callers may discard their
+            // observations, so their physical changes must still invalidate.
+            let publishing = direct_receipt.then_some(&desired[index]);
+            let settle = || scope.values(&session, param, publishing);
+            // Allow one late pre-image. A different edit is never overwritten.
+            let first = settle().await?;
+            if first != desired {
+                anyhow::ensure!(
+                    first
+                        .iter()
+                        .zip(&before)
+                        .zip(&desired)
+                        .all(|((actual, old), new)| actual == new || actual == old),
+                    "unexpected physical preamp change"
+                );
+                tokio::time::sleep(std::time::Duration::from_millis(35)).await;
+                anyhow::ensure!(settle().await? == desired, "gain or phantom did not settle");
+            }
+            anyhow::ensure!(
+                self.fresh_preamp_scope(strip).await? == scope,
+                "preamp route changed"
+            );
+            if expected.contains_key("xair:preamp_state") {
+                scope.confirm_configs(&session, param).await?;
+            }
+            let started = Instant::now();
+            let observed = read().await?;
+            anyhow::ensure!(
+                observed == desired && self.active_source(strip).await? == scope.source,
+                "preamp route or value changed"
+            );
+            authorize()?;
+            Ok::<_, anyhow::Error>(receipt(started, &observed))
+        }
+        .await;
+        if confirm.is_ok() && approval.is_none() {
+            // The engine publishes the independent receipt or refreshes
+            // the addressed value if a shared control needs an extra read.
+            refresh.skip = Some(strip);
+        }
+        confirm.map_err(|e| {
+            anyhow::anyhow!("xair: preamp sent but not confirmed. Check the mixer. {e}")
+        })
     }
 }

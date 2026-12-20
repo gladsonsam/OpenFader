@@ -69,7 +69,9 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       return 'Output relationship changed. Reopen output presets.';
     }
     if (!accessTargetAllowed(target.target) ||
-        !accessFamilyAllowed(AccessFamily.masterDsp)) {
+        !accessFamilyAllowed(AccessFamily.masterDsp) ||
+        (target.surface == 'output_geq' &&
+            !target.controls.every(_accessDestinationAllowed))) {
       return 'Output processing is limited on this device.';
     }
     if (_presetDisposed ||
@@ -148,6 +150,65 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       _outputDraftIdentityError(target) ??
       _outputTargetReadyError(target) ??
       outputGeqDraftError(target);
+
+  @override
+  OutputEqEdit? captureOutputEqEdit(DestinationControlVm control) {
+    final mode = outputEqSelector;
+    if (mode == null ||
+        mode.active == null ||
+        (mode.active != OutputEqKind.graphic && mode.control != control) ||
+        !destinationControlIsCurrent(control)) {
+      return null;
+    }
+    final target = captureOutputGeqDraftTarget();
+    if (target == null) return null;
+    final snapshot = List.of(target.controls);
+    final index = snapshot.indexOf(control);
+    if (index < 0 || control.authority != 'verified') return null;
+    final access = controlAccessEpoch;
+    var busy = false;
+    var closed = false;
+    const changed = 'EQ changed. Select again.';
+    bool current() =>
+        !closed &&
+        access == controlAccessEpoch &&
+        _outputDraftIdentityError(target) == null &&
+        _outputSnapshotError(target, snapshot) == null &&
+        destinationControlIsCurrent(snapshot[index]) &&
+        !_destinationHasPending(control.target);
+
+    return (value) async {
+      if (busy || !current()) {
+        closed = true;
+        return changed;
+      }
+      final row = snapshot[index];
+      if (!row.allowsValue(value)) return 'Unsupported EQ setting.';
+      if (row.value == value) return null;
+      busy = true;
+      DestinationControlVm? receipt;
+      final error = await _sendDestinationControl(
+        row,
+        value,
+        guard: snapshot,
+        onApplied: (applied) => receipt = applied,
+      );
+      final confirmed = receipt;
+      if (error != null ||
+          confirmed == null ||
+          !_sameOutputDomain(row, confirmed)) {
+        closed = true;
+        return error ?? 'EQ readback changed. Check the mixer.';
+      }
+      snapshot[index] = confirmed;
+      busy = false;
+      if (!current()) {
+        closed = true;
+        return changed;
+      }
+      return null;
+    };
+  }
 
   bool _outputCompatible(OutputPresetTarget target, ProcessorPreset preset) =>
       preset.driver == target.driver &&
@@ -297,8 +358,11 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
     String? id, {
     Map<String, double>? draft,
   }) async {
+    final mode = target.surface == 'output_geq'
+        ? mixerProviderPolicy(target.driver).outputEqSelector(target.controls)
+        : null;
     String? draftIdentity() =>
-        draft == null ? null : _outputDraftIdentityError(target);
+        draft == null && mode == null ? null : _outputDraftIdentityError(target);
     final cancellation = _outputRecallCancellation;
     var total = 0;
     var confirmed = 0;
@@ -372,6 +436,15 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         ...fields.where((c) => dependencies.contains(c.id)),
         ...fields.where((c) => !dependencies.contains(c.id)),
       ];
+      // Restore gains first. A cancelled recall never activates a partially
+      // populated graphic curve by switching modes early. Declared
+      // dependencies still lead, as their fields depend on them.
+      if (draft == null &&
+          mode != null &&
+          !dependencies.contains(mode.control.id) &&
+          ordered.remove(mode.control)) {
+        ordered.add(mode.control);
+      }
       total = fields.length;
       if (values.length != total ||
           fields.any(
@@ -404,10 +477,13 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
         final value = (values[field.id] as num).toDouble();
         if (control.value != value) {
           sent++;
+          final guardedEq = mode != null;
+          DestinationControlVm? receipt;
           final error = await _sendDestinationControl(
             control,
             value,
             guard: snapshot,
+            onApplied: guardedEq ? (row) => receipt = row : null,
           );
           if (error != null) throw StateError(error);
           accepted++;
@@ -420,6 +496,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
               .toList();
           final result = live.where((c) => c.id == control.id).firstOrNull;
           if (result == null ||
+              (guardedEq && result != receipt) ||
               result.value != value ||
               !result.available ||
               result.authority != 'verified') {

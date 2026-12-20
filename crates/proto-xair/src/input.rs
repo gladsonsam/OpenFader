@@ -2,6 +2,8 @@
 //! Leaf shapes follow the XR18 firmware OSC map and xair-api-python (MIT).
 //! Firmware behavior varies: source-select reads are not exposed as writes.
 
+use openfader_core::params::{ParamDef, ParamDefault, ParamKind, ParamScope};
+use openfader_core::StripKind;
 use openfader_transport::osc;
 use rosc::{OscMessage, OscType};
 
@@ -12,6 +14,23 @@ pub const RTNSRC_MAX: i32 = 17;
 /// USB-return trim bounds in dB (firmware map + xair-api `usbtrim`).
 pub const RTNTRIM_MIN_DB: f32 = -18.0;
 pub const RTNTRIM_MAX_DB: f32 = 18.0;
+
+/// The stereo Aux and FX returns have a stored USB trim, independent of
+/// the active source. Keep the mono input `trim` scope unchanged.
+pub const RETURN_TRIM_ID: &str = "xair:return_trim";
+/// Firmware parameters.txt, preamp/rtntrim: lin(145) across 36 dB.
+pub const RETURN_TRIM_STEP_DB: f32 = (RTNTRIM_MAX_DB - RTNTRIM_MIN_DB) / 144.0;
+pub(crate) const RETURN_TRIM_DEF: ParamDef = ParamDef {
+    id: RETURN_TRIM_ID,
+    kind: ParamKind::Float,
+    scope: ParamScope::Channel,
+    scopes: &[StripKind::Ret],
+    min: RTNTRIM_MIN_DB,
+    max: RTNTRIM_MAX_DB,
+    unit: "dB",
+    default: ParamDefault::Float(0.0),
+    label: "USB return trim",
+};
 
 /// HPF corner bounds in Hz (firmware map + xair-api `highpassfilter`).
 pub const HPF_MIN_HZ: f32 = 20.0;
@@ -90,6 +109,34 @@ pub fn rtntrim_wire_to_db(v: f32) -> anyhow::Result<f32> {
     Ok(RTNTRIM_MIN_DB + (RTNTRIM_MAX_DB - RTNTRIM_MIN_DB) * v)
 }
 
+/// Validate the native trim detent before both scene preflight and dispatch.
+pub fn return_trim_to_wire(db: f32) -> anyhow::Result<f32> {
+    let wire = rtntrim_db_to_wire(db)?;
+    anyhow::ensure!(
+        (db / RETURN_TRIM_STEP_DB).fract() == 0.0,
+        "USB return trim requires {RETURN_TRIM_STEP_DB} dB steps"
+    );
+    Ok(wire)
+}
+
+pub(crate) fn return_trim_from_msg(msg: &OscMessage) -> anyhow::Result<f32> {
+    let [OscType::Float(wire)] = msg.args.as_slice() else {
+        anyhow::bail!("{}: expected one USB return trim float", msg.addr);
+    };
+    return_trim_db(*wire)
+}
+
+pub(crate) fn return_trim_db(wire: f32) -> anyhow::Result<f32> {
+    let db = rtntrim_wire_to_db(wire)?;
+    // Remove only the roundoff from converting a normalized f32 back to dB.
+    let native = (db / RETURN_TRIM_STEP_DB).round() * RETURN_TRIM_STEP_DB;
+    anyhow::ensure!(
+        (db - native).abs() < 0.0001,
+        "invalid USB return trim step {db} dB"
+    );
+    Ok(native)
+}
+
 /// xair-api `log_set(20, 400, hz)`.
 pub fn hpf_hz_to_wire(hz: f32) -> anyhow::Result<f32> {
     if !hz.is_finite() {
@@ -101,7 +148,7 @@ pub fn hpf_hz_to_wire(hz: f32) -> anyhow::Result<f32> {
     Ok((hz / HPF_MIN_HZ).ln() / (HPF_MAX_HZ / HPF_MIN_HZ).ln())
 }
 
-/// xair-api `log_get(20, 400, v)`, rounded to whole Hz like xair-api (`int(...)`).
+/// Keep the native HPF position distinct. The UI rounds the label.
 pub fn hpf_wire_to_hz(v: f32) -> anyhow::Result<f32> {
     if !v.is_finite() {
         anyhow::bail!("hpf wire value must be finite, got {v}");
@@ -109,7 +156,7 @@ pub fn hpf_wire_to_hz(v: f32) -> anyhow::Result<f32> {
     if !(0.0..=1.0).contains(&v) {
         anyhow::bail!("hpf wire value {v} outside 0..=1");
     }
-    Ok((HPF_MIN_HZ * (v * (HPF_MAX_HZ / HPF_MIN_HZ).ln()).exp()).round())
+    crate::codec::wire_to_log(v, HPF_MIN_HZ, HPF_MAX_HZ, "preamp", "high-pass frequency")
 }
 
 /// Whole-number floats `0..=17` become the wire int (`U01 + index`).

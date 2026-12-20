@@ -1,4 +1,5 @@
 import 'inline_feedback.dart';
+
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -10,23 +11,21 @@ import '../core/output_presets.dart';
 import '../core/output_processing.dart';
 import '../ui/console.dart';
 
-/// Draw and Flat both open a captured local draft. Only Apply can send writes.
+/// Flat and freehand edits share the same local draft. Only Apply writes.
 class OutputGeqDraftActions extends StatelessWidget {
   final OutputProcessingStore store;
   const OutputGeqDraftActions({super.key, required this.store});
 
-  void _open(BuildContext context, bool flat) {
+  void _open(BuildContext context) {
     final target = store.captureOutputGeqDraftTarget();
     if (target == null) {
-      InlineFeedbackScope.show(context,
-          'Wait for verified Graphic EQ settings and an unlocked output.');
+      InlineFeedbackScope.show(context, 'Graphic EQ unavailable');
       return;
     }
     showConsoleDialog<void>(
       context,
       barrierDismissible: false,
-      builder: (_) =>
-          _OutputGeqEditor(store: store, target: target, flat: flat),
+      builder: (_) => _OutputGeqEditor(store: store, target: target),
     );
   }
 
@@ -34,35 +33,17 @@ class OutputGeqDraftActions extends StatelessWidget {
   Widget build(BuildContext context) =>
       InlineFeedbackScope(expand: false, builder: _build);
 
-  Widget _build(BuildContext context) => ConsoleActionGroup(
-        children: [
-          ConsoleButton(
-            onPressed: () => _open(context, false),
-            icon: Icons.gesture,
-            label: 'Draw',
-          ),
-          ConsoleButton(
-            onPressed: outputGeqBands(store.outputProcessingControls
-                        .where((c) => c.target == store.outputProcessingTarget))
-                    .every((c) => c.allowsValue(0))
-                ? () => _open(context, true)
-                : null,
-            icon: Icons.horizontal_rule,
-            label: 'Flat',
-          ),
-        ],
+  Widget _build(BuildContext context) => ConsoleButton(
+        onPressed: () => _open(context),
+        icon: Icons.gesture,
+        label: 'Draw',
       );
 }
 
 class _OutputGeqEditor extends StatefulWidget {
   final OutputProcessingStore store;
   final OutputPresetTarget target;
-  final bool flat;
-  const _OutputGeqEditor({
-    required this.store,
-    required this.target,
-    required this.flat,
-  });
+  const _OutputGeqEditor({required this.store, required this.target});
   @override
   State<_OutputGeqEditor> createState() => _OutputGeqEditorState();
 }
@@ -80,7 +61,9 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
   String? _invalid;
   String? _message;
   bool get _editable => !_applying && !_finished && _invalid == null;
-  bool get _canFlat => _bands.every((c) => c.allowsValue(0));
+  bool get _canFlat =>
+      _gains.any((v) => v != 0) && _bands.every((c) => c.allowsValue(0));
+  bool get _changed => _bands.indexed.any((e) => e.$2.value != _gains[e.$1]);
 
   @override
   void initState() {
@@ -89,7 +72,6 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
     _gains = [for (final band in _bands) band.value!];
     _min = _bands.map((c) => c.min!).reduce(math.min);
     _max = _bands.map((c) => c.max!).reduce(math.max);
-    if (widget.flat && _canFlat) _gains.fillRange(0, _gains.length, 0);
     widget.store.addListener(_observe);
   }
 
@@ -142,7 +124,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
   }
 
   Future<void> _apply() async {
-    if (!_editable) return;
+    if (!_editable || !_changed) return;
     final error = widget.store.outputGeqDraftTargetError(widget.target);
     if (error != null) {
       setState(() => _invalid = error);
@@ -156,8 +138,9 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
     setState(() {
       _applying = false;
       _finished = true;
-      _message = result.error ??
-          '${result.confirmed} of ${result.total} gains verified by mixer readback.';
+      _message =
+          result.error ??
+          '${result.confirmed} of ${result.total} bands verified.';
     });
   }
 
@@ -165,12 +148,19 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final band = _bands[_selected];
+    final members = _bands.expand((b) => b.members).toSet();
+    final linked = members.length > 1;
+    final scope = linked
+        ? members
+              .map((key) => widget.store.outputTargets[key] ?? key)
+              .join(' + ')
+        : widget.target.name;
     return PopScope(
       canPop: !_applying,
       child: ConsoleDialog(
         scrollable: false,
         maxWidth: 760,
-        title: '${widget.target.name}, Graphic EQ draft',
+        title: '$scope, Graphic EQ draft',
         content: SizedBox(
           width: 760,
           child: SingleChildScrollView(
@@ -195,8 +185,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                         constraints.maxHeight,
                       );
                       return Semantics(
-                        label:
-                            'Local Graphic EQ curve. Use the band selector and gain slider to adjust individual bands.',
+                        label: 'Local Graphic EQ curve. Use the band selector and gain slider to adjust individual bands.',
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onPanStart: _editable
@@ -255,7 +244,8 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                   textAlign: TextAlign.center,
                 ),
                 GestureDetector(
-                  onDoubleTap: _editable &&
+                  onDoubleTap:
+                      _editable &&
                           numericResetValue(band.min!, band.max!) != null
                       ? () => _setSelectedGain(0)
                       : null,
@@ -268,12 +258,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                     onChanged: _editable ? _setSelectedGain : null,
                   ),
                 ),
-                if (_applying) ...[
-                  const LinearProgressIndicator(),
-                  const Text(
-                    'Applying serially and waiting for verified mixer readback…',
-                  ),
-                ],
+                if (_applying) const LinearProgressIndicator(),
                 if (_invalid != null || _message != null)
                   Text(
                     _invalid ?? _message!,
@@ -311,7 +296,7 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
           ConsoleButton(
             variant: ConsoleButtonVariant.primary,
             size: ConsoleButtonSize.regular,
-            onPressed: _editable ? _apply : null,
+            onPressed: _editable && _changed ? _apply : null,
             label: 'Apply',
           ),
         ],

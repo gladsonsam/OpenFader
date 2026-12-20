@@ -1,7 +1,9 @@
 import 'dart:async';
 // Shell adapter: scenes responsibility. The shell owns polling.
 import '../engine.dart';
+import '../core/layer_action.dart';
 import '../core/scenes_store.dart';
+import '../state/app_store.dart' show SceneInputRecall;
 import 'store_adapter.dart';
 import 'native_library_store.dart';
 
@@ -15,17 +17,32 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool _busy = false;
   String? _status;
   int _runId = 0;
+  int _surfaceRevision = 0;
+  LocalRecallNotice? _recallNotice;
+  Object? _noticeOwner;
   Object? _pendingContext;
 
+  Object get _mixer => (engine.session, engine.syncEpoch, engine.driver,
+      engine.clientId, app.controlAccessEpoch);
   Object get _context => (engine.session, _show, _newShow);
   bool get _canRun => !isDisposed && !_busy && !nativeBusy && online && app.libraryWritable;
 
   @override
   Object get actionContext => (
         _context,
+        _runId,
+        _surfaceRevision,
+        engine.clientId,
+        engine.syncEpoch,
+        engine.driver,
+        engine.linkIp,
         app.libraryGeneration,
+        app.controlAccessEpoch,
         show,
         engine.localLibrary?.revision,
+        engine.localLibrary?.guardedRecall,
+        engine.localLibrary?.deleteEmptyShow,
+        engine.clientPolicy?.allowRecall,
         engine.scenes,
         engine.shows
       );
@@ -34,8 +51,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool validateActionContext(Object captured) {
     if (isDisposed) return false;
     if (!_canRun || captured != actionContext) {
-      _status = 'Scene action cancelled: the connection, selection, or '
-          'library changed. Review the target and try again.';
+      _status = 'Selection or library changed. Choose the scene again.';
       notifyListeners();
       return false;
     }
@@ -45,20 +61,77 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   @override
   bool get busy => _busy || nativeBusy || app.libraryResetting || app.libraryActive;
 
+  // Preserve the layout while our own operation is pending. A native
+  // refresh must not reveal inactive buttons in a read-only library.
+  @override
+  bool get showLibraryActions => online || _busy;
+
+  @override
+  String? get libraryDescription {
+    if (engine.clientPolicy?.waiting == true) return 'Waiting for permissions';
+    if (engine.clientPolicy?.allowsSharedChanges == false) {
+      return 'Read only · Server permissions';
+    }
+    if (app.blockedAccess.isNotEmpty) return 'Read only · Access limits';
+    if (app.libraryPending) return 'Read only · Change unconfirmed';
+    final library = engine.localLibrary;
+    if (library == null) return 'Read only · Library status unknown';
+    return switch (library.status) {
+      LocalLibraryHealth.error => 'Read only · Library unavailable',
+      LocalLibraryHealth.uncertain => 'Read only · Changes unconfirmed',
+      LocalLibraryHealth.ready when !engine.connected => 'Read only · Mixer offline',
+      LocalLibraryHealth.ready =>
+        library.mode == LocalLibraryMode.memory ? 'Session only' : null,
+    };
+  }
+
   @override
   String? get status {
     // Global errors remain visible as separate context, never evidence for
     // the outcome of a particular library request.
     final error = app.visibleError;
     if (error.isEmpty) return _status;
-    return _status == null ? error : 'Engine/transport: $error\n$_status';
+    return _status == null ? error : '$error\n$_status';
   }
 
-  void _finish(String message) {
+  @override
+  LocalRecallNotice? get recallNotice =>
+      _noticeOwner == _mixer ? _recallNotice : null;
+
+  @override
+  void dismissRecallNotice() {
+    if (isDisposed || recallNotice?.pending != false) return;
+    _recallNotice = null;
+    notifyListeners();
+  }
+
+  // The shared shell keeps Stop reachable across tabs. When that surface
+  // goes away, retire any open review and stop only its active full recall.
+  void suspendRecall() {
+    if (isDisposed) return;
+    _surfaceRevision++;
+    if (canStopRecall) {
+      stopRecall();
+    } else {
+      notifyListeners();
+    }
+  }
+
+  void _finish(String message, {bool warning = true}) {
     _runId++;
     _busy = false;
     _pendingContext = null;
-    _status = message;
+    if (_recallNotice?.pending == true) {
+      if (_noticeOwner != _mixer) {
+        message = 'Previous recall unconfirmed · Check the mixer.';
+        warning = true;
+        _noticeOwner = _mixer;
+      }
+      _recallNotice = (text: message, pending: false, warning: warning);
+      _status = null;
+    } else {
+      _status = message;
+    }
     if (!isDisposed) notifyListeners();
   }
 
@@ -67,8 +140,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     if (!engine.connected || _pendingContext != _context) {
       app.cancelLocalLibraryOperations(this,
           'Connection or selection changed while waiting for the library result.');
-      _finish('Connection or selection changed. The scene operation result '
-          'is unconfirmed; it may already have taken effect.');
+      _finish(_recallNotice?.pending == true
+          ? 'Recall unconfirmed · Check the mixer.'
+          : 'Scene change unconfirmed · Check the library.');
     }
   }
 
@@ -82,27 +156,48 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     notifyListeners();
     final result = await app.mutateLocalLibrary(action,
         expectedRevision: revision, owner: this);
-    if (!isDisposed && run == _runId) _finish(result.message);
+    if (!isDisposed && run == _runId) {
+      _finish(result.committed && result.result?.mode == LocalLibraryMode.memory
+          ? 'Saved for this session only.'
+          : result.message);
+    }
   }
 
-  Future<void> _recall(String command, String pending, String requested) async {
-    if (!_canRun) return;
+  Future<void> _recall(String name, {int? number, String? show}) async {
+    if (!_canRun || fullRecallUnavailable != null) return;
+    final scene = LocalRecallTarget(engine.localLibrary!.revision, name,
+        number: number, show: show);
+    final target = number == null
+        ? '“$name” in “$show”'
+        : 'Snapshot ${number.toString().padLeft(3, '0')}';
     final run = ++_runId;
+    final captured = actionContext;
+    bool current() => !isDisposed && run == _runId && !nativeBusy &&
+        captured == actionContext;
     _busy = true;
     _pendingContext = _context;
-    _status = pending;
+    _status = null;
+    _noticeOwner = _mixer;
+    _recallNotice = (text: 'Recalling $target…', pending: true, warning: false);
     notifyListeners();
     try {
-      final error = await app.requestLocalLibraryRecall(command, this);
+      final result = await app.requestLocalLibraryRecall(scene, this, current);
       if (!isDisposed && run == _runId) {
-        _finish(error == null
-            ? requested
-            : '$error The mixer may have changed; its state is unverified.');
+        final locks = switch (result.overrides) {
+          0 => '',
+          1 => ' · 1 lock overridden',
+          final n => ' · $n locks overridden',
+        };
+        _finish(switch (result.status) {
+          LocalRecallStatus.success => '$target · Recall sent$locks',
+          LocalRecallStatus.refused => 'Recall refused · ${result.message}',
+          LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
+          LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
+        }, warning: result.status != LocalRecallStatus.success || result.overrides > 0);
       }
-    } catch (error) {
+    } catch (_) {
       if (!isDisposed && run == _runId) {
-        _finish(
-            'Recall result unconfirmed; the mixer may have changed: $error');
+        _finish('Recall unconfirmed. Check the mixer.');
       }
     }
   }
@@ -131,14 +226,77 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   List<String> get showScenes => engine.shows[show] ?? const [];
 
   @override
+  bool get showOrderSupported => engine.localLibrary?.moveNamed == true;
+
+  @override
+  bool get canDeleteEmptyShow {
+    final selected = show;
+    return _canRun && engine.localLibrary?.deleteEmptyShow == true &&
+        selected != null && selected.trim().isNotEmpty &&
+        selected.trim() == selected && engine.shows[selected]?.isEmpty == true;
+  }
+
+  @override
+  void deleteEmptyShow(String name, Object captured) {
+    if (!validateActionContext(captured) || name != show || !canDeleteEmptyShow) {
+      return;
+    }
+    unawaited(_mutate(LocalLibraryAction.deleteEmptyShow(name),
+        'Deleting empty show…'));
+  }
+
+  @override
   String? get show => _newShow
       ? null
       : engine.shows.containsKey(_show)
           ? _show
-          : shows.firstOrNull;
+          : engine.shows.keys.firstOrNull;
+
+  // Each shows event already includes all scene names. Switching between
+  // these lists neither queries the mixer nor grants permission to recall.
+  @override
+  bool get canBrowseShows => !isDisposed && !busy &&
+      app.blockedAccess.isEmpty && engine.clientPolicy?.waiting != true &&
+      engine.shows.isNotEmpty;
 
   @override
   bool get online => engine.connected && app.libraryWritable;
+  @override
+  bool get canRecall => online && engine.clientPolicy?.allowRecall != false;
+
+  @override
+  String? get fullRecallUnavailable {
+    if (!canRecall) return 'Restricted';
+    if (engine.localLibrary?.guardedRecall != true) return 'Update host';
+    if (engine.syncEpoch == null || engine.driver.isEmpty) return 'Waiting for sync';
+    return null;
+  }
+
+  @override
+  bool get canStopRecall => !isDisposed && _busy && app.canStopLocalRecall(this);
+
+  @override
+  void stopRecall() {
+    if (!canStopRecall) return;
+    _recallNotice = (text: 'Stopping recall…', pending: true, warning: false);
+    app.stopLocalRecall(this);
+  }
+
+  @override
+  Future<SceneRecallMenu> sceneControls(String name, Object captured, {int? number}) {
+    bool current() => _canRun && canRecall && captured == actionContext &&
+        (number == null
+            ? showScenes.contains(name)
+            : entries.any((s) => s.number == number && s.name == name));
+    if (!current()) {
+      return Future.value(const SceneRecallMenu.disabled('Scene changed.'));
+    }
+    return app.inspectSceneControls(
+        name: name,
+        number: number,
+        show: number == null ? show : null,
+        visible: current);
+  }
 
   // The 001..999 range is the OpenFader engine library, not native mixer capacity.
 
@@ -162,17 +320,13 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     }
     name = name.trim();
     unawaited(_mutate(LocalLibraryAction.save(slot, name),
-        'Saving snapshot $slot… Awaiting a correlated engine commit result.'));
+        'Saving snapshot $slot…'));
   }
 
   @override
   void recall(int number) {
-    if (!engine.scenes.any((s) => s.number == number)) return;
-    unawaited(_recall(
-        Cmds.sceneRecall(number),
-        'Requesting snapshot $number recall…',
-        'Snapshot $number recall requested. Completion and mixer value '
-            'verification are unavailable here.'));
+    final entry = engine.scenes.where((s) => s.number == number).singleOrNull;
+    if (entry != null) unawaited(_recall(entry.name, number: number));
   }
 
   @override
@@ -180,29 +334,31 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     name = name.trim();
     if (name.isEmpty || !engine.scenes.any((s) => s.number == number)) return;
     unawaited(_mutate(LocalLibraryAction.rename(number, name),
-        'Renaming snapshot $number… Awaiting a correlated engine commit result.'));
+        'Renaming snapshot $number…'));
   }
 
   @override
   void remove(int number) {
     if (!engine.scenes.any((s) => s.number == number)) return;
     unawaited(_mutate(LocalLibraryAction.delete(number),
-        'Deleting snapshot $number… Awaiting a correlated engine commit result.'));
+        'Deleting snapshot $number…'));
   }
 
   @override
   void clearAll() {
     if (engine.scenes.isEmpty) return;
     unawaited(_mutate(const LocalLibraryAction.clearNumbered(),
-        'Clearing snapshots… Awaiting a correlated engine commit result.'));
+        'Clearing snapshots…'));
   }
 
   @override
-  void selectShow(String show) {
-    if (isDisposed || _busy) return;
+  void selectShow(String show, Object captured) {
+    if (!canBrowseShows || captured != actionContext ||
+        !engine.shows.containsKey(show)) {
+      return;
+    }
     _newShow = false;
     _show = show;
-    send(Cmds.listShows());
     notifyListeners();
   }
 
@@ -214,8 +370,8 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   @override
-  bool captureWillOverwrite(String name) =>
-      engine.shows[show ?? name]?.contains(name) ?? false;
+  bool captureWillOverwrite(String name, {required String inShow}) =>
+      engine.shows[inShow]?.contains(name) ?? false;
 
   @override
   void captureShow(String name) {
@@ -225,7 +381,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
     _newShow = false;
     _show = selected;
     unawaited(_mutate(LocalLibraryAction.capture(selected, name),
-        'Capturing “$name” in “$selected”… Awaiting a correlated engine commit result.'));
+        'Capturing “$name”…'));
   }
 
   @override
@@ -235,11 +391,27 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
         !(engine.shows[selected]?.contains(name) ?? false)) {
       return;
     }
-    unawaited(_recall(
-        Cmds.recallScene(selected, name),
-        'Requesting recall of “$selected” / “$name”…',
-        'Recall requested for “$selected” / “$name”. '
-            'Completion and mixer value verification are unavailable here.'));
+    unawaited(_recall(name, show: selected));
+  }
+
+  @override
+  void moveScene(String name, int index, Object captured) {
+    if (!validateActionContext(captured) || !showOrderSupported) return;
+    final selected = show;
+    final order = showScenes;
+    final from = order.indexOf(name);
+    if (selected == null ||
+        selected.trim().isEmpty ||
+        order.any((scene) => scene.trim().isEmpty) ||
+        order.toSet().length != order.length ||
+        from < 0 ||
+        index < 0 ||
+        index >= order.length ||
+        from == index) {
+      return;
+    }
+    unawaited(_mutate(LocalLibraryAction.moveNamed(selected, order, from, index),
+        'Moving scene…'));
   }
 
   @override
@@ -250,6 +422,6 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       return;
     }
     unawaited(_mutate(LocalLibraryAction.deleteNamed(selected, name),
-        'Deleting “$selected” / “$name”… Awaiting a correlated engine commit result.'));
+        'Deleting “$name”…'));
   }
 }

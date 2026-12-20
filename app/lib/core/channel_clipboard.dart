@@ -23,12 +23,9 @@ bool channelProcessingField(String field) =>
     RegExp(r'^eq[1-8]_on$').hasMatch(field);
 
 const channelProcessingScope =
-    'EQ / high-pass filter, gate and compressor settings, including enable flags, '
-    'where advertised for this channel family. Inactive settings stay unchanged.';
+    'Copies available EQ, high-pass, gate and compressor settings, including on/off switches.';
 const channelProcessingExclusions =
-    'Identity (name, icon, color), trim, polarity, mic preamp gain / 48V, source '
-    'routing, stereo link, levels, pan, mute / solo, sends and assignments stay unchanged. '
-    'Paste All is unavailable: the provider has no complete guarded channel contract.';
+    'Preamp, routing, channel identity and mix stay unchanged.';
 
 /// Captured once when the footer opens. Navigation never substitutes a channel.
 class ChannelProcessingTarget {
@@ -38,12 +35,33 @@ class ChannelProcessingTarget {
       : blocks = List.unmodifiable(blocks);
 }
 
+typedef ProcessingChange = ({String label, String? before, String? after});
+typedef ProcessingChanges = ({
+  String target,
+  bool shared,
+  List<ProcessingChange> rows,
+});
+
 /// Opaque, store-owned proposal. Its destination block and clipboard are frozen
 /// before confirmation. Reusing a proposal is rejected even after a failure.
 class ChannelProcessingPaste {
   final String source, destination;
-  final int settings;
-  const ChannelProcessingPaste(this.source, this.destination, this.settings);
+  final List<ProcessingChanges> groups;
+  final bool inactive;
+  ChannelProcessingPaste(this.source, this.destination,
+      {required List<ProcessingChanges> groups, required this.inactive})
+      : groups = List.unmodifiable(groups);
+
+  int get settings => groups.fold(0, (sum, group) => sum + group.rows.length);
+
+  String get status {
+    final text = switch (settings) {
+      0 => 'No changes',
+      1 => '1 change verified',
+      _ => '$settings changes verified',
+    };
+    return inactive ? '$text · Inactive settings unchanged' : text;
+  }
 }
 
 abstract class ChannelClipboardStore implements Listenable {

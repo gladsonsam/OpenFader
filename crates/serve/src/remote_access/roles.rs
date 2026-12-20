@@ -1,0 +1,184 @@
+//! Owner-only grants follow authenticated identities across WebSockets.
+//! No client IDs or grants survive revocation or a server restart. Only
+//! the default for a newly authenticated identity lives on disk.
+
+use super::{matches_secret, Client, RecorderPermit, RemoteAccess, State};
+use openfader_engine::{engine::HostGrant, Engine};
+use serde_json::{json, Value};
+use std::{io::ErrorKind, path::PathBuf};
+
+impl State {
+    pub(super) fn initial_grant(&self) -> HostGrant {
+        if self.read_only_default {
+            HostGrant::read_only()
+        } else {
+            HostGrant::full()
+        }
+    }
+}
+
+impl RemoteAccess {
+    pub(crate) fn with_access_marker(mut self, path: PathBuf) -> anyhow::Result<Self> {
+        self.state.get_mut().unwrap().read_only_default = match std::fs::symlink_metadata(&path) {
+            Ok(_) => true,
+            Err(e) if e.kind() == ErrorKind::NotFound => false,
+            Err(e) => return Err(e.into()),
+        };
+        self.access_marker = Some(path);
+        Ok(self)
+    }
+
+    // Existence alone selects read-only, so a failed or partial file write
+    // cannot accidentally upgrade a new client on startup.
+    fn set_default(&self, state: &mut State, read_only: bool) -> anyhow::Result<()> {
+        if state.read_only_default == read_only {
+            return Ok(());
+        }
+        if let Some(path) = &self.access_marker {
+            let parent = path
+                .parent()
+                .ok_or_else(|| anyhow::anyhow!("Invalid server settings path"))?;
+            if read_only {
+                std::fs::create_dir_all(parent)?;
+                std::fs::File::create_new(path)?.sync_all()?;
+            } else {
+                std::fs::remove_file(path)?;
+            }
+            #[cfg(unix)]
+            std::fs::File::open(parent)?.sync_all()?;
+        }
+        state.read_only_default = read_only;
+        state.access_revision += 1;
+        Ok(())
+    }
+
+    pub(crate) fn bind_actor(&self, id: &str, actor: &str, engine: &Engine) -> bool {
+        // Serialize binding with revocation, replacement and issuance. The
+        // socket's inbound loop is started only after this succeeds.
+        let mut state = self.state.lock().unwrap();
+        let Some(client) = state.clients.get_mut(id) else {
+            return false;
+        };
+        if !engine.set_host_grant(actor, &client.grant) {
+            return false;
+        }
+        client.actors.insert(actor.to_owned());
+        true
+    }
+
+    pub(crate) fn unbind_actor(&self, id: &str, actor: &str) {
+        if let Some(client) = self.state.lock().unwrap().clients.get_mut(id) {
+            client.actors.remove(actor);
+        }
+    }
+
+    pub(crate) fn recorder_permit(&self, token: &str) -> Option<RecorderPermit> {
+        let state = self.state.lock().unwrap();
+        if !state.enabled {
+            return None;
+        }
+        let client = state
+            .clients
+            .values()
+            .find(|client| matches_secret(&client.token, token) && client.grant.is_full())?;
+        Some(RecorderPermit(std::sync::Arc::downgrade(
+            &client.recorder_grant,
+        )))
+    }
+
+    pub(crate) fn client_access(&self, engine: &Engine) -> Value {
+        let state = self.state.lock().unwrap();
+        let mut ids = state.clients.keys().collect::<Vec<_>>();
+        ids.sort_unstable();
+        let catalogue = engine.control_catalogue();
+        let clients = ids
+            .iter()
+            .map(|&id| {
+                let Client { grant, actors, .. } = &state.clients[id];
+                let stale = grant.stale(engine);
+                let role = if grant.is_full() {
+                    "full"
+                } else if grant.selection().is_empty() || stale {
+                    "read_only"
+                } else {
+                    "musician"
+                };
+                json!({"id":id, "role":role, "stale":stale, "connections":actors.len(),
+                "strips":if stale {&[]} else {grant.selection()}})
+            })
+            .collect::<Vec<_>>();
+        json!({"clients":ids,"access":{
+            "revision":state.access_revision,
+            "default":if state.read_only_default {"read_only"} else {"full"},
+            "persistent":self.access_marker.is_some(),
+            "catalogue":catalogue,
+            "clients":clients
+        }})
+    }
+
+    pub(crate) fn update_access(&self, engine: &Engine, body: &Value) -> anyhow::Result<()> {
+        let mut state = self.state.lock().unwrap();
+        anyhow::ensure!(
+            body["revision"].as_u64() == Some(state.access_revision),
+            "Client access changed. Reopen the editor."
+        );
+        let role = body["role"].as_str().unwrap_or("");
+        if body["scope"] == "default" {
+            anyhow::ensure!(
+                body["confirmed"] == true
+                    && matches!(role, "full" | "read_only")
+                    && body.get("client_id").is_none(),
+                "Confirm access for new clients."
+            );
+            return self.set_default(&mut state, role == "read_only");
+        }
+        anyhow::ensure!(body["scope"] == "client", "Invalid client scope.");
+        let id = body["client_id"].as_str().unwrap_or("");
+        anyhow::ensure!(
+            state.clients.contains_key(id),
+            "Client no longer authorized."
+        );
+        let grant = match role {
+            "full" if body["confirmed"] == true => HostGrant::full(),
+            "read_only" => HostGrant::read_only(),
+            "musician" => {
+                let driver = body["driver"].as_str().unwrap_or("");
+                let epoch = body["epoch"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("Missing mixer session."))?;
+                let strips = body["strips"]
+                    .as_array()
+                    .ok_or_else(|| anyhow::anyhow!("Missing strip selection."))?
+                    .iter()
+                    .map(|s| {
+                        s.as_str()
+                            .map(str::to_owned)
+                            .ok_or_else(|| anyhow::anyhow!("Invalid strip key."))
+                    })
+                    .collect::<anyhow::Result<Vec<_>>>()?;
+                engine.personal_grant(driver, epoch, strips)?
+            }
+            _ => anyhow::bail!("Invalid or unconfirmed client role."),
+        };
+        if !grant.is_full() && !state.read_only_default {
+            anyhow::ensure!(
+                body["protect_new"] == true,
+                "Confirm that new clients will start read-only."
+            );
+            self.set_default(&mut state, true)?;
+        }
+        let client = state
+            .clients
+            .get_mut(id)
+            .expect("authenticated under this lock");
+        if !grant.is_full() {
+            client.recorder_grant = std::sync::Arc::new(());
+        }
+        client
+            .actors
+            .retain(|actor| engine.set_host_grant(actor, &grant));
+        client.grant = grant;
+        state.access_revision += 1;
+        Ok(())
+    }
+}

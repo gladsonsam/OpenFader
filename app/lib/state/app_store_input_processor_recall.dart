@@ -1,5 +1,20 @@
 part of 'app_store.dart';
 
+class _InputProcessorPlan {
+  final ProcessorPresetTarget target;
+  final ProcessorPreset preset;
+  final bool clipboard;
+  final Map<String, dynamic> snapshot;
+  final List<String> changes;
+  const _InputProcessorPlan(
+    this.target,
+    this.preset,
+    this.clipboard,
+    this.snapshot,
+    this.changes,
+  );
+}
+
 extension _InputProcessorRecall on _AppStorePresets {
   int _presetFieldOrder(String field) {
     if (field.endsWith('_mode') || field == 'comp_auto') return 0;
@@ -8,134 +23,253 @@ extension _InputProcessorRecall on _AppStorePresets {
     return 2;
   }
 
-  Future<ProcessorPresetResult> _recallInputProcessor(
-    ProcessorPresetTarget target, {
-    String? id,
-    ProcessorPreset? clipboard,
-  }) async {
+  // Hold the local processor only for a read or an approved run. The user
+  // can leave a review open without reserving either input indefinitely.
+  _PresetRecall _beginInputProcessor(ProcessorPresetTarget target) {
     final unavailable = _presetReadyError(target);
-    if (unavailable != null) {
-      return ProcessorPresetResult(error: unavailable, confirmed: 0, total: 0);
-    }
-    final recall = _PresetRecall(target, _presetGeneration);
-    recall.observed.addAll({
-      for (final entry
-          in (_maps.confirmed[target.channel] ?? <String, Object>{}).entries)
-        if (entry.key == 'link' ||
-            _presetProcessorField(target.kind, entry.key))
-          entry.key: entry.value,
-    });
-    final slot = (target.channel, target.kind);
-    _presetRecalls[slot] = recall;
-    for (final field in engine.supportedParams) {
-      if (_presetProcessorField(target.kind, field)) {
-        _coalescer.cancel('param:${target.channel}:$field');
+    if (unavailable != null) throw StateError(unavailable);
+    final pair = _presetPairs[target];
+    final recall = _PresetRecall(target, _presetGeneration, pair: pair);
+    _trackInputRecall(recall);
+    return recall;
+  }
+
+  void _trackInputRecall(_PresetRecall recall) {
+    final target = recall.target;
+    final pair = recall.pair;
+    for (final ch in [target.channel, if (pair != null) pair.channel]) {
+      recall.valuesFor(ch).addAll({
+        for (final entry in (_maps.confirmed[ch] ?? <String, Object>{}).entries)
+          if (entry.key == 'link' || recall.contains(entry.key))
+            entry.key: entry.value,
+      });
+      for (final field in engine.supportedParams) {
+        if (recall.contains(field)) _coalescer.cancel('param:$ch:$field');
       }
     }
+    _presetRecalls[(target.channel, target.kind)] = recall;
     _notifyPresetRecall();
-    var confirmed = 0;
-    var total = 0;
-    var attempted = 0;
-    final skipped = <String>[];
-    try {
-      var snapshot = await _inputProcessorStep(recall);
-      _validateInputSnapshot(target, snapshot);
-      final preset = await Future.any<ProcessorPreset>([
-        clipboard != null
-            ? Future.value(clipboard)
-            : _findProcessorPreset(target, id!),
-        recall.stopped.future.then((error) => throw StateError(error)),
-      ]);
-      total = preset.values.length;
-      if (!_presetCompatible(target, preset)) {
-        throw StateError('Copy a compatible input processor first.');
+  }
+
+  void _endInputProcessor(_PresetRecall recall) {
+    final slot = (recall.target.channel, recall.target.kind);
+    if (identical(_presetRecalls[slot], recall)) _presetRecalls.remove(slot);
+    if (!_presetDisposed) {
+      _invalidateDerived();
+      _notifyPresetRecall();
+    }
+  }
+
+  Future<void> _checkProcessorSource(
+    ProcessorPresetTarget target,
+    ProcessorPreset source,
+    bool clipboard,
+  ) async {
+    if (clipboard) {
+      if (!identical(source, _inputClipboard) ||
+          _inputClipboardDomain != _inputFieldDomain(target)) {
+        throw StateError('Clipboard changed. Copy again.');
       }
-      var error = _presetRecallError(recall);
+    } else {
+      final saved = await _findProcessorPreset(target, source.id);
+      if (saved.updatedAt != source.updatedAt ||
+          saved.name != source.name ||
+          !mapEquals(saved.values, source.values)) {
+        throw StateError('Preset changed. Reopen presets.');
+      }
+    }
+    if (!_presetCompatible(target, source) ||
+        _presetFields(target)
+            .any((field) => !source.values.containsKey(field))) {
+      throw StateError('Preset does not match this processor.');
+    }
+    // Refuse an incompatible preset before dispatching even its first field.
+    for (final entry in source.values.entries) {
+      final error = _presetValueError(
+        target,
+        entry.key,
+        entry.value,
+        saved: source.values,
+      );
       if (error != null) throw StateError(error);
-      final fields = _presetFields(target);
-      if (fields.any((field) => !preset.values.containsKey(field))) {
-        throw StateError(
-            'This preset does not contain every setting required by this processor.');
-      }
-      // Validate EVERY saved field before issuing a single command. Saved
-      // values are never silently clamped or dropped when capabilities differ.
-      for (final entry in preset.values.entries) {
-        error = _presetValueError(target, entry.key, entry.value);
-        if (error != null) throw StateError(error);
-      }
-      for (final key in _maps.pending.keys) {
-        final edit = ps.splitKey(key);
-        if (edit != null &&
-            edit.ch == target.channel &&
-            _presetProcessorField(target.kind, edit.id)) {
-          throw StateError(
-              'Wait for the current processor changes to be confirmed.');
-        }
-      }
-      final ordered = preset.values.keys.toList()
-        ..sort((a, b) {
-          final order = _presetFieldOrder(a).compareTo(_presetFieldOrder(b));
-          return order == 0 ? a.compareTo(b) : order;
-        });
-      for (final field in ordered) {
-        error = _presetRecallError(recall);
-        if (error != null) throw StateError(error);
-        error = _presetValueError(target, field, preset.values[field]);
-        if (error != null) throw StateError(error);
-        if (mixerProviderPolicy(target.driver)
-            .skipRecalledField(field, preset.values)) {
-          skipped.add(field);
-          continue;
-        }
-        // Cancel any held callback defensively; readiness already rejected
-        // unconfirmed edits before taking this processor's write lock.
-        _coalescer.cancel('param:${target.channel}:$field');
-        final value = preset.values[field]!;
-        final row =
-            (snapshot['rows'] as List).firstWhere((r) => r['id'] == field);
-        if (ps.valuesEqual(row['value'], value)) {
-          // A no-op is verified by the captured provider state. Revalidate
-          // its whole block without writing an unchanged desk setting.
-          snapshot = await _inputProcessorStep(recall, snapshot: snapshot);
+    }
+  }
+
+  String _processorDelta(
+    String field,
+    Map<String, Object> current,
+    Map<String, Object> desired,
+  ) {
+    final change = _describeChange(field, current, desired);
+    if (change.before != null && change.after != null) {
+      return '${change.label} ${change.before} → ${change.after}';
+    }
+    return '1 change · ${change.label}';
+  }
+
+  ProcessingChange _describeChange(
+    String field,
+    Map<String, Object> current,
+    Map<String, Object> desired,
+  ) {
+    final label = switch (field) {
+      'comp_auto' => 'Auto',
+      'eq_on' => 'EQ',
+      'hpf_on' => 'High pass',
+      'comp_on' => 'Compressor',
+      'gate_on' => 'Gate',
+      'gate_filter_on' => 'Gate filter',
+      'comp_filter_on' => 'Compressor filter',
+      _ => _presetSettingLabel(field),
+    };
+    String? describe(Map<String, Object> values) {
+      final value = values[field];
+      if (value is bool) return value ? 'On' : 'Off';
+      if (value is! num) return null;
+      final meta = parameterPresentation(engine.parameterMetadata[field], (id) {
+        final dependency = values[id];
+        return dependency is num ? dependency.toDouble() : null;
+      });
+      if (meta == null || meta['available'] == false) return null;
+      final steps = parameterChoices(meta);
+      final index = parameterStepIndex(steps, value.toDouble());
+      if (index >= 0) return steps[index].label;
+      final special = parameterValueLabel(meta, value.toDouble());
+      if (special != null) return special;
+      if (meta['kind'] != 'float' || steps.isNotEmpty) return null;
+      final number = value
+          .toStringAsFixed(2)
+          .replaceFirst(RegExp(r'\.?0+$'), '');
+      final unit = meta['unit'];
+      return unit is String && unit.isNotEmpty ? '$number $unit' : number;
+    }
+
+    final old = describe(current);
+    final next = describe(desired);
+    if (old != null && next != null && old != next) {
+      return (label: label, before: old, after: next);
+    }
+    return (label: label, before: null, after: null);
+  }
+
+  Future<ProcessorPresetReview> _reviewInputProcessor(
+    ProcessorPresetTarget target,
+    ProcessorPreset source, {
+    required bool clipboard,
+  }) async {
+    await _checkProcessorSource(target, source, clipboard);
+    final recall = _beginInputProcessor(target);
+    try {
+      final snapshot = await _inputProcessorStep(recall);
+      _validateInputSnapshot(target, snapshot);
+      final current = {
+        for (final row in snapshot['rows'] as List)
+          row['id'] as String: row['value'] as Object,
+      };
+      final changed = <String>[];
+      var inactive = false;
+      final provider = mixerProviderPolicy(target.driver);
+      for (final entry in source.values.entries) {
+        if (ps.valuesEqual(current[entry.key], entry.value)) continue;
+        if (provider.skipRecalledField(entry.key, source.values)) {
+          inactive = true;
         } else {
-          attempted++;
-          snapshot = await _inputProcessorStep(recall,
-              snapshot: snapshot, field: field, value: value);
+          changed.add(entry.key);
         }
-        _validateInputSnapshot(target, snapshot);
-        confirmed++;
-        error = _presetRecallError(recall);
-        if (error != null) throw StateError(error);
       }
-      return ProcessorPresetResult(
-          error: skipped.isEmpty
-              ? null
-              : [
-                  if (skipped.isNotEmpty)
-                    'Inactive Q settings were kept unchanged: ${skipped.map(_presetSettingLabel).join(', ')}. '
-                        'Their saved values remain in the preset.',
-                ].join(' '),
-          confirmed: confirmed,
-          total: total);
-    } catch (error) {
-      final notVerified = total - confirmed;
-      return ProcessorPresetResult(
-          error: '$error '
-              '$attempted writes attempted; $confirmed of $total settings verified. '
-              '${notVerified > 0 ? '$notVerified settings remain unverified. ' : ''}'
-              'No changes were rolled back.',
-          confirmed: confirmed,
-          total: total);
+      changed.sort((a, b) {
+        final order = _presetFieldOrder(a).compareTo(_presetFieldOrder(b));
+        return order == 0 ? a.compareTo(b) : order;
+      });
+      final count = changed.length;
+      final single = changed.singleOrNull;
+      final shared = recall.pair?.shared;
+      final partner = shared != null && changed.any(shared.contains);
+      final review = ProcessorPresetReview(
+        destination: partner ? target.recallDestination : target.name,
+        summary: single == null
+            ? '$count changes'
+            : _processorDelta(single, current, source.values),
+        changes: count,
+        inactive: inactive,
+      );
+      if (count != 0) {
+        _processorReviews[review] = _InputProcessorPlan(
+          target,
+          source,
+          clipboard,
+          snapshot,
+          List.unmodifiable(changed),
+        );
+      }
+      return review;
     } finally {
-      final waiting = recall.waiting;
-      if (waiting != null) {
-        _maps.pending.remove(ps.pendingKey(target.channel, waiting.field));
+      _endInputProcessor(recall);
+    }
+  }
+
+  Future<ProcessorPresetResult> _applyInputProcessor(
+    ProcessorPresetReview review,
+  ) async {
+    final plan = _processorReviews[review];
+    _processorReviews[review] = null;
+    _PresetRecall? recall;
+    var confirmed = 0;
+    var attempted = 0;
+    try {
+      if (plan == null) throw StateError('Review the changes again.');
+      final target = plan.target;
+      final source = plan.preset;
+      await _checkProcessorSource(target, source, plan.clipboard);
+      recall = _beginInputProcessor(target);
+      // Compare both complete records, revisions and actor before sending
+      // anything. Never substitute a newer destination after confirmation.
+      var snapshot = await _inputProcessorStep(recall, snapshot: plan.snapshot);
+      if (jsonEncode(snapshot) != jsonEncode(plan.snapshot)) {
+        throw StateError('Processor changed. Review again.');
       }
-      if (identical(_presetRecalls[slot], recall)) _presetRecalls.remove(slot);
-      if (!_presetDisposed) {
-        _invalidateDerived();
-        _notifyPresetRecall();
+      for (final field in plan.changes) {
+        if (plan.clipboard && !identical(_inputClipboard, source)) {
+          throw StateError('Clipboard changed. Copy again.');
+        }
+        final value = source.values[field]!;
+        final error =
+            _presetRecallError(recall) ??
+            _presetValueError(target, field, value, saved: source.values);
+        if (error != null) throw StateError(error);
+        attempted++;
+        snapshot = await _inputProcessorStep(
+          recall,
+          snapshot: snapshot,
+          field: field,
+          value: value,
+        );
+        _validateInputSnapshot(target, snapshot);
+        final row = (snapshot['rows'] as List).singleWhere(
+          (r) => r['id'] == field,
+        );
+        if (!ps.valuesEqual(row['value'], value)) {
+          throw StateError('Processor did not confirm the change.');
+        }
+        confirmed++;
       }
+      return ProcessorPresetResult(
+        error: null,
+        confirmed: confirmed,
+        total: review.changes,
+      );
+    } catch (error) {
+      final reason = error is StateError ? error.message : error.toString();
+      final count = review.changes;
+      return ProcessorPresetResult(
+        error: attempted == 0
+            ? reason
+            : '$reason $confirmed/$count changes verified. Check the mixer.',
+        confirmed: confirmed,
+        total: count,
+      );
+    } finally {
+      if (recall != null) _endInputProcessor(recall);
     }
   }
 }

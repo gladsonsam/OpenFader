@@ -19,6 +19,13 @@ double clamp01(double v) => v.clamp(0.0, 1.0);
 /// Position 0..1 -> dB (piecewise-linear through the law table).
 double posToDb(double p) {
   if (p <= 0.003) return double.negativeInfinity;
+  return faderDb(p);
+}
+
+/// A native level can sit below the gesture dead band. Only the endpoint
+/// represents silence when converting a measured or explicitly entered level.
+double faderDb(double p) {
+  if (p <= 0) return double.negativeInfinity;
   for (var i = 1; i < _law.length; i++) {
     if (p <= _law[i][0]) {
       final a = _law[i - 1], b = _law[i];
@@ -40,12 +47,16 @@ double dbToPos(double db) {
   return 1;
 }
 
-/// dB readout with one decimal, e.g. `-4.3`, `+2.0`; `-∞` below -89.
+/// dB readout with one decimal and a distinct silence endpoint.
 String fmtDb(double p) {
   if (!p.isFinite) return '-';
-  final d = posToDb(p);
-  if (!d.isFinite || d < -89) return '-∞';
-  return (d > 0.04 ? '+' : '') + d.toStringAsFixed(1);
+  final d = faderDb(p);
+  if (!d.isFinite) return '-∞';
+  // Some desks put the nearest unity detent just below zero. Format the
+  // displayed tenth without changing the control position or wire value.
+  final text = d.toStringAsFixed(1);
+  if (text == '-0.0' || text == '0.0') return '0.0';
+  return d > 0 ? '+$text' : text;
 }
 
 /// Pan readout: `C`, `L28`, `R45`, or '' when the strip has no pan.

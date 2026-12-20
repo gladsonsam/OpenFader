@@ -42,7 +42,12 @@ impl XAirDriver {
     pub async fn set_fx_type(&self, slot: u8, effect: u8) -> anyhow::Result<()> {
         let addr = fx::fx_type(slot)?;
         let arg = fx::fx_type_to_arg(effect)?;
-        self.send_one(&addr, arg).await
+        let _lane = self.fx_slot_write.lock().await;
+        let session = self.session().await?.as_ref().unwrap().clone();
+        self.send_fx_route(&session, fx_routes::Change::Slot(slot), &addr, arg, &|| {
+            Ok(())
+        })
+        .await
     }
 
     /// FX slot insert switch (`/fx/N/insert`, int `1` = inserted).
@@ -52,15 +57,27 @@ impl XAirDriver {
     pub async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         let addr = fx::fx_insert(slot)?;
         let guard = self.session().await?;
+        anyhow::ensure!(self.has_xr18_fx_strips(), "FX insert mode unavailable");
         let reply = guard.as_ref().unwrap().query(&addr).await?;
-        osc::is_on(&reply)
+        fx_insert::parse_mode(&reply.args)
+            .ok_or_else(|| anyhow::anyhow!("FX {slot} insert mode requires an integer 0 or 1"))
     }
 
-    /// Insert/bypass one FX slot. Same verified leaf as
+    /// Select insert mode for one FX slot. Same verified leaf as
     /// [`Self::get_fx_insert`]; out-of-range slots bail locally.
     pub async fn set_fx_insert(&self, slot: u8, inserted: bool) -> anyhow::Result<()> {
         let addr = fx::fx_insert(slot)?;
-        self.send_one(&addr, codec::bool_arg(inserted)).await
+        let _lane = self.fx_slot_write.lock().await;
+        let session = self.session().await?.as_ref().unwrap().clone();
+        anyhow::ensure!(self.has_xr18_fx_strips(), "FX insert mode unavailable");
+        self.send_fx_route(
+            &session,
+            fx_routes::Change::Slot(slot),
+            &addr,
+            codec::bool_arg(inserted),
+            &|| Ok(()),
+        )
+        .await
     }
 
     pub(super) async fn driver_set_fx_param(
@@ -69,12 +86,12 @@ impl XAirDriver {
         param: u8,
         value: f32,
     ) -> anyhow::Result<()> {
-        self.set_fx_param_checked(slot, param, value, None).await
+        // The low-level rack API also addresses raw slots for diagnostics.
+        self.write_fx_param(slot, param, value, None, false).await
     }
 
-    /// Bind a snapshot parameter to the effect captured for that slot.
-    /// A concurrent type change must not turn a saved enum into a write to
-    /// an unrelated algorithm.
+    /// Live controls and recall only write parameters of the loaded effect.
+    /// A snapshot additionally binds the effect captured for that slot.
     pub async fn set_fx_param_checked(
         &self,
         slot: u8,
@@ -82,11 +99,24 @@ impl XAirDriver {
         value: f32,
         expected_effect: Option<u8>,
     ) -> anyhow::Result<()> {
+        self.write_fx_param(slot, param, value, expected_effect, true)
+            .await
+    }
+
+    async fn write_fx_param(
+        &self,
+        slot: u8,
+        param: u8,
+        value: f32,
+        expected_effect: Option<u8>,
+        require_registered: bool,
+    ) -> anyhow::Result<()> {
         // 0-based trait index; the wire is 1-based on both axes (`fx`).
         // Validated BEFORE any I/O so out-of-range never hits the desk.
         // Bit-exact on hardware (baseline §6 row 5) — no fader epsilon here.
         let addr = fx::fx_param(slot, param)?;
         let value = fx::check_value(value)?;
+        let _lane = self.fx_slot_write.lock().await;
         let guard = self.session().await?;
         let session = guard.as_ref().unwrap();
         let effect = fx::parse_fx_type(&session.query(&fx::fx_type(slot)?).await?.args)?;
@@ -94,14 +124,38 @@ impl XAirDriver {
             expected_effect.is_none_or(|expected| expected == effect),
             "xair: FX {slot} type changed during snapshot recall"
         );
-        let arg = match fx::fx_param_def(effect, param + 1).and_then(|def| def.options) {
+        let def = fx::fx_param_def(effect, param + 1);
+        anyhow::ensure!(
+            !require_registered || def.is_some(),
+            "FX {slot} parameter {} unavailable for the loaded effect",
+            param + 1
+        );
+        let arg = Self::fx_parameter_arg(effect, param + 1, value, def)?;
+        session.send(&addr, vec![arg]).await
+    }
+
+    pub(super) fn fx_parameter_arg(
+        effect: u8,
+        par: u8,
+        value: f32,
+        def: Option<fx::FxParamDef>,
+    ) -> anyhow::Result<OscType> {
+        Ok(match def.and_then(|def| def.options) {
             Some(options) if options.len() >= 2 => {
-                OscType::Int((value * (options.len() - 1) as f32).round() as i32)
+                let steps = options.len() - 1;
+                let index = (value * steps as f32).round();
+                // Combinator band locks have two choices but are registered
+                // as linear positions and transmit normalized OSC floats.
+                if let Some(position) = fx::fx_position_def(effect, par) {
+                    anyhow::ensure!(position.steps as usize == steps, "FX choice scale mismatch");
+                    OscType::Float(index / steps as f32)
+                } else {
+                    OscType::Int(index as i32)
+                }
             }
             Some(_) => anyhow::bail!("xair: invalid FX enum metadata"),
             None => OscType::Float(value),
-        };
-        session.send(&addr, vec![arg]).await
+        })
     }
 
     pub(super) async fn driver_get_fx_param(&self, slot: u8, param: u8) -> anyhow::Result<f32> {

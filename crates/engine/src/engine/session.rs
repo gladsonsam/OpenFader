@@ -2,6 +2,13 @@
 
 use super::*;
 
+/// Discovery can display an address different from the actual dial target.
+pub(super) enum LinkTarget<'a> {
+    Bootstrap,
+    Manual,
+    Device { id: &'a str, ip: &'a str },
+}
+
 impl Engine {
     pub fn active_driver(&self) -> String {
         self.active.read().unwrap().clone()
@@ -46,9 +53,88 @@ impl Engine {
             .default_addr
     }
 
-    /// Select `driver` and connect it. Failures leave the old driver
-    /// active; callers (adapters) stay up so a client can retry.
+    /// The host's initial selection and client-initiated changes share one
+    /// cancellation lane. A slow bootstrap cannot finish behind a later dial.
+    pub(super) async fn run_connection_intent<T>(
+        &self,
+        work: impl Future<Output = T>,
+    ) -> Option<T> {
+        let suspension = AtomicU8::new(0);
+        self.connection_lifecycle
+            .run(
+                async {
+                    // Capture only once this intent owns the lane.
+                    suspension.store(
+                        1 + u8::from(self.reads_suspended.load(Ordering::Acquire)),
+                        Ordering::Release,
+                    );
+                    work.await
+                },
+                || {
+                    let before = suspension.load(Ordering::Acquire);
+                    if before == 0 {
+                        return;
+                    }
+                    if self.reads_suspended.load(Ordering::Acquire) {
+                        self.hydrating.store(0, Ordering::Release);
+                        let link = self.interrupted_link();
+                        if let Ok(ready) =
+                            self.settle_selection(self.connection_generation(), before == 2, link)
+                        {
+                            self.publish_selection(ready);
+                        }
+                    }
+                    self.repair_dirty.store(true, Ordering::Release);
+                },
+            )
+            .await
+    }
+
+    /// Direct adapter startup has no client to issue a post-switch command.
+    /// The local simulator intentionally starts without a selected desk.
     pub async fn connect(&self, driver: &str, addr: Option<&str>) -> anyhow::Result<()> {
+        self.run_connection_intent(async {
+            let generation = self
+                .select_driver(driver, addr, LinkTarget::Bootstrap)
+                .await?;
+            if self.tasks_started.load(Ordering::Acquire) {
+                self.publish_selection(generation);
+                if self.can_snapshot_desk() {
+                    self.kick_fill();
+                }
+            }
+            Ok(())
+        })
+        .await
+        .ok_or_else(|| anyhow::anyhow!("Connection superseded"))?
+    }
+
+    fn publish_selection(&self, generation: u64) {
+        let _sync = self.sync_state.lock().unwrap();
+        if generation == self.connection_generation() {
+            self.broadcast(self.caps_message());
+            self.broadcast(self.link_message_cached());
+            self.broadcast(self.native_snapshots_message());
+        }
+    }
+
+    // A provider may retire its old socket before a replacement succeeds.
+    // Do not resurrect that cached link without a fresh control response.
+    fn interrupted_link(&self) -> Option<LinkState> {
+        let mut link = self.link.read().unwrap().clone();
+        if link.state != "connected" || !self.active_drv().is_hardware() {
+            return None;
+        }
+        link.state = "reconnecting".into();
+        Some(link)
+    }
+
+    pub(super) async fn select_driver(
+        &self,
+        driver: &str,
+        addr: Option<&str>,
+        selection: LinkTarget<'_>,
+    ) -> anyhow::Result<u64> {
         if !self.known(driver) {
             anyhow::bail!(
                 "unknown driver {driver:?}; expected {}",
@@ -62,36 +148,108 @@ impl Engine {
         // prevent disconnecting or selecting another driver.
         let _ = self.active_drv().set_spectrum_target("", None).await;
         let drv = self.drv(driver);
+        let mut lease = self.key_listen.lock().await;
+        self.finish_key_listen(&mut lease, None).await;
+        let handoff = self.live_edits.handoff().await;
         let was_suspended = self.reads_suspended.swap(true, Ordering::AcqRel);
         let generation = self.invalidate_connection();
+        drop(handoff);
+        drop(lease);
         if drv.needs_hydration() || (self.hydrate_on_connect && !drv.is_hardware()) {
             self.hydrating.store(generation, Ordering::Release);
         }
         if let Err(e) = drv.connect(&target).await {
             self.hydrating.store(0, Ordering::Release);
-            self.reads_suspended.store(was_suspended, Ordering::Release);
+            let mut link = self.interrupted_link();
+            if link.is_some() && self.active_drv().control_health().await.is_ok() {
+                link = None;
+            }
+            let generation = self.settle_selection(generation, was_suspended, link)?;
             // Updates suppressed during verification belong to a live old
             // session. Repair it instead of silently losing that interval.
             self.repair_dirty.store(true, Ordering::Release);
             // The epoch already went out (clients cleared on it) while the
             // previous driver/session is retained: refill it so clients do
             // not strand empty.
-            self.replay_retained_session(generation).await;
+            if self.can_snapshot_desk() {
+                self.replay_retained_session(generation).await;
+            } else {
+                self.publish_selection(generation);
+            }
             return Err(e);
         }
         let previous = self.active_driver();
-        if previous != driver {
-            let _ = self.drv(&previous).disconnect().await;
-        }
+        let (device, ip) = match selection {
+            LinkTarget::Device { id, ip } => (Some(id), ip),
+            _ => (None, target.as_str()),
+        };
         // Remember the desk address only on success: a failed connect must
         // not plant an unreachable address that every later scan unicast-
         // probes (slow scans, phantom rows). Hardware scans verify the
         // remembered addresses (broadcast discovery never crosses subnets).
         self.remember_desk(driver, &target);
-        *self.active.write().unwrap() = driver.to_string();
+        let scope = LockScope {
+            driver: driver.to_string(),
+            endpoint: drv.lock_endpoint(&target).await,
+            topology: drv.topology(),
+        };
+        {
+            let _sync = self.sync_state.lock().unwrap();
+            anyhow::ensure!(
+                generation == self.connection_gen.load(Ordering::Acquire),
+                "Connection changed before mixer activation"
+            );
+            // Keep pins until a different desk is actually proven. A
+            // failed dial retains the previous driver and its lock table.
+            let mut prior = self.lock_scope.lock().unwrap();
+            let changed = previous != driver || prior.as_ref().is_some_and(|old| old != &scope);
+            *prior = Some(scope);
+            drop(prior);
+            *self.active.write().unwrap() = driver.to_string();
+            // Fail closed if this intent is cancelled during identity reads.
+            // Never bind a newly selected socket to the previous desk's link.
+            *self.link.write().unwrap() = if drv.is_hardware() {
+                LinkState {
+                    state: "reconnecting".into(),
+                    ip: ip.to_owned(),
+                    fs: 0,
+                    ..Default::default()
+                }
+            } else {
+                LinkState::default()
+            };
+            self.health_strikes
+                .store(u8::from(drv.is_hardware()), Ordering::Release);
+            if changed {
+                let mut locks = self.locks.write().unwrap();
+                if !locks.is_empty() {
+                    for ch in locks.keys() {
+                        self.feedback_eq.lock().unwrap().ownership_changed(*ch);
+                    }
+                    locks.clear();
+                    drop(locks);
+                    self.publish_locks(None);
+                }
+            }
+        }
+        // A successful handshake can change the provider's family scopes.
+        self.poll_static.write().unwrap().remove(driver);
+        self.poll_core.write().unwrap().remove(driver);
+        *self.poll_visible.write().unwrap() = None;
         self.param_cache.write().unwrap().clear();
         self.fx_cache.write().unwrap().clear();
-        self.reads_suspended.store(false, Ordering::Release);
+        if drv.is_hardware() {
+            self.live_edits.expire_legacy();
+        }
+        if previous != driver {
+            let _ = self.drv(&previous).disconnect().await;
+        }
+        let link = if drv.is_hardware() || !matches!(selection, LinkTarget::Bootstrap) {
+            self.resolve_link(device, ip).await
+        } else {
+            LinkState::default()
+        };
+        let ready = self.settle_selection(generation, false, Some(link))?;
         // The FX cache mirrors the active driver (sim rows / xair
         // placeholders); refresh it on every switch, including boot.
         // Seeding performs no hardware queries: actual FX types/params
@@ -118,7 +276,7 @@ impl Engine {
                     *self.meter_driver.write().unwrap() = Some(driver.to_string());
                 }
                 Err(e) => {
-                    eprintln!(
+                    openfader_core::diagnostic!(
                         "engine: {driver} meter subscribe failed (meters stay silent): {e:#}"
                     );
                 }
@@ -131,7 +289,50 @@ impl Engine {
             *self.meter_guard.write().unwrap() = None;
             *self.meter_driver.write().unwrap() = None;
         }
-        Ok(())
+        Ok(ready)
+    }
+
+    /// The first epoch invalidates the previous desk while the driver
+    /// handshake is pending. Never activate that epoch: a relay can queue an
+    /// edit carrying it behind the connect command, or an attach can still
+    /// be reading the previous provider. Publish readiness under a fresh
+    /// epoch after either activation or rollback.
+    fn settle_selection(
+        &self,
+        pending: u64,
+        suspended: bool,
+        link: Option<LinkState>,
+    ) -> anyhow::Result<u64> {
+        let mut sync = self.sync_state.lock().unwrap();
+        anyhow::ensure!(
+            self.connection_generation() == pending,
+            "Connection changed before mixer readiness"
+        );
+        if let Some(link) = link {
+            self.health_strikes
+                .store(u8::from(link.state == "reconnecting"), Ordering::Release);
+            *self.link.write().unwrap() = link;
+        }
+        let ready = self.connection_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        *sync = SyncState::default();
+        if suspended {
+            self.hydrating.store(0, Ordering::Release);
+            if !self.active_drv().is_hardware() {
+                self.live_edits.local_disconnect.store(ready, Ordering::Release);
+            }
+        } else {
+            let _ = self.hydrating.compare_exchange(
+                pending, ready, Ordering::AcqRel, Ordering::Acquire,
+            );
+        }
+        self.reads_suspended.store(suspended, Ordering::Release);
+        self.broadcast(Event::SyncEpoch { epoch: ready });
+        if !self.locks.read().unwrap().is_empty() {
+            self.publish_locks(None);
+        }
+        drop(sync);
+        self.connection_changed.notify_waiters();
+        Ok(ready)
     }
 
     /// Replay the retained session after a failed [`Engine::connect`]: the
@@ -156,9 +357,9 @@ impl Engine {
             if self.connection_gen.load(Ordering::Acquire) != generation {
                 return;
             }
-            self.broadcast(self.reconcile_event(self.caps_message(), &sync, sampled));
-            self.broadcast(self.reconcile_event(self.link_message_cached(), &sync, sampled));
-            self.broadcast(self.reconcile_event(state, &sync, sampled));
+            self.broadcast_reconciled(self.caps_message(), &sync, sampled);
+            self.broadcast_reconciled(self.link_message_cached(), &sync, sampled);
+            self.broadcast_reconciled(state, &sync, sampled);
         }
         let masters = self.masters_snapshot().await;
         let info = self.info_message().await.ok();
@@ -167,10 +368,15 @@ impl Engine {
             return;
         }
         {
-            let sync = self.sync_state.lock().unwrap();
+            let mut sync = self.sync_state.lock().unwrap();
             if self.connection_gen.load(Ordering::Acquire) != generation {
                 return;
             }
+            self.publish_destination_controls(
+                &mut sync,
+                self.active_drv().destination_controls(),
+                None,
+            );
             for frame in info
                 .into_iter()
                 .chain([
@@ -179,13 +385,12 @@ impl Engine {
                     self.scenes_message(),
                     self.native_snapshots_message(),
                 ])
-                .chain(self.destination_controls_message())
                 .chain(masters)
             {
-                self.broadcast(self.reconcile_event(frame, &sync, sampled));
+                self.broadcast_reconciled(frame, &sync, sampled);
             }
             for frame in self.params_snapshot() {
-                self.broadcast(self.reconcile_event(frame, &sync, sampled));
+                self.broadcast_reconciled(frame, &sync, sampled);
             }
             drop(sync);
             self.record_native_view();

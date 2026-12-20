@@ -1,0 +1,190 @@
+/// Local host administration. IDs here identify an authorized session,
+/// never a credential or the engine actor assigned to one of its sockets.
+enum RemoteRole {
+  readOnly('read_only', 'Read only'),
+  musician('musician', 'Musician'),
+  full('full', 'Full access');
+
+  const RemoteRole(this.wire, this.label);
+  final String wire, label;
+
+  static RemoteRole read(Object? value) =>
+      values.where((role) => role.wire == value).singleOrNull ??
+      (throw const FormatException('Unknown server role'));
+}
+
+/// Only the non-secret public ID from sign-in is used for matching.
+String remoteClientCode(String id) =>
+    id.length < 8 ? id : id.substring(0, 8).toUpperCase();
+
+class RemoteControlTarget {
+  const RemoteControlTarget(this.key, this.label, this.source);
+  final String key, label;
+  final bool source;
+}
+
+class RemoteClientGrant {
+  const RemoteClientGrant(
+    this.id,
+    this.role,
+    this.connections,
+    this.stripKeys,
+    this.stale,
+  );
+  final String id;
+  final RemoteRole role;
+  final int connections;
+  final Set<String> stripKeys;
+  final bool stale;
+}
+
+class RemoteAccessView {
+  const RemoteAccessView._(
+    this.revision,
+    this.defaultRole,
+    this.persistent,
+    this.driver,
+    this.epoch,
+    this.targets,
+    this.clients,
+  );
+  final int revision, epoch;
+  final RemoteRole defaultRole;
+  final bool persistent;
+  final String driver;
+  final List<RemoteControlTarget> targets;
+  final List<RemoteClientGrant> clients;
+
+  static RemoteAccessView? read(Map<String, dynamic> response) {
+    if (!response.containsKey('access')) return null; // Older host.
+    Never invalid() => throw const FormatException('Invalid client access');
+    final data = response['access'];
+    if (data is! Map ||
+        data['clients'] is! List ||
+        data['revision'] is! int ||
+        data['persistent'] is! bool) {
+      invalid();
+    }
+    final initial = RemoteRole.read(data['default']);
+    final catalogue = data['catalogue'];
+    if (initial == RemoteRole.musician ||
+        catalogue is! Map ||
+        catalogue['epoch'] is! int ||
+        catalogue['driver'] is! String ||
+        catalogue['targets'] is! List) {
+      invalid();
+    }
+    final targets = <String, RemoteControlTarget>{};
+    for (final row in catalogue['targets']) {
+      if (row is! Map ||
+          row['key'] is! String ||
+          row['label'] is! String ||
+          !const {'in', 'ret', 'bus', 'fxsnd'}.contains(row['kind']) ||
+          targets.containsKey(row['key'])) {
+        invalid();
+      }
+      final source = const {'in', 'ret'}.contains(row['kind']);
+      targets[row['key']] = RemoteControlTarget(
+        row['key'],
+        row['label'],
+        source,
+      );
+    }
+    final ids = <String>{};
+    final clients = <RemoteClientGrant>[];
+    for (final row in data['clients']) {
+      if (row is! Map ||
+          row['id'] is! String ||
+          !ids.add(row['id']) ||
+          row['connections'] is! int ||
+          row['stale'] is! bool ||
+          row['strips'] is! List) {
+        invalid();
+      }
+      final role = RemoteRole.read(row['role']);
+      final strips = <String>{};
+      for (final key in row['strips']) {
+        if (key is! String || !targets.containsKey(key) || !strips.add(key)) {
+          invalid();
+        }
+      }
+      if (role == RemoteRole.musician
+          ? !strips.any((k) => targets[k]!.source)
+          : strips.isNotEmpty) {
+        invalid();
+      }
+      clients.add(
+        RemoteClientGrant(
+          row['id'],
+          role,
+          row['connections'],
+          Set.unmodifiable(strips),
+          row['stale'],
+        ),
+      );
+    }
+    return RemoteAccessView._(
+      data['revision'],
+      initial,
+      data['persistent'],
+      catalogue['driver'],
+      catalogue['epoch'],
+      List.unmodifiable(targets.values),
+      List.unmodifiable(clients),
+    );
+  }
+}
+
+/// A captured revision and mixer session remain attached to the reviewed
+/// edit even if the host refreshes while the owner is choosing strips.
+class RemoteAccessEdit {
+  const RemoteAccessEdit(
+    this.view,
+    this.role, {
+    this.client,
+    this.strips = const {},
+  });
+  final RemoteAccessView view;
+  final RemoteRole role;
+  final RemoteClientGrant? client;
+  final Set<String> strips;
+
+  bool get protectNew =>
+      client != null &&
+      role != RemoteRole.full &&
+      view.defaultRole == RemoteRole.full;
+
+  bool current(RemoteAccessView? latest) =>
+      latest != null &&
+      latest.revision == view.revision &&
+      latest.epoch == view.epoch &&
+      latest.driver == view.driver &&
+      latest.defaultRole == view.defaultRole &&
+      (client == null || latest.clients.any((c) => c.id == client!.id));
+
+  Map<String, dynamic> get body => {
+    'revision': view.revision,
+    'scope': client == null ? 'default' : 'client',
+    'role': role.wire,
+    if (client != null) 'client_id': client!.id,
+    if (role == RemoteRole.musician) ...{
+      'driver': view.driver,
+      'epoch': view.epoch,
+      'strips': strips.toList(),
+    },
+    if (role == RemoteRole.full || client == null) 'confirmed': true,
+    if (protectNew) 'protect_new': true,
+  };
+
+  bool applied(RemoteAccessView? updated) {
+    if (updated == null || updated.revision <= view.revision) return false;
+    if (client == null) return updated.defaultRole == role;
+    final row = updated.clients.where((c) => c.id == client!.id).singleOrNull;
+    return row != null &&
+        !row.stale &&
+        row.role == role &&
+        row.stripKeys.length == strips.length &&
+        row.stripKeys.containsAll(strips) &&
+        (!protectNew || updated.defaultRole == RemoteRole.readOnly);
+  }
+}

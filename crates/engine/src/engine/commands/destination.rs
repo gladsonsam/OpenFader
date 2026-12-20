@@ -1,6 +1,7 @@
 //! Destination command arms.
 
 use super::*;
+use openfader_core::destinations::DestinationControl;
 
 /// Browser JSON encoders serialize whole-valued floats as integers. Preserve
 /// exact descriptor comparison while accepting that representation change.
@@ -39,6 +40,12 @@ fn guard_value_matches(captured: &Value, current: &Value) -> bool {
 const GUARDED_SURFACES: &[&str] = &[
     "global",
     "solo",
+    "exclusive_solo",
+    "manual_solo",
+    "mute_group",
+    "solo_release",
+    "solo_clear",
+    "key_listen",
     "fx",
     "routing",
     "input_insert",
@@ -53,6 +60,124 @@ const GUARDED_SURFACES: &[&str] = &[
 ];
 
 impl Engine {
+    async fn write_guarded_solo(
+        &self,
+        row: &DestinationControl,
+        value: f32,
+        writer: &str,
+        epoch: u64,
+        policy_revision: u64,
+    ) -> anyhow::Result<DestinationControl> {
+        let driver = self.active_driver();
+        let global = row.surface == "solo_clear";
+        let check = || {
+            epoch == self.connection_gen.load(Ordering::Acquire)
+                && driver == self.active_driver()
+                && !self.offline.read().unwrap().active
+                && !self.reads_suspended.load(Ordering::Acquire)
+                && self.hydrating.load(Ordering::Acquire) == 0
+                // A visible meter stream can outlive the control connection.
+                // Keep the independently verified release and clear paths.
+                && (value == 0.0 || self.link.read().unwrap().state != "reconnecting")
+                && (!global || self.policy_of(writer).allow_master().is_ok())
+                && self.check_solo_scope(&row.members, writer).is_ok()
+                && self.client_policy_revision(writer) == Some(policy_revision)
+        };
+        anyhow::ensure!(
+            (global || row.members.contains(&row.target))
+                && (value == 0.0 || (value == 1.0 && matches!(row.surface.as_str(), "manual_solo" | "exclusive_solo")))
+                && row.current.as_ref().is_some_and(|v| v.verified && v.value == 1.0 - value)
+                && check(),
+            "Solo unavailable or locked."
+        );
+        self.drv(&driver)
+            .set_guarded_solo(row, value, writer, epoch, &check)
+            .await
+    }
+
+    async fn write_key_listen(
+        &self,
+        row: &DestinationControl,
+        value: f32,
+        writer: &str,
+        epoch: u64,
+        policy_revision: u64,
+    ) -> anyhow::Result<DestinationControl> {
+        let driver_id = self.active_driver();
+        let check = || {
+            epoch == self.connection_gen.load(Ordering::Acquire)
+                && driver_id == self.active_driver()
+                && !self.reads_suspended.load(Ordering::Acquire)
+                && (value == 0.0 || (!self.offline.read().unwrap().active
+                    && self.hydrating.load(Ordering::Acquire) == 0
+                    && self.link.read().unwrap().state != "reconnecting"))
+                && self.policy_of(writer).allow_master().is_ok()
+                && self.check_solo_scope(&row.members, writer).is_ok()
+                && self.client_policy_revision(writer) == Some(policy_revision)
+        };
+        anyhow::ensure!(
+            row.surface == "key_listen"
+                && row.members.contains(&row.target)
+                && row.revision.is_some()
+                && row.generation.is_some()
+                && row
+                    .current
+                    .as_ref()
+                    .is_some_and(|v| v.verified && v.value == 1.0 - value)
+                && matches!(value, 0.0 | 1.0)
+                && check(),
+            "Key listen unavailable or locked."
+        );
+        self.drv(&driver_id)
+            .set_key_listen_guarded(row, value, writer, epoch, &check)
+            .await
+    }
+
+    /// Hold the lane until the client is removed or the epoch advances. An
+    /// in-flight press must finish first. A shared session can be closed by
+    /// another client, but release still requires the actual owner's grant,
+    /// an uninterrupted selector revision and fresh independent readback.
+    pub(in crate::engine) async fn finish_key_listen(
+        &self,
+        lease: &mut Option<(u64, String)>,
+        departing: Option<&str>,
+    ) {
+        let Some((epoch, writer)) = lease.as_ref() else {
+            return;
+        };
+        if departing.is_some_and(|id| id != writer) {
+            return;
+        }
+        if *epoch == self.connection_gen.load(Ordering::Acquire) {
+            self.release_owned_key_listen(writer, *epoch).await;
+        }
+        *lease = None;
+    }
+
+    async fn release_owned_key_listen(&self, writer: &str, epoch: u64) {
+        let Some(policy_revision) = self.client_policy_revision(writer) else {
+            return;
+        };
+        let Some(row) = self.active_drv().owned_key_listen(writer, epoch).await else {
+            return;
+        };
+        let _write = WriteGuard::new(&self.writes_in_flight);
+        if let Err(error) = self
+            .write_key_listen(&row, 0.0, writer, epoch, policy_revision)
+            .await
+        {
+            self.unicast(
+                writer,
+                Event::Error {
+                    message: format!("Check key listen on the mixer. {error}"),
+                    locked_by: None,
+                    ch: None,
+                },
+            );
+        }
+        self.request_destination_refresh();
+    }
+
     // A provider with a bus strip family exposes the same masters through
     // strip commands. Admit both the target and known linked members before
     // using the native master write. Providers without that family retain
@@ -113,11 +238,13 @@ impl Engine {
         bus: u8,
         field: &str,
         value: ParamValue,
-        writer: &str,
+        (writer, policy_revision): (&str, u64),
         driver_id: &str,
         epoch: u64,
     ) -> anyhow::Result<()> {
         let driver = self.drv(driver_id);
+        let policy_current = || self.client_policy_revision(writer) == Some(policy_revision);
+        anyhow::ensure!(policy_current(), "Bus master access changed");
         if !driver.guarded_bus_writes() {
             return match (field, value) {
                 ("fader", ParamValue::Float(value)) => driver.set_bus_fader(bus, value).await,
@@ -146,6 +273,7 @@ impl Engine {
                 }
                 self.ensure_unlocked(member.0, writer)?;
             }
+            anyhow::ensure!(policy_current(), "Bus master access changed");
             Ok(())
         };
         driver
@@ -314,7 +442,7 @@ impl Engine {
                     Ok(())
                 }
                 .await;
-                out.extend(self.destination_controls_message());
+                self.request_destination_refresh();
                 Ok(Some(Event::FxPresetResult {
                     request_id,
                     epoch,
@@ -348,6 +476,10 @@ impl Engine {
                         value.is_finite() && expected.is_finite(),
                         "Destination values must be finite."
                     );
+                    // Regranting the same role cannot revive an in-flight edit.
+                    let policy_revision = self.client_policy_revision(writer)
+                        .ok_or_else(|| anyhow::anyhow!("Destination client disconnected."))?;
+                    let policy_current = || self.client_policy_revision(writer) == Some(policy_revision);
                     let driver = self.active_drv();
                     let controls = driver.destination_controls();
                     let row = controls
@@ -381,7 +513,14 @@ impl Engine {
                             "Unexpected output relationship guard"
                         );
                     }
-                    if !matches!(row.surface.as_str(), "solo" | "input_insert") {
+                    if !matches!(
+                        row.surface.as_str(),
+                        "solo"
+                            | "exclusive_solo"
+                            | "manual_solo"
+                            | "solo_release"
+                            | "input_insert"
+                    ) {
                         policy.allow_master()?;
                     }
                     anyhow::ensure!(
@@ -428,7 +567,35 @@ impl Engine {
                             "Shared control changed; reopen the control."
                         );
                         let driver_id = self.active_driver();
-                        let receipt = if row.surface == "output_link" {
+                        let receipt = if row.surface == "mute_group" {
+                            let result = self.write_guarded_mute_group(
+                                row, value, writer, epoch, policy_revision,
+                            ).await;
+                            if result.is_err() && epoch == self.connection_gen.load(Ordering::Acquire) {
+                                self.request_destination_refresh();
+                            }
+                            Some(result?)
+                        } else if row.surface == "key_listen" {
+                            let mut lease = self.key_listen.lock().await;
+                            let result = self.write_key_listen(
+                                row, value, writer, epoch, policy_revision,
+                            ).await;
+                            if result.is_ok() {
+                                *lease = (value == 1.0).then(|| (epoch, writer.to_owned()));
+                            } else if epoch == self.connection_gen.load(Ordering::Acquire) {
+                                self.request_destination_refresh();
+                            }
+                            Some(result?)
+                        } else if matches!(row.surface.as_str(), "exclusive_solo" | "manual_solo" | "solo_release" | "solo_clear") {
+                            let result = self.write_guarded_solo(
+                                row, value, writer, epoch, policy_revision,
+                            ).await;
+                            if result.is_err() && epoch == self.connection_gen.load(Ordering::Acquire) {
+                                // A verified release can precede an interrupted activation.
+                                self.request_destination_refresh();
+                            }
+                            Some(result?)
+                        } else if row.surface == "output_link" {
                             let relationships = driver.output_relationships();
                             let relationship = relationships
                                 .iter()
@@ -500,6 +667,7 @@ impl Engine {
                             let context = || {
                                 self.session_live(&driver_id, epoch)
                                     && self.check_solo_scope(&row.members, writer).is_ok()
+                                    && policy_current()
                             };
                             if row.surface == "solo" {
                                 Some(
@@ -604,6 +772,7 @@ impl Engine {
                                         "Shared mixer member locked"
                                     );
                                 }
+                                anyhow::ensure!(policy_current(), "Shared mixer access changed");
                                 Ok(())
                             };
                             check()?;
@@ -736,6 +905,7 @@ impl Engine {
                                         }
                                     })()
                                     .is_ok()
+                                    && policy_current()
                             };
                             driver
                                 .set_output_processor_guarded(
@@ -746,6 +916,7 @@ impl Engine {
                             let context = || {
                                 self.session_live(&driver_id, epoch)
                                     && self.policy_of(writer).allow_master().is_ok()
+                                    && policy_current()
                             };
                             Some(
                                 driver
@@ -755,12 +926,18 @@ impl Engine {
                                     .await?,
                             )
                         } else if row.surface == "fx" {
-                            self.check_solo_scope(std::slice::from_ref(&target), writer)?;
+                            // Slot changes can affect a provider-declared set
+                            // of insert owners as well as the send and return.
+                            let mut members = row.members.clone();
+                            if !members.contains(&target) {
+                                members.push(target.clone());
+                            }
+                            self.check_solo_scope(&members, writer)?;
                             let context = || {
                                 self.session_live(&driver_id, epoch)
-                                    && self
-                                        .check_solo_scope(std::slice::from_ref(&target), writer)
-                                        .is_ok()
+                                    && self.policy_of(writer).allow_master().is_ok()
+                                    && self.check_solo_scope(&members, writer).is_ok()
+                                    && policy_current()
                             };
                             Some(
                                 driver
@@ -770,6 +947,7 @@ impl Engine {
                                     .await?,
                             )
                         } else {
+                            anyhow::ensure!(policy_current(), "Destination access changed");
                             driver
                                 .set_destination_control_guarded(
                                     &target, &control, value, expected, &block,
@@ -798,6 +976,7 @@ impl Engine {
                             "Gesture write lacks independent receipt; result uncertain"
                         );
                     } else {
+                        anyhow::ensure!(policy_current(), "Destination access changed");
                         driver
                             .set_destination_control(&target, &control, value, expected)
                             .await?;
@@ -807,7 +986,11 @@ impl Engine {
                         "Destination connection changed while writing; result uncertain."
                     );
                     self.note_writer_activity(writer);
-                    out.extend(self.destination_controls_message());
+                    self.request_destination_refresh();
+                    anyhow::ensure!(
+                        policy_current(),
+                        "Destination access changed during write; result uncertain."
+                    );
                     Ok(())
                 }
                 .await;
@@ -843,6 +1026,8 @@ impl Engine {
             } => {
                 let value = openfader_core::validate_fader(value)?;
                 policy.allow_master_fader(value)?;
+                let policy_revision = self.client_policy_revision(writer)
+                    .ok_or_else(|| anyhow::anyhow!("Bus master client disconnected"))?;
                 // Preserve the sibling for read failures. As in
                 // `refresh_param`, a disagreeing immediate read can be the
                 // desk's pre-write value; echo the submitted value instead.
@@ -873,7 +1058,7 @@ impl Engine {
                         bus,
                         "fader",
                         ParamValue::Float(value),
-                        writer,
+                        (writer, policy_revision),
                         &driver_id,
                         epoch,
                     )
@@ -884,7 +1069,9 @@ impl Engine {
                     (Ok(mut m), _) => {
                         match &mut m {
                             Event::Bus { fader, .. }
-                                if !refresh_agrees(&json!(*fader), &json!(value)) =>
+                                if !driver.param_readback_equivalent(
+                                    "fader", &ParamValue::Float(*fader), &ParamValue::Float(value)
+                                ).unwrap_or_else(|| refresh_agrees(&json!(*fader), &json!(value))) =>
                             {
                                 *fader = value;
                             }
@@ -908,6 +1095,8 @@ impl Engine {
                 output_relationship,
             } => {
                 policy.allow_master_mute()?;
+                let policy_revision = self.client_policy_revision(writer)
+                    .ok_or_else(|| anyhow::anyhow!("Bus master client disconnected"))?;
                 let target = openfader_core::strip_key("bus", u16::from(bus) + 1);
                 let (driver_id, epoch, relationship) =
                     self.admit_master_relationship(&target, &output_relationship)?;
@@ -934,7 +1123,7 @@ impl Engine {
                         bus,
                         "mute",
                         ParamValue::Bool(muted),
-                        writer,
+                        (writer, policy_revision),
                         &driver_id,
                         epoch,
                     )
@@ -1114,7 +1303,12 @@ impl Engine {
             }
             Cmd::MuteGroup { group, muted } => {
                 policy.allow_master_mute()?;
-                self.active_drv().set_mute_group(group, muted).await?;
+                let driver = self.active_drv();
+                anyhow::ensure!(
+                    !driver.guarded_mute_group_writes(),
+                    "Mute group requires a current member guard."
+                );
+                driver.set_mute_group(group, muted).await?;
                 self.note_writer_activity(writer);
                 // Display-continuity echo: the inclusive getter already
                 // carries own writes, so fall back to the submitted value
@@ -1139,12 +1333,14 @@ impl Engine {
                 member,
                 key,
             } => {
+                let id = self.active_driver();
+                let epoch = self.connection_gen.load(Ordering::Acquire);
+                let policy_revision = self.client_policy_revision(writer)
+                    .ok_or_else(|| anyhow::anyhow!("Mute group client disconnected."))?;
                 let ch = self.resolve_strip(ch, key.as_deref())?;
                 if let Some(error) = self.admit_assignment_members(ch, writer).await? {
                     return Ok(Some(error));
                 }
-                let id = self.active_driver();
-                let epoch = self.connection_gen.load(Ordering::Acquire);
                 let driver = self.drv(&id);
                 let check = |members: &[StripId]| -> anyhow::Result<()> {
                     anyhow::ensure!(self.session_live(&id, epoch), "mixer session changed");
@@ -1153,18 +1349,38 @@ impl Engine {
                         policy.allow_assign(*member)?;
                         self.ensure_unlocked(member.0, writer)?;
                     }
+                    anyhow::ensure!(
+                        self.client_policy_revision(writer) == Some(policy_revision),
+                        "Mute group access changed"
+                    );
                     Ok(())
                 };
-                driver
+                check(&[])?;
+                let observed = driver
                     .set_mute_group_assign_checked(StripId(ch), group, member, &check)
                     .await?;
                 self.note_writer_activity(writer);
-                out.push(Event::MuteGroupAssign {
-                    ch,
-                    group,
-                    member,
-                    key: self.active_strip_key(ch),
-                });
+                if let Some(updates) = observed {
+                    // Receipt time orders the preimage, the confirmed change
+                    // and any later surface edit without synthesizing a peer.
+                    for update in updates {
+                        self.apply_received(
+                            update.strip.0,
+                            &update.param,
+                            &update.value,
+                            update.received_at,
+                            None,
+                        );
+                    }
+                    self.request_destination_refresh();
+                } else {
+                    out.push(Event::MuteGroupAssign {
+                        ch,
+                        group,
+                        member,
+                        key: self.active_strip_key(ch),
+                    });
+                }
                 Ok(None)
             }
 

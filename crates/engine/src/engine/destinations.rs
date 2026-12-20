@@ -108,22 +108,76 @@ impl Engine {
             if control.read_only { row["read_only"] = json!(true); }
             if let Some(gesture) = control.gesture { row["gesture"] = json!(gesture); }
             if let Some(step) = control.range.as_ref().and_then(|range| range.step) { row["range"]["step"] = json!(step); }
+            // An enumerated control and a numeric range are exclusive on
+            // the wire. Labeled detents describe the scale of the latter.
+            if control.range.is_some() && !control.choices.is_empty() {
+                let positions = std::mem::replace(&mut row["choices"], json!([]));
+                row["range"]["positions"] = positions;
+            }
             if control.tap_tempo { row["tap_tempo"] = json!(true); }
             row
         }).collect()
     }
 
-    pub(super) fn destination_controls_message(&self) -> Option<Event> {
-        let epoch = self.connection_gen.load(Ordering::Acquire);
-        let controls = self.active_drv().destination_controls();
-        // Carry empty withdrawal frames as well as relationship-only snapshots.
-        Some(Event::DestinationControls {
-            output_relationships: self.active_drv().output_relationships(),
-            fx_reset_targets: self.active_drv().fx_reset_targets(),
-            factory_fx_presets: self.active_drv().factory_fx_presets(),
-            epoch,
+    /// Defer the full view until publication. A command receipt is delivered
+    /// independently, even if another path already published the new state.
+    pub(super) fn request_destination_refresh(&self) {
+        self.sync_state.lock().unwrap().destination_refresh = true;
+    }
+
+    /// One comparison covers explicit edits, reconnect and the meter tick.
+    /// A forced replay still gets the complete view. If the desk changed
+    /// during attachment, all other clients get that same snapshot once.
+    pub(super) fn publish_destination_controls(
+        &self,
+        sync: &mut SyncState,
+        controls: Vec<openfader_core::destinations::DestinationControl>,
+        replay: Option<(&str, &HashMap<String, ClientEntry>)>,
+    ) {
+        sync.destination_sample = Some(Instant::now());
+        // An attachment can race a handshake. The retained driver belongs
+        // to the old session until a successful dial or retained replay.
+        let controls = if self.reads_suspended.load(Ordering::Acquire) {
+            Vec::new()
+        } else {
+            controls
+        };
+        let drv = self.active_drv();
+        let (output_relationships, fx_reset_targets, factory_fx_presets) =
+            if self.reads_suspended.load(Ordering::Acquire) {
+                (Vec::new(), Vec::new(), Vec::new())
+            } else {
+                (drv.output_relationships(), drv.fx_reset_targets(), drv.factory_fx_presets())
+            };
+        let extras = serde_json::json!([output_relationships, fx_reset_targets, factory_fx_presets]);
+        let extras_empty = output_relationships.is_empty()
+            && fx_reset_targets.is_empty()
+            && factory_fx_presets.is_empty();
+        let changed = sync.destination_controls != controls
+            || sync.destination_extras.as_ref() != Some(&extras);
+        if !changed && (replay.is_none() || (controls.is_empty() && extras_empty)) {
+            return;
+        }
+        let event = Event::DestinationControls {
+            output_relationships,
+            fx_reset_targets,
+            factory_fx_presets,
+            epoch: self.connection_gen.load(Ordering::Acquire),
             controls: Self::destination_rows(&controls),
-        })
+        };
+        sync.destination_controls = controls;
+        sync.destination_extras = Some(extras);
+        if let Some((requester, clients)) = replay {
+            let shared = SharedEvent::new(event);
+            for (id, entry) in clients {
+                if changed || id == requester {
+                    Self::push_to(entry, shared.clone());
+                }
+            }
+            self.notify.notify_one();
+        } else {
+            self.broadcast(event);
+        }
     }
 
     /// Current native slot view, with the engine epoch sampled first.

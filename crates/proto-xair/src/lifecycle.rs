@@ -64,7 +64,7 @@ impl XAirDriver {
         // wifi; a desk that answers nothing fails fast with the address in
         // the message so the UI can offer a retry. Attempts use the
         // connect-burst budget (not the steady-state 2 s query timeout).
-        let mut verified: Option<Vec<String>> = None;
+        let mut verified = None;
         for _ in 0..2 {
             if let Ok(reply) = session
                 .query_timeout(
@@ -73,11 +73,11 @@ impl XAirDriver {
                 )
                 .await
             {
-                verified = Some(openfader_transport::osc::string_args(&reply));
+                verified = Some(reply);
                 break;
             }
         }
-        let Some(strings) = verified else {
+        let Some(reply) = verified else {
             anyhow::bail!(
                 "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
             );
@@ -85,11 +85,15 @@ impl XAirDriver {
         // Provider-owned identity: the 10023 fallback can reach an
         // X32/M32 desk whose `/info` shape matches ours. Never apply
         // X-Air maps to a foreign model.
+        let strings = openfader_transport::osc::string_args(&reply);
         let model = strings.get(2).cloned().unwrap_or_default();
         anyhow::ensure!(
             Self::is_xair_model(&model),
             "not an X-Air mixer (model {model:?} at {peer}) - refusing to apply X-Air maps"
         );
+        session.set_meter_decoder(meter_banks::primary)?;
+        // Never pair an old session with a new desk's FX routing profile.
+        let _routes = self.fx_route_write.lock().await;
         for task in self.tasks.lock().unwrap().drain(..) {
             task.abort();
         }
@@ -97,7 +101,26 @@ impl XAirDriver {
             .connection_generation
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             + 1;
+        self.xr18_profile.store(
+            self.model == addrs::XAirModel::Xr18 && model.eq_ignore_ascii_case("XR18"),
+            std::sync::atomic::Ordering::Release,
+        );
+        self.xr18_v120.store(
+            self.has_xr18_profile()
+                && strings.len() == 4
+                && reply.args.len() == 4
+                && strings[3] == "1.20",
+            std::sync::atomic::Ordering::Release,
+        );
+        if self.has_xr18_profile() {
+            self.native.lock().unwrap().observe(&session)?;
+        }
         *self.receive_since.lock().unwrap() = std::time::Instant::now();
+        *self.meter_banks.lock().unwrap() = meter_banks::Banks {
+            generation: connection,
+            layout: meter_banks::Layout::from_info(&reply),
+            ..Default::default()
+        };
         *self.meter_latest.lock().unwrap() = None;
         *self.link_cache.lock().unwrap() = [None; 8];
         {
@@ -111,13 +134,20 @@ impl XAirDriver {
         *self.link_policy_cache.lock().unwrap() = [(0, None); 4];
         *self.usb_interface.lock().unwrap() = Default::default();
         *self.safe_levels.lock().unwrap() = Default::default();
-        *self.target_solo.lock().unwrap() = Default::default();
         *self.clock_rate.lock().unwrap() = Default::default();
         *self.midi_setup.lock().unwrap() = Default::default();
         *self.mute_behavior.lock().unwrap() = Default::default();
         self.usb_interface.lock().unwrap().generation = connection;
         self.safe_levels.lock().unwrap().generation = connection;
-        self.target_solo.lock().unwrap().generation = connection;
+        {
+            let mut cache = self.fx_insert.lock().unwrap();
+            *cache = Default::default();
+            cache.generation = connection;
+        }
+        *self.exclusive_solo.lock().unwrap() = super::exclusive_solo::Cache::new(connection);
+        *self.mute_group.lock().unwrap() = super::mute_group::Cache::new(connection);
+        *self.key_listen.lock().unwrap() =
+            super::key_listen::Cache::new(connection, self.has_xr18_profile());
         self.clock_rate.lock().unwrap().generation = connection;
         self.midi_setup.lock().unwrap().generation = connection;
         self.mute_behavior.lock().unwrap().generation = connection;
@@ -137,13 +167,17 @@ impl XAirDriver {
         let mut rx = session.subscribe_received_updates();
         let tx = self.update_tx.clone();
         let dyn_cache = self.dyn_cache.clone();
+        let banks = self.meter_banks.clone();
         let automix_gain_cache = self.automix_gain_cache.clone();
         let receive_since = self.receive_since.clone();
         let generation = self.connection_generation.clone();
         let link_cache = self.link_cache.clone();
         let usb_interface = self.usb_interface.clone();
         let safe_levels = self.safe_levels.clone();
-        let target_solo = self.target_solo.clone();
+        let fx_insert = self.fx_insert.clone();
+        let exclusive_solo = self.exclusive_solo.clone();
+        let mute_group = self.mute_group.clone();
+        let key_listen = self.key_listen.clone();
         let clock_rate = self.clock_rate.clone();
         let midi_setup = self.midi_setup.clone();
         let mute_behavior = self.mute_behavior.clone();
@@ -153,8 +187,39 @@ impl XAirDriver {
         let bus_link_observations = self.bus_link_observations.clone();
         let bus_link_pending = self.bus_link_pending.clone();
         let model = self.model;
+        let return_routes = self.supports_return_routing();
+        let return_reviews = self.return_reviews.clone();
+        return_reviews.lock().unwrap().reset(connection);
+        let xr18 = self.has_xr18_profile();
+        let processor_history = self.processor_history.clone();
+        let preamp_revision = self.preamp_scope.changes.clone();
+        let gain_revisions = self.preamp_scope.gain_revisions.clone();
+        let route_revisions = self.preamp_scope.routes.clone();
+        let capture_revision = self.capture_revision.clone();
         let task = tokio::spawn(async move {
+            let mut preamp = super::preamp::observations::Observations::default();
+            let invalidate_routes = |received_at, channel: Option<usize>| {
+                preamp_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                for (index, revision) in route_revisions.iter().enumerate() {
+                    if channel.is_none_or(|ch| ch == index + 1) {
+                        revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                }
+                let _ = tx.send(openfader_core::ParamUpdate {
+                    received_at,
+                    strip: StripId(u16::MAX),
+                    param: "_routing_dirty".into(),
+                    value: ParamValue::Bool(true),
+                });
+                let _ = tx.send(openfader_core::ParamUpdate {
+                    received_at,
+                    strip: StripId(u16::MAX),
+                    param: "_preamp_routes_dirty".into(),
+                    value: ParamValue::Bool(true),
+                });
+            };
             let mut fx_types = [None; 4];
+            let mut received = 0u8;
             loop {
                 match rx.recv().await {
                     Ok((received_at, msg)) => {
@@ -164,7 +229,53 @@ impl XAirDriver {
                         if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
                             break;
                         }
-                        super::target_solo::record(&target_solo, &msg, received_at, connection);
+                        if xr18 && super::soundcheck_readback::capture_route_unverified(&msg) {
+                            capture_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        }
+                        if return_routes && msg.addr.starts_with("/rtn/") {
+                            let changed = return_reviews.lock().unwrap().observe(&msg, received_at, connection);
+                            if let Some(strip) = changed {
+                                let _ = tx.send(openfader_core::ParamUpdate {
+                                    received_at,
+                                    strip,
+                                    param: "_routing_dirty".into(),
+                                    value: ParamValue::Bool(true),
+                                });
+                            }
+                        }
+                        if xr18 && msg.addr.starts_with("/headamp/") {
+                            if let Some(i) = preamp.changed_gain(&msg) {
+                                gain_revisions[i].fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            }
+                        }
+                        if xr18 && preamp.observe(&msg) {
+                            let channel = msg.addr.strip_prefix("/ch/")
+                                .and_then(|rest| rest.split_once('/'))
+                                .and_then(|(ch, _)| ch.parse::<usize>().ok());
+                            invalidate_routes(received_at, channel);
+                        }
+                        // Keep the processor guard's own ordered cursor within the
+                        // session ring. A command still drains it at dispatch.
+                        received = received.wrapping_add(1);
+                        if received.is_multiple_of(64) {
+                            if let Ok(mut state) = processor_history.try_lock() {
+                                if let Some(history) = state.as_mut() {
+                                    history.maintain(connection);
+                                }
+                            }
+                        }
+                        if xr18 {
+                            super::exclusive_solo::record(&exclusive_solo, &msg, received_at, connection);
+                            super::mute_group::record(&mute_group, &msg, received_at, connection);
+                            // A malformed bank proves no individual switch.
+                            if (msg.addr == addrs::SOLO_SW && super::exclusive_solo::decode_bank(&msg).is_none())
+                                || (msg.addr.starts_with("/-stat/solosw/")
+                                    && !matches!(msg.args.as_slice(), [OscType::Int(0..=1)]))
+                            {
+                                continue;
+                            }
+                        }
+                        super::key_listen::record(&key_listen, &msg, received_at, connection);
                         for (cache, spec) in [
                             (&usb_interface, &super::prefs::USB_INTERFACE),
                             (&safe_levels, &super::prefs::SAFE_LEVELS),
@@ -199,12 +310,31 @@ impl XAirDriver {
                                 connection,
                             );
                         }
-                        if let Some((pair, linked)) = super::assignments::parse_channel_link(&msg) {
-                            // An unsolicited OFF or a late query reply can race a
-                            // link write. Only an explicit fresh read may grant
-                            // single-strip control; ON always protects both.
-                            link_cache.lock().unwrap()[pair] =
-                                linked.then_some((received_at, true));
+                        if msg.addr == assignments::CHANNEL_LINKS {
+                            let mut links = link_cache.lock().unwrap();
+                            if let Some(flags) = assignments::channel_links(&msg) {
+                                for (entry, linked) in links.iter_mut().zip(flags) {
+                                    // ON always narrows access. OFF cannot grant or
+                                    // renew single-strip access without a query.
+                                    if linked && entry.is_none_or(|(at, _)| at < received_at) {
+                                        *entry = Some((received_at, true));
+                                    }
+                                }
+                            } else {
+                                links.fill(None);
+                            }
+                        } else if let Some((pair, linked)) = super::assignments::parse_channel_link(&msg) {
+                            // The guarded send review queries this leaf too. Its
+                            // identical OFF echo must neither revoke nor renew
+                            // the current five-second admission. As with the
+                            // bulk reply, only the soliciting reader can grant
+                            // single-strip control. ON protects both immediately.
+                            if linked {
+                                let mut links = link_cache.lock().unwrap();
+                                if links[pair].is_none_or(|(at, _)| at < received_at) {
+                                    links[pair] = Some((received_at, true));
+                                }
+                            }
                         }
                         if msg.addr == "/config/buslink" || msg.addr.starts_with("/config/buslink/")
                         {
@@ -249,19 +379,38 @@ impl XAirDriver {
                                 }
                             }
                         }
-                        if msg.addr == "/meters/7" {
+                        if matches!(
+                            meter_banks::address(&msg),
+                            "meters/2" | "meters/3" | "meters/5" | "meters/8"
+                        ) {
+                            if xr18 {
+                                banks.lock().unwrap().record(&msg, received_at, connection);
+                            }
+                            continue;
+                        }
+                        if meter_banks::address(&msg) == "meters/7" {
                             if let Some(values) = Self::decode_automix_gain(&msg) {
                                 *automix_gain_cache.lock().await = Some((received_at, values));
                             }
                             continue;
                         }
-                        if msg.addr == addrs::METER_DYN_SUBSCRIBE {
+                        if meter_banks::address(&msg) == "meters/6" {
                             if let Ok(dyn_m) = Self::decode_dyn_message(&msg) {
                                 *dyn_cache.lock().await = Some((received_at, dyn_m));
                             }
                             continue;
                         }
                         if let Some(rest) = msg.addr.strip_prefix("/fx/") {
+                            if super::fx_insert::record(&fx_insert, &msg, received_at, connection)
+                                && xr18
+                            {
+                                let _ = tx.send(openfader_core::ParamUpdate {
+                                    received_at,
+                                    strip: StripId(u16::MAX),
+                                    param: "_fx_editor".into(),
+                                    value: ParamValue::Bool(true),
+                                });
+                            }
                             if let Some((slot, leaf)) = rest.split_once('/') {
                                 if let Ok(slot @ 1..=4) = slot.parse::<u16>() {
                                     let type_args = if leaf == "type" {
@@ -398,6 +547,15 @@ impl XAirDriver {
                                 Vec::new()
                             },
                         ) {
+                            if param == input::RETURN_TRIM_ID && !return_routes {
+                                continue;
+                            }
+                            if !xr18
+                                && (aux_fx_send(strip, param)
+                                    || cross_fx_send(strip, param).is_some())
+                            {
+                                continue;
+                            }
                             let _ = tx.send(openfader_core::ParamUpdate {
                                 received_at,
                                 strip: StripId(strip),
@@ -407,12 +565,31 @@ impl XAirDriver {
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
-                        super::prefs::invalidate_rows(&target_solo, connection);
+                        if xr18 {
+                            preamp = Default::default();
+                            capture_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                            return_reviews.lock().unwrap().invalidate(connection);
+                            invalidate_routes(std::time::Instant::now(), None);
+                        }
+                        link_cache.lock().unwrap().fill(None);
+                        super::exclusive_solo::invalidate(&exclusive_solo, connection);
+                        super::mute_group::invalidate(&mute_group, connection);
+                        super::key_listen::invalidate(&key_listen, connection);
+                        super::fx_insert::invalidate(&fx_insert, connection);
+                        fx_types.fill(None);
+                        if xr18 {
+                            let _ = tx.send(openfader_core::ParamUpdate {
+                                received_at: std::time::Instant::now(),
+                                strip: StripId(u16::MAX),
+                                param: "_fx_editor".into(),
+                                value: ParamValue::Bool(true),
+                            });
+                        }
                         for cache in [&usb_interface, &safe_levels, &clock_rate, &midi_setup] {
                             super::prefs::invalidate(cache, connection);
                         }
                         super::prefs::invalidate_rows(&mute_behavior, connection);
-                        eprintln!(
+                        openfader_core::diagnostic!(
                             "xair: control receive lagged {n}; requesting bounded reconciliation"
                         );
                         let _ = tx.send(openfader_core::ParamUpdate {
@@ -427,17 +604,44 @@ impl XAirDriver {
             }
         });
         self.tasks.lock().unwrap().push(task);
-        // Only unsolicited traffic enters this lane: query replies are
-        // matched before `subscribe_updates`. A routing or physical-headamp
-        // change invalidates any previously displayed source-bound preamp.
-        let mut source_updates = session.subscribe_updates();
+        // Learn physical baselines from matched replies in exact socket order.
+        // Incidental queries may be the first evidence of a physical change.
+        let mut source_updates = session.subscribe_updates_with_replies("/headamp/")?;
+        let receive_since = self.receive_since.clone();
         let preamp_tx = self.update_tx.clone();
+        let preamp_changes = self.preamp_scope.changes.clone();
         let generation = self.connection_generation.clone();
+        let names = self.mixer_name_changes.clone();
+        let endpoint = addr.to_owned();
         let task = tokio::spawn(async move {
+            let mut heads = super::preamp::observations::PhysicalReads::default();
+            let mut baseline = *receive_since.lock().unwrap();
+            let name_changed = |name| {
+                if xr18 && generation.load(std::sync::atomic::Ordering::Acquire) == connection {
+                    names.send_replace(openfader_core::mixer_name::Change {
+                        endpoint: endpoint.clone(),
+                        name,
+                    });
+                }
+            };
+            let refresh_routes = |strip| {
+                let _ = preamp_tx.send(openfader_core::ParamUpdate {
+                    received_at: std::time::Instant::now(),
+                    strip,
+                    param: "_routing_dirty".into(),
+                    value: ParamValue::Bool(true),
+                });
+            };
             loop {
-                let msg = match source_updates.recv().await {
-                    Ok(msg) => msg,
+                let update = match source_updates.recv().await {
+                    Ok(update) => update,
                     Err(broadcast::error::RecvError::Lagged(_)) => {
+                        heads = Default::default();
+                        name_changed(None);
+                        preamp_changes.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        if return_routes {
+                            refresh_routes(StripId(u16::MAX));
+                        }
                         let _ = preamp_tx.send(openfader_core::ParamUpdate {
                             received_at: std::time::Instant::now(),
                             strip: StripId(u16::MAX),
@@ -451,9 +655,45 @@ impl XAirDriver {
                 if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
                     break;
                 }
+                let msg = update.message;
+                if msg.addr.starts_with("/headamp/") {
+                    let since = *receive_since.lock().unwrap();
+                    if update.received_at < since {
+                        continue;
+                    }
+                    if baseline != since {
+                        heads = Default::default();
+                        baseline = since;
+                    }
+                    let dirty = if xr18 {
+                        heads.invalidates(&msg, update.matched) && !update.expected_write
+                    } else {
+                        !update.matched
+                    };
+                    if !dirty {
+                        continue;
+                    }
+                }
+                // /xremote emits a single string on a peer rename. Only
+                // unmatched events wake verification, never its own replies.
+                if msg.addr == super::mixer_name::NAME {
+                    if let [OscType::String(value)] = msg.args.as_slice() {
+                        name_changed(Some(value.clone()));
+                    }
+                    continue;
+                }
+                if return_routes {
+                    if let Some(strip) = super::return_routing::changed_strip(&msg.addr) {
+                        refresh_routes(strip);
+                        continue;
+                    }
+                }
                 let strip = if msg.addr.starts_with("/headamp/") {
                     Some(u16::MAX)
-                } else if let Some(rest) = msg.addr.strip_prefix("/ch/") {
+                } else if !xr18 && msg.addr.starts_with("/ch/") {
+                    // XR18 selector changes already passed the ordered
+                    // comparison, including late or duplicate replies.
+                    let rest = &msg.addr[4..];
                     rest.split_once('/').and_then(|(ch, leaf)| {
                         if !matches!(
                             leaf,
@@ -471,7 +711,7 @@ impl XAirDriver {
                 };
                 if let Some(strip) = strip {
                     let _ = preamp_tx.send(openfader_core::ParamUpdate {
-                        received_at: std::time::Instant::now(),
+                        received_at: update.received_at,
                         strip: StripId(strip),
                         param: "_preamp_dirty".into(),
                         value: ParamValue::Bool(true),
@@ -486,48 +726,58 @@ impl XAirDriver {
         }
         // Same OSC session as the selector: XR18 meter provenance is session-bound.
         // The actor runs concurrently; no RTA round trip blocks hydration.
-        let stream = std::sync::Arc::new(rta::RtaStream::start(session.clone(), connection));
-        *self.rta.lock().unwrap() = Some(stream);
+        if self.has_xr18_profile() {
+            let stream = std::sync::Arc::new(rta::RtaStream::start(
+                session.clone(),
+                connection,
+                self.connection_generation.clone(),
+            ));
+            *self.rta.lock().unwrap() = Some(stream);
+            self.start_settings(&super::desk_settings::RTA, session.clone(), connection);
+        }
         self.refresh_bus_links(session.clone(), connection);
         self.refresh_link_policies(session.clone(), connection);
         self.refresh_pref(session.clone(), super::prefs::USB_INTERFACE.address);
         self.refresh_pref(session.clone(), super::prefs::SAFE_LEVELS.address);
         self.refresh_target_solo(session.clone());
+        if self.has_xr18_profile() {
+            let _ = session.send(super::key_listen::ADDRESS, vec![]).await;
+        }
         self.refresh_pref(session.clone(), super::prefs::CLOCK_RATE.address);
         self.refresh_pref(session.clone(), super::midi_setup::ADDRESS);
         self.refresh_mute_behavior(session.clone());
         self.start_output_routing(session.clone(), connection);
-        self.start_blocks(
-            &super::output_geq::SPEC,
-            &self.output_geq,
-            session.clone(),
-            connection,
-        );
-        self.start_blocks(
-            &super::automix_settings::SPEC,
-            &self.automix_settings,
-            session.clone(),
-            connection,
-        );
-        self.start_settings(&super::desk_settings::RTA, session.clone(), connection);
-        self.start_settings(&super::desk_settings::MONITOR, session.clone(), connection);
-        self.start_blocks(
-            &super::output_misc::SPEC,
-            &self.output_misc,
-            session.clone(),
-            connection,
-        );
-        *self.session.lock().await = Some(session);
+        self.start_output_geq(session.clone(), connection);
+        self.start_automix_settings(session.clone(), connection);
+        self.start_monitor_settings(session.clone(), connection);
+        self.start_output_misc(session.clone(), connection);
+        {
+            let mut active = self.session.lock().await;
+            *self.health_session.lock().unwrap() =
+                (connection, std::sync::Arc::downgrade(&session));
+            *active = Some(session);
+        }
         *self.peer.lock().await = peer.to_string();
         self.connected
             .store(true, std::sync::atomic::Ordering::Release);
+        if xr18 {
+            self.mixer_name_changes
+                .send_replace(openfader_core::mixer_name::Change {
+                    endpoint: addr.to_owned(),
+                    name: None,
+                });
+        }
         Ok(())
     }
 
     pub(super) async fn driver_disconnect(&self) -> anyhow::Result<()> {
+        *self.health_session.lock().unwrap() = Default::default();
+        *self.exclusive_solo.lock().unwrap() = Default::default();
+        *self.mute_group.lock().unwrap() = Default::default();
+        *self.key_listen.lock().unwrap() = Default::default();
+        *self.fx_insert.lock().unwrap() = Default::default();
         *self.usb_interface.lock().unwrap() = Default::default();
         *self.safe_levels.lock().unwrap() = Default::default();
-        *self.target_solo.lock().unwrap() = Default::default();
         *self.clock_rate.lock().unwrap() = Default::default();
         *self.midi_setup.lock().unwrap() = Default::default();
         *self.mute_behavior.lock().unwrap() = Default::default();
@@ -562,6 +812,12 @@ impl XAirDriver {
         }
         self.session.lock().await.take();
         self.peer.lock().await.clear();
+        *self.meter_banks.lock().unwrap() = Default::default();
+        self.xr18_v120.store(false, std::sync::atomic::Ordering::Release);
+        self.xr18_profile.store(
+            self.model == addrs::XAirModel::Xr18,
+            std::sync::atomic::Ordering::Release,
+        );
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;
         *self.automix_gain_cache.lock().await = None;

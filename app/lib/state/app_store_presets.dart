@@ -39,6 +39,13 @@ mixin _AppStorePresets on _AppStoreContext {
     final verified = event['type'] == 'param'
         ? authority == 'verified'
         : authority is Map && authority[field] == 'verified';
+    bool editReceived(Object? provenance) {
+      if (_linkedEditFields(field) == null) {
+        return provenance == 'accepted' || provenance == 'verified';
+      }
+      final writer = engine.clientId.isEmpty ? _clientId : engine.clientId;
+      return event['type'] == 'param' && verified && event['by'] == writer;
+    }
     if (field == 'color' || field == 'icon' || field == 'link') {
       final key = ps.pendingKey(channel, field);
       final edit = _appearanceEdits[key];
@@ -50,7 +57,7 @@ mixin _AppStorePresets on _AppStoreContext {
           : (authority is Map ? authority[field] : null);
       if (edit != null &&
           _nowMs() < edit.deadline &&
-          (provenance == 'accepted' || provenance == 'verified') &&
+          editReceived(provenance) &&
           (edit.value == value ||
               (edit.value is num &&
                   value is num &&
@@ -67,8 +74,8 @@ mixin _AppStorePresets on _AppStoreContext {
       final provenance = event['type'] == 'param'
           ? authority
           : (authority is Map ? authority[field] : null);
-      if ((provenance == 'accepted' || provenance == 'verified') &&
-          _nameEditValues[key] == value &&
+      if (_nameEditValues[key] == value &&
+          editReceived(provenance) &&
           _nowMs() < (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key, null);
       }
@@ -85,8 +92,13 @@ mixin _AppStorePresets on _AppStoreContext {
   final Map<(int, ProcessorPresetKind), _PresetRecall> _presetRecalls = {};
   final Expando<int> _presetTargets = Expando<int>();
   final Expando<int> _presetDomains = Expando<int>();
+  final Expando<_PresetPair> _presetPairs = Expando<_PresetPair>();
+  final Expando<_PresetPair> _processingPairs = Expando<_PresetPair>();
+  final Expando<_InputProcessorPlan> _processorReviews =
+      Expando<_InputProcessorPlan>();
   String? _inputCatalogue;
   int _inputCatalogueRevision = 0;
+  int _channelPresetTicket = 0;
   _ChannelProcessingCopy? _channelClipboard;
   _PresetRecall? _channelRecall;
   final Expando<_ChannelProcessingPlan> _channelPlans =
@@ -231,7 +243,9 @@ mixin _AppStorePresets on _AppStoreContext {
     if (family is! String || family.isEmpty) return null;
     for (final strip in engine.strips) {
       if (strip.ch != channel) continue;
+      final pair = _readPresetPair(channel, kind);
       final target = ProcessorPresetTarget(
+          pairCue: pair?.cue,
           session: engine.session,
           channel: strip.ch,
           key: strip.key,
@@ -242,6 +256,7 @@ mixin _AppStorePresets on _AppStoreContext {
               : strip.name,
           kind: kind);
       _presetTargets[target] = _presetGeneration;
+      if (pair != null) _presetPairs[target] = pair;
       _observeInputPresetCatalogue();
       _presetDomains[target] = _inputCatalogueRevision;
       // A structurally valid target keeps the library reachable while guard
@@ -257,7 +272,7 @@ mixin _AppStorePresets on _AppStoreContext {
         .any((field) => !_accessParamAllowed(target.channel, field))) {
       return 'This processor is limited on this device.';
     }
-    if (locked ||
+    if (engine.locks.containsKey(target.channel) ||
         _presetDisposed ||
         _presetTargets[target] != _presetGeneration ||
         !engine.connected ||
@@ -271,7 +286,7 @@ mixin _AppStorePresets on _AppStoreContext {
             .any((s) => s.ch == target.channel && s.key == target.key)) {
       return 'The channel changed or is unavailable. Reopen presets.';
     }
-    _observeInputPresetCatalogue();
+    // Catalogue revisions advance on every changed capabilities frame.
     if (_presetDomains[target] != _inputCatalogueRevision) {
       return 'Processor capabilities changed. Reopen presets.';
     }
@@ -303,7 +318,7 @@ mixin _AppStorePresets on _AppStoreContext {
     final unavailable = presetTargetError(target);
     if (unavailable != null) return unavailable;
     if (_presetRecalls.values.any((r) =>
-        r.target.channel == target.channel &&
+        r.tracks(target.channel) &&
         (r.processing || r.target.kind == target.kind))) {
       return 'Wait for the current ${target.kind.label} recall to finish.';
     }
@@ -313,7 +328,7 @@ mixin _AppStorePresets on _AppStoreContext {
     for (final key in _maps.pending.keys) {
       final edit = ps.splitKey(key);
       if (edit != null &&
-          edit.ch == target.channel &&
+          (edit.ch == target.channel || edit.ch == _presetPairs[target]?.channel) &&
           _presetProcessorField(target.kind, edit.id)) {
         return 'Wait for the current ${target.kind.label} changes to be confirmed.';
       }
@@ -338,7 +353,7 @@ mixin _AppStorePresets on _AppStoreContext {
   bool _presetEditingBlocked(int channel, String field) =>
       _presetRecalls.values.any(
         (recall) =>
-            recall.target.channel == channel &&
+            recall.tracks(channel) &&
             (field == 'link' || recall.contains(field)),
       );
 
@@ -354,7 +369,7 @@ mixin _AppStorePresets on _AppStoreContext {
 
   String? _presetValueError(
       ProcessorPresetTarget target, String field, Object? value,
-      {bool requireVerified = false}) {
+      {bool requireVerified = false, Map<String, Object>? saved}) {
     if (!processorPresetField(target.kind, field) ||
         !engine.supportedParams.contains(field) ||
         !_presetFieldApplies(target, field)) {
@@ -382,6 +397,32 @@ mixin _AppStorePresets on _AppStoreContext {
         !value.isFinite) {
       return 'The saved setting ${_presetSettingLabel(field)} has an invalid type.';
     }
+    var native = value.toDouble();
+    final grid = parameterPresentation(metadata, (_) => null);
+    if (grid?['grid'] != null &&
+        ParameterGrid.fromMetadata(grid)?.includes(native) != true) {
+      return '${_presetSettingLabel(field)} falls between mixer steps.';
+    }
+    if (field == 'comp_ratio' || field == 'comp_knee') {
+      // A recall may change compressor model first. Resolve its choices
+      // against the saved processor, even when a different strip is selected.
+      final values = saved ?? _maps.confirmed[target.channel];
+      final presentation = parameterPresentation(metadata, (id) {
+        final dependency = values?[id];
+        return dependency is num ? dependency.toDouble() : null;
+      });
+      final steps = parameterChoices(presentation);
+      if (presentation?['available'] == false) {
+        return 'The mixer has not provided the compressor model information.';
+      }
+      if (steps.isNotEmpty) {
+        final index = parameterStepIndex(steps, native);
+        if (index < 0) {
+          return 'The saved ${_presetSettingLabel(field)} is not a supported step.';
+        }
+        native = steps[index].value;
+      }
+    }
     final min = metadata?['min'];
     final max = metadata?['max'];
     if (min is! num ||
@@ -389,8 +430,8 @@ mixin _AppStorePresets on _AppStoreContext {
         !min.isFinite ||
         !max.isFinite ||
         min > max ||
-        value < min ||
-        value > max ||
+        native < min ||
+        native > max ||
         ((kind == 'enum' ||
                 field.endsWith('_type') ||
                 field.endsWith('_mode')) &&
@@ -536,16 +577,12 @@ mixin _AppStorePresets on _AppStoreContext {
   }
 
   @override
-  Future<ProcessorPresetResult> pasteInputProcessor(
+  Future<ProcessorPresetReview> prepareInputPaste(
     ProcessorPresetTarget target,
-  ) {
+  ) async {
     final error = processorPasteError(target);
-    if (error != null) {
-      return Future.value(
-        ProcessorPresetResult(error: error, confirmed: 0, total: 0),
-      );
-    }
-    return _recallInputProcessor(target, clipboard: _inputClipboard);
+    if (error != null) throw StateError(error);
+    return _reviewInputProcessor(target, _inputClipboard!, clipboard: true);
   }
 
   Future<ProcessorPreset> _findProcessorPreset(
@@ -612,14 +649,14 @@ mixin _AppStorePresets on _AppStoreContext {
     _invalidatePresetOperations(
         'The preset library was cleared. Reopen presets.');
     await _processorPresets.clear();
+    await _channelPresets.clear();
     if (!_presetDisposed) notifyListeners();
   }
 
   Future<int> processorPresetStorageBytes() async {
     final prefs = await SharedPreferences.getInstance();
-    return utf8
-        .encode(prefs.getString(kProcessorPresetStorageKey) ?? '')
-        .length;
+    return utf8.encode(prefs.getString(kProcessorPresetStorageKey) ?? '').length +
+        await _channelPresets.bytes();
   }
 
   String? _presetRecallError(_PresetRecall recall) =>
@@ -683,6 +720,11 @@ mixin _AppStorePresets on _AppStoreContext {
         for (final row in snapshot['rows'] as List) {
           recall.observed[row['id'] as String] = row['value'] as Object;
         }
+        if (recall.pair != null) {
+          for (final row in snapshot['pair']['rows'] as List) {
+            recall.peerObserved[row['id'] as String] = row['value'] as Object;
+          }
+        }
         waiting.snapshot = Map<String, dynamic>.from(snapshot);
         waiting.finish(null);
       }
@@ -692,7 +734,12 @@ mixin _AppStorePresets on _AppStoreContext {
   void _notifyPresetRecall() => notifyListeners();
 
   @override
-  Future<ProcessorPresetResult> recallProcessorPreset(
-          ProcessorPresetTarget target, String id) =>
-      _recallInputProcessor(target, id: id);
+  Future<ProcessorPresetReview> prepareProcessorPreset(
+          ProcessorPresetTarget target, ProcessorPreset preset) =>
+      _reviewInputProcessor(target, preset, clipboard: false);
+
+  @override
+  Future<ProcessorPresetResult> applyProcessorPreset(
+          ProcessorPresetReview review) =>
+      _applyInputProcessor(review);
 }

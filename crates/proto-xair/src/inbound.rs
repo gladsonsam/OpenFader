@@ -39,6 +39,16 @@ pub(super) const EQ_TYPE_IDS: [&str; 6] = [
 /// FX is stateful (its type selects each parameter codec) and is decoded by
 /// the per-session receive actor. Unknown/unmapped paths remain absent.
 pub fn parse_inbound(msg: &OscMessage) -> Vec<(u16, &'static str, ParamValue)> {
+    if let Some(flags) = assignments::channel_links(msg) {
+        return flags
+            .into_iter()
+            .enumerate()
+            .flat_map(|(pair, linked)| {
+                let left = (pair * 2) as u16;
+                [left, left + 1].map(|ch| (ch, "link", ParamValue::Bool(linked)))
+            })
+            .collect();
+    }
     if let Some((pair, linked)) = super::assignments::parse_channel_link(msg) {
         let left = (pair * 2) as u16;
         return vec![
@@ -50,7 +60,8 @@ pub fn parse_inbound(msg: &OscMessage) -> Vec<(u16, &'static str, ParamValue)> {
     if !shared.is_empty() {
         let mut shared = shared;
         if let Some((strip, id, value)) = shared.first().cloned() {
-            if let Ok((slot, "level")) = generic_send(id) {
+            // The compatibility IDs only apply to mono inputs.
+            if let (true, Ok((slot, "level"))) = (strip < addrs::XR18_CHANNELS, generic_send(id)) {
                 let alias = if slot <= 6 {
                     AUX_LEVEL_IDS[slot as usize - 1]
                 } else {
@@ -95,15 +106,33 @@ pub fn parse_inbound(msg: &OscMessage) -> Vec<(u16, &'static str, ParamValue)> {
 
 pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static str, ParamValue)>> {
     let addr = msg.addr.strip_prefix('/')?;
+    if addr == "config/mute" && msg.args.len() == usize::from(addrs::MUTE_GROUPS) {
+        return msg
+            .args
+            .iter()
+            .enumerate()
+            .map(|(i, value)| {
+                Some((
+                    i as u16,
+                    "_mute_group",
+                    ParamValue::Bool(groups::master(value)?),
+                ))
+            })
+            .collect();
+    }
     if let Some(group) = addr
         .strip_prefix("config/mute/")
-        .and_then(|s| s.parse::<u16>().ok())
-        .filter(|n| (1..=4).contains(n))
+        .filter(|s| s.len() == 1)
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|n| (1..=addrs::MUTE_GROUPS).contains(n))
     {
+        let [value] = msg.args.as_slice() else {
+            return None;
+        };
         return Some(vec![(
-            group - 1,
+            u16::from(group - 1),
             "_mute_group",
-            ParamValue::Bool(osc::is_on(msg).ok()?),
+            ParamValue::Bool(groups::master(value)?),
         )]);
     }
     if let Some(root) = addr.strip_suffix("/grp/mute") {
@@ -168,11 +197,11 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
             return Some(vec![(
                 strip,
                 "name",
-                ParamValue::Text(osc::string_args(msg).into_iter().next()?),
+                ParamValue::Text(look::name_from_msg(msg).ok()?),
             )]);
         }
         if leaf == "config/color" {
-            let i = look::int_from_msg(msg, look::COLOR_MIN, look::COLOR_MAX, "color").ok()?;
+            let i = look::color_from_msg(msg).ok()?;
             return Some(vec![(strip, "color", ParamValue::Float(i as f32))]);
         }
         return match leaf {
@@ -208,11 +237,11 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
         return Some(vec![(
             LR_STRIP,
             "name",
-            ParamValue::Text(osc::string_args(msg).into_iter().next()?),
+            ParamValue::Text(look::name_from_msg(msg).ok()?),
         )]);
     }
     if addr == "lr/config/color" {
-        let i = look::int_from_msg(msg, look::COLOR_MIN, look::COLOR_MAX, "color").ok()?;
+        let i = look::color_from_msg(msg).ok()?;
         return Some(vec![(LR_STRIP, "color", ParamValue::Float(i as f32))]);
     }
     // Family roots: `/ch/NN`, `/rtn/N`, `/bus/N`, `/fxsend/N`, with the
@@ -389,12 +418,10 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
         if strip_root(strip).ok()?.0 != openfader_core::StripKind::In {
             return None;
         }
-        let [rosc::OscType::Int(group @ 0..=2)] = msg.args.as_slice() else {
-            return None;
-        };
+        let group = automix::group_leaf(msg).ok()?;
         return Some(vec![
-            (strip, "automix_on", ParamValue::Bool(*group != 0)),
-            (strip, "automix_group", ParamValue::Float(*group as f32)),
+            (strip, "automix_on", ParamValue::Bool(group != 0)),
+            (strip, "automix_group", ParamValue::Float(group as f32)),
         ]);
     }
     if let Some(am_root) = addr.strip_suffix("/automix/weight") {
@@ -452,7 +479,7 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
             ParamValue::Bool(osc::mute_is_muted(msg).ok()?),
         )]),
         "pan" => {
-            let pan = mix::wire_to_pan(osc::fader_value(msg).ok()?).ok()?;
+            let pan = mix::strip_pan(msg).ok()?;
             Some(vec![(strip, "pan", ParamValue::Float(pan))])
         }
         // LR assign (`{root}/mix/lr`, int; same decode as `get_param`).
@@ -466,10 +493,10 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
         "name" => Some(vec![(
             strip,
             "name",
-            ParamValue::Text(osc::string_args(msg).into_iter().next()?),
+            ParamValue::Text(look::name_from_msg(msg).ok()?),
         )]),
         "color" => {
-            let i = look::int_from_msg(msg, look::COLOR_MIN, look::COLOR_MAX, "color").ok()?;
+            let i = look::color_from_msg(msg).ok()?;
             Some(vec![(strip, "color", ParamValue::Float(i as f32))])
         }
         _ => None,

@@ -8,17 +8,28 @@
 //! - XR18 protocol notes from desk research (§7):
 //!   `automix ,if` = (enable, weight).
 //!
-//! Owner-rig verified 2026-10-20 (XR18 FW 1.20, ch16 muted/unused,
-//! restored): the `/ch/NN/automix` container answers `(int, float)` and
-//! the pos0 int IS the enable — writing `(1, weight)` enables automix for
-//! the channel, `(0, weight)` disables it (weight preserved, read back
-//! bit-exact). There is no standalone `{root}/automix/on` leaf (silent),
-//! so the driver reads the container and rewrites it with the current
-//! weight to flip the enable without disturbing the mix.
+//! XR18 FW 1.20: the first argument is the Off/X/Y assignment. There
+//! is no `automix/on` leaf. Only the legacy boolean alias uses the
+//! container for writes. The independent `automix/group` leaf was
+//! verified on ch03 with both groups and preserves concurrent weight edits.
 
 /// Automix weight bounds (normalized wire float, unitless).
 pub const AUTOMIX_WEIGHT_MIN: f32 = 0.0;
 pub const AUTOMIX_WEIGHT_MAX: f32 = 1.0;
+/// 49 positions, −12 to +12 dB. Adjacent values around 0 dB verified
+/// on XR18 channel 3 (0.47916666, 0.5, 0.5208333).
+pub const AUTOMIX_WEIGHT_STEP: f32 = 1.0 / 48.0;
+
+pub(super) fn group_address(root: &str) -> String {
+    format!("{root}/automix/group")
+}
+
+pub(super) fn group_leaf(msg: &rosc::OscMessage) -> anyhow::Result<i32> {
+    match msg.args.as_slice() {
+        [rosc::OscType::Int(group @ 0..=2)] => Ok(*group),
+        _ => anyhow::bail!("{}: invalid automix group", msg.addr),
+    }
+}
 
 /// `(int, float)` = (enable, weight).
 ///

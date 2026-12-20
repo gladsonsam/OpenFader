@@ -8,9 +8,14 @@ import 'package:share_plus/share_plus.dart';
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
 import '../core/talkback_gesture.dart';
+import '../core/mixer_name.dart';
+import '../core/stored_lan.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
+import '../mixer/musician_layout.dart';
+import '../mixer/mixer_layers.dart';
+import '../state/app_store.dart' show MusicianSurface;
 import '../screens/settings.dart';
 import 'store_adapter.dart';
 
@@ -96,6 +101,12 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   bool get mixerConnected => engine.connected;
   @override
+  String? get exclusiveSoloScope => app.exclusiveSoloScope;
+  @override
+  StoredLanStore get storedLan => app;
+  @override
+  MixerNameStore get mixerName => app;
+  @override
   List<DestinationControlVm> get mixerSetupControls =>
       List.unmodifiable(engine.destinationControls.where((row) =>
           row.talkbackGesture ||
@@ -143,13 +154,23 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
 
   /// Live channel catalog for the custom-layers editor (master excluded).
   @override
-  List<({String key, String name})> get layerChannelOptions => [
-        for (final s in app.engine.strips)
-          if (s.key != 'main' &&
-              app.isMixerStripVisible(s) &&
-              app.accessTargetAllowed(s.key))
-            (key: s.key, name: s.name.isEmpty ? s.key : s.name),
-      ];
+  List<LayerChannelOption> get layerChannelOptions {
+    final visible = {
+      for (final s in app.engine.strips)
+        if (app.isMixerStripVisible(s) && app.accessTargetAllowed(s.key)) s.key,
+    };
+    return [
+      for (final option in layerChannels(app.engine))
+        if (visible.contains(option.key)) option,
+    ];
+  }
+
+  @override
+  MusicianCatalog? layoutCatalog(Iterable<String> keys) =>
+      isDisposed ? null : app.musicianCatalog(keys);
+
+  @override
+  String? get layerEndpoint => isDisposed ? null : app.musicianEndpoint;
 
   @override
   String get mixerScope => app.mixerScope;
@@ -261,6 +282,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     await app.resetLocalLibraryThen(() async {
       await app.forgetSavedMixers();
       await app.clearProcessorPresets();
+      await app.clearMonitorPresets();
       await _mixes.deleteAll();
       await _mixes.clearCache();
       await _recents.clear();

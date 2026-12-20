@@ -86,7 +86,7 @@ pub(super) static PHAS: &[FxParamDef] = &[
     p(3, "Reso", "%", "0", "80"),
     p(4, "Base", "", "0", "50"),
     p(5, "Stages", "", "2", "12"),
-    p(6, "Mix", "%", "0", "70"),
+    p(6, "Mix", "%", "0", "100"),
     p(7, "Wave", "", "-50", "+50"),
     p(8, "Phase", "", "0", "180"),
     p(9, "EnvMod", "%", "-100", "+100"),
@@ -96,8 +96,8 @@ pub(super) static PHAS: &[FxParamDef] = &[
 ];
 
 pub(super) static DIMC: &[FxParamDef] = &[
-    e(1, "On", OFF_ON),
-    e(2, "M/St", DIMC_MODE),
+    live(1, "On", OFF_ON),
+    e(2, "Mode", DIMC_MODE),
     e(3, "Dry", OFF_ON),
     e(4, "Sw1", OFF_ON),
     e(5, "Sw2", OFF_ON),
@@ -118,7 +118,7 @@ pub(super) static FILT: &[FxParamDef] = &[
     p(10, "Attack", "ms", "10", "250"),
     p(11, "Release", "ms", "10", "500"),
     p(12, "Drive", "%", "0", "100"),
-    e(13, "4pole", OFF_ON),
+    e(13, "4-Pole", &["2POL", "4POL"]),
     e(14, "SideChain", OFF_ON),
 ];
 
@@ -129,8 +129,9 @@ pub(super) static ROTA: &[FxParamDef] = &[
     p(4, "Distance", "%", "0", "100"),
     p(5, "Balance", "%", "-100", "+100"),
     p(6, "Mix", "%", "0", "100"),
-    e(7, "StopSW", OFF_ON),
-    e(8, "SpeedSW", OFF_ON),
+    // Keep the motor state live when recalling the rotary settings.
+    live(7, "Stop", &["RUN", "STOP"]),
+    e(8, "Fast", &["SLOW", "FAST"]),
 ];
 
 pub(super) static PAN: &[FxParamDef] = &[
@@ -147,7 +148,7 @@ pub(super) static PAN: &[FxParamDef] = &[
 
 /// SUB A/B half-block (dual() banks it).
 pub(super) static SUB5: &[FxParamDef] = &[
-    e(1, "On", OFF_ON),
+    live(1, "On", OFF_ON),
     e(2, "Range", SUB_RANGE),
     p(3, "Dry", "%", "0", "100"),
     p(4, "Oct1", "%", "0", "100"),
@@ -234,7 +235,7 @@ pub(super) static MODD: &[FxParamDef] = &[
     e(2, "Factor", MODD_FACTOR),
     p(3, "Feedback", "%", "0", "100"),
     p(4, "FeedLC", "Hz", "10", "500"),
-    p(5, "FeedHC", "Hz", "1k", "20k"),
+    p(5, "FeedHC", "Hz", "200", "20k"),
     p(6, "Depth", "%", "0", "100"),
     p(7, "Speed", "Hz", "0.05", "10"),
     e(8, "Serial", MODD_SETUP),

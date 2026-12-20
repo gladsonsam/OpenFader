@@ -92,6 +92,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         let topology = MixerDriver::topology(self);
         let local = index - topology.iter().find(|f| f.key == family)?.first + 1;
         Some(SendDestination {
+            master_key: None,
             key: openfader_core::strip_key_for_index(&topology, index)?,
             label: format!("{prefix} {local}"), stereo: true, allow_self: false,
         })
@@ -149,6 +150,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
                     tap_target: None,
             id: model.id.into(), label: model.label.into(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {
+                bank: None,
                             position: None,
                 id: format!("par{:02}", index+1), label: p.label.into(), unit: p.unit.into(), min: p.min, max: p.max,
                 default: 0., scale: p.scale().into(),

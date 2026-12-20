@@ -7,6 +7,8 @@ import '../core/routing_store.dart';
 import '../core/destination_controls.dart';
 import '../widgets/destination_control_editor.dart';
 
+enum _SourceAction { unpatch }
+
 class U4RoutingPage extends StatefulWidget {
   final RoutingStore store;
   const U4RoutingPage({super.key, required this.store});
@@ -23,6 +25,17 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
 
   static const double _labelWidth = 168, _cell = 56, _row = 56;
   final _matrixKey = GlobalKey();
+  final _matrixScroll = ScrollController();
+
+  double get _matrixOffset =>
+      _matrixScroll.hasClients ? _matrixScroll.offset : 0;
+
+  @override
+  void dispose() {
+    _matrixScroll.dispose();
+    super.dispose();
+  }
+
   RouteStrip? _previewStrip;
   RouteSrcTile? _previewSource;
   String? _previewTarget;
@@ -32,6 +45,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   (int, int)? _dragStart;
   List<(int, RouteSrcTile)> _dragPending = [];
   bool _confirming = false;
+  ({int applied, int total})? _progress;
+  bool _stopping = false;
   bool _pickingSource = false;
   RoutingStore get store => widget.store;
 
@@ -75,7 +90,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final row = (point.dy / _row).floor();
     final sources = store.allSrcTiles;
     final strips = store.strips;
-    if (point.dx < _labelWidth ||
+    if (point.dx < _labelWidth + _matrixOffset ||
         row < 0 ||
         row >= strips.length ||
         column < 0 ||
@@ -83,6 +98,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       setState(() {
         _previewStrip = null;
         _previewSource = null;
+        _dragPending = [];
       });
       return;
     }
@@ -109,7 +125,22 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
 
   Future<void> _choose(RouteStrip strip, RouteSrcTile source) async {
     if (_confirming) return;
+    if (source.mode &&
+        !store.strips.any(
+          (row) =>
+              row.id == strip.id &&
+              row.modes.any(
+                (mode) =>
+                    mode.group == source.group &&
+                    mode.index == source.index &&
+                    mode.operationKey == source.operationKey,
+              ),
+        )) {
+      _report('Routing changed. Select again.');
+      return;
+    }
     setState(() {
+      _feedback = null;
       _pickedStrip = strip;
       _pickedSource = source;
       _pickedTarget = store.target;
@@ -154,38 +185,25 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Text(
-                    '${tile.mode ? 'Input mode,' : 'Route'} ${strip.name}',
+                    strip.name,
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                   const SizedBox(height: AppDesign.spaceLg),
-                  Text('Current${tile.mode ? ' mode' : ''}: ${strip.src}'),
-                  const SizedBox(height: AppDesign.spaceSm),
-                  Text(
-                    '${tile.mode ? 'New mode' : 'New source'}: ${tile.label}',
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppDesign.spaceMd,
+                    children: [
+                      Text(strip.sourceDetail),
+                      const Icon(Icons.arrow_forward, size: 18),
+                      Text(
+                        tile.label,
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: AppDesign.spaceLg),
-                  if (!valid)
-                    const Text(
-                      'Routing changed. Close and select the route again.',
-                    ),
-                  ConsoleButton(
-                    variant: ConsoleButtonVariant.primary,
-                    size: ConsoleButtonSize.regular,
-                    onPressed: valid
-                        ? () {
-                            store.patch(tile);
-                            Navigator.pop(sheetContext);
-                          }
-                        : null,
-                    label: tile.mode ? 'Confirm mode' : 'Confirm route',
-                  ),
-                  ConsoleButton(
-                    variant: ConsoleButtonVariant.quiet,
-                    size: ConsoleButtonSize.regular,
-                    onPressed: () => Navigator.pop(sheetContext),
-                    label: 'Cancel',
-                  ),
+                  if (!valid) const Text('Routing changed. Select again.'),
+                  _reviewActions(sheetContext, valid, () => store.patch(tile)),
                 ],
               );
             },
@@ -201,6 +219,37 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       });
     }
   }
+
+  Widget _reviewActions(
+    BuildContext sheetContext,
+    bool valid,
+    VoidCallback apply,
+  ) => Padding(
+    padding: const EdgeInsets.only(top: AppDesign.spaceSm),
+    child: Wrap(
+      alignment: WrapAlignment.end,
+      spacing: AppDesign.spaceMd,
+      children: [
+        ConsoleButton(
+          variant: ConsoleButtonVariant.quiet,
+          size: ConsoleButtonSize.regular,
+          onPressed: () => Navigator.pop(sheetContext),
+          label: 'Cancel',
+        ),
+        ConsoleButton(
+          variant: ConsoleButtonVariant.primary,
+          size: ConsoleButtonSize.regular,
+          onPressed: valid
+              ? () {
+                  apply();
+                  Navigator.pop(sheetContext);
+                }
+              : null,
+          label: 'Apply',
+        ),
+      ],
+    ),
+  );
 
   Widget _targetSelector() {
     return LayoutBuilder(
@@ -234,9 +283,11 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
               tabs: [for (final t in store.targets) (t.key, t.label)],
               selected: store.target,
               onSelected: (key) {
+                if (key == store.target) return;
                 setState(() {
                   _previewStrip = null;
                   _previewSource = null;
+                  _feedback = null;
                   _pickedStrip = null;
                   _pickedSource = null;
                   _dragStart = null;
@@ -253,67 +304,52 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
 
   Widget _modeRows() {
     final p = ConsolePalette.of(context);
-    final sources = store.allSrcTiles;
-    Widget name(String text) => Expanded(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12),
-        child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis),
-      ),
-    );
+    final strips = store.strips;
     return Column(
       children: [
         _targetBar(),
-        Container(
-          height: 48,
-          color: p.well,
-          child: Row(
-            children: [
-              name('Active input'),
-              for (final source in sources)
-                Expanded(
-                  child: Center(
-                    child: Text(
-                      source.label,
-                      style: const TextStyle(fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
         Expanded(
           child: ListView.separated(
-            itemCount: store.strips.length,
+            itemCount: strips.length,
             separatorBuilder: (_, _) => Divider(height: 1, color: p.tileBorder),
             itemBuilder: (context, i) {
-              final strip = store.strips[i];
-              return SizedBox(
-                height: 56,
+              final strip = strips[i];
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 6,
+                ),
                 child: Row(
                   children: [
-                    name(strip.name),
-                    for (final source in sources)
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 6,
-                            vertical: 4,
-                          ),
-                          child: Semantics(
-                            selected: strip.src == source.label,
-                            label: '${strip.name}: ${source.label}',
-                            child: ConsoleButton(
-                              selected: strip.src == source.label,
-                              accent: p.accent,
-                              icon: strip.src == source.label
-                                  ? Icons.check
-                                  : null,
-                              onPressed: () => _choose(strip, source),
-                              label: source.label,
-                            ),
-                          ),
+                    Expanded(
+                      child: Text(
+                        strip.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      flex: 2,
+                      child: Align(
+                        alignment: Alignment.centerRight,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 400),
+                          child: strip.modes.isEmpty || strip.sourceKey == null
+                              ? const Text('Unavailable')
+                              : Material(
+                                  color: p.well,
+                                  borderRadius: AppDesign.radius,
+                                  child: Row(
+                                    children: [
+                                      for (final mode in strip.modes)
+                                        Expanded(child: _modeCell(strip, mode)),
+                                    ],
+                                  ),
+                                ),
                         ),
                       ),
+                    ),
                   ],
                 ),
               );
@@ -322,6 +358,55 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         ),
       ],
     );
+  }
+
+  Widget _modeCell(RouteStrip strip, RouteSrcTile mode) {
+    final p = ConsolePalette.of(context);
+    final selected = strip.isRoutedFrom(mode);
+    return TextButton(
+      style: TextButton.styleFrom(
+        minimumSize: const Size(0, AppDesign.touchTarget),
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        backgroundColor: selected ? p.accent.withValues(alpha: .14) : p.well,
+        foregroundColor: selected ? p.accent : p.textSecondary,
+      ),
+      onPressed: () => _choose(strip, mode),
+      child: Semantics(
+        selected: selected,
+        label: '${strip.name}, ${mode.label}',
+        excludeSemantics: true,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (selected) ...[
+              const Icon(Icons.check, size: 16),
+              const SizedBox(width: 4),
+            ],
+            Flexible(
+              child: Text(mode.label, maxLines: 2, textAlign: TextAlign.center),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  List<RouteSrcTile> _commonModes() {
+    final rows = store.strips;
+    if (rows.isEmpty) return const [];
+    return [
+      for (final candidate in rows.first.modes)
+        if (rows.every(
+          (row) => row.modes.any(
+            (mode) =>
+                candidate.group == mode.group &&
+                candidate.index == mode.index &&
+                (candidate.batchLabel ?? candidate.label) ==
+                    (mode.batchLabel ?? mode.label),
+          ),
+        ))
+          candidate,
+    ];
   }
 
   Widget _targetBar() => Padding(
@@ -336,27 +421,32 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   );
 
   Widget _mapButton() => Builder(
-    builder: (anchor) => ConsoleButton(
-      variant: ConsoleButtonVariant.quiet,
-      onPressed: store.strips.isEmpty || store.allSrcTiles.isEmpty
-          ? null
-          : () => _quickMap(anchor),
-      icon: MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
-          ? null
-          : Icons.alt_route,
-      label: 'Map',
-    ),
+    builder: (anchor) {
+      final unavailable =
+          _confirming ||
+          (store.isModeSelector
+              ? _commonModes().isEmpty
+              : store.strips.isEmpty || store.allSrcTiles.isEmpty);
+      return ConsoleButton(
+        variant: ConsoleButtonVariant.quiet,
+        onPressed: unavailable ? null : () => _quickMap(anchor),
+        icon: MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint
+            ? null
+            : Icons.alt_route,
+        label: 'Map',
+      );
+    },
   );
 
   Future<void> _quickMap(BuildContext anchor) async {
     final target = store.target;
     if (store.isModeSelector) {
       final source = await showAnchoredMenu<RouteSrcTile>(anchor, [
-        for (final source in store.allSrcTiles)
+        for (final source in _commonModes())
           PopupMenuItem(
             height: 52,
             value: source,
-            child: Text('All ${source.label}'),
+            child: Text('All ${source.batchLabel ?? source.label}'),
           ),
       ]);
       if (mounted && source != null && store.target == target) {
@@ -430,17 +520,21 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   }
 
   Future<void> _reviewMappings(List<(int, RouteSrcTile)> mappings) async {
+    if (_confirming) return;
     final plan = store.planMappings(mappings);
-    if (plan == null || plan.isEmpty) {
+    final changes = plan?.where((row) => row.changes).toList();
+    if (plan == null || changes == null || changes.isEmpty) {
       _report(
         plan == null
-            ? 'Cannot map this range: a destination is protected or unavailable.'
-            : 'These routes already match.',
+            ? 'Destination protected or unavailable.'
+            : 'Routes already match.',
       );
       return;
     }
     _confirming = true;
     final target = store.target;
+    final count = changes.length;
+    var approved = false;
     await _showRoutePopover<void>(
       (sheetContext) => SizedBox(
         height: AppDesign.touchTarget * 10,
@@ -456,49 +550,27 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      'Review ${plan.length} change${plan.length == 1 ? '' : 's'}',
+                      count == 1 ? '1 change' : '$count changes',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
                     const SizedBox(height: AppDesign.spaceMd),
                     Expanded(
                       child: ListView.builder(
-                        itemCount: plan.length,
+                        itemCount: count,
                         itemBuilder: (context, i) {
-                          final change = plan[i];
+                          final change = changes[i];
                           return ListTile(
                             contentPadding: EdgeInsets.zero,
                             title: Text(change.destination.name),
                             subtitle: Text(
-                              '${change.destination.src} to ${change.source.label}',
+                              '${change.destination.sourceDetail} → ${change.source.label}',
                             ),
                           );
                         },
                       ),
                     ),
-                    if (!valid)
-                      const Text(
-                        'Routing changed. Close and review a fresh mapping.',
-                      ),
-                    ConsoleButton(
-                      variant: ConsoleButtonVariant.primary,
-                      size: ConsoleButtonSize.regular,
-                      label: 'Apply ${plan.length} changes',
-                      onPressed: valid
-                          ? () {
-                              final sent = store.applyPlan(plan);
-                              Navigator.pop(sheetContext);
-                              if (sent) {
-                                _report('${plan.length} routing changes sent');
-                              }
-                            }
-                          : null,
-                    ),
-                    ConsoleButton(
-                      variant: ConsoleButtonVariant.quiet,
-                      size: ConsoleButtonSize.regular,
-                      onPressed: () => Navigator.pop(sheetContext),
-                      label: 'Cancel',
-                    ),
+                    if (!valid) const Text('Routing changed. Select again.'),
+                    _reviewActions(sheetContext, valid, () => approved = true),
                   ],
                 );
               },
@@ -507,8 +579,60 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         ),
       ),
     );
-    if (mounted) setState(() => _confirming = false);
+    if (!mounted) return;
+    if (!approved) {
+      setState(() => _confirming = false);
+      return;
+    }
+    setState(() {
+      _feedback = null;
+      _stopping = false;
+      _progress = (applied: 0, total: count);
+    });
+    try {
+      final result = await store.applyPlan(
+        plan,
+        stopped: () => !mounted || _stopping || store.target != target,
+        onProgress: (applied) {
+          if (mounted) {
+            setState(() => _progress = (applied: applied, total: count));
+          }
+        },
+      );
+      if (target == store.target && result.issue != null) {
+        _report('${result.issue} · ${result.applied}/$count');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _progress = null;
+          _confirming = false;
+        });
+      }
+    }
   }
+
+  Widget _mapProgress(int applied, int total) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+    child: Row(
+      spacing: AppDesign.spaceMd,
+      children: [
+        Expanded(
+          child: LinearProgressIndicator(
+            value: applied / total,
+            semanticsLabel: 'Routing progress',
+          ),
+        ),
+        Semantics(liveRegion: true, child: Text('$applied/$total')),
+        ConsoleButton(
+          variant: ConsoleButtonVariant.quiet,
+          icon: Icons.stop_rounded,
+          label: _stopping ? 'Stopping' : 'Stop',
+          onPressed: _stopping ? null : () => setState(() => _stopping = true),
+        ),
+      ],
+    ),
+  );
 
   void _finishDrag() {
     final pending = List<(int, RouteSrcTile)>.of(_dragPending);
@@ -529,22 +653,23 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
 
   Widget _mobileRoutes() {
     final p = ConsolePalette.of(context);
+    final strips = store.strips;
     return Column(
       children: [
         _targetBar(),
         Expanded(
-          child: store.strips.isEmpty
+          child: strips.isEmpty
               ? const ConsoleStatus(
                   label: 'Loading destinations',
                   loading: true,
                 )
               : ListView.separated(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                  itemCount: store.strips.length,
+                  itemCount: strips.length,
                   separatorBuilder: (_, _) =>
                       Divider(height: 1, color: p.tileBorder),
                   itemBuilder: (context, index) {
-                    final strip = store.strips[index];
+                    final strip = strips[index];
                     return ListTile(
                       minTileHeight: 72,
                       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
@@ -572,7 +697,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       subtitle: Padding(
                         padding: const EdgeInsets.only(top: 4),
                         child: Text(
-                          strip.src,
+                          strip.sourceDetail,
                           style: TextStyle(
                             color: p.accent,
                             fontSize: AppDesign.smallLabel,
@@ -597,7 +722,10 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final operation = store.operationKey;
     final gridKey = GlobalKey();
     RouteSrcTile? preview;
-    final source = await _showRoutePopover<RouteSrcTile>(
+    // Finish the picker before opening any editor. A successful write
+    // changes the operation key and must retire this picker's old selection.
+    final epoch = store.controlAccessEpoch;
+    final source = await _showRoutePopover<Object>(
       (sheetContext) => SizedBox(
         height: AppDesign.touchTarget * 12,
         child: SafeArea(
@@ -612,6 +740,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                       store.target == target &&
                       store.selectedStrip == strip.strip &&
                       store.operationKey == operation &&
+                      store.controlAccessEpoch == epoch &&
                       store.canPatch;
                   void drag(Offset global) {
                     final box =
@@ -655,7 +784,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                   ),
                                   const SizedBox(height: AppDesign.spaceXs),
                                   Text(
-                                    'Current, ${strip.src}',
+                                    strip.sourceDetail,
                                     style: TextStyle(color: p.mutedText),
                                   ),
                                 ],
@@ -677,7 +806,12 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                               if (store.canClear)
                                 ConsoleButton(
                                   variant: ConsoleButtonVariant.quiet,
-                                  onPressed: valid ? _confirmClear : null,
+                                  onPressed: valid
+                                      ? () => Navigator.pop(
+                                          sheetContext,
+                                          _SourceAction.unpatch,
+                                        )
+                                      : null,
                                   label: 'Unpatch',
                                 ),
                               for (final control in store.routingControls)
@@ -689,20 +823,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                                       valid &&
                                           control.value != null &&
                                           store.routingControlIsCurrent(control)
-                                      ? () => showConsoleDialog<void>(
-                                          context,
-                                          barrierDismissible: false,
-                                          builder: (_) =>
-                                              DestinationControlEditor(
-                                                changes: store,
-                                                accessEpoch: () =>
-                                                    store.controlAccessEpoch,
-                                                isCurrent: store
-                                                    .routingControlIsCurrent,
-                                                apply: store.setRoutingControl,
-                                                control: control,
-                                              ),
-                                        )
+                                      ? () =>
+                                            Navigator.pop(sheetContext, control)
                                       : null,
                                 ),
                             ],
@@ -843,11 +965,20 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     _pickingSource = false;
     if (!mounted || source == null) return;
     if (store.target != target ||
+        store.selectedStrip != strip.strip ||
         store.operationKey != operation ||
+        store.controlAccessEpoch != epoch ||
         !store.canPatch) {
+      _report('Route changed. Reopen to edit.');
       return;
     }
-    await _choose(strip, source);
+    if (source is DestinationControlVm) {
+      await _editControl(source);
+    } else if (source == _SourceAction.unpatch && store.canClear) {
+      await _confirmClear();
+    } else if (source is RouteSrcTile) {
+      await _choose(strip, source);
+    }
   }
 
   @override
@@ -863,7 +994,9 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         child: SafeArea(
           child: Column(
             children: [
-              if (_feedback != null)
+              if (_progress case final progress?)
+                _mapProgress(progress.applied, progress.total)
+              else if (_feedback != null)
                 Padding(
                   padding: AppDesign.pagePadding,
                   child: Semantics(liveRegion: true, child: Text(_feedback!)),
@@ -872,7 +1005,6 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                 child: ListenableBuilder(
                   listenable: store,
                   builder: (context, _) {
-                    final p = ConsolePalette.of(context);
                     if (!store.routingSupported) {
                       return const Center(
                         child: Text(
@@ -885,167 +1017,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         AppDesign.phoneBreakpoint) {
                       return _mobileRoutes();
                     }
-                    final strips = store.strips;
-                    final sources = store.allSrcTiles;
-                    final activeStrip = _previewStrip ?? _pickedStrip;
-                    final activeSource = _previewSource ?? _pickedSource;
-                    final activeTarget = _previewStrip == null
-                        ? _pickedTarget
-                        : _previewTarget;
-                    final preview =
-                        activeTarget == store.target &&
-                        strips.any((s) => s.id == activeStrip?.id) &&
-                        sources.any((s) => _sameSource(activeSource, s));
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        _targetBar(),
-                        Expanded(
-                          child: sources.isEmpty || strips.isEmpty
-                              ? const ConsoleStatus(
-                                  label: 'Loading routing',
-                                  loading: true,
-                                )
-                              : Scrollbar(
-                                  child: SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: SizedBox(
-                                      width:
-                                          _labelWidth + sources.length * _cell,
-                                      child: Column(
-                                        children: [
-                                          Row(
-                                            children: [
-                                              SizedBox(
-                                                width: _labelWidth,
-                                                height: 64,
-                                                child: Center(
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      Text(
-                                                        'DESTINATION',
-                                                        style: TextStyle(
-                                                          color: p.mutedText,
-                                                          fontSize: AppDesign
-                                                              .minorText,
-                                                        ),
-                                                      ),
-                                                      Icon(
-                                                        Icons.arrow_downward,
-                                                        color: p.mutedText,
-                                                        size: 12,
-                                                      ),
-                                                    ],
-                                                  ),
-                                                ),
-                                              ),
-                                              for (final source in sources)
-                                                Tooltip(
-                                                  message: source.label,
-                                                  child: Container(
-                                                    width: _cell,
-                                                    height: 64,
-                                                    alignment: Alignment.center,
-                                                    padding:
-                                                        const EdgeInsets.all(4),
-                                                    decoration: BoxDecoration(
-                                                      color:
-                                                          preview &&
-                                                              _sameSource(
-                                                                activeSource,
-                                                                source,
-                                                              )
-                                                          ? p.selected
-                                                          : p.well,
-                                                      border: Border.all(
-                                                        color: p.tileBorder,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      source.label,
-                                                      textAlign:
-                                                          TextAlign.center,
-                                                      maxLines: 3,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: const TextStyle(
-                                                        fontSize:
-                                                            AppDesign.minorText,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          ),
-                                          Expanded(
-                                            child: SingleChildScrollView(
-                                              child: GestureDetector(
-                                                onLongPressStart: (d) {
-                                                  _dragStart = null;
-                                                  _dragPending = [];
-                                                  _drag(d.globalPosition);
-                                                },
-                                                onLongPressMoveUpdate: (d) =>
-                                                    _drag(d.globalPosition),
-                                                onLongPressCancel: () =>
-                                                    setState(() {
-                                                      _previewStrip = null;
-                                                      _previewSource = null;
-                                                      _dragStart = null;
-                                                      _dragPending = [];
-                                                    }),
-                                                onLongPressEnd: (_) =>
-                                                    _finishDrag(),
-                                                child: Column(
-                                                  key: _matrixKey,
-                                                  children: [
-                                                    for (final strip in strips)
-                                                      Row(
-                                                        children: [
-                                                          _destinationLabel(
-                                                            strip,
-                                                            preview &&
-                                                                activeStrip
-                                                                        ?.id ==
-                                                                    strip.id,
-                                                          ),
-                                                          for (final source
-                                                              in sources)
-                                                            _matrixCell(
-                                                              p,
-                                                              strip,
-                                                              source,
-                                                              rowActive:
-                                                                  preview &&
-                                                                  activeStrip
-                                                                          ?.id ==
-                                                                      strip.id,
-                                                              columnActive:
-                                                                  preview &&
-                                                                  _sameSource(
-                                                                    activeSource,
-                                                                    source,
-                                                                  ),
-                                                            ),
-                                                        ],
-                                                      ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                        ),
-                      ],
-                    );
+                    return _matrix();
                   },
                 ),
               ),
@@ -1056,6 +1028,148 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     ),
   );
 
+  Widget _matrix() {
+    final p = ConsolePalette.of(context);
+    final strips = store.strips;
+    final sources = store.allSrcTiles;
+    final activeStrip = _previewStrip ?? _pickedStrip;
+    final activeSource = _previewSource ?? _pickedSource;
+    final activeTarget = _previewStrip == null ? _pickedTarget : _previewTarget;
+    final preview =
+        activeTarget == store.target &&
+        strips.any((s) => s.id == activeStrip?.id) &&
+        sources.any((s) => _sameSource(activeSource, s));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _targetBar(),
+        Expanded(
+          child: sources.isEmpty || strips.isEmpty
+              ? const ConsoleStatus(label: 'Loading routing', loading: true)
+              : Scrollbar(
+                  controller: _matrixScroll,
+                  child: SingleChildScrollView(
+                    controller: _matrixScroll,
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: _labelWidth + sources.length * _cell,
+                      child: Column(
+                        children: [
+                          _matrixRow(
+                            SizedBox(
+                              width: _labelWidth,
+                              height: 64,
+                              child: Center(
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'DESTINATION',
+                                      style: TextStyle(
+                                        color: p.mutedText,
+                                        fontSize: AppDesign.minorText,
+                                      ),
+                                    ),
+                                    Icon(
+                                      Icons.arrow_downward,
+                                      color: p.mutedText,
+                                      size: 12,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            [
+                              for (final source in sources)
+                                Tooltip(
+                                  message: source.label,
+                                  child: Container(
+                                    width: _cell,
+                                    height: 64,
+                                    alignment: Alignment.center,
+                                    padding: const EdgeInsets.all(4),
+                                    decoration: BoxDecoration(
+                                      color:
+                                          preview &&
+                                              _sameSource(activeSource, source)
+                                          ? p.selected
+                                          : p.well,
+                                      border: Border.all(color: p.tileBorder),
+                                    ),
+                                    child: Text(
+                                      source.label,
+                                      textAlign: TextAlign.center,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: AppDesign.minorText,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          Expanded(
+                            child: SingleChildScrollView(
+                              child: GestureDetector(
+                                onLongPressStart: (d) {
+                                  _dragStart = null;
+                                  _dragPending = [];
+                                  _drag(d.globalPosition);
+                                },
+                                onLongPressMoveUpdate: (d) =>
+                                    _drag(d.globalPosition),
+                                onLongPressCancel: () => setState(() {
+                                  _previewStrip = null;
+                                  _previewSource = null;
+                                  _dragStart = null;
+                                  _dragPending = [];
+                                }),
+                                onLongPressEnd: (_) => _finishDrag(),
+                                child: Column(
+                                  key: _matrixKey,
+                                  children: [
+                                    for (final strip in strips)
+                                      _matrixRow(
+                                        _destinationLabel(
+                                          strip,
+                                          preview &&
+                                              activeStrip?.id == strip.id,
+                                        ),
+                                        [
+                                          for (final source in sources)
+                                            _matrixCell(
+                                              p,
+                                              strip,
+                                              source,
+                                              rowActive:
+                                                  preview &&
+                                                  activeStrip?.id == strip.id,
+                                              columnActive:
+                                                  preview &&
+                                                  _sameSource(
+                                                    activeSource,
+                                                    source,
+                                                  ),
+                                            ),
+                                        ],
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+
   Widget _matrixCell(
     ConsolePalette p,
     RouteStrip strip,
@@ -1063,7 +1177,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     required bool rowActive,
     required bool columnActive,
   }) {
-    final connected = strip.src == source.label;
+    final connected = strip.isRoutedFrom(source);
     final planned = _dragPending.any(
       (m) => m.$1 == strip.strip && _sameSource(m.$2, source),
     );
@@ -1126,26 +1240,69 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     );
   }
 
+  // The cells share one horizontal viewport. Counter its translation for the
+  // label so fast scrolling never separates a destination from its row.
+  Widget _matrixRow(Widget label, List<Widget> cells) => Stack(
+    children: [
+      Row(
+        children: [
+          const SizedBox(width: _labelWidth),
+          ...cells,
+        ],
+      ),
+      Positioned.fill(
+        child: AnimatedBuilder(
+          animation: _matrixScroll,
+          builder: (context, child) => Transform.translate(
+            offset: Offset(_matrixOffset, 0),
+            child: child,
+          ),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: ColoredBox(
+              color: ConsolePalette.of(context).page,
+              child: label,
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
   Widget _destinationLabel(RouteStrip strip, bool active) => SizedBox(
     width: _labelWidth,
     height: _row,
     child: Builder(
       builder: (anchor) => TextButton(
         style: TextButton.styleFrom(
+          disabledForegroundColor: ConsolePalette.of(context).text,
           backgroundColor: active
               ? ConsolePalette.of(context).selected
               : ConsolePalette.of(context).page,
         ),
-        onPressed: () => _destinationOptions(anchor, strip),
+        onPressed: strip.hasOptions
+            ? () => _destinationOptions(anchor, strip)
+            : null,
         child: Align(
           alignment: Alignment.centerLeft,
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(strip.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              Row(
+                children: [
+                  Flexible(
+                    child: Text(
+                      strip.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  if (strip.hasOptions) const Icon(Icons.expand_more, size: 16),
+                ],
+              ),
               Text(
-                strip.src,
+                strip.sourceDetail,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -1169,20 +1326,27 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final key = store.operationKey;
     final epoch = store.controlAccessEpoch;
     final snapshot = List<DestinationControlVm>.of(store.routingControls);
-    final choice = await showAnchoredMenu<String>(anchor, [
-      if (store.canClear)
-        const PopupMenuItem(value: 'clear', height: 48, child: Text('Unpatch')),
-      for (final control in snapshot)
-        PopupMenuItem(
-          value: 'control:${control.id}',
-          height: 48,
-          enabled:
-              control.value != null && store.routingControlIsCurrent(control),
-          child: Text(
-            '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
-          ),
-        ),
-    ]);
+    final choice = !store.canClear && snapshot.length == 1
+        ? 'control:${snapshot.single.id}'
+        : await showAnchoredMenu<String>(anchor, [
+            if (store.canClear)
+              const PopupMenuItem(
+                value: 'clear',
+                height: 48,
+                child: Text('Unpatch'),
+              ),
+            for (final control in snapshot)
+              PopupMenuItem(
+                value: 'control:${control.id}',
+                height: 48,
+                enabled:
+                    control.value != null &&
+                    store.routingControlIsCurrent(control),
+                child: Text(
+                  '${control.label}: ${control.valueLabel ?? 'Unavailable'}',
+                ),
+              ),
+          ]);
     if (!mounted ||
         choice == null ||
         target != store.target ||
@@ -1195,26 +1359,27 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       await _confirmClear();
     } else if (choice.startsWith('control:')) {
       final id = choice.substring('control:'.length);
-      final current = store.routingControls
-          .where((control) => control.id == id)
-          .firstOrNull;
-      if (current == null ||
-          current.value == null ||
-          !store.routingControlIsCurrent(current)) {
-        return;
-      }
-      await showConsoleDialog<void>(
-        context,
-        barrierDismissible: false,
-        builder: (_) => DestinationControlEditor(
-          changes: store,
-          accessEpoch: () => store.controlAccessEpoch,
-          isCurrent: store.routingControlIsCurrent,
-          apply: store.setRoutingControl,
-          control: current,
-        ),
-      );
+      final current = snapshot.where((control) => control.id == id).firstOrNull;
+      if (current != null) await _editControl(current);
     }
+  }
+
+  Future<void> _editControl(DestinationControlVm control) async {
+    if (control.value == null || !store.routingControlIsCurrent(control)) {
+      _report('Route changed. Reopen to edit.');
+      return;
+    }
+    await showConsoleDialog<void>(
+      context,
+      barrierDismissible: false,
+      builder: (_) => DestinationControlEditor(
+        changes: store,
+        accessEpoch: () => store.controlAccessEpoch,
+        isCurrent: store.routingControlIsCurrent,
+        apply: store.setRoutingControl,
+        control: control,
+      ),
+    );
   }
 
   Future<void> _confirmClear() async {

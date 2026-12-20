@@ -32,6 +32,12 @@
 	<string>OpenFader connects to mixers and OpenFader servers on the local network.</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- CoreMIDI requires this declaration to create virtual endpoints.
+	     OpenFader disarms MIDI when the app leaves the foreground. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

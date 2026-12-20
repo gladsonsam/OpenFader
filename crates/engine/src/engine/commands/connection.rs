@@ -1,5 +1,6 @@
 //! Connection command arms.
 
+use super::super::session::LinkTarget;
 use super::*;
 
 impl Engine {
@@ -9,14 +10,28 @@ impl Engine {
         writer: &str,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Option<Event>> {
+        // Connection work runs after admission to the intent lane. Check
+        // the current writer again here, before any discovery or session I/O.
+        if !matches!(cmd, Cmd::Info) {
+            if let Err(error) = self.policy_of(writer).allow_shared_change() {
+                let (request_id, operation) = match cmd {
+                    Cmd::RefreshDevices { request_id, .. } => (request_id, "refresh"),
+                    Cmd::DiscoverDevices { request_id } => (request_id, "discover"),
+                    Cmd::ForgetSavedMixers { request_id } => (request_id, "forget_saved_mixers"),
+                    _ => return Err(error),
+                };
+                return Ok(Some(Event::DeviceOperationComplete {
+                    request_id,
+                    operation: operation.into(),
+                    results: Vec::new(),
+                    error: Some(error.to_string()),
+                }));
+            }
+        }
         match cmd {
             Cmd::Connect { driver, addr } => {
-                self.connect(&driver, addr.as_deref()).await?;
-                // A fresh explicit connect clears offline editing (the desk
-                // is authoritative again) unless a change list is pending,
-                // in which case post_switch raises offline_diff.
-                let ip = addr.unwrap_or_else(|| self.default_addr(&driver).to_string());
-                self.set_link_connected(None, &ip).await;
+                self.select_driver(&driver, addr.as_deref(), LinkTarget::Manual)
+                    .await?;
                 self.post_switch(writer, out, false).await?;
                 Ok(Some(Event::You {
                     id: writer.to_string(),
@@ -365,8 +380,11 @@ impl Engine {
                 // bare-host sweep is skipped). Other drivers pass through
                 // untouched.
                 let dial = self.drv(claimed).dial_addr(&entry.ip);
-                self.connect(claimed, Some(&dial)).await?;
-                self.set_link_connected(Some(&id), &entry.ip).await;
+                let target = LinkTarget::Device {
+                    id: &id,
+                    ip: &entry.ip,
+                };
+                self.select_driver(claimed, Some(&dial), target).await?;
                 self.post_switch(writer, out, false).await?;
                 Ok(Some(Event::You {
                     id: writer.to_string(),
@@ -402,9 +420,12 @@ impl Engine {
                         break;
                     }
                 }
-                match self.connect(claimed, Some(&found.ip)).await {
-                    Ok(()) => {
-                        self.set_link_connected(Some(&found.id), &found.ip).await;
+                let target = LinkTarget::Device {
+                    id: &found.id,
+                    ip: &found.ip,
+                };
+                match self.select_driver(claimed, Some(&found.ip), target).await {
+                    Ok(_) => {
                         self.post_switch(writer, out, false).await?;
                         out.push(self.devices_message());
                         Ok(None)
@@ -440,8 +461,13 @@ impl Engine {
                 let had_parameter_labels = !self.active_drv().param_label_overrides().is_empty();
                 // A missing readback cannot prevent local disconnect cleanup.
                 let _ = self.active_drv().set_spectrum_target("", None).await;
+                let mut lease = self.key_listen.lock().await;
+                self.finish_key_listen(&mut lease, None).await;
+                let handoff = self.live_edits.handoff().await;
                 self.reads_suspended.store(true, Ordering::Release);
-                self.invalidate_connection();
+                let generation = self.invalidate_connection();
+                drop(handoff);
+                drop(lease);
                 let _ = self.active_drv().disconnect().await;
                 self.param_cache.write().unwrap().clear();
                 self.fx_cache.write().unwrap().clear();
@@ -461,8 +487,11 @@ impl Engine {
                 // The desk is gone: native slots read unavailable (the
                 // driver reset its view on disconnect), never stale.
                 out.push(self.native_snapshots_message());
-                out.extend(self.destination_controls_message());
+                self.request_destination_refresh();
                 self.record_native_view();
+                if !self.active_drv().is_hardware() {
+                    self.live_edits.local_disconnect.store(generation, Ordering::Release);
+                }
                 Ok(None)
             }
             Cmd::Info => Ok(Some(self.info_message().await?)),

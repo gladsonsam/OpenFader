@@ -17,9 +17,24 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/access_limits.dart';
+import '../core/mix_draft.dart';
+import '../core/mix_copy.dart';
+import '../core/gain_fader.dart';
+import '../core/send_receipt.dart';
+import '../core/musician_target.dart';
+import '../core/local_group.dart';
+import '../core/monitor_group.dart';
+import '../core/monitor_preset.dart';
+import '../core/monitor_preset_store.dart';
+import '../core/send_tap_batch.dart';
+import '../core/mixer_name.dart';
 import '../core/native_library.dart';
 import '../core/routing_access.dart';
+import '../core/scene_file.dart';
+import '../core/stored_lan.dart';
 import '../settings/prefs.dart';
+import '../settings/monitor_presets.dart';
+import '../settings/mix_draft_storage.dart';
 
 import '../core/channel_views.dart';
 import '../core/mixer_provider_policy.dart';
@@ -30,8 +45,12 @@ import '../core/fx_presets.dart';
 import '../settings/fx_presets.dart';
 import '../core/output_geq.dart';
 import '../core/audio_spectrum_peaks.dart';
+import '../core/feedback_eq.dart';
+import '../core/gain_compensation.dart';
 import '../core/channel_name.dart';
 import '../core/channel_clipboard.dart';
+import '../core/channel_preset_store.dart';
+import '../settings/channel_presets.dart';
 import '../core/coalescer.dart';
 import '../core/processor_presets.dart';
 import '../settings/processor_presets.dart';
@@ -43,27 +62,58 @@ import '../u4law.dart';
 import '../screens/channel.dart';
 import '../screens/meters.dart';
 import '../mixer/store.dart';
+import '../mixer/pan_control.dart';
+import '../mixer/musician_layout.dart';
+
+export '../core/musician_target.dart' show MusicianTargetGesture, MusicianTargetLevel;
 
 part 'app_store_access.dart';
+part 'app_store_mix_draft.dart';
+part 'app_store_mix_copy.dart';
+part 'app_store_gain_fader.dart';
+part 'app_store_monitor_presets.dart';
+part 'app_store_route_step.dart';
+part 'app_store_input_link.dart';
+part 'app_store_layer_actions.dart';
+part 'app_store_local_group.dart';
+part 'app_store_processor_group.dart';
+part 'app_store_monitor_group.dart';
+part 'app_store_send_tap_batch.dart';
+part 'app_store_musician.dart';
+part 'app_store_musician_target.dart';
 
 part 'app_store_library.dart';
+part 'app_store_mixer_name.dart';
 part 'app_store_native_library.dart';
+part 'app_store_scene_file.dart';
+part 'app_store_lan.dart';
 part 'app_store_appearance.dart';
 part 'app_store_assignments.dart';
 part 'app_store_presets.dart';
+part 'app_store_preset_pairs.dart';
 part 'app_store_input_clipboard.dart';
 part 'app_store_channel_clipboard.dart';
+part 'app_store_channel_presets.dart';
 part 'app_store_input_processor_guard.dart';
 part 'app_store_input_processor_recall.dart';
 part 'app_store_session.dart';
 part 'app_store_poll.dart';
 part 'app_store_meters.dart';
+part 'app_store_feedback_eq.dart';
+part 'app_store_gain_compensation.dart';
+part 'app_store_fx.dart';
 part 'app_store_strips.dart';
+part 'app_store_pan.dart';
 part 'app_store_solo.dart';
+part 'app_store_manual_solo.dart';
 part 'app_store_strip_values.dart';
+part 'app_store_send_edits.dart';
+part 'app_store_send_context.dart';
 part 'app_store_control_groups.dart';
 part 'app_store_channel.dart';
 part 'app_store_input.dart';
+part 'app_store_linked_edits.dart';
+part 'app_store_eq_motion.dart';
 part 'app_store_destinations.dart';
 part 'app_store_outputs.dart';
 part 'app_store_output_relationships.dart';
@@ -87,23 +137,40 @@ abstract class _AppStoreContext extends ChangeNotifier
         MetersStore,
         ChannelStore,
         InputProcessorPresetStore,
-        ChannelClipboardStore,
+        ChannelPresetStore,
         OutputProcessingStore,
         _AppStoreOutputsContract,
         _AppStoreOutputRelationshipsContract,
         _AppStoreOutputPresetsContract,
         _AppStoreFxPresetsContract,
         _AppStoreCoreContract,
+        _AppStoreMixDraftContract,
+        _AppStoreMixCopyContract,
+        _AppStoreGainFadersContract,
+        _AppStoreRouteStepContract,
+        _AppStoreInputLinkContract,
+        _AppStoreLayerActionsContract,
+        _AppStoreLocalGroupContract,
+        _AppStoreMonitorGroupContract,
+        _AppStoreSendTapsContract,
         _AppStoreLibraryContract,
+        _AppStoreMixerNameContract,
         _AppStoreNativeLibraryContract,
+        _AppStoreSceneFileContract,
+        _AppStoreLanContract,
         _AppStoreAppearanceContract,
         _AppStoreAssignmentsContract,
         _AppStorePresetsContract,
         _AppStoreSessionContract,
         _AppStorePollContract,
         _AppStoreMetersContract,
+        _AppStoreFeedbackEqContract,
+        _AppStoreGainContract,
+        _AppStoreFxContract,
         _AppStoreStripsContract,
+        _AppStoreSendEditsContract,
         _AppStoreChannelContract,
+        _AppStoreEqMotionContract,
         _AppStoreDestinationsContract,
         _AppStoreAccessContract {}
 
@@ -139,17 +206,36 @@ abstract interface class _AppStoreCoreContract {
 class AppStore extends _AppStoreContext
     with
         _AppStoreAccess,
+        _AppStoreMixCopy,
+        _AppStoreRouteStep,
+        _AppStoreInputLink,
         _AppStoreLibrary,
+        _AppStoreMonitorPresets,
+        _AppStoreMixerName,
         _AppStoreNativeLibrary,
+        _AppStoreSceneFiles,
+        _AppStoreLan,
         _AppStoreAppearance,
         _AppStoreAssignments,
         _AppStorePresets,
+        _AppStoreChannelPresets,
         _AppStoreSession,
         _AppStorePoll,
         _AppStoreMeters,
+        _AppStoreFeedbackEq,
+        _AppStoreGain,
+        _AppStoreFx,
         _AppStoreStrips,
+        _AppStoreLayerActions,
+        _AppStoreSendEdits,
+        _AppStoreMixDrafts,
+        _AppStoreLocalGroups,
+        _AppStoreMonitorGroups,
+        _AppStoreSendTaps,
         _AppStoreChannel,
         _AppStoreInput,
+        _AppStoreGainFaders,
+        _AppStoreEqMotion,
         _AppStoreDestinations,
         _AppStoreOutputs,
         _AppStoreOutputRelationships,
@@ -161,7 +247,13 @@ class AppStore extends _AppStoreContext
     _blockedAccess = PrefsService.instance.blockedAccess;
     _accessRevision = PrefsService.instance.accessRevision;
     PrefsService.instance.addListener(_accessChanged);
+    PrefsService.instance.addListener(_soloPrefsChanged);
+    _openLocalDraft();
   }
+
+  @override
+  late final _MusicianTargets _musicianTargets = _MusicianTargets(this);
+  void _targetProfileChanged() => notifyListeners();
 
   @override
   final EngineApi _api;
@@ -230,12 +322,32 @@ class AppStore extends _AppStoreContext
   @override
   void dispose() {
     PrefsService.instance.removeListener(_accessChanged);
+    PrefsService.instance.removeListener(_soloPrefsChanged);
+    _interruptScopedSends();
+    _interruptFxEdits();
+    _panMotions.clear();
+    _sendNotice.dispose();
+    _disposeFeedbackEq();
+    _disposeGain();
     _interruptDestinationEdits(
       'Connection closed; the destination setting may have changed.',
     );
     _libraryDisposed = true;
     _interruptAllLibrary('The engine was closed.');
     _stopNativeLibrary();
+    _interruptRouteStep();
+    _interruptInputLink();
+    _interruptMixDraft(dispose: true);
+    _interruptMixCopy();
+    _disposeGainFaders();
+    _interruptLayerAction();
+    _interruptLocalGroups(dispose: true);
+    _musicianTargets.dispose();
+    _interruptMonitorGroup();
+    _interruptSendTaps();
+    _closeSceneFiles();
+    closeStoredLan();
+    closeMixerName();
     _interruptForgetSavedMixers('The engine was closed.');
     _libraryRequests.clear();
     _libraryRecalls.clear();
@@ -266,6 +378,7 @@ class AppStore extends _AppStoreContext
     for (final note in <ChangeNotifier>[
       ..._busMeters.values,
       _automixGain,
+      ..._reductions.values,
       _dynamicsMeters,
       _levelDb,
       _spectrum,

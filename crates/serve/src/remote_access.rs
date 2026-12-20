@@ -7,10 +7,12 @@
 //! TLS, authenticate every remote request, and close active connections when a
 //! client is revoked or remote access is disabled.
 
+mod roles;
+
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
-    sync::Mutex,
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 use subtle::ConstantTimeEq;
@@ -118,6 +120,8 @@ struct State {
     clients: HashMap<String, Client>,
     password: Option<Password>,
     next_login: Option<Instant>,
+    read_only_default: bool,
+    access_revision: u64,
 }
 
 struct Password {
@@ -150,8 +154,27 @@ impl Password {
     }
 }
 
+/// One continuous full-access grant. Only its authenticated client owns the
+/// strong reference. Pending requests never retain credentials or keep the
+/// grant alive. A replacement client or a later upgrade gets a new identity.
+#[derive(Clone)]
+pub(crate) struct RecorderPermit(Weak<()>);
+impl RecorderPermit {
+    pub(crate) fn current(&self) -> bool {
+        self.0.strong_count() != 0
+    }
+}
+impl PartialEq for RecorderPermit {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.ptr_eq(&other.0)
+    }
+}
+
 struct Client {
+    recorder_grant: Arc<()>,
     token: String,
+    grant: openfader_engine::engine::HostGrant,
+    actors: std::collections::HashSet<String>,
     active: tokio::sync::watch::Sender<bool>,
 }
 
@@ -159,6 +182,7 @@ pub struct RemoteAccess {
     identity: TlsIdentity,
     state: Mutex<State>,
     password_file: Option<std::path::PathBuf>,
+    access_marker: Option<std::path::PathBuf>,
 }
 
 fn random_hex(bytes: usize) -> anyhow::Result<String> {
@@ -190,6 +214,7 @@ impl RemoteAccess {
             identity,
             state: Mutex::new(State::default()),
             password_file: None,
+            access_marker: None,
         })
     }
     pub fn with_password_file(mut self, path: std::path::PathBuf) -> anyhow::Result<Self> {
@@ -277,6 +302,7 @@ impl RemoteAccess {
             client.active.send_replace(false);
         }
         state.clients.clear();
+        state.access_revision += 1;
         Ok(())
     }
     pub fn connect(&self, password: &str) -> anyhow::Result<ClientCredential> {
@@ -293,10 +319,15 @@ impl RemoteAccess {
         let client_id = random_hex(16)?;
         let bearer_token = random_hex(32)?;
         let (active, _) = tokio::sync::watch::channel(true);
+        let grant = state.initial_grant();
+        state.access_revision += 1;
         state.clients.insert(
             client_id.clone(),
             Client {
+                recorder_grant: Arc::new(()),
                 token: bearer_token.clone(),
+                grant,
+                actors: Default::default(),
                 active,
             },
         );
@@ -325,6 +356,7 @@ impl RemoteAccess {
                 client.active.send_replace(false);
             }
             state.clients.clear();
+            state.access_revision += 1;
         }
     }
     /// Replaces the pending secret. Zero duration is rejected.
@@ -355,10 +387,15 @@ impl RemoteAccess {
         let bearer_token = random_hex(32)?;
         state.pending = None;
         let (active, _) = tokio::sync::watch::channel(true);
+        let grant = state.initial_grant();
+        state.access_revision += 1;
         state.clients.insert(
             client_id.clone(),
             Client {
+                recorder_grant: Arc::new(()),
                 token: bearer_token.clone(),
+                grant,
+                actors: Default::default(),
                 active,
             },
         );
@@ -403,6 +440,7 @@ impl RemoteAccess {
     pub fn revoke(&self, client_id: &str) -> bool {
         let mut state = self.state.lock().unwrap();
         if let Some(client) = state.clients.remove(client_id) {
+            state.access_revision += 1;
             client.active.send_replace(false);
             true
         } else {

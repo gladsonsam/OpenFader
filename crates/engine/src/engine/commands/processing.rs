@@ -2,6 +2,9 @@
 
 use super::*;
 
+mod preset_stop;
+pub(crate) use preset_stop::FxPresetStops;
+
 impl Engine {
     /// Active driver for an FX command, after the slot range check.
     fn fx_slot_driver(&self, slot: u8) -> anyhow::Result<(String, Arc<dyn DynDriver>)> {
@@ -44,6 +47,58 @@ impl Engine {
         Ok(None)
     }
 
+    fn fx_edit_check<'a>(
+        &'a self,
+        writer: &'a str,
+        request_id: &str,
+        slot: u8,
+        name: &'a str,
+        epoch: u64,
+        preset: bool,
+    ) -> anyhow::Result<impl Fn() -> anyhow::Result<()> + Send + Sync + 'a> {
+        anyhow::ensure!(
+            !request_id.is_empty() && request_id.len() <= 128,
+            "Invalid FX request ID."
+        );
+        let driver = self.active_drv();
+        let policy_revision = self.client_policy_revision(writer)
+            .ok_or_else(|| anyhow::anyhow!("FX client disconnected."))?;
+        let members = driver
+            .fx_edit_members(slot)
+            .ok_or_else(|| anyhow::anyhow!("FX slot unavailable."))?;
+        let locks = preset.then(|| super::mix_copy::ReviewedLocks::capture(self));
+        let started = std::time::Instant::now();
+        let check = move || {
+            self.policy_of(writer).allow_recall()?;
+            if preset {
+                {
+                    let sync = self.sync_state.lock().unwrap();
+                    anyhow::ensure!(self.link.read().unwrap().state == "connected"
+                        && self.hydrating.load(Ordering::Acquire) == 0
+                        && sync.master_recovery.as_ref().is_none_or(|r| started >= r.since),
+                        "FX preset connection changed.");
+                }
+                anyhow::ensure!(started.elapsed() < std::time::Duration::from_secs(6)
+                    && driver.fx_edit_members(slot).as_ref() == Some(&members),
+                    "FX preset review expired.");
+            }
+            anyhow::ensure!(
+                self.client_policy_revision(writer) == Some(policy_revision)
+                    && self.active_driver() == name
+                    && driver.name() == name
+                    && self.connection_gen.load(Ordering::Acquire) == epoch
+                    && !self.reads_suspended.load(Ordering::Acquire)
+                    && !self.offline.read().unwrap().active
+                    && driver.guarded_fx_parameters(),
+                "FX connection changed."
+            );
+            self.check_control_scope(&members, writer, locks.as_ref())
+                .map_err(|_| anyhow::anyhow!("FX controls locked or restricted."))
+        };
+        check()?;
+        Ok(check)
+    }
+
     pub(super) async fn apply_processing(
         &self,
         cmd: Cmd,
@@ -53,9 +108,32 @@ impl Engine {
         routing_context: Option<(String, u64, String, Option<Value>)>,
     ) -> anyhow::Result<Option<Event>> {
         match cmd {
+            Cmd::FxSetTypeGuarded(edit) => {
+                let result = async {
+                    anyhow::ensure!(edit.guard.slot == Some(edit.slot), "FX slot changed.");
+                    let check = self.fx_edit_check(
+                        writer, &edit.request_id, edit.slot, &edit.guard.driver, edit.guard.epoch, false,
+                    )?;
+                    self.active_drv().fx_replace(&edit, &check).await
+                }.await;
+                if result.is_ok() {
+                    self.note_writer_activity(writer);
+                }
+                out.push(self.fx_message_cached());
+                Ok(Some(Event::FxTypeResult {
+                    request_id: edit.request_id,
+                    applied: result.is_ok().then_some(edit.next),
+                    revision: result.as_ref().ok().copied(),
+                    message: result.err().map(|e| e.to_string()),
+                }))
+            }
             Cmd::FxSetType { slot, fx_type } => {
                 policy.allow_recall()?;
                 let (driver, drv) = self.fx_slot_driver(slot)?;
+                anyhow::ensure!(
+                    !drv.guarded_fx_parameters(),
+                    "FX replacement requires a current slot guard."
+                );
                 let fx_type = fx_type.trim().to_string();
                 if drv.fx_flavor() == FxFlavor::Design {
                     openfader_core::fx::fx_type_meta(&fx_type)
@@ -81,12 +159,68 @@ impl Engine {
                 self.refresh_fx_cache().await;
                 self.finish_fx_write(writer, out).await
             }
+            Cmd::FxParamGuarded(edit) => {
+                let stopped = std::sync::atomic::AtomicBool::new(false);
+                let result = async {
+                    let check = self.fx_edit_check(
+                        writer, &edit.request_id, edit.slot, &edit.driver, edit.epoch, edit.preset.is_some(),
+                    )?;
+                    let driver = self.active_drv();
+                    if let Some(step) = &edit.preset {
+                        let before = driver.fx_edit_view(edit.slot, edit.epoch)
+                            .ok_or_else(|| anyhow::anyhow!("FX preset unavailable."))?;
+                        anyhow::ensure!(step.guard.slot == Some(edit.slot)
+                            && before.algorithm == edit.algorithm
+                            && before.guard == step.guard && before.params == step.expected
+                            && before.guard.preset_fields.contains(&edit.id)
+                            && edit.paired.is_none()
+                            && step.verify_only == (edit.expected == edit.value),
+                            "FX preset or slot changed.");
+                    }
+                    let stop = if edit.preset.is_some() {
+                        let roster = self.clients.read().unwrap();
+                        anyhow::ensure!(roster.contains_key(writer), "FX client disconnected.");
+                        self.fx_preset_stops.start(writer, &edit)?
+                    } else {
+                        None
+                    };
+                    if let Some(stop) = stop {
+                        let before_send = || {
+                            if stop.load(Ordering::Acquire) {
+                                stopped.store(true, Ordering::Release);
+                                anyhow::bail!("FX preset stopped.");
+                            }
+                            Ok(())
+                        };
+                        before_send()?;
+                        driver.fx_preset_write(&edit, &check, &before_send).await
+                    } else {
+                        driver.fx_edit(&edit, &check).await
+                    }
+                }.await;
+                if result.is_ok() && edit.preset.as_ref().is_none_or(|s| !s.verify_only) {
+                    self.note_writer_activity(writer);
+                }
+                out.push(self.fx_message_cached());
+                Ok(Some(Event::FxParamResult {
+                    request_id: edit.request_id,
+                    applied: result.as_ref().ok().map(|v| v.value),
+                    param_revision: result.as_ref().ok().map(|v| v.param_revision),
+                    paired_revision: result.as_ref().ok().and_then(|v| v.paired_revision),
+                    stopped: stopped.into_inner(),
+                    message: result.err().map(|e| e.to_string()),
+                }))
+            }
             Cmd::FxParam { slot, id, value } => {
                 policy.allow_recall()?;
                 if !value.is_finite() || !(0.0..=1.0).contains(&value) {
                     anyhow::bail!("fx param {value} out of range 0.0..=1.0");
                 }
                 let (_, drv) = self.fx_slot_driver(slot)?;
+                anyhow::ensure!(
+                    !drv.guarded_fx_parameters(),
+                    "FX parameters require a current slot guard."
+                );
                 if drv.fx_flavor() == FxFlavor::Design {
                     let from = drv
                         .fx_get_param_by_id(slot, &id)
@@ -157,7 +291,8 @@ impl Engine {
                 if let Some(locked) = self.foreign_lock(strip, writer) {
                     return Ok(Some(locked));
                 }
-                self.guard_routing_write(strip, &target, Some((&group, index)), policy, writer)
+                let policy_revision = self
+                    .guard_routing_write(strip, &target, Some((&group, index)), writer)
                     .await?;
                 let drv = self.active_drv();
                 let from = drv
@@ -165,7 +300,7 @@ impl Engine {
                     .await
                     .map(Value::String)
                     .unwrap_or(Value::Null);
-                self.validate_routing_context(&routing_context, &from)?;
+                self.validate_routing_context(&routing_context, &from, writer, policy_revision)?;
                 let patch = if drv.input_patch_requires_guard() {
                     self.patch_input_guarded(
                         strip,
@@ -173,6 +308,7 @@ impl Engine {
                         Some((&group, index)),
                         &routing_context,
                         writer,
+                        policy_revision,
                     )
                     .await?
                 } else {
@@ -189,7 +325,8 @@ impl Engine {
                 if let Some(locked) = self.foreign_lock(strip, writer) {
                     return Ok(Some(locked));
                 }
-                self.guard_routing_write(strip, &target, None, policy, writer)
+                let policy_revision = self
+                    .guard_routing_write(strip, &target, None, writer)
                     .await?;
                 let drv = self.active_drv();
                 let from = drv
@@ -197,10 +334,17 @@ impl Engine {
                     .await
                     .map(Value::String)
                     .unwrap_or(Value::Null);
-                self.validate_routing_context(&routing_context, &from)?;
+                self.validate_routing_context(&routing_context, &from, writer, policy_revision)?;
                 let patch = if drv.input_patch_requires_guard() {
-                    self.patch_input_guarded(strip, &target, None, &routing_context, writer)
-                        .await?
+                    self.patch_input_guarded(
+                        strip,
+                        &target,
+                        None,
+                        &routing_context,
+                        writer,
+                        policy_revision,
+                    )
+                    .await?
                 } else {
                     drv.patch_target_clear(StripId(strip), &target).await?
                 };

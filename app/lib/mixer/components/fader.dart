@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../../palette.dart';
 import '../../ui/density.dart';
@@ -8,41 +11,66 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/fader_law.dart' show FaderLaw;
 import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
 import '../../design.dart';
 
+/// A direct-send tile uses the provider's physical travel. Its adjustments
+/// are exact adjacent settings, distinct from pointer drag updates.
+typedef NativeFaderTrack = ({
+  FaderLaw law,
+  String value,
+  String? higher,
+  String? lower,
+  ValueChanged<bool> adjust,
+  String Function(double) describe,
+});
+
 /// Each cap owns its first pointer until release, independently of other caps.
 /// Global pointer displacement keeps travel stable while the cap itself moves.
+/// Holding the cap still starts a fine gesture when [beginFine] is given.
 class MixerFader extends StatefulWidget {
   final MixerChannel channel;
+  final bool shared;
   final bool compact;
   final bool showMeter;
   final bool showScale;
   final ValueChanged<double> onPosition;
-  final ValueChanged<double> Function() beginPositionEdit;
+  final ValueChanged<double> Function()? beginPositionEdit;
   final VoidCallback onSelect;
-  final ValueListenable<double> level;
-  final bool Function() canUnity;
-  final VoidCallback onUnity;
+
+  /// Live level; defaults to the channel snapshot.
+  final ValueListenable<double>? level;
+  final bool Function()? canUnity;
+  final VoidCallback? onUnity;
   final VoidCallback? onTouch;
+
+  /// True only for a normal lift of the pointer that began this gesture.
+  final ValueChanged<bool>? onTouchEnd;
   final void Function(int pointer, bool held)? onHeldChanged;
+  final NativeFaderTrack? nativeTrack;
+  final FineFaderMove? Function(double initial)? beginFine;
   const MixerFader({
     super.key,
     required this.channel,
+    this.shared = false,
     this.compact = false,
     this.showMeter = true,
     this.showScale = true,
     required this.onPosition,
-    required this.beginPositionEdit,
+    this.beginPositionEdit,
     required this.onSelect,
     this.onTouch,
+    this.onTouchEnd,
     this.onHeldChanged,
-    required this.level,
-    required this.canUnity,
+    this.level,
+    this.canUnity,
     required this.onUnity,
+    this.nativeTrack,
+    this.beginFine,
   });
   @override
   State<MixerFader> createState() => _MixerFaderState();
@@ -55,17 +83,29 @@ class _MixerFaderState extends State<MixerFader> {
   @override
   void initState() {
     super.initState();
-    widget.level.addListener(_levelChanged);
+    widget.level?.addListener(_levelChanged);
   }
+
+  double get _level => widget.level?.value ?? widget.channel.fader;
+  bool get _canUnity =>
+      widget.onUnity != null && (widget.canUnity?.call() ?? true);
+  double _positionOf(double level) => widget.nativeTrack == null
+      ? MixerFaderScale.fromEngine(level)
+      : level;
 
   void _levelChanged() {
     // While held, the finger owns the cap. The toolbar still follows the
     // live note. Release rebuilds once with the latest confirmed/pending value.
-    if (_held && widget.level.value.isFinite) return;
+    if (_held && _level.isFinite) return;
     setState(() {
       if (_held) _endHold();
     });
   }
+
+  bool _steps = false;
+  FineFaderMove? _fine;
+  Timer? _fineTimer;
+  final _contacts = <int>{};
 
   double? _pendingPosition;
   ValueChanged<double>? _positionWriter;
@@ -104,6 +144,9 @@ class _MixerFaderState extends State<MixerFader> {
   void _endHold({bool deferNotification = false}) {
     final pointer = _pointer;
     final notify = widget.onHeldChanged;
+    _fineTimer?.cancel();
+    _fineTimer = null;
+    _fine = null;
     _pointer = null;
     _pendingPosition = null;
     _positionWriter = null;
@@ -124,8 +167,20 @@ class _MixerFaderState extends State<MixerFader> {
   }
 
   void _down(PointerDownEvent event, double position, double travel) {
-    if (_held || event.buttons != kPrimaryButton) return;
-    _positionWriter = widget.beginPositionEdit();
+    if (event.buttons != kPrimaryButton) return;
+    // A reviewed native move belongs to one pointer for its whole lifetime.
+    if (widget.nativeTrack != null &&
+        _contacts.add(event.pointer) &&
+        _contacts.length > 1) {
+      if (_held) {
+        widget.onTouchEnd?.call(false);
+        setState(_endHold);
+      }
+      return;
+    }
+    if (_held) return;
+    _positionWriter =
+        widget.beginPositionEdit?.call() ?? widget.onPosition;
     final sinceTap = _lastTapUp == null ? null : event.timeStamp - _lastTapUp!;
     _secondTap =
         sinceTap != null &&
@@ -146,15 +201,49 @@ class _MixerFaderState extends State<MixerFader> {
     });
     widget.onHeldChanged?.call(event.pointer, true);
     widget.onTouch?.call();
+    if (widget.nativeTrack == null) widget.onSelect();
+    if (widget.beginFine != null && _level.isFinite) {
+      final level = _level;
+      _fineTimer = Timer(kLongPressTimeout, () => _startFine(level));
+    }
+  }
+
+  void _startFine(double level) {
+    _fineTimer = null;
+    if (!mounted || !_held || _moved) return;
+    final move = widget.beginFine?.call(level);
+    if (move == null) return;
+    setState(() => _fine = move);
     widget.onSelect();
+  }
+
+  void _nudge(bool increase) {
+    widget.beginFine
+        ?.call(_level)
+        ?.call(increase ? .01 : -.01, nudge: increase);
   }
 
   void _move(PointerMoveEvent event) {
     if (event.pointer != _pointer || _origin == null) return;
     final displacement = event.position - _origin!;
-    _moved |= displacement.distance > kDoubleTapTouchSlop / 3;
     final delta = event.position - (_lastPosition ?? event.position);
+    final fine = _fine;
+    if (fine != null) {
+      _lastPosition = event.position;
+      if (fine(-delta.dy / _travel) == null) setState(_endHold);
+      return;
+    }
+    // Before a hold is recognised, small drift neither moves nor cancels it.
+    if (_fineTimer != null &&
+        displacement.distance <= kTouchSlop &&
+        !_moved) {
+      return;
+    }
     _lastPosition = event.position;
+    _fineTimer?.cancel();
+    _fineTimer = null;
+    if (!_moved && widget.nativeTrack != null) setState(() => _steps = false);
+    _moved |= displacement.distance > kDoubleTapTouchSlop / 3;
     // Clamp each movement, so reversing at an end stop responds immediately
     // rather than requiring the finger to undo an off-track overshoot.
     final next = (_drag.value - delta.dy / _travel).clamp(0.0, 1.0);
@@ -164,14 +253,15 @@ class _MixerFaderState extends State<MixerFader> {
   }
 
   void _up(PointerUpEvent event) {
+    _contacts.remove(event.pointer);
     if (event.pointer != _pointer) return;
     final tap =
         !_moved &&
+        _fine == null &&
         _downAt != null &&
         event.timeStamp - _downAt! <= kDoubleTapTimeout;
-    final unity = tap && _secondTap && widget.canUnity()
-        ? widget.onUnity
-        : null;
+    if (tap && widget.nativeTrack != null) _steps = !_steps;
+    final unity = tap && _secondTap && _canUnity ? widget.onUnity : null;
     if (tap && !_secondTap) {
       _lastTapUp = event.timeStamp;
       _lastTapPosition = event.position;
@@ -180,31 +270,38 @@ class _MixerFaderState extends State<MixerFader> {
     // dropping the local cap or applying a deliberate double-tap unity reset.
     _flushPosition();
     setState(_endHold);
+    widget.onTouchEnd?.call(true);
     unity?.call();
   }
 
   void _cancel(PointerCancelEvent event) {
+    _contacts.remove(event.pointer);
     if (event.pointer != _pointer) return;
     _lastTapUp = null;
     _lastTapPosition = null;
     _flushPosition();
     setState(_endHold);
+    widget.onTouchEnd?.call(false);
   }
 
   @override
   void didUpdateWidget(covariant MixerFader oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.level != oldWidget.level) {
-      oldWidget.level.removeListener(_levelChanged);
-      widget.level.addListener(_levelChanged);
+      oldWidget.level?.removeListener(_levelChanged);
+      widget.level?.addListener(_levelChanged);
     }
     if (widget.channel.key != oldWidget.channel.key ||
         widget.level != oldWidget.level ||
-        !widget.level.value.isFinite) {
+        !_level.isFinite) {
       // A bank/provider change cannot redirect an existing finger to a new strip.
       final oldNotify = oldWidget.onHeldChanged;
       final pointer = _pointer;
       _pointer = null;
+      _fineTimer?.cancel();
+      _fineTimer = null;
+      _fine = null;
+      _contacts.clear();
       _pendingPosition = null;
       _positionWriter = null;
       _positionGeneration++;
@@ -223,7 +320,7 @@ class _MixerFaderState extends State<MixerFader> {
   @override
   void dispose() {
     _endHold(deferNotification: true);
-    widget.level.removeListener(_levelChanged);
+    widget.level?.removeListener(_levelChanged);
     _drag.dispose();
     super.dispose();
   }
@@ -237,36 +334,62 @@ class _MixerFaderState extends State<MixerFader> {
         widget.compact,
         ConsoleDensity.of(context).largeTargets,
       );
-      final level = widget.level.value;
-      final position = _held ? _drag.value : MixerFaderScale.fromEngine(level);
-      final label = '${fmtDb(level)} dB';
-      final canUnity = widget.canUnity();
+      final level = _level;
+      final native = widget.nativeTrack;
+      final palette = ConsolePalette.of(context);
+      final fineEnabled = widget.beginFine != null && level.isFinite;
+      final position = _held ? _drag.value : _positionOf(level);
+      final label = native?.value ?? '${fmtDb(level)} dB';
+      final canUnity = _canUnity;
       // Enlarge only while held; selection keeps only its outline.
       final scale = _held ? geometry.heldScale : 1.0;
-      return Semantics(
-        label: '${ch.name} level',
+      String? adjacent(bool up) {
+        if (!level.isFinite) return null;
+        if (native != null) return up ? native.higher : native.lower;
+        return '${fmtDb(MixerFaderScale.toEngine(position + (up ? .01 : -.01)))} dB';
+      }
+
+      void adjust(bool up) {
+        if (native == null) {
+          widget.onSelect();
+          widget.onPosition(position + (up ? .01 : -.01));
+        } else if (_contacts.isEmpty) {
+          native.adjust(up);
+        }
+      }
+
+      final y = geometry.top + (1 - position) * geometry.travel;
+      final capEdge = geometry.capHeight / 2 + geometry.touchPad;
+      final above = y - capEdge;
+      final below = box.maxHeight - y - capEdge;
+      // Keep both step targets off the cap, including in a short tile.
+      final stackSteps = math.max(above, below) >= AppDesign.touchTarget * 2;
+      final splitSteps = math.min(above, below) >= AppDesign.touchTarget;
+      final track = Semantics(
+        label: widget.shared
+            ? '${ch.name}, linked level ${ch.number}'
+            : '${ch.name} level',
         value: label,
-        hint: !canUnity ? null : 'Double-tap fader cap for unity',
-        increasedValue: !level.isFinite
-            ? null
-            : '${fmtDb(MixerFaderScale.toEngine(position + .01))} dB',
-        decreasedValue: !level.isFinite
-            ? null
-            : '${fmtDb(MixerFaderScale.toEngine(position - .01))} dB',
+        hint: native != null
+            ? 'Tap for single steps'
+            : [
+                if (fineEnabled) 'Hold and drag for fine control',
+                if (canUnity) 'Double-tap fader cap for unity',
+              ].join('. '),
+        customSemanticsActions: fineEnabled && native == null
+            ? {
+                const CustomSemanticsAction(label: 'Fine increase'): () =>
+                    _nudge(true),
+                const CustomSemanticsAction(label: 'Fine decrease'): () =>
+                    _nudge(false),
+              }
+            : null,
+        increasedValue: adjacent(true),
+        decreasedValue: adjacent(false),
         slider: level.isFinite,
-        onTap: level.isFinite ? widget.onSelect : null,
-        onIncrease: level.isFinite
-            ? () {
-                widget.onSelect();
-                widget.onPosition(position + .01);
-              }
-            : null,
-        onDecrease: level.isFinite
-            ? () {
-                widget.onSelect();
-                widget.onPosition(position - .01);
-              }
-            : null,
+        onTap: level.isFinite && native == null ? widget.onSelect : null,
+        onIncrease: adjacent(true) == null ? null : () => adjust(true),
+        onDecrease: adjacent(false) == null ? null : () => adjust(false),
         child: Container(
           decoration: BoxDecoration(
             color: ConsolePalette.of(context).well,
@@ -294,6 +417,7 @@ class _MixerFaderState extends State<MixerFader> {
                         ConsolePalette.of(context),
                         geometry,
                         widget.showScale,
+                        native?.law,
                       ),
                     ),
                   ),
@@ -309,6 +433,42 @@ class _MixerFaderState extends State<MixerFader> {
                       ? MixerMeter(level: ch.meter, stereo: ch.master)
                       : const SizedBox.shrink(),
                 ),
+                if (_fine != null || native != null && _held)
+                  Positioned(
+                    top: position < .5 ? AppDesign.spaceSm : null,
+                    bottom: position >= .5 ? AppDesign.spaceSm : null,
+                    left: AppDesign.spaceXs,
+                    right: AppDesign.spaceXs,
+                    child: IgnorePointer(
+                      child: ExcludeSemantics(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: palette.accent,
+                              borderRadius: AppDesign.radius,
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: AppDesign.spaceXs,
+                                vertical: 3,
+                              ),
+                              child: ValueListenableBuilder<double>(
+                                valueListenable: _drag,
+                                builder: (context, drag, _) => Text(
+                                  native?.describe(drag) ?? 'Fine  $label',
+                                  style: AppDesign.type(
+                                    AppDesign.caption,
+                                    color: palette.onAccent,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (level.isFinite)
                   Positioned(
                     left:
@@ -332,7 +492,9 @@ class _MixerFaderState extends State<MixerFader> {
                         child: cap,
                       ),
                       child: Tooltip(
-                        message: !canUnity
+                        message: native != null
+                            ? label
+                            : !canUnity
                             ? '$label, unity reset requires an unmuted level within 12 dB of 0'
                             : '$label, double-tap for unity',
                         triggerMode: TooltipTriggerMode.manual,
@@ -367,7 +529,7 @@ class _MixerFaderState extends State<MixerFader> {
                                 curve: Curves.easeOutCubic,
                                 child: RepaintBoundary(
                                   child: CustomPaint(
-                                    painter: _CapPainter(
+                                    painter: MixerCapPainter(
                                       palette: ConsolePalette.of(context),
                                       pale: ch.master,
                                     ),
@@ -380,10 +542,67 @@ class _MixerFaderState extends State<MixerFader> {
                       ),
                     ),
                   ),
+                if (native != null &&
+                    _steps &&
+                    !_held &&
+                    (stackSteps || splitSteps))
+                  for (final up in [true, false])
+                    Positioned(
+                      top: stackSteps
+                          ? above >= below
+                                ? (up ? 2 : AppDesign.touchTarget + 2)
+                                : null
+                          : up
+                          ? 2
+                          : null,
+                      bottom: stackSteps
+                          ? above < below
+                                ? (up ? AppDesign.touchTarget + 2 : 2)
+                                : null
+                          : up
+                          ? null
+                          : 2,
+                      left: 0,
+                      right: 0,
+                      child: Center(
+                        child: SizedBox.square(
+                          dimension: AppDesign.touchTarget,
+                          child: IconButton(
+                            tooltip: '${up ? 'Raise' : 'Lower'} ${ch.name}',
+                            padding: EdgeInsets.zero,
+                            onPressed: adjacent(up) == null
+                                ? null
+                                : () => adjust(up),
+                            icon: Container(
+                              width: AppDesign.touchTarget - 10,
+                              height: AppDesign.touchTarget - 10,
+                              decoration: BoxDecoration(
+                                color: palette.control,
+                                border: Border.all(color: palette.line),
+                                borderRadius: AppDesign.radius,
+                              ),
+                              child: Icon(
+                                up ? Icons.add : Icons.remove,
+                                size: AppDesign.sectionTitle,
+                                color: adjacent(up) != null
+                                    ? palette.text
+                                    : palette.mutedText,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
               ],
             ),
           ),
         ),
+      );
+      if (native == null) return track;
+      return TapRegion(
+        enabled: _steps,
+        onTapOutside: (_) => setState(() => _steps = false),
+        child: track,
       );
     },
   );
@@ -416,33 +635,51 @@ class MixerFaderCell extends StatelessWidget {
     final ch = channel;
     final chIndex = ch.channel;
     final isMaster = ch.master;
+    final layer = controller.stripLayer;
+    final faderScope = controller.faderScope(ch);
+    final members = controller.linkedMembers(ch);
+    bool current() =>
+        controller.onStripLayer(layer) && personalMixValid?.call() != false;
+    final enabled = ready & 1 != 0 && faderScope != null;
     return ListenableBuilder(
       listenable: controller.muteNoteOf(chIndex, isMaster),
       builder: (context, _) {
         return Stack(
           children: [
             ExcludeSemantics(
-              excluding: ready & 1 == 0,
+              excluding: !enabled,
               child: IgnorePointer(
-                ignoring: ready & 1 == 0,
+                ignoring: !enabled,
                 child: Opacity(
-                  opacity: ready & 1 != 0 ? 1 : 0,
-                  child: ValueListenableBuilder<String>(
+                  opacity: enabled ? 1 : 0,
+                  child: ValueListenableBuilder(
                     valueListenable: controller.store.controlGroupNoteOf(
-                      chIndex ?? -1,
+                      isMaster ? -1 : chIndex ?? -1,
                     ),
                     builder: (context, group, _) => Tooltip(
-                      message: group,
+                      message: group.detail,
                       child: MixerFader(
+                        key: ValueKey((faderScope, ready & 1)),
                         channel: ch,
+                        shared: members.isNotEmpty,
                         level: controller.faderNoteOf(chIndex, isMaster),
                         compact: compact,
                         showMeter: showMeter,
                         showScale: showScale,
+                        beginFine: faderScope == null || personalMixValid != null
+                            ? null
+                            : (initial) {
+                                if (!current()) return null;
+                                return controller.beginFineFader(
+                                  ch,
+                                  faderScope,
+                                  initial,
+                                );
+                              },
                         beginPositionEdit: () {
                           final write = controller.beginPositionEdit(ch);
                           return (value) {
-                            if (personalMixValid?.call() != false) write(value);
+                            if (current()) write(value);
                           };
                         },
                         onHeldChanged: controller.setFaderHeld,
@@ -453,23 +690,30 @@ class MixerFaderCell extends StatelessWidget {
                           // Pointer-down and accessibility actions select
                           // explicitly. Moving two held caps must not alternate
                           // global selection and rebuild the entire mixer.
-                          if (personalMixValid?.call() != false) {
-                            controller.setPosition(ch, v, selectChannel: false);
+                          if (current()) {
+                            controller.setPosition(
+                              ch,
+                              v,
+                              scope: faderScope,
+                              selectChannel: false,
+                            );
                           }
                         },
                         onSelect: () {
+                          if (!current()) return;
                           onControlFocus?.call(MixerReadoutControl.volume);
                           if (personalMixValid == null) {
-                            controller.select(ch);
-                          } else if (personalMixValid!()) {
+                            controller.selectFader(ch);
+                          } else {
                             controller.selectMonitorSource(ch);
                           }
                         },
                         canUnity: () =>
                             personalMixValid == null && controller.canUnity(ch),
                         onUnity: () {
+                          if (!current()) return;
                           onControlFocus?.call(MixerReadoutControl.volume);
-                          controller.unity(ch);
+                          controller.unity(ch, scope: faderScope);
                         },
                       ),
                     ),
@@ -477,7 +721,7 @@ class MixerFaderCell extends StatelessWidget {
                 ),
               ),
             ),
-            if (ready & 1 == 0)
+            if (!enabled)
               Center(
                 child: Text(
                   '-',
@@ -539,7 +783,14 @@ class _ScalePainter extends CustomPainter {
   final ConsolePalette palette;
   final _FaderGeometry g;
   final bool showScale;
-  const _ScalePainter(this.palette, this.g, this.showScale);
+  final FaderLaw? native;
+  const _ScalePainter(this.palette, this.g, this.showScale, this.native);
+  double _position(double db) {
+    final law = native;
+    if (law == null) return MixerFaderScale.positionForDb(db);
+    return db.isFinite ? law.fromDb(db) : 0.0;
+  }
+
   @override
   void paint(Canvas c, Size s) {
     mixerBox(
@@ -551,12 +802,18 @@ class _ScalePainter extends CustomPainter {
     );
     if (!showScale) return;
     const fontSize = AppDesign.minorText;
-    final unity = g.top + (1 - MixerFaderScale.positionForDb(0)) * g.travel;
+    final unity = g.top + (1 - _position(0)) * g.travel;
     final floor = g.top + g.travel;
     var lastY = double.negativeInfinity;
     for (final mark in MixerFaderScale.marks) {
+      final law = native;
+      if (law != null &&
+          mark.$1.isFinite &&
+          (mark.$1 <= law.floorDb || mark.$1 > law.topDb)) {
+        continue;
+      }
       // Silence shares the meter floor and minimum cap position.
-      final y = g.top + (1 - MixerFaderScale.positionForDb(mark.$1)) * g.travel;
+      final y = g.top + (1 - _position(mark.$1)) * g.travel;
       final x = s.width * (g.compact ? 66 / 96.2 : 127 / 178.2);
       final label = mark.$2;
       // Keep unity and silence legible when travel is short.
@@ -607,15 +864,23 @@ class _ScalePainter extends CustomPainter {
       old.g.size != g.size ||
       old.g.compact != g.compact ||
       old.g.largeTargets != g.largeTargets ||
-      old.showScale != showScale;
+      old.showScale != showScale ||
+      old.native != native;
 }
 
-class _CapPainter extends CustomPainter {
+class MixerCapPainter extends CustomPainter {
   final ConsolePalette palette;
 
   /// Master cap: pale neutral body with dark grip and line.
   final bool pale;
-  const _CapPainter({required this.palette, this.pale = false});
+
+  /// Input gain cap, distinct from a level fader.
+  final bool gain;
+  const MixerCapPainter({
+    required this.palette,
+    this.pale = false,
+    this.gain = false,
+  });
   @override
   void paint(Canvas c, Size s) {
     final grip = pale ? palette.panGrip : palette.capGrip;
@@ -624,9 +889,17 @@ class _CapPainter extends CustomPainter {
     mixerBox(
       c,
       Offset.zero & s,
-      pale ? palette.keyPale : palette.cap,
+      gain
+          ? palette.mute
+          : pale
+          ? palette.keyPale
+          : palette.cap,
       radius: math.min(AppDesign.actionRadius, s.width * .18),
-      border: pale ? palette.keyPaleEdge : palette.capBorder,
+      border: gain
+          ? palette.phantom
+          : pale
+          ? palette.keyPaleEdge
+          : palette.capBorder,
     );
     // Ribbed grips: repeating dark slits across the top and bottom zones.
     // All insets are proportional so the small phone cap keeps the same
@@ -655,12 +928,16 @@ class _CapPainter extends CustomPainter {
     mixerBox(
       c,
       Rect.fromLTWH(ix, s.height / 2 - lineH / 2, s.width - 2 * ix, lineH),
-      pale ? palette.onKeyPale : palette.faderAccent,
+      gain
+          ? palette.knob
+          : pale
+          ? palette.onKeyPale
+          : palette.faderAccent,
       radius: 3,
     );
   }
 
   @override
-  bool shouldRepaint(_CapPainter old) =>
-      old.palette != palette || old.pale != pale;
+  bool shouldRepaint(MixerCapPainter old) =>
+      old.palette != palette || old.pale != pale || old.gain != gain;
 }

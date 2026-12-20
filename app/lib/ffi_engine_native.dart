@@ -10,7 +10,7 @@ import 'bridge/generated/api.dart' as frb;
 import 'bridge/generated/frb_generated.dart';
 import 'engine.dart';
 
-class FfiEngine implements EngineApi {
+class FfiEngine implements LocalSceneFileEngine, LocalMidiEngine {
   FfiEngine._();
 
   // Keep the underlying init even if a caller times out: it may still finish.
@@ -20,6 +20,14 @@ class FfiEngine implements EngineApi {
   String? _clientId;
   Future<String>? _bootInFlight;
   bool _initialSnapshotPending = false;
+
+  @override
+  bool get midiSupported =>
+      Platform.isIOS || Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+  @override
+  Object? get midiOwner => _clientId;
+  @override
+  Future<String> surfaceMidi(String request) => frb.surfaceMidi(request: request);
 
   /// Last FFI init failure, so the caller can report why sim fallback won.
   static Object? lastError;

@@ -2,6 +2,7 @@ import '../../palette.dart';
 
 import 'dart:math' as math;
 
+import '../../core/output_meters.dart' show MeterReduction;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -45,11 +46,25 @@ class MixerProcessingCell extends StatelessWidget {
             _ => null,
           }
         : null;
+    if (channel.master && controller.store.stripSendMaster) {
+      return Center(
+        child: Text(
+          controller.store.mixModeLabel,
+          style: mixerType(
+            context,
+            AppDesign.controlLabel,
+            color: ConsolePalette.of(context).accent,
+            weight: FontWeight.w600,
+          ),
+        ),
+      );
+    }
     if (previews.length == 1 &&
         previews.contains(StripPreview.eq) &&
         !controller.hasProcessor(channel, ChannelTab.eq)) {
       return const SizedBox.shrink();
     }
+    final gainContext = controller.gainContextOf(channel);
     return previews.length == 1 && previews.contains(StripPreview.eq)
         ? MixerEqPreview(
             channel: channel,
@@ -59,6 +74,7 @@ class MixerProcessingCell extends StatelessWidget {
             onOpen: () => onOpen(ChannelTab.eq),
           )
         : MixerProcessingRack(
+            key: ValueKey(gainContext),
             channel: channel,
             controller: controller,
             previews: previews,
@@ -67,7 +83,8 @@ class MixerProcessingCell extends StatelessWidget {
             phantomLabelSize: phantomLabelSize,
             demo: controller.demo,
             onOpen: onOpen,
-            onGain: (v) => controller.setGain(channel, v),
+            releaseGain: gainContext != null,
+            onGain: (v) => controller.setGain(channel, v, expected: gainContext),
           );
   }
 }
@@ -90,6 +107,7 @@ class MixerProcessingRack extends StatefulWidget {
   final List<double>? gainRange;
   final bool? phantom;
   final double phantomLabelSize;
+  final bool releaseGain;
   final ValueChanged<ChannelTab> onOpen;
   final ValueChanged<double> onGain;
   const MixerProcessingRack({
@@ -101,6 +119,7 @@ class MixerProcessingRack extends StatefulWidget {
     this.gainRange,
     this.phantom,
     required this.phantomLabelSize,
+    this.releaseGain = false,
     required this.onOpen,
     required this.onGain,
   });
@@ -125,7 +144,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
     builder: (context, box) {
       final channel = widget.channel;
       // Keep the row height shared across strips, even when it paints nothing.
-      final gain = widget.channel.params['gain'];
+      final gain = widget.releaseGain && _gainDrag != null
+          ? _gainDrag!
+          : widget.channel.params['gain'];
       final range = widget.gainRange;
       final hasGain =
           range != null &&
@@ -182,7 +203,14 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                       child: SizedBox(
                         height: AppDesign.spaceSm,
                         child: CustomPaint(
-                          painter: _DynamicsPainter(palette, fraction),
+                          painter: _DynamicsPainter(
+                            palette,
+                            fraction,
+                            reduction: fixture == null
+                                ? channel.reduction
+                                : null,
+                            gate: gate,
+                          ),
                         ),
                       ),
                     ),
@@ -232,12 +260,22 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                                                   box.maxWidth *
                                                   (range.last - range.first))
                                           .clamp(range.first, range.last);
-                                  _gainDrag = next;
-                                  widget.onGain(next);
+                                  if (widget.releaseGain) {
+                                    setState(() => _gainDrag = next);
+                                  } else {
+                                    _gainDrag = next;
+                                    widget.onGain(next);
+                                  }
                                 },
-                          onHorizontalDragEnd: (_) => _gainDrag = null,
-                          onHorizontalDragCancel: () => _gainDrag = null,
-
+                          onHorizontalDragEnd: (_) {
+                            final gain = _gainDrag;
+                            setState(() => _gainDrag = null);
+                            if (widget.releaseGain && gain != null) {
+                              widget.onGain(gain);
+                            }
+                          },
+                          onHorizontalDragCancel: () =>
+                              setState(() => _gainDrag = null),
                           child: Padding(
                             padding: const EdgeInsets.all(AppDesign.spaceXs),
                             child: CustomPaint(
@@ -421,8 +459,21 @@ class _GainPainter extends CustomPainter {
 
 class _DynamicsPainter extends CustomPainter {
   final ConsolePalette palette;
-  final double value;
-  _DynamicsPainter(this.palette, this.value);
+  final double fallback;
+  final ValueListenable<MeterReduction?>? reduction;
+  final bool gate;
+  _DynamicsPainter(
+    this.palette,
+    this.fallback, {
+    this.reduction,
+    this.gate = false,
+  }) : super(repaint: reduction);
+  double get value {
+    final measurement = reduction?.value;
+    if (measurement == null) return fallback;
+    return (gate ? measurement.gate : measurement.comp).abs() / 30;
+  }
+
   @override
   void paint(Canvas c, Size s) {
     final trackHeight = s.height;
@@ -454,7 +505,10 @@ class _DynamicsPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_DynamicsPainter old) =>
-      old.palette != palette || old.value != value;
+      old.palette != palette ||
+      old.fallback != fallback ||
+      old.reduction != reduction ||
+      old.gate != gate;
 }
 
 class _EqPainter extends CustomPainter {

@@ -37,8 +37,19 @@ mixin _AppStoreOutputs on _AppStoreContext {
             _canonicalOutput(selected, 'processing') ?? selected;
       }
     }
-    if (_outputLastLocked != locked) {
-      _outputLastLocked = locked;
+    final eq = engine.locks.isNotEmpty && _outputProcessingTarget != null
+        ? engine.destinationControls
+              .where(
+                (control) =>
+                    control.target == _outputProcessingTarget &&
+                    control.surface == 'output_geq',
+              )
+              .firstOrNull
+        : null;
+    final unavailable =
+        locked || (eq != null && !_accessDestinationAllowed(eq));
+    if (_outputLastLocked != unavailable) {
+      _outputLastLocked = unavailable;
       _outputContextRevisionBase++;
     }
   }
@@ -53,10 +64,24 @@ mixin _AppStoreOutputs on _AppStoreContext {
   }
 
   @override
-  Map<String, String> get outputTargets => Map.unmodifiable({
-        for (final control in outputProcessingControls)
-          control.target: control.destinationName,
+  Map<String, String> get outputTargets {
+    final names = <String, String>{};
+    for (final control in outputProcessingControls) {
+      if (!accessTargetAllowed(control.target)) continue;
+      names.putIfAbsent(control.target, () {
+        final label = control.destinationName;
+        if (control.targetName?.isNotEmpty == true) return label;
+        final name = engine.strips
+            .where((strip) => strip.key == control.target)
+            .firstOrNull?.name.trim();
+        return name == null || name.isEmpty ||
+                name.toUpperCase() == label.toUpperCase()
+            ? label
+            : '$label · $name';
       });
+    }
+    return Map.unmodifiable(names);
+  }
 
   @override
   String? get outputProcessingTarget => _outputProcessingTarget == null
@@ -68,13 +93,15 @@ mixin _AppStoreOutputs on _AppStoreContext {
       (control) =>
           control.surface.startsWith('output_') &&
           control.surface != 'output_link' &&
+          control.surface != 'output_rta' &&
           _canonicalOutput(control.target, 'processing') == control.target,
     ),
   );
 
   @override
   String get masterProcessingTarget =>
-      _canonicalOutput(_processingTargetForBus(_busId), 'processing') ?? '';
+      _canonicalOutput(_processingTargetForAccessBus(_busId), 'processing') ??
+      '';
 
   @override
   String get _primaryMainTarget {
@@ -99,13 +126,31 @@ mixin _AppStoreOutputs on _AppStoreContext {
     return '';
   }
 
-  String _processingTargetForBus(String id) => id.startsWith('solo:')
-      ? id.split(':')[1]
-      : id == 'main'
-          ? _primaryMainTarget
-          : id.startsWith('subgroup')
-              ? 'subgroup/${((int.tryParse(id.substring('subgroup'.length)) ?? 0) + 1).toString().padLeft(2, '0')}'
-              : 'bus/${((int.tryParse(id.replaceFirst('bus', '')) ?? 0) + 1).toString().padLeft(2, '0')}';
+  // Only opt into strip editors for a matching output and topology. A
+  // destination ID alone must never fall back to the previous input strip.
+  OutputEqSelector? _outputEqFor(String target) {
+    final policy = mixerProviderPolicy(engine.driver);
+    if (!policy.masterChannelProcessing ||
+        !accessFamilyAllowed(AccessFamily.masterDsp) ||
+        !accessTargetAllowed(target)) {
+      return null;
+    }
+    return policy.outputEqSelector(engine.destinationControls
+        .where((control) => control.target == target));
+  }
+
+  @override
+  OutputEqSelector? get outputEqSelector {
+    final target = _outputProcessingTarget;
+    if (target == null ||
+        !engine.capsReady ||
+        !engine.strips.any((s) => s.key == target && s.ch == _channel) ||
+        !_stripParamApplies(_channel, 'eq_on')) {
+      return null;
+    }
+    return _outputEqFor(target);
+  }
+
 
   @override
   void openOutputProcessing(String target) {
@@ -117,10 +162,18 @@ mixin _AppStoreOutputs on _AppStoreContext {
         !outputTargets.containsKey(target)) {
       return;
     }
-    if (_outputProcessingTarget == target) return;
+    final strip = engine.strips.where((s) => s.key == target).singleOrNull;
+    final needsStrip = strip != null &&
+        _stripParamApplies(strip.ch, 'eq_on') &&
+        _outputEqFor(target) != null;
+    if (_outputProcessingTarget == target &&
+        (!needsStrip || strip.ch == _channel)) {
+      return;
+    }
+    if (needsStrip) _selectProcessorStrip(strip.ch);
     _outputProcessingTarget = target;
     for (final row in busRows) {
-      if (_processingTargetForBus(row.id) == target) {
+      if (_processingTargetForAccessBus(row.id) == target) {
         selectBus(row.id);
         break;
       }

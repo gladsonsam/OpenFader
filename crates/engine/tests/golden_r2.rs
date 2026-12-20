@@ -95,10 +95,13 @@ fn examples() -> Vec<(String, Value)> {
             Event::Fx {
                 slots: vec![openfader_engine::protocol::FxSlotState {
                     slot: 1,
+                    guard: None,
                     fx_type: "Hall".to_string(),
                     on: true,
                     bypass: false,
                     ret_label: "Ret 1/2".to_string(),
+                    return_meter: None,
+                    control_target: None,
                     level: Some(0.5),
                     params: [("decay".to_string(), 0.42), ("mix".to_string(), 1.0)]
                         .into_iter()

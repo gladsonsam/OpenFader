@@ -1,8 +1,12 @@
 // Shell adapter: provider routing contract. The shell owns polling.
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ValueChanged;
+
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
+import '../core/mixer_provider_policy.dart';
+import '../core/routing_access.dart';
 import '../core/routing_store.dart';
 import 'store_adapter.dart';
 
@@ -30,9 +34,9 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   Map? _destination(int? strip) =>
       _destinations.where((d) => d['strip'] == strip).firstOrNull;
   Map? get _selected => _destination(_sel);
-  List<Map> get _groups => [
-        for (final g in _list(
-            (_selected ?? _destinations.firstOrNull)?['source_groups']))
+  List<Map> get _groups => _sourceGroups(_selected ?? _destinations.firstOrNull);
+  List<Map> _sourceGroups(Map? destination) => [
+        for (final g in _list(destination?['source_groups']))
           if (g is Map &&
               g['key'] is String &&
               g['label'] is String &&
@@ -63,25 +67,40 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       engine.routingCaps['supported'] == true && _planes.isNotEmpty;
 
   @override
-  bool get isModeSelector =>
-      _groups.isNotEmpty && _groups.every((g) => g['mode'] == true);
+  bool get isModeSelector {
+    final groups = _destinations.expand(_sourceGroups);
+    return groups.isNotEmpty && groups.every((g) => g['mode'] == true);
+  }
 
   @override
   int get controlAccessEpoch => app.controlAccessEpoch;
 
+  // Route and destination frames arrive separately. Do not combine a new
+  // port with an old tap while a provider's shared guard is out of sync.
+  List<DestinationControlVm>? _controlsFor(Map destination, Map? route) {
+    final policy = mixerProviderPolicy(engine.driver);
+    final controls = <DestinationControlVm>[];
+    for (final control in engine.destinationControls) {
+      if (control.target != destination['id'] || control.surface != 'routing') {
+        continue;
+      }
+      if (!policy.routingControlMatches(control, route?['guard'])) return null;
+      controls.add(control);
+    }
+    return List.unmodifiable(controls);
+  }
+
   @override
   List<DestinationControlVm> get routingControls {
-    final id = _selected?['id'];
-    if (id == null) return const [];
-    return List.unmodifiable(engine.destinationControls.where(
-        (control) => control.target == id && control.surface == 'routing'));
+    final destination = _selected;
+    if (destination == null) return const [];
+    return _controlsFor(destination, _route(destination)) ?? const [];
   }
 
   @override
   bool routingControlIsCurrent(DestinationControlVm control) =>
       canPatch &&
-      control.surface == 'routing' &&
-      control.target == _selected?['id'] &&
+      routingControls.contains(control) &&
       app.destinationControlIsCurrent(control);
 
   @override
@@ -159,6 +178,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       d['id'],
       d['key'],
       d['strip'],
+      d['source_groups'],
       route['group'],
       route['index'],
       route['guard'],
@@ -180,12 +200,17 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       app.accessFamilyAllowed(d['output'] == true
           ? AccessFamily.outputRouting
           : AccessFamily.inputRouting) &&
-      (d['output'] == true || !engine.locks.containsKey(d['strip'])) &&
       _membersAllowed(d);
 
   bool _membersAllowed(Map? d) {
-    if (d == null || !app.accessTargetAllowed(d['key'] as String)) return false;
-    if (d['output'] == true) return true;
+    if (d == null) return false;
+    if (d['output'] != true) {
+      final reviewed = app.reviewedInputAllowed(_route(d));
+      if (reviewed != null) return reviewed;
+      if (engine.locks.containsKey(d['strip'])) return false;
+    }
+    if (!app.accessTargetAllowed(d['key'] as String)) return false;
+    if (d['output'] == true) return _controlsFor(d, _route(d)) != null;
     // Backend owns provider control_members. Conservatively protect both sides
     // while stereo state is linked or unknown, including peer local limits.
     final pair =
@@ -214,7 +239,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     notifyListeners();
   }
 
-  String _name(Map d) =>
+  String _stripName(Map d) =>
       engine.strips
           .where((s) => s.key == d['key'] && s.ch == d['strip'])
           .map((s) => s.name)
@@ -222,30 +247,71 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
           .firstOrNull ??
       d['label'] as String;
 
-  String _sourceLabel(Map? route) {
+  // Collapse a shared bank only when every member advertises the same
+  // projection and selected source. Stored patches stay independent.
+  List<Map> _sharedRows(Map d) {
+    if (d['output'] == true) return [d];
+    final route = _route(d);
+    final members = inputRouteMembers(route);
+    if (members == null || members.length < 2) return [d];
+    final rows = <Map>[];
+    for (final member in members) {
+      final other = _destination(member);
+      if (other == null) return [d];
+      final peer = _route(other);
+      final scope = inputRouteMembers(peer);
+      if (scope == null || scope.length != members.length ||
+          !scope.toSet().containsAll(members) ||
+          peer?['group'] != route?['group'] || peer?['index'] != route?['index']) {
+        return [d];
+      }
+      rows.add(other);
+    }
+    return rows..sort((a, b) => (a['strip'] as int).compareTo(b['strip'] as int));
+  }
+
+  String _name(Map d) => _sharedRows(d).map(_stripName).join(' / ');
+
+  String _sourceLabel(Map? route, {Map? destination}) {
     if (route == null) return 'Unknown';
     final group = route['group'] as String;
     final index = (route['index'] as num).toInt();
     if (group.isEmpty && index == 0) return '-';
-    final descriptor = _groups.where((g) => g['key'] == group).firstOrNull;
+    final groups = destination == null ? _groups : _sourceGroups(destination);
+    final descriptor = groups.where((g) => g['key'] == group).firstOrNull;
     final options = _list(descriptor?['options']);
     if (index > 0 && index <= options.length && options[index - 1] is String) {
       return options[index - 1] as String;
     }
-    return _groups.where((g) => g['key'] == group).firstOrNull?['count'] == 1
-        ? groupLabel(group)
-        : '${groupLabel(group)} $index';
+    final label = descriptor?['label'] as String? ?? group;
+    return descriptor?['count'] == 1 ? label : '$label $index';
+  }
+
+  RouteStrip _strip(Map d) {
+    final route = _route(d);
+    final controls = _controlsFor(d, route) ?? const [];
+    final tap = controls.where((c) => c.id == 'tap').firstOrNull;
+    return RouteStrip(
+      strip: d['strip'] as int,
+      id: d['id'] as String,
+      name: _name(d),
+      src: _sourceLabel(route, destination: d),
+      sourceKey: route == null
+          ? null
+          : (route['group'] as String, (route['index'] as num).toInt()),
+      tapLabel: tap?.valueLabel,
+      modes: _sourceGroups(d).any((g) => g['mode'] == true)
+          ? _tilesFor(d, modesOnly: true)
+          : const [],
+      hasOptions:
+          (d['clearable'] == true || controls.isNotEmpty) && _canEdit(d),
+    );
   }
 
   @override
   List<RouteStrip> get strips => [
         for (final d in _destinations)
-          RouteStrip(
-            strip: (d['strip'] as num).toInt(),
-            id: d['id'] as String,
-            name: _name(d),
-            src: _sourceLabel(_route(d)),
-          ),
+          if (_sharedRows(d).first['id'] == d['id']) _strip(d),
       ];
   @override
   String groupLabel(String group) =>
@@ -263,30 +329,46 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
   String get selectedName => _selected == null ? '' : _name(_selected!);
 
   @override
-  List<RouteSrcTile> get srcTiles => _tilesForGroup(group);
+  List<RouteSrcTile> get srcTiles =>
+      allSrcTiles.where((tile) => tile.group == group).toList();
 
   @override
-  List<RouteSrcTile> get allSrcTiles => [
-        for (final sourceGroup in groups) ..._tilesForGroup(sourceGroup),
-      ];
-
-  List<RouteSrcTile> _tilesForGroup(String group) {
-    final spec = _groups.where((g) => g['key'] == group).firstOrNull;
-    return [
-      for (var i = 1; i <= ((spec?['count'] as num?)?.toInt() ?? 0); i++)
-        RouteSrcTile(
-          label: _sourceLabel({'group': group, 'index': i}),
-          group: group,
-          index: i,
-          mode: spec?['mode'] == true,
-          operationKey: _identity(_selected),
-          current: _selected != null &&
-              _route(_selected!)?['group'] == group &&
-              _route(_selected!)?['index'] == i,
-        ),
-    ];
+  List<RouteSrcTile> get allSrcTiles {
+    final d = _selected ?? _destinations.firstOrNull;
+    return d == null ? const [] : _tilesFor(d);
   }
 
+  List<RouteSrcTile> _tilesFor(Map d, {bool modesOnly = false}) {
+    final current = _route(d);
+    final identity = _identity(d);
+    final policy = mixerProviderPolicy(engine.driver);
+    final result = <RouteSrcTile>[];
+    for (final descriptor in _sourceGroups(d)) {
+      final mode = descriptor['mode'] == true;
+      if (modesOnly && !mode) continue;
+      final group = descriptor['key'] as String;
+      final count = descriptor['count'] as int;
+      final options = _list(descriptor['options']);
+      for (var i = 1; i <= count; i++) {
+        if (mode &&
+            (i > options.length ||
+                options[i - 1] is! String ||
+                (options[i - 1] as String).trim().isEmpty)) {
+          continue;
+        }
+        result.add(RouteSrcTile(
+          label: _sourceLabel({'group': group, 'index': i}, destination: d),
+          batchLabel: mode ? policy.commonModeLabel(group, i) : null,
+          group: group,
+          index: i,
+          mode: mode,
+          operationKey: identity,
+          current: current?['group'] == group && current?['index'] == i,
+        ));
+      }
+    }
+    return List.unmodifiable(result);
+  }
   @override
   void selectStrip(int strip) {
     final d = _destination(strip);
@@ -345,24 +427,20 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
     final seen = <int>{};
     for (final (strip, source) in mappings) {
       final d = _destination(strip);
-      if (d == null || !seen.add(strip) || !_sourceAllowed(d, source)) {
+      if (d == null || !_sourceAllowed(d, source) ||
+          _sharedRows(d).any((row) => !seen.add(row['strip'] as int))) {
         return null;
       }
-      final route = _route(d);
-      if (route?['group'] == source.group && route?['index'] == source.index) {
-        continue;
-      }
+      // A row that already matches is part of the review. Keep its
+      // identity through every subsequent write, but never send a no-op.
       if (!_canEdit(d)) return null;
       final identity = _identity(d);
       if (identity == null) return null;
-      plan.add(RouteChange(
-          RouteStrip(
-              strip: strip,
-              id: d['id'] as String,
-              name: _name(d),
-              src: _sourceLabel(route)),
-          source,
-          identity));
+      final resolved = _tilesFor(d)
+          .where((t) => t.group == source.group && t.index == source.index)
+          .singleOrNull;
+      if (resolved == null) return null;
+      plan.add(RouteChange(_strip(d), resolved, identity));
     }
     return List.unmodifiable(plan);
   }
@@ -380,27 +458,57 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       });
 
   @override
-  bool applyPlan(List<RouteChange> plan) {
-    if (plan.isEmpty || !planIsCurrent(plan)) return false;
-    // Preflight the complete plan before sending any existing route commands.
-    // This is a series of guarded writes, not a device-side atomic transaction.
-    for (final change in plan) {
-      final d = _destination(change.destination.strip)!;
-      final route = _route(d)!;
-      send(jsonEncode({
-        'cmd': 'route_patch',
-        'driver': engine.driver,
-        'epoch': engine.routingCaps['epoch'],
-        'destination': d['id'],
-        'expected': route['label'],
-        if (route['guard'] != null) 'guard': route['guard'],
-        'source': {'group': change.source.group, 'index': change.source.index},
-      }));
+  Future<RouteProgress> applyPlan(List<RouteChange> plan,
+      {required bool Function() stopped,
+      required ValueChanged<int> onProgress}) async {
+    final reviewed = plan.toList();
+    final plane = target;
+    final sequence = _sequence;
+    var applied = 0;
+    RouteProgress interrupted() => RouteProgress(applied, 'Routing changed');
+    try {
+      for (final (index, step) in plan.indexed) {
+        if (!step.changes) continue;
+        if (stopped()) return RouteProgress(applied, 'Stopped');
+        if (plane != target || !planIsCurrent(reviewed)) return interrupted();
+        final result = await app.applyRouteStep(plane, step.destination.id, [
+          for (final row in reviewed) _wireRow(row),
+        ]);
+        if (result != null) return RouteProgress(applied, result);
+        applied++;
+        onProgress(applied);
+        if (isDisposed || plane != target || sequence != _sequence) {
+          return interrupted();
+        }
+        // Advance just the acknowledged row. A different change anywhere
+        // else in the selection invalidates the rest of the operator review.
+        final current = _destination(step.destination.strip);
+        final fresh = _identity(current);
+        if (current == null || current['id'] != step.destination.id ||
+            fresh == null || !_strip(current).isRoutedFrom(step.source)) {
+          return interrupted();
+        }
+        reviewed[index] = RouteChange(_strip(current), step.source, fresh);
+        if (!planIsCurrent(reviewed)) return interrupted();
+      }
+      return RouteProgress(applied);
+    } finally {
+      if (!isDisposed && _sequence == sequence) {
+        _sequence++;
+        _selection = null;
+        notifyListeners();
+      }
     }
-    _sequence++;
-    _selection = null;
-    notifyListeners();
-    return true;
+  }
+
+  Map<String, Object> _wireRow(RouteChange change) {
+    final route = _route(_destination(change.destination.strip)!)!;
+    return {
+      'destination': change.destination.id,
+      'expected': route['label'] as String,
+      if (route['guard'] != null) 'guard': route['guard'] as Object,
+      'source': {'group': change.source.group, 'index': change.source.index},
+    };
   }
 
   @override

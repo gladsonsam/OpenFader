@@ -9,20 +9,27 @@ import '../core/output_processing.dart';
 import '../core/output_geq.dart';
 import '../widgets/destination_control_editor.dart';
 import '../widgets/output_processor_presets.dart';
+import '../widgets/output_geq_bank.dart';
 import '../widgets/output_geq_editor.dart';
 import '../widgets/output_level_meter.dart';
 import 'output_processing_graph.dart';
+import 'channel.dart'
+    show ChannelFocus, ChannelStore, ChannelTab, StripProcessorPanel;
 
 /// Output topology and controls come entirely from provider descriptors.
 /// No strip-count, provider-name or send-slot assumptions live in this page.
 class OutputProcessingPage extends StatefulWidget {
   final OutputProcessingStore store;
+  final ChannelStore? stripStore;
+  final ValueNotifier<ChannelFocus?>? controlFocus;
   final VoidCallback onClose;
   final bool embedded;
   final String? initialSurface;
   const OutputProcessingPage({
     super.key,
     required this.store,
+    this.stripStore,
+    this.controlFocus,
     required this.onClose,
     this.embedded = false,
     this.initialSurface,
@@ -34,6 +41,100 @@ class OutputProcessingPage extends StatefulWidget {
 
 class _OutputProcessingPageState extends State<OutputProcessingPage> {
   late String? _surface = widget.initialSurface;
+  bool _modePending = false;
+  OutputEqEdit? _modeEdit;
+
+  void _selectSurface(String value) {
+    widget.controlFocus?.value = null;
+    setState(() {
+      _clearFocus();
+      _surface = value;
+    });
+  }
+
+  Future<void> _setMode(BuildContext context, DestinationControlVm captured,
+      double value, int accessEpoch) async {
+    final store = widget.store;
+    final edit = _modeEdit;
+    _modeEdit = null;
+    if (_modePending || captured.value == value) return;
+    if (edit == null ||
+        accessEpoch != store.controlAccessEpoch ||
+        store.outputProcessingTarget != captured.target ||
+        store.outputEqSelector?.control != captured ||
+        !store.destinationControlIsCurrent(captured)) {
+      InlineFeedbackScope.show(context, 'EQ mode changed. Select again.');
+      return;
+    }
+    final settled = InlineFeedbackScope.clearOnSuccess(context);
+    widget.controlFocus?.value = null;
+    setState(() {
+      _clearFocus();
+      _modePending = true;
+    });
+    try {
+      final error = await edit(value);
+      if (context.mounted && store.outputProcessingTarget == captured.target) {
+        if (error == null) {
+          settled();
+        } else {
+          InlineFeedbackScope.show(context, error);
+        }
+      }
+    } finally {
+      if (mounted) setState(() => _modePending = false);
+    }
+  }
+
+  Widget _modePicker(BuildContext context, OutputEqSelector selector) {
+    final mode = selector.control;
+    final store = widget.store;
+    final access = store.controlAccessEpoch;
+    final palette = ConsolePalette.of(context);
+    final linked = mode.members.length > 1;
+    return PopupMenuButton<double>(
+      tooltip: linked
+          ? mode.members.map((m) => store.outputTargets[m] ?? m).join(' + ')
+          : mode.label,
+      enabled: !_modePending &&
+          selector.active != null &&
+          store.destinationControlIsCurrent(mode),
+      initialValue: mode.value,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
+      onOpened: () => _modeEdit = store.captureOutputEqEdit(mode),
+      onCanceled: () => _modeEdit = null,
+      onSelected: (value) => _setMode(context, mode, value, access),
+      itemBuilder: (_) => [
+        for (final choice in mode.choices)
+          CheckedPopupMenuItem(
+              checked: choice.value == mode.value,
+              value: choice.value,
+              child: Text(choice.label))
+      ],
+      child: Container(
+        constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+        padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceMd),
+        decoration: BoxDecoration(
+            color: palette.selectionFill, borderRadius: AppDesign.radius),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (linked) ...[
+            Icon(Icons.link, size: 16, color: palette.accent),
+            const SizedBox(width: AppDesign.spaceXs),
+          ],
+          Text(mode.valueLabel ?? 'EQ',
+              style: AppDesign.type(AppDesign.body,
+                  color: palette.accent, weight: FontWeight.w600)),
+          const SizedBox(width: AppDesign.spaceXs),
+          if (_modePending)
+            const SizedBox.square(
+                dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+          else
+            Icon(Icons.arrow_drop_down, size: 18, color: palette.accent)
+        ]),
+      ),
+    );
+  }
+
   String? _focusTarget, _focusSurface, _focusId;
   double? _focusDraft;
   DestinationControlVm? _focusCaptured;
@@ -83,23 +184,52 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
               controls.where((control) => control.target == target).toList();
           final surfaces =
               selected.map((control) => control.surface).toSet().toList();
-          const labels = {
-            'output_peq': 'Parametric EQ',
-            'output_geq': 'Graphic EQ',
-            'output_comp': 'Compressor / Limiter',
+          final strip = widget.stripStore;
+          final selector = strip != null && strip.stripKey == target
+              ? store.outputEqSelector
+              : null;
+          final stripCompressor = selector != null &&
+              strip!.paramApplies('comp_on') &&
+              !surfaces.contains('output_comp');
+          if (stripCompressor) surfaces.add('output_comp');
+          final labels = {
+            'output_peq': 'PEQ',
+            'output_geq': selector == null ? 'Graphic EQ' : 'EQ',
+            'output_comp': stripCompressor ? 'Comp' : 'Comp / Limit',
             'output_delay': 'Delay',
-            'output_controls': 'Output controls',
+            'output_controls': 'Output',
           };
           final order = labels.keys.toList();
           surfaces.sort((a, b) => order.indexOf(a).compareTo(order.indexOf(b)));
           final surface =
               surfaces.contains(_surface) ? _surface : surfaces.firstOrNull;
+          final eq = surface == 'output_geq' ? selector : null;
+          final tab = eq?.active == OutputEqKind.parametric
+              ? ChannelTab.eq
+              : surface == 'output_comp' && stripCompressor
+                  ? ChannelTab.comp
+                  : null;
           final processor = selected
               .where((control) =>
                   control.surface == surface &&
+                  control != eq?.control &&
                   control.activeIn(selected) != false)
               .toList();
-          if (_focusTarget != target ||
+          final showDestination =
+              tab == null && (eq == null || eq.active == OutputEqKind.graphic);
+          final bands = eq?.active == OutputEqKind.graphic
+              ? outputGeqBands(processor)
+              : const <DestinationControlVm>[];
+          final graphic = bands.isNotEmpty &&
+              bands.length == processor.length &&
+              bands.every((band) =>
+                  band.numeric &&
+                  band.unit == 'dB' &&
+                  band.revision != null &&
+                  band.generation != null &&
+                  band.preset);
+          if (!showDestination ||
+              _focusTarget != target ||
               _focusSurface != surface ||
               !processor.any((c) => c.id == _focusId)) {
             _clearFocus();
@@ -122,6 +252,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                 vertical: vertical,
               );
           return InlineFeedbackScope(
+              key: ValueKey((target, surface)),
               expand: true,
               builder: (context) => Scaffold(
                     backgroundColor: palette.page,
@@ -179,121 +310,195 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Padding(
-                            padding: const EdgeInsets.all(AppDesign.spaceLg),
-                            child: DropdownButtonFormField<String>(
-                              itemHeight: null,
-                              key: ValueKey((target, targets.length)),
-                              initialValue:
-                                  targets.containsKey(target) ? target : null,
-                              isExpanded: true,
-                              decoration:
-                                  const InputDecoration(labelText: 'Output'),
-                              items: [
-                                for (final entry in targets.entries)
-                                  DropdownMenuItem(
-                                    value: entry.key,
-                                    child: Padding(
-                                        padding:
-                                            const EdgeInsets.only(right: 12),
-                                        child: Text(
-                                          entry.value,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        )),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: AppDesign.spaceMd,
+                                vertical: AppDesign.spaceXs),
+                            child: Row(children: [
+                              Flexible(
+                                flex: 2,
+                                child: DropdownButtonHideUnderline(
+                                  child: DropdownButton<String>(
+                                    isExpanded: true,
+                                    itemHeight: null,
+                                    value: targets.containsKey(target)
+                                        ? target
+                                        : null,
+                                    hint: const Text('Output'),
+                                    items: [
+                                      for (final entry in targets.entries)
+                                        DropdownMenuItem(
+                                          value: entry.key,
+                                          child: Text(entry.value,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis),
+                                        ),
+                                    ],
+                                    onChanged: _modePending
+                                        ? null
+                                        : (value) {
+                                            if (value == null ||
+                                                target == value) {
+                                              return;
+                                            }
+                                            widget.controlFocus?.value = null;
+                                            setState(_clearFocus);
+                                            store.openOutputProcessing(value);
+                                          },
                                   ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setState(_clearFocus);
-                                  store.openOutputProcessing(value);
-                                }
-                              },
-                            ),
+                                ),
+                              ),
+                              const SizedBox(width: AppDesign.spaceMd),
+                              Flexible(
+                                flex: 3,
+                                child: SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(children: [
+                                    for (final item in surfaces)
+                                      if (item == surface && eq != null)
+                                        _modePicker(context, eq)
+                                      else
+                                        TextButton(
+                                          style: TextButton.styleFrom(
+                                            minimumSize: const Size(
+                                                48, AppDesign.touchTarget),
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: AppDesign.spaceMd),
+                                            foregroundColor: item == surface
+                                                ? palette.accent
+                                                : palette.textSecondary,
+                                            backgroundColor: item == surface
+                                                ? palette.selectionFill
+                                                : null,
+                                          ),
+                                          onPressed: () => _selectSurface(item),
+                                          child: Text(labels[item] ?? item),
+                                        ),
+                                  ]),
+                                ),
+                              ),
+                            ]),
                           ),
                           if (target != null)
                             OutputLevelMeter(
                               meter: store.outputMeterFor(target),
-                              showCompressorGr: surface == 'output_comp',
+                              compact: selector != null,
+                              showCompressorGr:
+                                  surface == 'output_comp' && !stripCompressor,
                             ),
-                          if (surfaces.isNotEmpty)
-                            SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              padding:
-                                  const EdgeInsets.symmetric(horizontal: 12),
-                              child: ConsoleActionGroup(
-                                children: [
-                                  for (final item in surfaces)
-                                    ChoiceChip(
-                                      label: Text(labels[item] ?? item),
-                                      selected: item == surface,
-                                      onSelected: (_) => setState(() {
-                                        _clearFocus();
-                                        _surface = item;
-                                      }),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          if (surface != null && surface != 'output_controls')
+                          if (showDestination &&
+                              surface != null &&
+                              surface != 'output_controls')
                             Padding(
-                                padding:
-                                    const EdgeInsets.fromLTRB(12, 8, 12, 8),
-                                child: OutputProcessorPresetActions(
-                                    store: store, surface: surface)),
-                          if (surface == 'output_geq' &&
-                              outputGeqBands(processor).isNotEmpty)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                              child: OutputGeqDraftActions(store: store),
+                              padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                              child: ConsoleActionGroup(children: [
+                                if (eq?.active == OutputEqKind.graphic &&
+                                    strip != null)
+                                  IconButton(
+                                    tooltip: strip.paramBool('eq_on') == true
+                                        ? 'Bypass EQ'
+                                        : 'Enable EQ',
+                                    color: strip.paramBool('eq_on') == true
+                                        ? palette.accent
+                                        : palette.mutedText,
+                                    onPressed: !_modePending &&
+                                            strip.supports('eq_on') &&
+                                            strip.paramBool('eq_on') != null
+                                        ? () => strip.setEqOn(
+                                            strip.paramBool('eq_on') != true)
+                                        : null,
+                                    icon: const Icon(Icons.power_settings_new),
+                                  ),
+                                OutputProcessorPresetActions(
+                                    store: store, surface: surface),
+                                if (surface == 'output_geq' &&
+                                    outputGeqBands(processor).isNotEmpty)
+                                  OutputGeqDraftActions(store: store),
+                              ]),
                             ),
                           Expanded(
-                            child: processor.isEmpty
+                            child: eq != null && eq.active == null
                                 ? const Center(
-                                    child: Text(
-                                        'Output processing is unavailable.'),
-                                  )
-                                : ListView(
-                                    padding:
-                                        const EdgeInsets.all(AppDesign.spaceMd),
-                                    children: [
-                                      if (surface == 'output_peq' ||
-                                          surface == 'output_geq' ||
-                                          surface == 'output_comp')
-                                        OutputProcessingGraph(
-                                          controls: processor,
-                                          surface: surface!,
+                                    child: Text('Waiting for EQ mode'))
+                                : graphic
+                                    ? IgnorePointer(
+                                        ignoring: _modePending,
+                                        child: OutputGeqBank(
+                                          key: ValueKey((
+                                            target,
+                                            eq!.control.epoch,
+                                            eq.control.generation,
+                                            eq.control.revision,
+                                          )),
+                                          store: store,
+                                          bands: bands,
                                         ),
-                                      const SizedBox(height: AppDesign.spaceMd),
-                                      if (surface == 'output_geq') ...[
-                                        for (final control in processor
-                                            .where((c) => !isGain(c)))
-                                          tile(control),
-                                        const SizedBox(
-                                            height: AppDesign.spaceMd),
-                                        SizedBox(
-                                          height: 310,
-                                          child: SingleChildScrollView(
-                                            scrollDirection: Axis.horizontal,
-                                            child: Row(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                for (final control
-                                                    in processor.where(isGain))
-                                                  SizedBox(
-                                                    width: 74,
-                                                    child: tile(control,
-                                                        vertical: true),
+                                      )
+                                : tab != null
+                                    ? IgnorePointer(
+                                        ignoring: _modePending,
+                                        child: StripProcessorPanel(
+                                          key: ValueKey((
+                                            strip!.connectionEpoch,
+                                            target,
+                                            tab,
+                                            eq?.control.revision
+                                          )),
+                                          store: strip,
+                                          selectedTab: tab,
+                                          onFocus: (focus) => widget
+                                              .controlFocus?.value = focus,
+                                        ))
+                                    : processor.isEmpty
+                                        ? const Center(
+                                            child: Text(
+                                                'Output processing is unavailable.'),
+                                          )
+                                        : ListView(
+                                            padding: const EdgeInsets.all(
+                                                AppDesign.spaceMd),
+                                            children: [
+                                              if (surface == 'output_peq' ||
+                                                  surface == 'output_geq' ||
+                                                  surface == 'output_comp')
+                                                OutputProcessingGraph(
+                                                  controls: processor,
+                                                  surface: surface!,
+                                                ),
+                                              const SizedBox(
+                                                  height: AppDesign.spaceMd),
+                                              if (surface == 'output_geq') ...[
+                                                for (final control in processor
+                                                    .where((c) => !isGain(c)))
+                                                  tile(control),
+                                                const SizedBox(
+                                                    height: AppDesign.spaceMd),
+                                                SizedBox(
+                                                  height: 310,
+                                                  child: SingleChildScrollView(
+                                                    scrollDirection:
+                                                        Axis.horizontal,
+                                                    child: Row(
+                                                      crossAxisAlignment:
+                                                          CrossAxisAlignment
+                                                              .stretch,
+                                                      children: [
+                                                        for (final control
+                                                            in processor
+                                                                .where(isGain))
+                                                          SizedBox(
+                                                            width: 74,
+                                                            child: tile(control,
+                                                                vertical: true),
+                                                          ),
+                                                      ],
+                                                    ),
                                                   ),
-                                              ],
-                                            ),
+                                                ),
+                                              ] else
+                                                for (final control in processor)
+                                                  tile(control),
+                                            ],
                                           ),
-                                        ),
-                                      ] else
-                                        for (final control in processor)
-                                          tile(control),
-                                    ],
-                                  ),
                           ),
                         ],
                       ),
@@ -305,6 +510,7 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
 
 /// A drag commits once on release. The captured descriptor is retained so a
 /// peer edit or connection change during the gesture rejects the stale write.
+
 class _ControlTile extends StatefulWidget {
   final OutputProcessingStore store;
   final DestinationControlVm control;
@@ -374,6 +580,33 @@ class _ControlTileState extends State<_ControlTile> {
         !_pending &&
         control.activeIn(widget.store.outputProcessingControls) == true &&
         widget.store.destinationControlIsCurrent(control);
+    if (control.insertSource && control.choices.isNotEmpty) {
+      final store = widget.store;
+      return TextButton(
+        onPressed: enabled
+            ? () => showConsoleDialog<void>(context,
+                builder: (_) => DestinationControlEditor(
+                    quickChoice: true,
+                    changes: store,
+                    control: control,
+                    accessEpoch: () => store.controlAccessEpoch,
+                    isCurrent: (row) =>
+                        mounted &&
+                        widget.store == store &&
+                        widget.control == row &&
+                        store.destinationControlIsCurrent(row),
+                    apply: store.setDestinationControl))
+            : null,
+        child: Row(children: [
+          Text(control.label),
+          const SizedBox(width: 8),
+          Expanded(
+              child: Text(control.valueLabel ?? 'Unavailable',
+                  overflow: TextOverflow.ellipsis, textAlign: TextAlign.end)),
+          const Icon(Icons.expand_more),
+        ]),
+      );
+    }
     final value = _draft ?? control.value;
     final logarithmic = control.unit == 'Hz' && (control.min ?? 0) > 0;
     double position(double v) => logarithmic

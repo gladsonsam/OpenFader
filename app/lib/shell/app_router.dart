@@ -25,6 +25,8 @@ import '../engine.dart';
 import '../ffi_engine.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/toolbar.dart';
+import '../widgets/feedback_eq.dart';
+import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -53,6 +55,7 @@ import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
 import '../screens/scenes.dart';
+import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
 
 import 'connection_store.dart';
@@ -112,6 +115,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Timer? _resumeVerdict;
   int _resumeGen = 0;
   String? _resumeHost;
+  int? _resumeConnection;
   double _resumeWallMs = 0;
 
   // Where Settings Close returns.
@@ -124,8 +128,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _syncChannelFocus() {
     final store = widget.store;
-    final target = (store.stripKey, store.bank, store.engine.driver, store.tab);
-    if (_channelFocusTarget == target) return;
+    final target = (
+      store.connectionEpoch, store.stripKey, store.bank, store.engine.driver,
+      store.tab, store.outputProcessingTarget,
+      store.outputEqSelector?.control.revision,
+    );
+    if (_channelFocusTarget == target &&
+        _channelFocus.value?.matchesTarget?.call() != false) {
+      return;
+    }
     _channelFocusTarget = target;
     _channelFocus.value = null;
   }
@@ -150,9 +161,28 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    widget.store.monitorVisibilityChanged(lifecycle == AppLifecycleState.resumed);
+    widget.store.gainVisibilityChanged(lifecycle == AppLifecycleState.resumed);
     final host = widget.api;
     _recorder = ShellRecorderStore(
       host: host is HostTransport ? host : null,
+      controlAllowed: () => host is! RemoteHost ||
+          widget.store.engine.clientPolicy?.allowsSharedChanges != false,
+      automaticContext: () {
+        final app = widget.store;
+        final engine = app.engine;
+        // The host profile can patch several strips. Until it exposes the
+        // complete write set, require unrestricted routing on this client.
+        if (!engine.connected ||
+            engine.clientPolicy?.allowsSharedChanges == false ||
+            app.blockedAccess.isNotEmpty ||
+            engine.locks.isNotEmpty) {
+          return null;
+        }
+        return (engine.session, engine.syncEpoch, engine.driver,
+            engine.clientId, app.controlAccessEpoch);
+      },
       names: () => {
         for (final family in widget.store.engine.topology)
           if (family['kind'] == 'in')
@@ -225,6 +255,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   Future<bool> _prepareDesktopQuit() async {
+    _mixer.midi.disarm();
     try {
       final api = widget.api;
       if (api is HostTransport && api.supportsAdministration) {
@@ -353,11 +384,29 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   String? _coldReconnectAddr;
   bool _coldReconnectEntered = false;
+  ({int run, MixerType type})? _pendingColdProbe;
 
   void _watchColdReconnect() {
     final addr = _coldReconnectAddr;
     if (addr == null || _coldReconnectEntered || !mounted) return;
     final engine = widget.store.engine;
+    if (engine.clientPolicy?.waiting == true) return;
+    final probe = _pendingColdProbe;
+    if (probe != null) {
+      _pendingColdProbe = null;
+      // Finish the current metadata drain before starting the saved probe.
+      // A manual connection or a settings change supersedes startup.
+      scheduleMicrotask(() {
+        final prefs = PrefsService.instance;
+        if (mounted && _coldReconnectAddr == addr &&
+            probe.run == _conn.connectionRun &&
+            prefs.reconnectLast && prefs.reconnectArmed &&
+            prefs.lastMixerAddr == addr &&
+            engine.clientPolicy?.waiting != true) {
+          _conn.probe(addr, mixerType: probe.type);
+        }
+      });
+    }
     if (!engine.connected || engine.driver == 'sim' || engine.linkIp.isEmpty) {
       return;
     }
@@ -372,11 +421,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Future<void> _reconnectLast(String addr) async {
     final run = _conn.connectionRun;
     final driver = await RecentMixers.savedDriverFor(addr);
-    if (mounted && run == _conn.connectionRun) {
+    if (mounted && run == _conn.connectionRun && _coldReconnectAddr == addr) {
       if (driver == MixerType.server.driver) {
         _coldReconnectAddr = null;
         widget.store.removeListener(_watchColdReconnect);
         await _connectServer(addr);
+      } else if (widget.api is SessionEngineApi &&
+          widget.store.engine.clientPolicy?.waiting == true) {
+        _pendingColdProbe = (run: run, type: MixerType.fromDriver(driver));
       } else {
         _conn.probe(addr, mixerType: MixerType.fromDriver(driver));
       }
@@ -397,11 +449,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   // under a second, and the traffic check below still guards healthy ones.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _settings.cancelTalkback();
+    // This applies to remote and desktop writers too, before resume probing.
+    widget.store.monitorVisibilityChanged(state == AppLifecycleState.resumed);
+    widget.store.gainVisibilityChanged(state == AppLifecycleState.resumed);
+    if (state != AppLifecycleState.resumed) {
+      _settings.cancelTalkback();
+      _mixer.midi.disarm();
+      _scenes.suspendRecall();
+    }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
     if (widget.desktop != null || widget.api is RemoteHost) return;
     if (state == AppLifecycleState.paused) {
       _resumeVerdict?.cancel();
+      _resumeGen++;
+      _resumeConnection = _conn.connectionRun;
       final engine = widget.store.engine;
       if (engine.connected &&
           engine.driver != 'sim' &&
@@ -416,7 +477,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (state != AppLifecycleState.resumed) return;
     final host = _resumeHost;
     _resumeHost = null;
-    if (host == null || host.isEmpty || !mounted) return;
+    if (host == null ||
+        host.isEmpty ||
+        !mounted ||
+        _resumeConnection != _conn.connectionRun) {
+      return;
+    }
     if (widget.store.engine.driver == 'sim') return;
     // Cheap liveness probe through the normal command path first.
     _conn.requestInfo();
@@ -429,17 +495,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _verdictResume(int gen, String host, double resumeWall) async {
+  void _verdictResume(int gen, String host, double resumeWall) {
     if (!mounted || gen != _resumeGen) return;
     final store = widget.store;
-    if (_conn.probing || store.engine.linkState == 'reconnecting') return;
-    // An explicit disconnect between suspend and verdict wins over retry.
-    if (store.engine.linkState == 'disconnected') return;
+    if (_conn.probing ||
+        _conn.recovering ||
+        _resumeConnection != _conn.connectionRun ||
+        store.engine.linkIp != host ||
+        store.engine.linkState == 'disconnected' ||
+        store.engine.linkState == 'offline') {
+      return;
+    }
     // Traffic since resume proves the session survived suspension untouched.
     if (store.engine.connected && store.lastTrafficMs >= resumeWall) return;
-    final driver = await RecentMixers.savedDriverFor(host);
-    if (!mounted || gen != _resumeGen || _conn.probing) return;
-    _conn.probe(host, mixerType: MixerType.fromDriver(driver));
+    _conn.probe(host, mixerType: MixerType.fromDriver(store.engine.driver));
   }
 
   // Meter cadence and peak behavior follow the Appearance prefs.
@@ -470,6 +539,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       await widget.store.pollMeters();
       _settings.pollTalkback();
       _fx.syncMeters();
+      if (mounted && !_showStart && _tab == AppTab.mixer) {
+        unawaited(_mixer.midi.tick());
+      }
       _conn.tickRecovery();
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
@@ -700,6 +772,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _leaveTab() {
     _settings.cancelTalkback();
+    _mixer.midi.disarm();
     _channelFocus.value = null;
     _fxReadout.value = null;
     _fxReadoutSession = null;
@@ -726,6 +799,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _openConnectionsHome() {
     _frontOfHouseRun = null;
+    _scenes.suspendRecall();
     _leaveTab();
     setState(() {
 
@@ -806,11 +880,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         listenable: store,
         builder: (context, _) => ConnectionsStartScreen(
           store: _conn,
+          drafts: store,
           serverError: _serverConnectionError,
           onConnectServer: widget.api is RemoteHost ? null : _connectServer,
           onOpenBrowser: _openServerBrowser,
           onSettings: () => _openSettings(null),
           onHelp: () => _openSettings(SettingsSection.about),
+          onOpenSceneFile: _openSceneFile,
           onEnterMixer: () => setState(() => _showStart = false),
           onWorkOffline: () {
             _conn.connectSim();
@@ -826,7 +902,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // so a fader drag rebuilds one strip instead of the whole shell.
 
     return ListenableBuilder(
-      listenable: store,
+      // The connection adapter forwards store changes and also releases the
+      // waiting screen once the previous mix has been independently resolved.
+      listenable: _conn,
       builder: (context, _) {
         // Choose a role once per opening, not on every return from a
         // processor or tool. A personal mix never mounts the FOH toolbar.
@@ -874,10 +952,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               if (_tab != AppTab.recorder) _workspaceToolbar(),
               if (widget.api is HostTransport && _tab != AppTab.recorder)
                 _recorderBanner(),
+              SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes),
             ],
           ),
           bottomSafeArea:
               _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
+          overlayOpen: _tab == AppTab.mixer || _tab == AppTab.channel,
+          overlay: _SendNotice(store.sendNotice,
+              banner: _tab == AppTab.mixer ? store.mixerBanner : null),
           child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
         );
       },
@@ -1006,6 +1088,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         MixerDestination.debug => AppTab.debug,
       });
 
+  VoidCallback? get _openSceneFile => widget.api is LocalSceneFileEngine
+      ? () => unawaited(openSceneFileEditor(context, widget.store))
+      : null;
+
+  bool _needsMixer(AppTab tab) {
+    final engine = widget.store.engine;
+    return (!engine.connected || _conn.waitingForView) &&
+        engine.driver != 'sim' &&
+        engine.linkState != 'offline' &&
+        const {AppTab.mixer, AppTab.channel, AppTab.fx, AppTab.routing}
+            .contains(tab);
+  }
+
   Widget _workspaceToolbar() => ListenableBuilder(
     listenable: Listenable.merge([_mixer, _fx, _fxReadout, _channelFocus]),
     builder: (context, _) {
@@ -1013,7 +1108,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
       final store = widget.store;
       Widget? readout;
-      if (_tab == AppTab.fx) {
+      final waiting = _needsMixer(_tab);
+      if (!waiting && _tab == AppTab.fx) {
         final data = _fxReadoutSession == _fx.controlSession
             ? _fxReadout.value
             : null;
@@ -1029,8 +1125,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
           onConnection: () => _go(AppTab.connect),
         );
-      } else if (_tab == AppTab.channel &&
-          store.outputProcessingTarget == null) {
+      } else if (!waiting &&
+          _tab == AppTab.channel &&
+          (store.outputProcessingTarget == null ||
+              (store.outputEqSelector != null &&
+                  _channelFocus.value != null))) {
         readout = ChannelToolbar(
           key: ValueKey((store.stripKey, store.bank, store.engine.driver)),
           store: store,
@@ -1057,8 +1156,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       return MixerToolbar(
         controller: _mixer,
+        pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
         compact: compact,
-        pageTitle: _tab == AppTab.mixer
+        pageTitle: waiting
+            ? _tab.label
+            : _tab == AppTab.mixer
             ? null
             : _tab == AppTab.channel && store.outputProcessingTarget != null
             ? 'Output processing'
@@ -1070,6 +1172,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ? 'Back to Connections'
             : 'Back to Mixer',
         onOpenTools: () => _go(AppTab.home),
+        onSnapshotSteps: _tab == AppTab.mixer && !waiting
+            ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
+            : null,
         readoutContent: readout,
       );
     },
@@ -1101,23 +1206,44 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         ),
       );
     }
-    if (!store.engine.connected &&
-        store.engine.driver != 'sim' &&
-        store.engine.linkState != 'offline' &&
-        {AppTab.mixer, AppTab.channel, AppTab.fx, AppTab.routing}.contains(t)) {
-      final loading = store.engine.linkState.isEmpty && !store.engine.capsReady;
+    if (_needsMixer(t)) {
+      final recovering = _conn.recovering;
+      final unavailable = _conn.viewUnavailable && store.engine.connected;
+      final loading = !unavailable &&
+          (recovering ||
+              store.engine.linkState.isEmpty && !store.engine.capsReady);
       return ConsoleStatus(
-        label: loading ? 'Loading mixer' : 'Mixer disconnected',
+        label: unavailable
+            ? 'Previous mix unavailable'
+            : recovering
+            ? 'Reconnecting…'
+            : loading
+            ? 'Loading mixer'
+            : 'Mixer disconnected',
         icon: loading ? Icons.tune_rounded : Icons.cable_outlined,
         loading: loading,
         action: ConsoleButton(
-          label: loading ? 'Connections' : 'Reconnect mixer',
-          onPressed: () => _go(AppTab.connect),
+          label: unavailable
+              ? 'Open current mix'
+              : loading
+              ? 'Connections'
+              : 'Reconnect mixer',
+          onPressed: unavailable
+              ? () {
+                  _conn.acceptCurrentView();
+                  _go(AppTab.mixer);
+                }
+              : () => _go(AppTab.connect),
         ),
       );
     }
     return switch (t) {
       AppTab.home => WorkspaceHome(
+        onSnapshotSteps: snapshotStepShortcut(
+          context,
+          _scenes,
+          _mixer.midi.disarm,
+        ),
         serverError: widget.api is RemoteHost ? store.transportError : '',
         onReloadServer: widget.api is RemoteHost && kIsWeb
             ? reloadBrowserSession
@@ -1159,6 +1285,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store.outputProcessingTarget != null
             ? OutputProcessingPage(
                 initialSurface: _mixer.outputSurfaceFor(store.tab),
+                stripStore: store,
+                controlFocus: _channelFocus,
                 store: store,
                 onClose: () => _go(AppTab.mixer),
                 embedded: true,
@@ -1175,7 +1303,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 controlFocus: _channelFocus,
                 onChannelStep: _mixer.moveProcessingSelection,
               ),
-      AppTab.scenes => U4ScenesPage(store: _scenes),
+      AppTab.scenes => U4ScenesPage(
+        store: _scenes,
+        onOpenSceneFile: _openSceneFile,
+      ),
       AppTab.fx => U4FxPage(
         store: _fx,
         onReadout: (readout) {
@@ -1237,20 +1368,40 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         builder: (context, _) {
           final selected = _mixer.selectedProcessing;
           Widget strip(MixerChannel ch) {
+            final store = _mixer.store;
             final pan = ch.master || ch.channel == null
                 ? null
                 : _mixer.panNoteOf(ch.channel!);
-            final panFocus = pan == null
+            final scale = pan == null ? null : store.mixerPanScale(ch.channel!);
+            bool Function()? current;
+            final panFocus = pan == null || scale == null
                 ? null
                 : ChannelFocus(
                     title: 'Pan',
                     label: 'L/R',
-                    text: () => panText(pan.value),
-                    entryText: () => (pan.value * 100).toStringAsFixed(0),
-                    valueListenable: pan,
-                    min: -100,
-                    max: 100,
-                    apply: (v) => _mixer.setPan(ch, v / 100),
+                    text: () =>
+                        store.controlReadyNote(ch.channel!).value & 4 != 0
+                        ? panText(pan.value)
+                        : '—',
+                    entryText: () {
+                      current = store.captureMixerEntry(ch.channel, pan: true);
+                      return scale.value(pan.value).toStringAsFixed(1);
+                    },
+                    valueListenable: Listenable.merge([
+                      pan,
+                      store.controlReadyNote(ch.channel!),
+                    ]),
+                    min: scale.range.first,
+                    max: scale.range.last,
+                    resolveRange: () =>
+                        store.controlReadyNote(ch.channel!).value & 4 != 0
+                        ? store.mixerPanScale(ch.channel!)?.range
+                        : null,
+                    apply: (v) {
+                      if (current?.call() == true) {
+                        _mixer.setPan(ch, scale.position(v));
+                      }
+                    },
                   );
             return MixerStrip(
               channel: ch,
@@ -1297,6 +1448,41 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       );
     },
   );
+}
+
+class _SendNotice extends StatelessWidget {
+  final ValueListenable<String?> message;
+  final String? banner;
+  const _SendNotice(this.message, {this.banner});
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<String?>(
+      valueListenable: message,
+      builder: (context, text, _) {
+        if (text == null || text == banner) return const SizedBox.shrink();
+        final palette = ConsolePalette.of(context);
+        return IgnorePointer(
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: Semantics(
+              liveRegion: true,
+              child: Container(
+                constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
+                margin: AppDesign.panelPadding,
+                padding: AppDesign.controlPadding,
+                decoration: BoxDecoration(
+                    color: palette.errorContainer, borderRadius: AppDesign.radius),
+                child: Text(text,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: AppDesign.type(AppDesign.body,
+                        weight: FontWeight.w600, color: palette.onErrorContainer)),
+              ),
+            ),
+          ),
+        );
+      });
 }
 
 // Backend banner: the boot-time verdict stays loud on the Link tab.

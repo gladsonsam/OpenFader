@@ -1,4 +1,5 @@
 // Shell adapter: fx responsibility. The shell owns polling.
+import 'dart:convert' show jsonEncode;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -6,15 +7,15 @@ import 'package:flutter/foundation.dart';
 import '../engine.dart';
 import '../core/fx_position_scale.dart';
 import '../core/fx_presets.dart';
+import '../core/output_meters.dart';
 import '../core/access_limits.dart';
 import '../screens/fx.dart';
 import 'store_adapter.dart';
 
 class ShellFxStore extends ShellStoreAdapter implements FxStore {
   ShellFxStore(super.app) {
-    // FX meters ride the shell poll loop, so the FX page needs no timer.
-
-    app.addListener(_syncFxMeters);
+    app.addListener(_syncTapContext);
+    _syncTapContext();
   }
 
   int _sel = 0;
@@ -24,13 +25,17 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   final Set<String> _tapWrites = {};
   int? _tapSession;
   Object? _legacyTapContext;
-  int? _legacyTapTime;
+  FxTapSequence? _tempo, _pendingTempo;
+  FxParameter? _tapStart;
+  int _editEpoch = 0;
+  String? _selectedBank;
+  bool _linkedBanks = false;
 
   bool get _globalAccessAllowed =>
       app.accessFamilyAllowed(AccessFamily.fx) &&
       (_cur == null ||
           app.accessTargetAllowed(
-            'fx/${_cur!.slot.toString().padLeft(2, '0')}',
+            _cur!.controlTarget ?? 'fx/${_cur!.slot.toString().padLeft(2, '0')}',
           ));
 
   @override
@@ -48,10 +53,18 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   bool get stateControlsSupported =>
       _globalAccessAllowed && engine.fxStateControls;
 
+  bool get _nativeRack => engine.destinationControls.any(
+        (control) => control.surface == 'fx' && control.id == 'algorithm',
+      );
+
   @override
-  List<DestinationControlVm> get destinationControls => List.unmodifiable(
-    engine.destinationControls.where((control) => control.surface == 'fx'),
-  );
+  List<DestinationControlVm> get destinationControls {
+    final native = _nativeRack;
+    // A supplemental slot mode belongs in the existing slot detail. Keep it
+    // off the card list even while the rack's initial FX event is pending.
+    return List.unmodifiable(engine.destinationControls.where((control) =>
+        control.surface == 'fx' && (native || control.id != 'insert_mode')));
+  }
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
       !app.fxPresetBusy(control.target) &&
@@ -135,7 +148,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
 
   @override
   void dispose() {
-    app.removeListener(_syncFxMeters);
+    app.removeListener(_syncTapContext);
     _tapClock.stop();
     _tapTimes.clear();
     _tapWrites.clear();
@@ -150,35 +163,56 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   // A provider-native catalogue owns the rack presentation, including sim.
   // Keep legacy numbered/design racks for providers without that contract.
-  List<FxSlotVm> get slots =>
-      engine.destinationControls.any(
-        (control) => control.surface == 'fx' && control.id == 'algorithm',
-      )
-      ? const []
-      : [
-          for (final s in _raw)
-            FxSlotVm(
-              slot: s.slot,
-              name: 'FX ${s.slot}',
-              type:
-                  _typeMetadata(s.type)?['id'] as String? ??
-                  (s.type.isEmpty ? '-' : s.type),
-              on: s.on,
-              bypass: s.bypass,
-              ret: s.returnLabel,
-            ),
-        ];
+  List<FxSlotVm> get slots {
+    if (_nativeRack) return const [];
+    final modes = {
+      for (final control in engine.destinationControls)
+        if (control.surface == 'fx' && control.id == 'insert_mode')
+          control.target: control,
+    };
+    return [
+      for (final s in _raw)
+        FxSlotVm(
+          slot: s.slot,
+          revision: s.algorithm,
+          name: 'FX ${s.slot}',
+          type: _typeMetadata(s.type)?['id'] as String? ??
+              (s.type.isEmpty ? '-' : s.type),
+          on: s.on,
+          bypass: s.bypass,
+          ret: s.returnLabel,
+          meter: s.returnMeter == null || s.returnMeter!.isEmpty
+              ? null
+              : app.outputMeterFor(s.returnMeter!),
+          processorMeters: {
+            for (final tap in FxMeterTap.values)
+              if (tap.resolve(s.controlTarget, engine.outputMeterTargets)
+                  case final target?)
+                tap: app.outputMeterFor(target),
+          },
+          mode: modes[s.controlTarget],
+        ),
+    ];
+  }
 
   @override
   int get selected => _sel.clamp(0, _raw.isEmpty ? 0 : _raw.length - 1);
 
   @override
-  List<String> get typeOptions => !_globalAccessAllowed
+  String? get typeGuard {
+    final guard = _cur?.guard;
+    return guard == null ? null : jsonEncode(guard);
+  }
+
+  @override
+  List<String> get typeOptions => !_globalAccessAllowed ||
+          engine.clientPolicy?.allowRecall == false ||
+          (_cur?.guarded == true && !app.fxTypeEditable(_cur!))
       ? const []
       : [
           for (final type in engine.fxTypes)
             if (type['slots'] is! List ||
-                (type['slots'] as List).contains(selected + 1))
+                (type['slots'] as List).contains(_cur?.slot))
               (type['id'] ?? type['label']) as String,
         ];
 
@@ -242,6 +276,99 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       _raw.isEmpty ? null : _raw[selected.clamp(0, _raw.length - 1)];
 
   @override
+  List<String> get banks {
+    final c = _cur;
+    if (c == null || !_globalAccessAllowed) return const [];
+    final params = _typeMetadata(c.type)?['params'] as List? ?? const [];
+    final names = <String>{
+      for (final p in params.whereType<Map>())
+        if (p['bank'] case final String name when name.isNotEmpty) name,
+    };
+    return names.length > 1 ? names.toList() : const [];
+  }
+
+  @override
+  String? get bank {
+    final available = banks;
+    return available.contains(_selectedBank) ? _selectedBank : available.firstOrNull;
+  }
+
+  @override
+  void selectBank(String name) {
+    if (name == bank || !banks.contains(name)) return;
+    _endGesture();
+    _selectedBank = name;
+    notifyListeners();
+  }
+
+  @override
+  bool get canLinkBanks =>
+      _cur?.pairScope != null && banks.length == 2 && app.fxSlotEditable(_cur!);
+
+  @override
+  bool get banksLinked => _linkedBanks;
+
+  @override
+  void toggleBankLink() {
+    if (!canLinkBanks) return;
+    _endGesture();
+    _linkedBanks = !_linkedBanks;
+    notifyListeners();
+  }
+
+  @override
+  void closeEditor() {
+    _linkedBanks = false;
+    _endGesture();
+  }
+
+  void _endGesture() {
+    _editEpoch++;
+    _tempo = null;
+    _tapStart = null;
+  }
+
+  // Each drag holds its initial callback. Keep just the last requested
+  // detent while one edit is in flight and only advance on its own receipt.
+  Future<String?> Function(double) _writer(
+      FxParameter start, int steps, FxPair? pair) {
+    final epoch = _editEpoch;
+    final access = controlAccessEpoch;
+    var before = start;
+    double? latest;
+    var busy = false;
+    var stopped = false;
+    return (double value) async {
+      if (stopped || !value.isFinite || value < 0 || value > 1) return null;
+      latest = (value * steps).round() / steps;
+      if (busy) return null;
+      busy = true;
+      try {
+        while (latest != null) {
+          if (isDisposed || epoch != _editEpoch || access != controlAccessEpoch ||
+              _cur?.algorithm != before.algorithm) {
+            stopped = true;
+            return null;
+          }
+          final desired = latest!;
+          latest = null;
+          final result = await app.writeFxParameter(before, desired, paired: pair);
+          final applied = result.applied;
+          if (applied == null) {
+            stopped = true;
+            return result.error;
+          }
+          before = applied;
+          pair = result.paired;
+        }
+        return null;
+      } finally {
+        busy = false;
+      }
+    };
+  }
+
+  @override
   List<FxKnobVm> get knobs {
     final c = _cur;
     if (c == null || !_globalAccessAllowed) return const [];
@@ -251,12 +378,17 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         if (parameter is Map<String, dynamic> && parameter['id'] is String)
           parameter['id'] as String: parameter,
     };
-    final unknownIds =
-        c.params.keys.where((id) => !definitions.containsKey(id)).toList()
-          ..sort();
+    final unknownIds = c.params.keys
+        .where((id) => !definitions.containsKey(id))
+        .toList()
+      ..sort();
+    final selectedBank = bank;
+    final editable = !c.guarded || app.fxSlotEditable(c);
     final ids = [
       for (final id in definitions.keys)
-        if (c.params.containsKey(id)) id,
+        if (c.params.containsKey(id) &&
+            (selectedBank == null || definitions[id]?['bank'] == null ||
+                definitions[id]?['bank'] == selectedBank)) id,
       ...unknownIds,
     ];
     FxKnobVm makeKnob(String id) {
@@ -270,8 +402,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final rawMax = (meta?['max'] as num?)?.toDouble();
       final scale = meta?['scale'];
       final hall = fxPositionScale(engine.driver, meta);
-      final valid =
-          rawMin != null &&
+      final nativeDefault = meta?['default'];
+      final valid = rawMin != null &&
           rawMax != null &&
           rawMin.isFinite &&
           rawMax.isFinite &&
@@ -290,12 +422,22 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final value = hall != null
           ? hall.display(hall.position(normalized))
           : choices.isNotEmpty
-          ? (normalized * max).roundToDouble()
-          : valid && scale == 'log'
-          ? min * math.pow(max / min, normalized)
-          : min + (max - min) * normalized;
+              ? (normalized * max).roundToDouble()
+              : valid && scale == 'log'
+                  ? min * math.pow(max / min, normalized)
+                  : min + (max - min) * normalized;
+      final before = c.parameter(id);
+      final pair = _linkedBanks ? c.pairFor(id) : null;
+      final steps = hall?.steps ?? (choices.length - 1);
+      final edit = before != null && editable && steps > 0 &&
+              (!_linkedBanks || pair != null)
+          ? _writer(before, steps, pair)
+          : null;
       return FxKnobVm(
         id: id,
+        revision: (before, pair, _editEpoch),
+        enabled: !c.guarded || edit != null,
+        edit: edit,
         label: definitions[id]?['label'] as String? ?? id,
         entryTitle: hall != null && hall.unit.isNotEmpty
             ? '${definitions[id]?['label'] as String? ?? id} (${hall.unit})'
@@ -306,11 +448,24 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
             ? hall.position(normalized) / hall.steps
             : c.params[id]!.clamp(0.0, 1.0),
         text: _parameterText(normalized, meta),
-        entryMin: min,
-        entryMax: max,
+        entryMin: hall?.min ?? min,
+        entryMax: hall?.max ?? max,
         entryValue: value,
+        numericEntry: hall == null || choices.isNotEmpty
+            ? null
+            : () => (
+                  initial: hall.entryText(hall.position(normalized)),
+                  range: '${hall.entryText(0)} … ${hall.entryText(hall.steps)}',
+                ),
         choices: choices,
-        increment: hall != null ? 1 / hall.steps : 0.01,
+        increment: steps > 0 && (c.guarded || hall != null) ? 1 / steps : 0.01,
+        resetFraction: hall != null &&
+                nativeDefault is num &&
+                nativeDefault.isFinite &&
+                nativeDefault >= 0 &&
+                nativeDefault <= 1
+            ? nativeDefault.toDouble()
+            : null,
         normalize: (value) => max == min
             ? 0
             : hall != null
@@ -328,18 +483,31 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   bool get tapVisible => tapTarget != null;
 
   @override
-  String? get tapTarget {
+  String? get tapTarget => _tapBinding?.id;
+
+  ({String id, FxTapSequence sequence})? get _tapBinding {
     final c = _cur;
-    if (c == null || !_globalAccessAllowed || !engine.connected) return null;
+    if (c == null ||
+        _linkedBanks ||
+        !_globalAccessAllowed ||
+        !engine.connected ||
+        engine.clientPolicy?.allowRecall == false) {
+      return null;
+    }
     final metadata = _typeMetadata(c.type);
     final id = metadata?['tap_target'];
     if (id is! String || !c.params.containsKey(id)) return null;
-    final param = (metadata?['params'] as List? ?? const [])
+    if (c.guarded && (c.parameter(id) == null || !app.fxSlotEditable(c))) {
+      return null;
+    }
+    final params = metadata?['params'];
+    if (params is! List) return null;
+    final param = params
         .whereType<Map>()
         .where((p) => p['id'] == id)
-        .firstOrNull;
-    final scale = fxPositionScale(engine.driver, param);
-    return scale != null && scale.unit == 'ms' ? id : null;
+        .singleOrNull;
+    final sequence = fxPositionScale(engine.driver, param)?.startTapping();
+    return sequence == null ? null : (id: id, sequence: sequence);
   }
 
   @override
@@ -348,21 +516,21 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   ValueNotifier<double> meterOf(int slot) {
     final n = _meters.putIfAbsent(slot, () => ValueNotifier(double.nan));
-    final i = _raw.indexWhere((s) => s.slot == slot);
-    if (i >= 0 && engine.connected && engine.meters.isNotEmpty) {
-      n.value = _raw[i].level.isFinite
-          ? _raw[i].level.clamp(0.0, 1.0)
-          : double.nan;
-    } else {
-      n.value = double.nan;
-    }
+    n.value = _levelOf(slot);
     return n;
   }
 
-  /// Publish telemetry after the shell's single engine drain.
-  void syncMeters() => _syncFxMeters();
+  double _levelOf(int slot) {
+    final i = _raw.indexWhere((s) => s.slot == slot);
+    if (i < 0 || !engine.connected || engine.meters.isEmpty) return double.nan;
+    final level = _raw[i].level;
+    return level.isFinite ? level.clamp(0.0, 1.0) : double.nan;
+  }
 
-  void _syncFxMeters() {
+  /// Publish telemetry after the shell's single engine drain.
+  void syncMeters() => _syncTapContext();
+
+  void _syncTapContext() {
     if (isDisposed) return;
     final context = (
       engine.driver,
@@ -370,50 +538,60 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       engine.connected,
       _cur?.slot,
       _cur?.type,
+      _cur?.algorithm,
+      _cur?.pairScope,
+      engine.clientId,
       app.controlAccessEpoch,
       _globalAccessAllowed,
+      engine.clientPolicy?.allowRecall,
+      _cur?.guarded == true && app.fxSlotEditable(_cur!),
     );
     if (_legacyTapContext != context) {
       _legacyTapContext = context;
-      _legacyTapTime = null;
+      _selectedBank = null;
+      closeEditor();
     }
     for (final e in _meters.entries) {
-      final i = _raw.indexWhere((s) => s.slot == e.key);
-      if (i >= 0 && engine.connected && engine.meters.isNotEmpty) {
-        e.value.value = _raw[i].level.isFinite
-            ? _raw[i].level.clamp(0.0, 1.0)
-            : double.nan;
-      } else {
-        e.value.value = double.nan;
-      }
+      e.value.value = _levelOf(e.key);
     }
   }
 
   @override
   void selectSlot(int slot) {
     final i = _raw.indexWhere((s) => s.slot == slot);
-    _legacyTapTime = null;
+    closeEditor();
     _sel = i < 0 ? slot : i;
+    _syncTapContext();
     notifyListeners();
   }
 
   @override
-  void setType(String type) {
+  Future<String?> setType(String type, String? guard) async {
     final c = _cur;
     if (c == null ||
+        guard != typeGuard ||
         !_globalAccessAllowed ||
         !engine.connected ||
         !typeOptions.contains(type)) {
-      return;
+      return 'FX slot changed. Reopen the picker.';
     }
-    _legacyTapTime = null;
+    closeEditor();
+    if (c.guarded) {
+      final result = app.replaceFxType(c, type);
+      notifyListeners();
+      final error = await result;
+      if (!isDisposed) notifyListeners();
+      return error;
+    }
     send(Cmds.fxSetType(c.slot, type));
+    return null;
   }
 
   @override
   void setParam(String id, double value) {
     final c = _cur;
     if (c == null ||
+        c.guarded ||
         !_globalAccessAllowed ||
         !engine.connected ||
         !value.isFinite ||
@@ -449,24 +627,40 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   }
 
   @override
-  void tap() {
-    _syncFxMeters();
-    final id = tapTarget;
-    if (id == null) {
-      _legacyTapTime = null;
-      return;
+  Future<String?> tap() async {
+    if (isDisposed) return null;
+    _syncTapContext();
+    final binding = _tapBinding;
+    if (binding == null) {
+      _tempo = null;
+      return null;
     }
-    final params = _typeMetadata(_cur!.type)?['params'] as List? ?? const [];
-    final scale = fxPositionScale(
-      engine.driver,
-      params.whereType<Map>().where((p) => p['id'] == id).firstOrNull,
-    )!;
     final now = _tapClock.elapsedMilliseconds;
-    final previous = _legacyTapTime;
-    _legacyTapTime = now;
-    if (previous == null) return;
-    final interval = (now - previous).toDouble();
-    if (interval < scale.min || interval > scale.max) return;
-    setParam(id, scale.entry(interval));
+    // Keep time during readback without dispatching a second write against
+    // the previous revision. Only our own receipt can advance the guard.
+    if (_tempo != null && identical(_tempo, _pendingTempo)) {
+      _tempo!.tap(now);
+      return null;
+    }
+    final before = _cur!.parameter(binding.id);
+    if (before != _tapStart) _tempo = null;
+    _tapStart = before;
+    final sequence = _tempo ??= binding.sequence;
+    final value = sequence.tap(now);
+    if (value == null) return null;
+    if (before == null) {
+      setParam(binding.id, value);
+      return null;
+    }
+    _pendingTempo = sequence;
+    try {
+      final result = await app.writeFxParameter(before, value);
+      if (isDisposed || !identical(_tempo, sequence)) return null;
+      _tapStart = result.applied;
+      if (result.error != null) _tempo = null;
+      return result.error;
+    } finally {
+      if (identical(_pendingTempo, sequence)) _pendingTempo = null;
+    }
   }
 }

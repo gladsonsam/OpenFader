@@ -1,12 +1,15 @@
 //! Explicit correlated provider libraries; never enter local/offline replay lanes.
 use super::*;
 
+mod slot_review;
+
 #[derive(Default)]
 pub(crate) struct NativeRequests {
     epoch: u64,
     blocked: bool,
     seen: HashSet<(String, String)>,
     cancelled: HashSet<(String, String)>,
+    slot_review: Option<slot_review::Permit>,
 }
 
 impl Engine {
@@ -47,6 +50,10 @@ impl Engine {
                 !request_id.is_empty() && request_id.len() <= 128,
                 "Invalid LAN request ID"
             );
+            // Waiting for the shared native lane must not outlive this grant.
+            let policy_revision = self
+                .client_policy_revision(writer)
+                .ok_or_else(|| anyhow::anyhow!("LAN client disconnected"))?;
             {
                 let mut requests = self.native_requests.lock().unwrap();
                 anyhow::ensure!(
@@ -66,7 +73,16 @@ impl Engine {
                 );
             }
             let _lane = self.native_lane.lock().await;
+            // Resolve only the registered, still-active driver after waiting.
+            anyhow::ensure!(
+                self.native_access(writer, &driver, epoch, &request_id, false)
+                    && self.client_policy_revision(writer) == Some(policy_revision),
+                "LAN session or access changed"
+            );
             let drv = self.drv(&driver);
+            let Some(capabilities) = drv.lan_capabilities() else {
+                return Ok(serde_json::json!({"status":"unsupported"}));
+            };
             let topology = drv.topology();
             let roster = (0..drv.strip_count())
                 .map(|index| openfader_core::strip_key_for_index(&topology, index))
@@ -80,10 +96,8 @@ impl Engine {
                 "Complete mixer scope unavailable"
             );
             let check = || {
-                if !self.has_client(writer)
-                    || self.active_driver() != driver
-                    || epoch != self.connection_gen.load(Ordering::Acquire)
-                    || self.reads_suspended.load(Ordering::Acquire)
+                if !self.native_access(writer, &driver, epoch, &request_id, false)
+                    || drv.lan_capabilities() != Some(capabilities)
                 {
                     return false;
                 }
@@ -104,10 +118,16 @@ impl Engine {
                                 .lock_holder(index)
                                 .is_none_or(|holder| holder == writer)
                     })
-                })
+                }) && self.client_policy_revision(writer) == Some(policy_revision)
             };
             anyhow::ensure!(check(), "LAN session/access/locks changed");
             if let Some((expected, desired, apply_requested)) = write {
+                anyhow::ensure!(
+                    capabilities.guarded_modes.contains(&desired.mode)
+                        && (!apply_requested || capabilities.apply),
+                    "LAN operation unavailable"
+                );
+                desired.validate_change(&expected.stored)?;
                 match drv
                     .write_lan(expected, desired, &check, apply_requested)
                     .await
@@ -120,7 +140,8 @@ impl Engine {
             } else {
                 let snapshot = drv.read_lan().await?;
                 anyhow::ensure!(check(), "LAN session/access/locks changed");
-                Ok(serde_json::json!({"status":"read", "snapshot":snapshot}))
+                Ok(serde_json::json!({"status":"read", "snapshot":snapshot,
+                    "capabilities":capabilities}))
             }
         }
         .await;
@@ -134,7 +155,24 @@ impl Engine {
         }
     }
 
-    fn native_access(
+    /// Reserve a one-shot operation in the same session as its cancellation.
+    pub(super) fn reserve_native_request(&self, writer: &str, epoch: u64, id: &str) -> bool {
+        let mut requests = self.native_requests.lock().unwrap();
+        if id.is_empty() || id.len() > 128 || epoch != self.connection_gen.load(Ordering::Acquire) {
+            return false;
+        }
+        if requests.epoch != epoch {
+            *requests = NativeRequests {
+                epoch,
+                ..Default::default()
+            };
+        }
+        !requests.blocked
+            && requests.seen.len() < 256
+            && requests.seen.insert((writer.into(), id.into()))
+    }
+
+    pub(super) fn native_access(
         &self,
         writer: &str,
         driver: &str,
@@ -194,10 +232,13 @@ impl Engine {
                         "Duplicate request was not replayed. The original may already have taken effect; inspect again.", Value::Null));
                 }
             }
+            let policy_revision = self.client_policy_revision(writer)
+                .ok_or_else(|| anyhow::anyhow!("Native client unavailable"))?;
             let _lane = self.native_lane.lock().await;
             let write = !matches!(operation.as_str(), "inspect" | "refresh" | "read_show" | "export_file" | "inspect_file");
-            let check = || self.native_access(writer, &driver, epoch, &request_id, write);
-            anyhow::ensure!(check(), "Native session/access/locks changed");
+            let authorized = || self.native_access(writer, &driver, epoch, &request_id, write)
+                && (!write || self.client_policy_revision(writer) == Some(policy_revision));
+            anyhow::ensure!(authorized(), "Native session/access/locks changed");
             let drv = self.drv(&driver);
             let inventory = drv.native_library().ok_or_else(|| anyhow::anyhow!("Native library unsupported by this provider"))?;
             if operation == "inspect" {
@@ -206,15 +247,41 @@ impl Engine {
             anyhow::ensure!(inventory["connected"] == true, "Native provider disconnected");
             anyhow::ensure!(inventory["operations"].as_array().is_some_and(|ops| ops.iter().any(|v| v == &operation)), "Native operation unsupported");
             anyhow::ensure!(expected.as_ref() == Some(&inventory), "Native inventory changed; inspect again");
+            let selection = slot_review::Selection::restricted(
+                writer, &driver, epoch, policy_revision, &action, &inventory,
+            )?;
+            let (review, permit) = match selection {
+                Some(slot) if operation == "review_slot" => (Some(slot), None),
+                Some(slot) if write => {
+                    let mut requests = self.native_requests.lock().unwrap();
+                    (None, Some(slot.claim(&mut requests.slot_review)?))
+                }
+                _ => (None, None),
+            };
+            let check = || authorized() && permit.as_ref().is_none_or(slot_review::Permit::current);
+            anyhow::ensure!(check(), "Native session/access/locks changed");
             entered = true;
             // Provider contract: Err is pre-mutation rejection. Once bytes
             // may have left, providers return an explicit uncertain receipt.
-            let receipt = match drv.native_library_action(&action, &inventory, &check).await {
+            let mut receipt = match drv.native_library_action(&action, &inventory, &check).await {
                 Ok(receipt) => receipt,
                 Err(error) => return Ok(openfader_core::native_library::receipt("rejected", error.to_string(), Value::Null)),
             };
             anyhow::ensure!(check(), "Native session/access/locks changed during operation; outcome uncertain");
-            if write { self.note_write(writer); }
+            if let Some(selection) = review.filter(|_| receipt["status"] == "confirmed") {
+                let permit = selection.issue(&mut receipt)?;
+                let mut requests = self.native_requests.lock().unwrap();
+                anyhow::ensure!(requests.epoch == epoch, "Native session changed");
+                requests.slot_review = Some(permit);
+            } else if operation == "refresh" || write {
+                let mut requests = self.native_requests.lock().unwrap();
+                if requests.epoch == epoch {
+                    requests.slot_review = None;
+                }
+            }
+            // Private slot review requires the same authority as the eventual
+            // edit. It reads the mixer without claiming mixer write activity.
+            if write && operation != "review_slot" { self.note_write(writer); }
             Ok(receipt)
         }.await;
         let result = match result {

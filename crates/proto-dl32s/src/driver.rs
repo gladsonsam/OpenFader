@@ -9,6 +9,10 @@ use openfader_transport::mackie::{MUTE_GROUP_COUNT, VALUE_TYPE_MUTE_GROUP, VALUE
 use tokio::sync::broadcast;
 
 impl MixerDriver for Dl32sDriver {
+    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
+        Ok(addrs::DL32S_FADER_SCALE.inverse(db))
+    }
+
     fn name(&self) -> &'static str {
         "dl32s"
     }

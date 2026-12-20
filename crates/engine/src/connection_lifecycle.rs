@@ -13,6 +13,18 @@ pub(crate) struct ConnectionLifecycle {
     lane: Mutex<()>,
 }
 
+// Also unwind admission when the adapter drops its connection future,
+// e.g. a host-side timeout with no later connection command.
+struct Cancel<F: FnOnce()>(Option<F>);
+
+impl<F: FnOnce()> Drop for Cancel<F> {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.0.take() {
+            cancel();
+        }
+    }
+}
+
 impl ConnectionLifecycle {
     /// Cancel older connection work before waiting for its lane. Dropping the
     /// old future retires its temporary provider session; the winning intent
@@ -33,10 +45,14 @@ impl ConnectionLifecycle {
         if self.intent.load(Ordering::Acquire) != intent {
             return None;
         }
+        let mut cancel = Cancel(Some(on_cancel));
         tokio::select! {
             biased;
-            _ = changed => { on_cancel(); None },
-            result = work => Some(result),
+            _ = changed => None,
+            result = work => {
+                cancel.0 = None;
+                Some(result)
+            },
         }
     }
 }

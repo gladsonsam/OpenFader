@@ -12,6 +12,7 @@ abstract interface class _AppStoreLibraryContract {
   void _interruptAllLibrary(String message);
   void _interruptForgetSavedMixers(String message);
   List<_LibraryQuery> get _libraryQueries;
+  void _receiveLibraryRecall(Map<String, dynamic> frame);
   void _receiveLibraryResult(Map<String, dynamic> frame);
   void _checkLibraryQuery(_LibraryQuery query, double now);
   void _pollLibrary(double now);
@@ -42,6 +43,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
       _libraryRequests.values.any((request) => !request.done.isCompleted) ||
       _libraryRecalls.any((request) => !request.done.isCompleted);
   bool get libraryWritable =>
+      engine.clientPolicy?.allowsSharedChanges != false &&
       blockedAccess.isEmpty &&
       !_libraryDisposed &&
       !_libraryResetting &&
@@ -95,43 +97,140 @@ mixin _AppStoreLibrary on _AppStoreContext {
       if (identical(request.owner, owner)) _interruptLibrary(request, message);
     }
     for (final request in _libraryRecalls) {
-      if (identical(request.owner, owner) && !request.done.isCompleted) {
-        request.done.complete(message);
-      }
+      if (identical(request.owner, owner)) _interruptRecall(request);
     }
     // Retain dispatched requests until their explicit result. A reset cannot
     // overtake an unresolved write merely because its page stopped waiting.
   }
 
-  Future<String?> requestLocalLibraryRecall(String command, Object owner) {
-    if (!libraryWritable || !engine.connected) {
-      return Future.value(
-          'Recall was not dispatched: library unavailable or busy.');
+  bool get _recallAllowed =>
+      !_libraryDisposed &&
+      !_libraryResetting &&
+      engine.connected &&
+      engine.driver.isNotEmpty &&
+      engine.syncEpoch != null &&
+      engine.localLibrary?.status == LocalLibraryHealth.ready &&
+      engine.localLibrary?.guardedRecall == true &&
+      engine.clientPolicy?.allowsSharedChanges != false &&
+      engine.clientPolicy?.allowRecall != false &&
+      blockedAccess.isEmpty &&
+      PrefsService.instance.loaded &&
+      !PrefsService.instance.accessSaving;
+
+  Future<LocalRecallResult> requestLocalLibraryRecall(
+      LocalRecallTarget target, Object owner, bool Function() current) {
+    const cancelled = LocalRecallResult.refused('Selection or access changed.');
+    if (!_recallAllowed || libraryPending || !current() ||
+        target.revision != engine.localLibrary?.revision ||
+        (target.number == null) == (target.show == null)) {
+      return Future.value(cancelled);
     }
-    final request = _LibraryRecall(owner, engine.session, _nowMs() + 15000);
+    final request = _LibraryRecall(
+        'recall-$_libraryClientNonce-${++_libraryId}', owner, _clientId,
+        engine.session, engine.driver, engine.syncEpoch!, controlAccessEpoch,
+        target, _nowMs() + 90000);
     _libraryRecalls.add(request);
     notifyListeners();
-    unawaited(Future<void>.sync(() => _command(_clientId, command)).then((_) {
-      _checkLibraryRecall(request, _nowMs());
+    // Synchronous listeners can invalidate the reviewed target or owner.
+    // Only a reservation that has never dispatched may be dropped here.
+    if (request.done.isCompleted || !_recallAllowed ||
+        !_recallCurrent(request) || !current() ||
+        target.revision != engine.localLibrary?.revision) {
       _libraryRecalls.remove(request);
-      if (!request.done.isCompleted) request.done.complete(null);
+      if (!request.done.isCompleted) request.done.complete(cancelled);
       if (!_libraryDisposed) notifyListeners();
-    }, onError: (Object error) {
-      _checkLibraryRecall(request, _nowMs());
-      // Transport failure cannot prove the legacy recall stopped. Keep the
-      // reservation so reset cannot race a late current-marker update.
-      if (!request.done.isCompleted) {
-        request.done.complete('Recall transport failed: $error.');
-      }
+      return request.done.future;
+    }
+    final command = Cmds.localLibraryRecall(
+        request.id, request.driver, request.epoch, target);
+    request.sent = true;
+    // Transport acceptance is not the engine's terminal receipt.
+    unawaited(_command(request.client, command).catchError((Object _) {
+      if (request.done.isCompleted) return;
+      _interruptRecall(request);
       if (!_libraryDisposed) notifyListeners();
     }));
     return request.done.future;
   }
 
+  bool _recallCurrent(_LibraryRecall request) =>
+      request.client == _clientId &&
+      request.session == engine.session &&
+      request.driver == engine.driver &&
+      request.epoch == engine.syncEpoch &&
+      request.access == controlAccessEpoch;
+
+  bool canStopLocalRecall(Object owner) => _libraryRecalls.any((r) =>
+      identical(owner, r.owner) && !r.done.isCompleted && !r.stopSent);
+
+  void stopLocalRecall(Object owner) {
+    for (final request in _libraryRecalls) {
+      if (!identical(request.owner, owner) || request.done.isCompleted ||
+          request.stopSent) {
+        continue;
+      }
+      if (!request.sent) {
+        _interruptRecall(request);
+      } else {
+        _stopRecall(request);
+      }
+    }
+    if (!_libraryDisposed) notifyListeners();
+  }
+
+  void _stopRecall(_LibraryRecall request) {
+    if (!request.sent || request.stopSent || request.client != _clientId ||
+        request.session != engine.session) {
+      return;
+    }
+    request.stopSent = true;
+    // A cancellation revokes an existing request even while access changes.
+    // It never proves how far that recall had progressed.
+    unawaited(Future<void>.sync(() => _api.cmd(request.client, jsonEncode({
+      'cmd': 'native_library_cancel',
+      'request_id': request.id,
+    }))).catchError((Object _) {
+      if (!request.done.isCompleted) {
+        request.done.complete(const LocalRecallResult.unconfirmed());
+        if (!_libraryDisposed) notifyListeners();
+      }
+    }));
+  }
+
+  void _interruptRecall(_LibraryRecall request) {
+    if (request.done.isCompleted) return;
+    _stopRecall(request);
+    request.done.complete(request.sent
+        ? const LocalRecallResult.unconfirmed()
+        : const LocalRecallResult.refused('Recall cancelled.'));
+  }
+
+  @override
+  void _receiveLibraryRecall(Map<String, dynamic> frame) {
+    final request = _libraryRecalls
+        .where((r) => r.id == frame['request_id'] && r.sent)
+        .firstOrNull;
+    if (request == null) return;
+    _checkLibraryRecall(request, _nowMs());
+    final result = LocalRecallResult.fromJson(frame,
+        request.id, request.driver, request.epoch, request.target);
+    if (result == null) {
+      _interruptRecall(request);
+      return;
+    }
+    // A late result releases the reservation but cannot revive its caller.
+    _libraryRecalls.remove(request);
+    if (!request.done.isCompleted) request.done.complete(result);
+    if (request.client == _clientId && request.session == engine.session) {
+      engine.invalidateLocalLibraryStatus(frame['revision'] as int);
+      if (engine.localLibrary == null) refreshLocalLibrary();
+    }
+  }
+
   @override
   void _interruptAllLibrary(String message) {
     for (final request in _libraryRecalls) {
-      if (!request.done.isCompleted) request.done.complete(message);
+      _interruptRecall(request);
     }
     for (final request in _libraryRequests.values) {
       _interruptLibrary(request, message);
@@ -156,6 +255,10 @@ mixin _AppStoreLibrary on _AppStoreContext {
       bool resetting = false}) {
     final status = engine.localLibrary;
     final reset = action.operation == 'reset';
+    if (engine.clientPolicy?.allowsSharedChanges == false) {
+      return Future.value(const LocalLibraryCompletion.notDispatched(
+          'Scene changes are restricted by the server.'));
+    }
     if (blockedAccess.isNotEmpty ||
         _libraryDisposed ||
         (_libraryResetting && !resetting) ||
@@ -220,11 +323,11 @@ mixin _AppStoreLibrary on _AppStoreContext {
 
   void _checkLibraryRecall(_LibraryRecall request, double now) {
     if (!request.done.isCompleted &&
-        (_libraryDisposed ||
-            request.session != engine.session ||
-            now >= request.deadline)) {
-      request.done
-          .complete('Recall result unconfirmed; the mixer may have changed.');
+        (_libraryDisposed || !engine.connected || !_recallCurrent(request) ||
+            engine.clientPolicy?.allowRecall == false ||
+            engine.clientPolicy?.allowsSharedChanges == false ||
+            blockedAccess.isNotEmpty || now >= request.deadline)) {
+      _interruptRecall(request);
     }
   }
 
@@ -269,6 +372,9 @@ mixin _AppStoreLibrary on _AppStoreContext {
   /// Clears only engine-owned remembered addresses. Submission is not proof:
   /// settings may clear Flutter recents only after the exact local ack arrives.
   Future<void> forgetSavedMixers() {
+    if (engine.clientPolicy?.allowsSharedChanges == false) {
+      return Future.error(StateError('Saved mixers are managed by the host.'));
+    }
     if (_libraryDisposed) {
       return Future.error(StateError('The engine was closed.'));
     }
@@ -364,10 +470,11 @@ mixin _AppStoreLibrary on _AppStoreContext {
         }
       }
       for (final request in _libraryRecalls.toList()) {
-        final error = await request.done.future;
-        if (error != null || _libraryRecalls.contains(request)) {
+        final result = await request.done.future;
+        if (result.status != LocalRecallStatus.success ||
+            _libraryRecalls.contains(request)) {
           throw StateError(
-              'An earlier recall is still unconfirmed. Reset stopped.');
+              'An earlier recall did not finish successfully. Reset stopped.');
         }
       }
       if (_libraryDisposed || generation != _libraryGeneration) {
@@ -414,11 +521,20 @@ class _LibraryRequest {
 }
 
 class _LibraryRecall {
-  _LibraryRecall(this.owner, this.session, this.deadline);
+  _LibraryRecall(this.id, this.owner, this.client, this.session, this.driver,
+      this.epoch, this.access, this.target, this.deadline);
+  final String id;
   final Object owner;
+  final String client;
   final int session;
+  final String driver;
+  final int epoch;
+  final int access;
+  final LocalRecallTarget target;
   final double deadline;
-  final done = Completer<String?>();
+  bool sent = false;
+  bool stopSent = false;
+  final done = Completer<LocalRecallResult>();
 }
 
 class _LibraryQuery {

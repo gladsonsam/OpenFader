@@ -1,5 +1,5 @@
-import 'dart:typed_data';
 import 'dart:convert';
+import 'dart:typed_data';
 
 /// A provider-owned control shared by all sends feeding one destination.
 /// IDs and choices stay opaque to screens; values retain provider units.
@@ -23,10 +23,45 @@ class DestinationControlVm {
   final int? generation;
   final bool preset;
   final bool readOnly;
-  final String _descriptorJson;
-  Map<String, dynamic> get descriptor =>
-      jsonDecode(_descriptorJson) as Map<String, dynamic>;
+  // Preserve unmodeled fields and numeric wire types in the exact guard.
+  // A preset caller can edit its own copy without changing the live row.
+  final Map<String, dynamic> _descriptor;
+  Map<String, dynamic> get descriptor => _copyDescriptor(_descriptor);
+
+  static Map<String, dynamic> _copyDescriptor(Map source) => {
+        for (final key in source.keys) key as String: _copyValue(source[key]),
+      };
+
+  static Object? _copyValue(Object? value) {
+    if (value is Map) return _copyDescriptor(value);
+    if (value is List) return value.map(_copyValue).toList();
+    return value;
+  }
+
+  bool matchesDescriptor(int nextEpoch, Map data) =>
+      epoch == nextEpoch && _sameValue(_descriptor, data);
+
+  static bool _sameValue(Object? a, Object? b) {
+    if (identical(a, b)) return true;
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final key in a.keys) {
+        if (!b.containsKey(key) || !_sameValue(a[key], b[key])) return false;
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_sameValue(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a.runtimeType == b.runtimeType && a == b;
+  }
+
   final String target;
+  final List<String> members;
   final String targetLabel;
   final String? targetName;
   final int? sendSlot;
@@ -39,6 +74,8 @@ class DestinationControlVm {
   /// Explicit provider opt-in; IDs/binary choices alone imply no gesture.
   final bool talkbackGesture;
   final List<DestinationChoiceVm> choices;
+  /// Exact positions and display labels within a stepped numeric range.
+  final List<DestinationChoiceVm> positions;
   final double? min;
   final double? max;
   final String unit;
@@ -53,8 +90,9 @@ class DestinationControlVm {
       this.generation,
       this.preset,
       this.readOnly,
-      this._descriptorJson,
+      this._descriptor,
       this.target,
+      this.members,
       this.targetLabel,
       this.targetName,
       this.sendSlot,
@@ -65,6 +103,7 @@ class DestinationControlVm {
       this.tapTempo,
       this.talkbackGesture,
       this.choices,
+      this.positions,
       this.min,
       this.max,
       this.unit,
@@ -74,7 +113,7 @@ class DestinationControlVm {
       this.authority);
 
   String? get dependencyId =>
-      (descriptor['active_when'] as Map?)?['control'] as String?;
+      (_descriptor['active_when'] as Map?)?['control'] as String?;
 
   /// Null means an invalid or unknown dependency, never an inactive field.
   /// Proposals must name the dependency explicitly to discard legacy values.
@@ -82,7 +121,7 @@ class DestinationControlVm {
     Iterable<DestinationControlVm> controls, {
     Map<String, double>? proposal,
   }) {
-    final condition = descriptor['active_when'];
+    final condition = _descriptor['active_when'];
     if (condition == null) return true;
     final parents = controls
         .where(
@@ -111,9 +150,68 @@ class DestinationControlVm {
     return values.contains(current);
   }
 
+  bool get guardedMuteGroup =>
+      surface == 'mute_group' &&
+      (id == 'mute' || id == 'member_mute') &&
+      generation != null &&
+      revision != null &&
+      !preset &&
+      choices.length == 2 &&
+      allowsValue(0) &&
+      allowsValue(1);
   bool get targetSolo => surface == 'solo';
-  List<String> get members => List.unmodifiable(
-      (descriptor['members'] as List? ?? const []).whereType<String>());
+  // Activation and source assignment are independent. Neither the option
+  // text nor the size of a choice list can opt into a switch or a pair.
+  bool get insertPower =>
+      _descriptor['gesture'] == 'insert_power' &&
+      generation != null &&
+      revision != null &&
+      choices.length == 2 &&
+      allowsValue(0) &&
+      allowsValue(1);
+  bool get insertSource =>
+      _descriptor['gesture'] == 'insert_source' ||
+      _descriptor['gesture'] == 'insert_source_pairs';
+  bool get pairedSourceChoices =>
+      _descriptor['gesture'] == 'insert_source_pairs' &&
+      choices.length > 2 &&
+      choices.length.isOdd;
+  bool get pairedTapChoices =>
+      _descriptor['gesture'] == 'tap_mute_pairs' &&
+      min == null &&
+      choices.length >= 2 &&
+      choices.any((choice) => choice.value == value);
+
+  bool get guardedSolo =>
+      (switch ((surface, id)) {
+        ('manual_solo', 'solo') || ('solo_release', 'release_solo') =>
+          members.contains(target),
+        ('solo_clear', 'clear_solos') => true,
+        _ => false,
+      }) &&
+      generation != null &&
+      revision != null &&
+      !preset &&
+      members.isNotEmpty &&
+      choices.isNotEmpty &&
+      choices.every((choice) => choice.value == 0 || choice.value == 1) &&
+      min == null;
+  bool get exclusiveSolo =>
+      surface == 'exclusive_solo' &&
+      id == 'exclusive_solo' &&
+      generation != null &&
+      revision != null &&
+      !preset &&
+      members.contains(target) &&
+      choices.length == 2 &&
+      allowsValue(0) &&
+      allowsValue(1);
+  bool get keyListen =>
+      surface == 'key_listen' &&
+      (id == 'gate_key_listen' || id == 'comp_key_listen') &&
+      generation != null && revision != null &&
+      !preset && members.contains(target) &&
+      choices.length == 2 && allowsValue(0) && allowsValue(1);
 
   /// Native VCA and FX-return identities also respect existing strip aliases.
   bool soloScopeAllowed(
@@ -134,6 +232,9 @@ class DestinationControlVm {
       ? targetLabel
       : '$targetLabel, $targetName';
   String? get valueLabel {
+    if (positions.isNotEmpty) {
+      return positions.where((p) => p.value == value).singleOrNull?.label;
+    }
     for (final choice in choices) {
       if (choice.value == value) return choice.label;
     }
@@ -179,6 +280,11 @@ class DestinationControlVm {
       return null;
     }
     if (!numeric) return null;
+    if (positions.isNotEmpty) {
+      if (candidate < min! || candidate > max!) return null;
+      final i = ((candidate - min!) / step!).round();
+      return i < positions.length ? positions[i].value : null;
+    }
     final candidateWire = Float32List.fromList([candidate]).first;
     if (!candidateWire.isFinite ||
         candidateWire < min! ||
@@ -226,6 +332,33 @@ class DestinationControlVm {
         return null;
       }
     }
+    final rawMembers = data['members'];
+    if (data['surface'] == 'mute_group' &&
+        (rawMembers is! List ||
+            rawMembers.toSet().length != rawMembers.length ||
+            rawMembers.any((m) => m is! String || m.isEmpty) ||
+            data['preset'] != false)) {
+      return null;
+    }
+    if (const {'manual_solo', 'solo_release', 'solo_clear'}
+            .contains(data['surface']) &&
+        (rawMembers is! List ||
+            rawMembers.isEmpty ||
+            rawMembers.toSet().length != rawMembers.length ||
+            rawMembers.any((m) => m is! String || m.isEmpty) ||
+            data['preset'] != false)) {
+      return null;
+    }
+    if (data['surface'] == 'exclusive_solo' &&
+        (rawMembers is! List ||
+            rawMembers.isEmpty ||
+            rawMembers.length > 2 ||
+            rawMembers.toSet().length != rawMembers.length ||
+            rawMembers.any((m) => m is! String || m.isEmpty) ||
+            !rawMembers.contains(target) ||
+            data['preset'] != false)) {
+      return null;
+    }
     if (data['scope'] != 'destination' ||
         target is! String ||
         target.isEmpty ||
@@ -255,6 +388,7 @@ class DestinationControlVm {
       choices.add(DestinationChoiceVm(value.toDouble(), name));
     }
     final rawRange = data['range'];
+    final positions = <DestinationChoiceVm>[];
     double? min;
     double? max;
     var unit = '';
@@ -285,6 +419,24 @@ class DestinationControlVm {
       unit = rawRange['unit'] as String;
       decimals = digits;
       step = rawStep is num ? rawStep.toDouble() : null;
+      final stops = rawRange['positions'];
+      if (stops != null) {
+        if (step == null || stops is! List || stops.length < 2) return null;
+        for (final stop in stops) {
+          if (stop is! Map) return null;
+          final value = stop['value'];
+          final label = stop['label'];
+          if (value is! num || !value.isFinite ||
+              label is! String || label.isEmpty ||
+              ((value - min) / step - positions.length).abs() > .0001) {
+            return null;
+          }
+          positions.add(DestinationChoiceVm(value.toDouble(), label));
+        }
+        if (positions.first.value != min || positions.last.value != max) {
+          return null;
+        }
+      }
     }
     if (choices.isEmpty && min == null) return null;
     final rawValue = data['value'];
@@ -302,8 +454,11 @@ class DestinationControlVm {
         data['generation'] is int ? data['generation'] as int : null,
         data['preset'] == true && data['read_only'] != true,
         data['read_only'] == true,
-        jsonEncode(data),
+        _copyDescriptor(data),
         target,
+        rawMembers is List
+            ? List.unmodifiable(rawMembers.whereType<String>())
+            : const [],
         targetLabel,
         data['target_name'] is String ? data['target_name'] as String : null,
         send is int && send > 0 ? send : null,
@@ -316,6 +471,7 @@ class DestinationControlVm {
         tapTempo == true,
         data['gesture'] == 'talkback',
         List.unmodifiable(choices),
+        List.unmodifiable(positions),
         min,
         max,
         unit,
@@ -327,15 +483,18 @@ class DestinationControlVm {
 
   @override
   bool operator ==(Object other) =>
+      identical(this, other) ||
       other is DestinationControlVm &&
       epoch == other.epoch &&
       revision == other.revision &&
       generation == other.generation &&
       preset == other.preset &&
       readOnly == other.readOnly &&
-      jsonEncode(descriptor['active_when']) ==
-          jsonEncode(other.descriptor['active_when']) &&
+      jsonEncode(_descriptor['active_when']) ==
+          jsonEncode(other._descriptor['active_when']) &&
       target == other.target &&
+      members.length == other.members.length &&
+      Iterable.generate(members.length).every((i) => members[i] == other.members[i]) &&
       targetLabel == other.targetLabel &&
       targetName == other.targetName &&
       sendSlot == other.sendSlot &&
@@ -344,7 +503,7 @@ class DestinationControlVm {
       id == other.id &&
       label == other.label &&
       tapTempo == other.tapTempo &&
-      talkbackGesture == other.talkbackGesture &&
+      _descriptor['gesture'] == other._descriptor['gesture'] &&
       value == other.value &&
       authority == other.authority &&
       min == other.min &&
@@ -352,6 +511,9 @@ class DestinationControlVm {
       unit == other.unit &&
       decimals == other.decimals &&
       step == other.step &&
+      positions.length == other.positions.length &&
+      Iterable.generate(positions.length)
+          .every((i) => positions[i] == other.positions[i]) &&
       choices.length == other.choices.length &&
       Iterable.generate(choices.length)
           .every((i) => choices[i] == other.choices[i]);
@@ -360,7 +522,7 @@ class DestinationControlVm {
       epoch,
       revision,
       generation,
-      Object.hash(preset, readOnly, jsonEncode(descriptor['active_when'])),
+      Object.hash(preset, readOnly, jsonEncode(_descriptor['active_when'])),
       target,
       targetLabel,
       targetName,
@@ -369,14 +531,14 @@ class DestinationControlVm {
       description,
       id,
       label,
-      Object.hash(tapTempo, talkbackGesture),
+      Object.hash(tapTempo, _descriptor['gesture']),
       value,
       authority,
       min,
       max,
       unit,
-      Object.hash(decimals, step),
-      Object.hashAll(choices));
+      Object.hash(decimals, step, Object.hashAll(positions)),
+      Object.hash(Object.hashAll(choices), Object.hashAll(members)));
 }
 
 /// Receipt comes from a provider-held write lane after independent readback.
@@ -385,4 +547,13 @@ class DestinationEditResult {
   final String? error;
   final DestinationControlVm? applied;
   const DestinationEditResult(this.error, [this.applied]);
+}
+
+/// One audition can be active on the mixer. Only the exact independently
+/// observed activation may be released, even when the page goes away.
+abstract interface class KeyListenStore {
+  DestinationControlVm? keyListenFor(String target, {required bool gate});
+  bool destinationControlIsCurrent(DestinationControlVm control);
+  Future<DestinationEditResult> setDestinationControlWithReceipt(
+      DestinationControlVm control, double value);
 }

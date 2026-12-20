@@ -15,6 +15,9 @@ import 'components/banks.dart';
 import 'components/layers.dart';
 import 'components/nameplate.dart';
 import 'components/rail.dart';
+import 'components/midi_sheet.dart';
+import 'components/monitor_group.dart';
+import 'components/musician_surface.dart';
 import 'components/strip.dart';
 import 'components/toolbar.dart';
 
@@ -50,7 +53,11 @@ class _MixerPageState extends State<MixerPage> {
   int? _configuredSize;
   String? _bank;
   String? _layerId;
+  String? _spillId;
+  double? _beforeSpillOffset;
   int? _page;
+  late int _followRevision;
+  (LogicalKeyboardKey, bool, Object)? _levelPress;
 
   /// Explicit mixer layout mode. It only appears for app-owned layers and
   /// custom views; All and native banks stay read-only. The draft keys are
@@ -68,12 +75,20 @@ class _MixerPageState extends State<MixerPage> {
       initialScrollOffset: widget.personalMix
           ? 0
           : widget.controller.scrollOffset,
+      onAttach: (_) {
+        if (!widget.personalMix) widget.controller.stripGridAttached(true);
+      },
+      onDetach: (_) {
+        if (!widget.personalMix) widget.controller.stripGridAttached(false);
+      },
     );
     // The first frame is a return to the retained bank/page, not a change
     // of bank/page that should reset its saved horizontal position.
     _bank = widget.controller.store.bank;
     _layerId = widget.controller.activeLayer.id;
+    _spillId = widget.controller.spill?.group.id;
     _page = widget.controller.page;
+    _followRevision = widget.controller.followRevision;
     if (widget.openLayersOnStart && !widget.personalMix) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -161,6 +176,118 @@ class _MixerPageState extends State<MixerPage> {
         () => _setDraft(widget.controller.mergeVisibleOrder(keys, visible)));
   }
 
+  ScrollPosition? get _idleViewport {
+    final position = _scroll.positions.singleOrNull;
+    if (position == null ||
+        !position.hasContentDimensions ||
+        !position.hasViewportDimension ||
+        !position.hasPixels ||
+        position.isScrollingNotifier.value) {
+      return null;
+    }
+    return position;
+  }
+
+  // Item offsets run from the leading edge of the list in either direction.
+  // Only navigation can scroll the surface. A shortcut that changes audio
+  // needs the selected strip to be in view already.
+  bool _stripInView(int index, double width, {bool reveal = false}) {
+    final position = _idleViewport;
+    if (position == null || index < 0) return false;
+    final left = width * index;
+    final right = left + width;
+    final offset = left < position.pixels
+        ? left
+        : right > position.pixels + position.viewportDimension
+            ? right - position.viewportDimension
+            : position.pixels;
+    if ((offset - position.pixels).abs() < 0.01) return true;
+    if (reveal) {
+      _scroll.jumpTo(offset.clamp(0.0, position.maxScrollExtent).toDouble());
+    }
+    return false;
+  }
+
+  KeyEventResult _shortcut(
+    KeyEvent event,
+    Object layer,
+    List<MixerChannel> strips,
+    Set<String> fixed,
+    double width,
+    bool masterSelected,
+  ) {
+    final keyboard = HardwareKeyboard.instance;
+    final key = event.logicalKey;
+    final fine = keyboard.isShiftPressed;
+    final level = key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown;
+    final move = key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight;
+    final toggle =
+        key == LogicalKeyboardKey.keyM || key == LogicalKeyboardKey.keyS;
+    if (event is! KeyRepeatEvent) _levelPress = null;
+    if (!(level || move || toggle) ||
+        event is KeyUpEvent ||
+        event.synthesized ||
+        keyboard.isAltPressed ||
+        keyboard.isControlPressed ||
+        keyboard.isMetaPressed ||
+        fine && !level ||
+        FocusManager.instance.primaryFocus?.context
+                ?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return KeyEventResult.ignored;
+    }
+    final controller = widget.controller;
+    if (!controller.onStripLayer(layer)) {
+      _levelPress = null;
+      return KeyEventResult.handled;
+    }
+    if (move) {
+      if (_idleViewport == null) return KeyEventResult.handled;
+      controller.moveSelection(key == LogicalKeyboardKey.arrowLeft ? -1 : 1);
+      final selected = controller.selected?.key;
+      _stripInView(strips.indexWhere((s) => s.key == selected), width,
+          reveal: true);
+      return KeyEventResult.handled;
+    }
+    final ch = controller.selected;
+    if (ch == null || !ch.selected || ch.master != masterSelected) {
+      _levelPress = null;
+      return KeyEventResult.handled;
+    }
+    if (!ch.master && !fixed.contains(ch.key)) {
+      final index = strips.indexWhere((s) =>
+          s.selected && s.key == ch.key && s.channel == ch.channel);
+      if (!_stripInView(index, width)) {
+        _levelPress = null;
+        return KeyEventResult.handled;
+      }
+    }
+    if (level) {
+      // A held arrow must not follow solo or cross a change of mix.
+      final scope = controller.faderScope(ch);
+      final press = scope == null ? null : (key, fine, scope);
+      if (event is KeyDownEvent) _levelPress = press;
+      if (press == null || _levelPress != press) {
+        _levelPress = null;
+        return KeyEventResult.handled;
+      }
+      final up = key == LogicalKeyboardKey.arrowUp;
+      if (fine) {
+        controller.nudgeFineSelected(up);
+      } else {
+        controller.nudgeSelected(up ? .01 : -.01);
+      }
+    } else if (event is KeyDownEvent) {
+      if (key == LogicalKeyboardKey.keyM) {
+        controller.toggleMute(ch);
+      } else {
+        mixerSoloAction(context, controller, ch);
+      }
+    }
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) => Material(
     color: ConsolePalette.of(context).background,
@@ -189,16 +316,39 @@ class _MixerPageState extends State<MixerPage> {
                   }
                 });
               }
-              if (_bank != controller.store.bank ||
-                  _layerId != controller.activeLayer.id ||
+              final spillId = controller.spill?.group.id;
+              final layoutChanged =
+                  _bank != controller.store.bank ||
+                  _layerId != controller.activeLayer.id;
+              if (layoutChanged ||
+                  _spillId != spillId ||
                   _page != controller.page) {
+                if (_spillId == null && spillId != null) {
+                  _beforeSpillOffset = _scroll.hasClients ? _scroll.offset : 0;
+                }
+                // Ending a spill returns to the strips the operator left.
+                final restore =
+                    !layoutChanged && _spillId != null && spillId == null
+                    ? _beforeSpillOffset ?? 0.0
+                    : 0.0;
+                _spillId = spillId;
                 _bank = controller.store.bank;
                 _layerId = controller.activeLayer.id;
                 _page = controller.page;
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted && _scroll.hasClients) _scroll.jumpTo(0);
+                  if (mounted && _scroll.hasClients && _spillId == spillId) {
+                    _scroll.jumpTo(
+                      restore
+                          .clamp(0.0, _scroll.position.maxScrollExtent)
+                          .toDouble(),
+                    );
+                  }
                 });
               }
+              final layer = controller.stripLayer;
+              final arrangement = widget.personalMix
+                  ? null
+                  : controller.musicianLayout;
               final selectionKey = controller.selectionKey;
               final editing =
                   _draftKeys != null &&
@@ -272,6 +422,23 @@ class _MixerPageState extends State<MixerPage> {
               final channels = pinned.isEmpty
                   ? pageChannels
                   : pageChannels.where((c) => !keys.contains(c.key)).toList();
+              if (!widget.personalMix &&
+                  _followRevision != controller.followRevision) {
+                final revision = _followRevision = controller.followRevision;
+                final index = channels.indexWhere((ch) => ch.selected);
+                if (index >= 0) {
+                  final key = channels[index].key;
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (!mounted ||
+                        !_scroll.hasClients ||
+                        controller.followRevision != revision ||
+                        controller.selected?.key != key) {
+                      return;
+                    }
+                    _stripInView(index, stripWidth, reveal: true);
+                  });
+                }
+              }
               // Edit mode carries a drag handle, the strip name and the
               // options control. Two touch targets plus an inset hold all
               // three; a third target only consumed width on short windows.
@@ -291,6 +458,7 @@ class _MixerPageState extends State<MixerPage> {
                     ? controller.masterIdentityChannel
                     : null,
                 compact: mobile,
+                onControlFocus: (control) => controller.focusReadout(ch, control),
                 onOpenProcessing: !widget.personalMix
                     ? (tab) {
                         controller.select(ch);
@@ -540,36 +708,22 @@ class _MixerPageState extends State<MixerPage> {
                 child: MixerRail(controller: controller),
               );
 
-              return CallbackShortcuts(
-                bindings: widget.personalMix
-                    ? const {}
-                    : {
-                        const SingleActivator(LogicalKeyboardKey.arrowUp): () =>
-                            controller.nudgeSelected(.01),
-                        const SingleActivator(
-                          LogicalKeyboardKey.arrowDown,
-                        ): () =>
-                            controller.nudgeSelected(-.01),
-                        const SingleActivator(
-                          LogicalKeyboardKey.arrowLeft,
-                        ): () =>
-                            controller.moveSelection(-1),
-                        const SingleActivator(
-                          LogicalKeyboardKey.arrowRight,
-                        ): () =>
-                            controller.moveSelection(1),
-                        const SingleActivator(LogicalKeyboardKey.keyM): () {
-                          final ch = controller.selected;
-                          if (ch != null) controller.toggleMute(ch);
-                        },
-                        const SingleActivator(LogicalKeyboardKey.keyS): () {
-                          final ch = controller.selected;
-                          if (ch != null) controller.toggleSolo(ch);
-                        },
-                      },
-                child: Focus(
-                  focusNode: _focus,
-                  autofocus: true,
+              return Focus(
+                focusNode: _focus,
+                autofocus: true,
+                onFocusChange: (focused) {
+                  if (!focused) _levelPress = null;
+                },
+                onKeyEvent: widget.personalMix || arrangement != null
+                    ? null
+                    : (_, event) => _shortcut(
+                        event,
+                        layer,
+                        channels,
+                        keys,
+                        stripWidth,
+                        output.selected,
+                      ),
                   child: Column(
                     children: [
                       if (!widget.embedded && !widget.personalMix)
@@ -586,10 +740,19 @@ class _MixerPageState extends State<MixerPage> {
                         _MixerEditBar(
                           onCancel: _cancelLayoutEdit,
                           onSave: () => _saveLayoutEdit(controller),
-                        ),
+                        )
+                      else if (!widget.personalMix && controller.spill != null)
+                        MonitorSpillBar(controller, controller.spill!)
+                      else if (arrangement != null)
+                        _ArrangementBar(controller: controller),
                       Expanded(
-                        child:
-                            !widget.personalMix &&
+                        child: arrangement != null && !editing
+                            ? MusicianSurfaceView(
+                                key: ObjectKey(arrangement),
+                                controller: controller,
+                                layout: arrangement,
+                              )
+                            : !widget.personalMix &&
                                 pageChannels.isEmpty &&
                                 pinned.isEmpty &&
                                 !editing
@@ -664,7 +827,6 @@ class _MixerPageState extends State<MixerPage> {
                         ),
                     ],
                   ),
-                ),
               );
             },
           );
@@ -672,6 +834,54 @@ class _MixerPageState extends State<MixerPage> {
       ),
     ),
   );
+}
+
+/// Active arranged layer: names the layer and its mix, with MIDI mapping.
+class _ArrangementBar extends StatelessWidget {
+  final MixerController controller;
+  const _ArrangementBar({required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Material(
+      color: palette.panel,
+      child: Container(
+        height: MixerLayerMetrics.barHeight,
+        padding: MixerLayerMetrics.barPadding,
+        decoration: BoxDecoration(
+          border: Border(bottom: BorderSide(color: palette.line)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.layers_outlined,
+              size: AppDesign.iconSize,
+              color: palette.mutedText,
+            ),
+            const SizedBox(width: MixerLayerMetrics.gap),
+            Expanded(
+              child: ConsoleText(
+                controller.activeLayer.name,
+                weight: FontWeight.w600,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Flexible(
+              child: Text(
+                controller.store.masterName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mixerType(context, AppDesign.caption, color: palette.bus),
+              ),
+            ),
+            MidiSurfaceButton(controller),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Actions for the temporary layout draft.

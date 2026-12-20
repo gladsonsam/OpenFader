@@ -13,6 +13,7 @@ pub struct FxParamDef {
     pub max: &'static str,
     pub options: Option<&'static [&'static str]>,
     pub inferred: bool,
+    pub preset: bool,
     pub bank: Option<&'static str>,
 }
 
@@ -32,26 +33,7 @@ pub(super) const fn p(
         max,
         options: None,
         inferred: false,
-        bank: None,
-    }
-}
-
-/// Low-confidence continuous param (notes flag an order/range conflict).
-pub(super) const fn q(
-    par: u8,
-    label: &'static str,
-    unit: &'static str,
-    min: &'static str,
-    max: &'static str,
-) -> FxParamDef {
-    FxParamDef {
-        par,
-        label,
-        unit,
-        min,
-        max,
-        options: None,
-        inferred: true,
+        preset: true,
         bank: None,
     }
 }
@@ -70,25 +52,20 @@ pub(super) const fn e(
         max: "",
         options: Some(options),
         inferred: false,
+        preset: true,
         bank: None,
     }
 }
 
-/// Low-confidence enum param (whole effect or row flagged in the notes).
-pub(super) const fn ie(
+/// Preserve live power, audition, hold and link controls on preset recall.
+pub(super) const fn live(
     par: u8,
     label: &'static str,
     options: &'static [&'static str],
 ) -> FxParamDef {
     FxParamDef {
-        par,
-        label,
-        unit: "",
-        min: "",
-        max: "",
-        options: Some(options),
-        inferred: true,
-        bank: None,
+        preset: false,
+        ..e(par, label, options)
     }
 }
 
@@ -109,7 +86,7 @@ pub(super) const DLY_MODE: &[&str] = &["ST", "X", "M"];
 pub(super) const FILT_MODE: &[&str] = &["LP", "HP", "BP", "NO"];
 pub(super) const FILT_WAVE: &[&str] = &["TRI", "SIN", "SAW", "SAW-", "RMP", "SQU", "RND"];
 pub(super) const SUB_RANGE: &[&str] = &["LO", "MID", "HI"];
-pub(super) const P1A_LOFREQ: &[&str] = &["0", "30", "60", "100"];
+pub(super) const P1A_LOFREQ: &[&str] = &["20", "30", "60", "100"];
 pub(super) const P1A_HIFREQ: &[&str] = &["3k", "4k", "5k", "8k", "10k", "12k", "16k"];
 pub(super) const P1A_ATTFR: &[&str] = &["5k", "10k", "20k"];
 pub(super) const PQ5_LOFREQ: &[&str] = &["200", "300", "500", "700", "1000"];
@@ -123,10 +100,11 @@ pub(super) const CMB_SLOPE: &[&str] = &["12", "48"];
 pub(super) const CMB_RATIO: &[&str] = &[
     "1.1", "1.2", "1.3", "1.5", "1.7", "2", "2.5", "3", "3.5", "4", "5", "7", "10", "LIM",
 ];
-pub(super) const CMB_METER: &[&str] = &["GR", "SBC", "PEAK"];
+pub(super) const CMB_METER: &[&str] = &["GR", "PEAK", "SBC"];
 pub(super) const LEC_MODE: &[&str] = &["COMP", "LIM"];
 pub(super) const DES_VOICE: &[&str] = &["FEM", "MALE"];
-pub(super) const DES_MODE: &[&str] = &["ST", "M-S"];
+pub(super) const DES_MODE: &[&str] = &["ST", "MS"];
+pub(super) const EDI_MODE: &[&str] = &["ST", "M/S"];
 pub(super) const DIMC_MODE: &[&str] = &["M", "ST"];
 
 /// Graphic-EQ band centres, shared by GEQ/TEQ (+dual): 20 Hz … 20 kHz.

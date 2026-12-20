@@ -42,12 +42,13 @@ visible range and should discard stale responses when zooming or changing takes.
 Bounded concurrency may return HTTP 503; clients can retry.
 
 During capture, `state.live_peaks` is an array of normalized absolute peak
-values from the latest batch processed by the capture writer. Outside a take,
-while an input stream is open and running (setup metering, monitoring, or
-between takes), it carries each input's peak hold from the capture callback,
-decaying with a 0.3 s time constant. It is `null` when no input stream runs or
-the stream has failed. These are lightweight transient meters, not waveform
-history.
+values from the latest batch processed by the capture writer. It is `null`
+before the first batch, on capture failure or while input frames have stalled.
+Outside a take, while an input stream is open and running (setup metering,
+monitoring, or between takes), it carries each input's peak hold from the
+capture callback, decaying with a 0.3 s time constant. It is `null` when no
+input stream runs or the stream has failed. These are lightweight transient
+meters, not waveform history.
 
 `input_meter` with `{"enabled":true}` opens the selected interface's input for
 these meters without recording or producing output, and holds it for 10 s;
@@ -56,6 +57,17 @@ clients repeat the request while the levels are visible and send
 meter never counts as active capture: any device, transport, monitor or
 soundcheck command closes it first, and it is refused while transport is
 active or outside live mode.
+
+`state.capture_warning` is `null` during normal operation. While recording, an
+advisory object may report `kind` of `no_frames` after three seconds without a
+nonempty input callback, `digital_zero` after five seconds of exact zeros on
+every channel, or `low_level` with `below_dbfs` after five seconds below that
+peak level across all channels. These advisories clear when the signal returns.
+They neither infer OS permissions nor stop recording.
+
+`state.recording_reason` explains an unavailable recording capability.
+`state.capture_error` carries helper and finalization failures. A failed
+finalization returns `ok: false` even when the helper stopped successfully.
 
 ### Windows build prerequisites
 

@@ -4,8 +4,12 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   String _processingTargetForAccessBus(String id);
   bool accessFamilyAllowed(AccessFamily family);
   bool accessTargetAllowed(String target);
-  bool _accessParamAllowed(int ch, String field);
+  bool? reviewedInputAllowed(Map? route);
+  (String, String?)? _sendDestination(int slot);
+  bool _accessParamAllowed(int ch, String field, {Map? command});
   bool _accessDestinationAllowed(DestinationControlVm control);
+  void _expireOpenControls();
+  void _invalidateAccess();
   Future<void> _command(String clientId, String json);
 }
 
@@ -19,6 +23,13 @@ mixin _AppStoreAccess on _AppStoreContext {
       _controlAccessEpoch +
       engine.nativeProofRevision +
       _outputRelationshipRevision;
+
+  // A recovered driver can retain the same epoch and identical descriptors.
+  // Editors opened before loss of control must stay stale after recovery.
+  @override
+  void _expireOpenControls() {
+    _controlAccessEpoch++;
+  }
 
   // Existing provider input fields. Trim, polarity, balance, width and
   // sidechain sources remain independent processing controls.
@@ -34,8 +45,32 @@ mixin _AppStoreAccess on _AppStoreContext {
   Set<String> get blockedAccess => _blockedAccess;
 
   @override
+  String? get serverAccessSummary {
+    final api = _api;
+    final role = engine.clientPolicy?.summary;
+    if (api is! RemoteClientEngine) return role;
+    return [
+      'Client ${api.publicSessionCode}',
+      ?role,
+    ].join(' · ');
+  }
+
+  @override
   bool accessFamilyAllowed(AccessFamily family) =>
-      !_blockedAccess.contains(family.key);
+      !_blockedAccess.contains(family.key) &&
+      (engine.clientPolicy?.allowMain != false ||
+          family != AccessFamily.outputRouting &&
+              family != AccessFamily.masterDsp);
+
+  // Match the engine's direct-edit rule. A permitted bus feed doesn't
+  // imply permission to move that bus's master.
+  bool _directEditAllowed(int ch) {
+    final policy = engine.clientPolicy;
+    if (policy == null) return true;
+    return policy.allowsStrip(ch) &&
+        (policy.allowMain ||
+            const {'in', 'ret'}.contains(_presetFamily(ch)?['kind']));
+  }
 
   static String _targetKey(String target) {
     final parts = target.trim().split('/');
@@ -76,50 +111,241 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   @override
   bool accessTargetAllowed(String target) {
-    if (_blockedAccess.isEmpty) return true;
-    target = _targetKey(target);
-    if (_targetBlocked(target)) return false;
-    final relationship = _outputRelationship(target);
+    final policy = engine.clientPolicy;
+    if (_blockedAccess.isEmpty && policy?.allowedStrips == null) return true;
+    final members = {..._targetMembers(target)};
+    final relationship = _outputRelationship(_targetKey(target));
     if (relationship != null &&
-        relationship.state != OutputRelationshipState.unlinked &&
-        relationship.members.any(
-          (member) => _targetBlocked(_targetKey(member)),
-        )) {
-      return false;
+        relationship.state != OutputRelationshipState.unlinked) {
+      members.addAll(relationship.members.map(_targetKey));
+    }
+    for (final member in members) {
+      if (_targetBlocked(member)) return false;
+      if (policy?.allowedStrips != null &&
+          engine.strips.any((s) =>
+              _targetKey(s.key) == member && !policy!.allowsStrip(s.ch))) {
+        return false;
+      }
     }
     return true;
   }
 
-  static final _sendField = RegExp(r'^send([1-9]\d*)_(.+)$');
+  @override
+  bool? reviewedInputAllowed(Map? route) {
+    final members = inputRouteMembers(route);
+    if (members == null) return null;
+    if (members.isEmpty || !accessFamilyAllowed(AccessFamily.inputRouting)) {
+      return false;
+    }
+    return members.every((member) {
+      final strip = engine.strips.where((s) => s.ch == member).singleOrNull;
+      final owner = engine.locks[member];
+      return strip != null &&
+          _directEditAllowed(member) &&
+          !_targetBlocked(_targetKey(strip.key)) &&
+          (owner == null || owner == engine.clientId) &&
+          !ps.isPending(_maps, member, 'link');
+    });
+  }
+
+  Iterable<int> _linkedStrips(int ch) sync* {
+    yield ch;
+    final pair = engine.stereoPairs.where((p) => p.contains(ch)).firstOrNull;
+    if (pair != null &&
+        !pair.every(
+          (member) =>
+              engine.valueKnown(member, 'link') &&
+              engine.params[member]?['link'] == false &&
+              !ps.isPending(_maps, member, 'link'),
+        )) {
+      yield* pair.where((member) => member != ch);
+    }
+  }
+
+  Iterable<String> _targetMembers(String name) sync* {
+    final target = _targetKey(name);
+    yield target;
+    // Output links can be reported separately from strip stereo pairs.
+    // Only a confirmed, settled OFF releases the other member.
+    for (final control in engine.destinationControls) {
+      if ((control.surface != 'bus_link' &&
+              control.surface != 'bus_link_state') ||
+          !control.members.contains(target)) {
+        continue;
+      }
+      if (!control.available ||
+          control.authority != 'verified' ||
+          control.value != 0 ||
+          _destinationHasPending(control.target)) {
+        yield* control.members.map(_targetKey);
+      }
+      return;
+    }
+    final strip = engine.strips
+        .where((s) => _targetKey(s.key) == target)
+        .firstOrNull;
+    if (strip == null) return;
+    for (final ch in _linkedStrips(strip.ch)) {
+      if (ch == strip.ch) continue;
+      final key = engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
+      if (key != null) yield _targetKey(key);
+    }
+  }
+
+  static final _sendField = RegExp(r'^send(\+?\d+)_(.+)$');
   static final _dspField = RegExp(
-    r'^(eq\d*_|gate_|comp_|hpf_|lpf_|geq|peq|delay_)',
+    r'^(eq\d*_|gate_|comp_|hpf_|lpf_|geq|peq|delay_|automix_)',
   );
   static final _presetDspFields = {
     for (final kind in ProcessorPresetKind.values)
       ...processorPresetFields(kind),
   };
-  static final _legacySendField = RegExp(r'^(aux|fx)([1-9]\d*)_(level|mute)$');
+  static final _legacySendField = RegExp(
+    r'^(aux|fx)(\+?\d+)_(level|mute|pan)$',
+  );
 
   bool _isDsp(String field) =>
       _dspField.hasMatch(field) ||
       _presetDspFields.contains(field) ||
       mixerProviderPolicy(engine.driver).isDspField(field);
 
-  String? _sendTarget(int slot) {
+  @override
+  (String, String?)? _sendDestination(int slot) {
     final metadata = engine.parameterMetadata['send${slot}_level'];
     final presentation = parameterPresentation(metadata, (field) => null);
     final destination = presentation?['destination'];
     if (destination is Map && destination['key'] is String) {
-      return destination['key'] as String;
+      final master = destination['master_key'];
+      if (master != null && (master is! String || master.isEmpty)) return null;
+      return (destination['key'] as String, master as String?);
     }
-    return engine.destinationControls
+    final target = engine.destinationControls
         .where((c) => c.sendSlot == slot)
         .firstOrNull
         ?.target;
+    return target == null ? null : (target, null);
+  }
+
+  String? _sendTarget(int slot) => _sendDestination(slot)?.$1;
+
+  bool _sendAllowed(
+    int ch,
+    String field,
+    String target,
+    String? master, {
+    required bool active,
+    Map? command,
+  }) {
+    final fx = target.startsWith('fx/');
+    if (!accessTargetAllowed(target) ||
+        (master != null && !accessTargetAllowed(master)) ||
+        (fx && !accessFamilyAllowed(AccessFamily.fx))) {
+      return false;
+    }
+    final profile = _sendProfile(ch, field);
+    final mode = profile?['linked_control'];
+    final sources = active && mode is Map && mode['mode'] == 'independent'
+        ? [ch]
+        : _linkedStrips(ch);
+    if (engine.clientPolicy != null && !sources.every(_directEditAllowed)) {
+      return false;
+    }
+    if (_blockedAccess.isNotEmpty && profile != null) {
+      for (final member in sources) {
+        final key = engine.strips.where((s) => s.ch == member).singleOrNull?.key;
+        if (key == null || _targetBlocked(_targetKey(key))) return false;
+      }
+    }
+    if (engine.locks.isNotEmpty) {
+      bool locked(int member) {
+        final owner = engine.locks[member];
+        return owner != null && owner != engine.clientId;
+      }
+
+      if (sources.any(locked)) return false;
+      final destinations = {
+        ..._targetMembers(target),
+        if (master != null) ..._targetMembers(master),
+        if (_channelTarget(ch) case final source?) ..._targetMembers(source),
+      };
+      if (engine.strips.any(
+        (s) => locked(s.ch) && destinations.contains(_targetKey(s.key)),
+      )) {
+        return false;
+      }
+    }
+    // A link can copy dormant values. Check their permissions and locks
+    // without requiring each control to be individually editable.
+    if (!active) return true;
+    if (field.endsWith('_level') && !_hasFaderLaw) return false;
+    if (field.startsWith('send') && !_stripParamApplies(ch, field)) {
+      return false;
+    }
+    if (fx) {
+      final source = _explicitStripScope(ch, field);
+      var sourceReady = source == null;
+      var targetReady = source == null;
+      for (final control in engine.destinationControls) {
+        if (control.surface != 'fx' || control.id != 'insert_mode') continue;
+        final isSource = source != null && control.members.contains(source);
+        if (control.target != target && !isSource) continue;
+        if (!control.available ||
+            control.authority != 'verified' ||
+            _destinationHasPending(control.target)) {
+          return false;
+        }
+        if (control.value != 0) {
+          // A peer recall can strand a live send on an inserted effect.
+          // Only a guarded reduction can release it. Ordinary sends, taps,
+          // missing readback and all permission checks stay unchanged.
+          final current = engine.params[ch]?[field];
+          final range = parameterRange(engine.parameterMetadata[field]);
+          if (source == null ||
+              control.value != 1 ||
+              !_MixSend.levelPattern.hasMatch(field) ||
+              _presetVerifiedFields[ch]?.contains(field) != true ||
+              current is! num ||
+              !current.isFinite ||
+              range == null ||
+              current <= range.first ||
+              current > range.last) {
+            return false;
+          }
+          if (command != null) {
+            final value = command['value'];
+            final expect = command['expect'];
+            if (command['cmd'] != 'param_guarded' ||
+                command['field'] != field ||
+                expect is! Map ||
+                expect[field] != current ||
+                value is! num ||
+                !value.isFinite ||
+                value < range.first ||
+                value >= current) {
+              return false;
+            }
+          }
+        }
+        if (isSource) sourceReady = true;
+        if (control.target == target) targetReady = true;
+      }
+      if (!sourceReady || !targetReady) return false;
+    }
+    final row = parameterPresentation(engine.parameterMetadata[field], (leaf) {
+      if (!engine.valueKnown(ch, leaf) || ps.isPending(_maps, ch, leaf)) {
+        return null;
+      }
+      final value = engine.params[ch]?[leaf];
+      return value is num ? value.toDouble() : null;
+    });
+    return row?['hidden'] != true &&
+        row?['available'] != false &&
+        row?['read_only'] != true;
   }
 
   @override
-  bool _accessParamAllowed(int ch, String field) {
+  bool _accessParamAllowed(int ch, String field,
+      {bool active = true, Map? command}) {
     if (field.startsWith('send') && !engine.outputRelationshipsValid) {
       return false;
     }
@@ -138,7 +364,66 @@ mixin _AppStoreAccess on _AppStoreContext {
         _captureOutputEdit(output, _paramOutputFamily(field)) == null) {
       return false;
     }
-    if (_blockedAccess.isEmpty) return true;
+    final policy = engine.clientPolicy;
+    if (policy != null) {
+      if (!_directEditAllowed(ch) ||
+          field == 'name' && !policy.allowRename ||
+          field == 'fader' && command != null &&
+              !policy.allowsFader(command['value']) ||
+          !policy.allowMain &&
+              (field == 'lr_assign' || field.startsWith('dca') ||
+                  field.endsWith('_grpon')) ||
+          field == 'link' &&
+              (!policy.allowMain || !policy.allowRename || policy.maxFader < 1)) {
+        return false;
+      }
+    }
+    if (_blockedAccess.isEmpty && field != 'link' &&
+        !field.startsWith('send') &&
+        !field.startsWith('aux') &&
+        !field.startsWith('fx')) {
+      return true;
+    }
+    final send = _sendField.firstMatch(field);
+    final legacy = _legacySendField.firstMatch(field);
+    if (send != null || legacy != null) {
+      final number = send?[1] ?? legacy![2]!;
+      final slot = int.tryParse(number);
+      if (slot == null || slot < 1 || slot.toString() != number) return false;
+      final legacyTarget = legacy == null
+          ? null
+          : '${legacy[1] == 'aux' ? 'bus' : 'fx'}/${number.padLeft(2, '0')}';
+      var destination = legacyTarget == null
+          ? _sendDestination(slot)
+          : (legacyTarget, null);
+      var control = field;
+      // V1 level aliases obey the same tap/insert rules as the canonical id.
+      if (legacyTarget != null && legacy?[3] == 'level') {
+        for (final id in engine.supportedParams) {
+          final match = _MixSend.levelPattern.firstMatch(id);
+          if (match == null) continue;
+          final route = _sendDestination(int.parse(match[1]!));
+          if (route == null || _targetKey(route.$1) != legacyTarget) continue;
+          control = id;
+          destination = route;
+          break;
+        }
+      }
+      if (destination == null ||
+          !_sendAllowed(
+            ch,
+            control,
+            destination.$1,
+            destination.$2,
+            active: active,
+            command: command,
+          )) {
+        return false;
+      }
+    }
+    if (_blockedAccess.isEmpty && (policy == null || field != 'link')) {
+      return true;
+    }
     if ((_inputRoutingFields.contains(field) ||
             mixerProviderPolicy(engine.driver).isInputRoutingField(field)) &&
         !accessFamilyAllowed(AccessFamily.inputRouting)) {
@@ -160,8 +445,9 @@ mixin _AppStoreAccess on _AppStoreContext {
         'fader',
       }..removeAll(['link', 'solo']);
       if ((pair ?? [ch]).any(
-        (member) =>
-            copiedFields.any((field) => !_accessParamAllowed(member, field)),
+        (member) => copiedFields.any(
+          (field) => !_accessParamAllowed(member, field, active: false),
+        ),
       )) {
         return false;
       }
@@ -195,27 +481,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (dca != null && !accessTargetAllowed('dca/${dca[1]!.padLeft(2, '0')}')) {
       return false;
     }
-    final legacy = _legacySendField.firstMatch(field);
-    if (legacy != null) {
-      final destination =
-          '${legacy[1] == 'aux' ? 'bus' : 'fx'}/${legacy[2]!.padLeft(2, '0')}';
-      if (!accessTargetAllowed(destination) ||
-          legacy[1] == 'fx' && !accessFamilyAllowed(AccessFamily.fx)) {
-        return false;
-      }
-    }
-    final send = _sendField.firstMatch(field);
-    if (send != null) {
-      final destination = _sendTarget(int.parse(send[1]!));
-      if (destination != null && !accessTargetAllowed(destination)) {
-        return false;
-      }
-      if (destination?.startsWith('fx/') == true &&
-          !accessFamilyAllowed(AccessFamily.fx)) {
-        return false;
-      }
-    }
-    if ((field == 'pan' || send?[2] == 'pan') &&
+    if ((field == 'pan' || send?[2] == 'pan' || legacy?[3] == 'pan') &&
         !accessFamilyAllowed(AccessFamily.pan)) {
       return false;
     }
@@ -230,6 +496,84 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   @override
   bool _accessDestinationAllowed(DestinationControlVm control) {
+    if (control.surface == 'mute_group') {
+      if (!control.guardedMuteGroup ||
+          engine.clientPolicy?.allowMain == false ||
+          !accessTargetAllowed(control.target)) {
+        return false;
+      }
+      for (final key in control.members) {
+        final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+        if (strip == null ||
+            !_directEditAllowed(strip.ch) ||
+            !accessTargetAllowed(key) ||
+            !_accessParamAllowed(strip.ch, 'mute') ||
+            (engine.locks[strip.ch] != null &&
+                engine.locks[strip.ch] != engine.clientId)) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (control.guardedSolo) {
+      if (!accessFamilyAllowed(AccessFamily.channelSolo)) return false;
+      final global = control.surface == 'solo_clear';
+      if (global &&
+          (control.members.length != engine.strips.length ||
+              engine.clientPolicy?.allowMain == false)) {
+        return false;
+      }
+      for (final key in control.members) {
+        final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+        if (strip == null ||
+            !_directEditAllowed(strip.ch) ||
+            !accessTargetAllowed(key) ||
+            (engine.locks[strip.ch] != null &&
+                engine.locks[strip.ch] != engine.clientId)) {
+          return false;
+        }
+        final kind = _presetFamily(strip.ch)?['kind'];
+        if (kind == null ||
+            (engine.clientPolicy?.allowMain == false && kind != 'in') ||
+            (kind == 'fxsnd' && !accessFamilyAllowed(AccessFamily.fx))) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (engine.clientPolicy?.allowMain == false) {
+      if (control.surface == 'solo' || control.surface == 'exclusive_solo') {
+        if (control.members.isEmpty ||
+            !control.members.every((key) => engine.strips.any((strip) =>
+                strip.key == key && _presetFamily(strip.ch)?['kind'] == 'in' &&
+                _directEditAllowed(strip.ch)))) {
+          return false;
+        }
+      } else if (control.surface != 'input_insert') {
+        return false;
+      }
+    }
+    if (control.surface == 'output_geq') {
+      return accessFamilyAllowed(AccessFamily.masterDsp) &&
+          accessTargetAllowed(control.target) &&
+          control.members.every(accessTargetAllowed) &&
+          !engine.strips.any((strip) =>
+              control.members.contains(strip.key) &&
+              engine.locks.containsKey(strip.ch) &&
+              engine.locks[strip.ch] != engine.clientId);
+    }
+    if (control.surface == 'exclusive_solo') {
+      return control.exclusiveSolo &&
+          accessFamilyAllowed(AccessFamily.channelSolo) &&
+          control.members.every(accessTargetAllowed);
+    }
+    if (control.surface == 'key_listen') {
+      return control.keyListen &&
+          accessFamilyAllowed(AccessFamily.channelSolo) &&
+          accessFamilyAllowed(outputTargets.containsKey(control.target)
+              ? AccessFamily.masterDsp : AccessFamily.inputDsp) &&
+          control.members.every(accessTargetAllowed);
+    }
     if (control.targetSolo) {
       return control.soloScopeAllowed(
         accessFamilyAllowed(AccessFamily.channelSolo),
@@ -262,13 +606,30 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (control.surface == 'automix_settings') {
       return accessFamilyAllowed(AccessFamily.masterDsp);
     }
-    if (control.surface == 'input_insert') {
-      return accessFamilyAllowed(AccessFamily.inputDsp) &&
-          control.members.every(accessTargetAllowed);
+    if (control.surface == 'input_insert' ||
+        control.surface == 'output_controls' &&
+            const {'insert_on', 'insert_sel'}.contains(control.id)) {
+      final family = control.surface == 'input_insert'
+          ? AccessFamily.inputDsp
+          : AccessFamily.masterDsp;
+      return accessFamilyAllowed(family) &&
+          control.authority == 'verified' &&
+          control.members.contains(control.target) &&
+          control.members.every((key) {
+            final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+            return strip != null &&
+                _directEditAllowed(strip.ch) &&
+                accessTargetAllowed(key) &&
+                (engine.locks[strip.ch] == null ||
+                    engine.locks[strip.ch] == engine.clientId);
+          });
     }
     // Provider descriptor identifies main_return separately from FX globals.
     if (control.surface == 'fx' && control.id == 'main_return') {
       return accessTargetAllowed('main');
+    }
+    if (control.surface == 'fx' && !control.members.every(accessTargetAllowed)) {
+      return false;
     }
     return accessTargetAllowed(control.target) &&
         (control.surface != 'routing' ||
@@ -333,7 +694,7 @@ mixin _AppStoreAccess on _AppStoreContext {
               fields.any(_isDsp))
         AccessFamily.masterDsp,
       if (fields.contains('mute')) AccessFamily.channelMute,
-      if (engine.destinationControls.any((r) => r.targetSolo) ||
+      if (engine.destinationControls.any((r) => r.targetSolo || r.guardedSolo) ||
           engine.solos.isNotEmpty ||
           engine.knownValues.keys.any((ch) => engine.valueKnown(ch, 'solo')))
         AccessFamily.channelSolo,
@@ -406,13 +767,16 @@ mixin _AppStoreAccess on _AppStoreContext {
   }
 
   @override
-  String _processingTargetForAccessBus(String id) => id.startsWith('solo:')
-      ? id.split(':')[1]
-      : id == 'main'
-          ? _primaryMainTarget
-          : id.startsWith('subgroup')
-              ? 'subgroup/${((int.tryParse(id.substring(8)) ?? 0) + 1).toString().padLeft(2, '0')}'
-              : 'bus/${((int.tryParse(id.replaceFirst('bus', '')) ?? 0) + 1).toString().padLeft(2, '0')}';
+  String _processingTargetForAccessBus(String id) {
+    if (id == 'main') return _primaryMainTarget;
+    if (id.startsWith('send:')) return id.substring('send:'.length);
+    if (id.startsWith('solo:')) return id.split(':')[1];
+    final match = RegExp(r'^(subgroup|bus)(\d+)$').firstMatch(id);
+    if (match == null) return '';
+    final index = int.tryParse(match[2]!);
+    if (index == null) return '';
+    return '${match[1]}/${(index + 1).toString().padLeft(2, '0')}';
+  }
 
   @override
   Future<void> setAccessBlocked(String key, bool blocked) async {
@@ -479,21 +843,51 @@ mixin _AppStoreAccess on _AppStoreContext {
     }
     _accessRevision = prefs.accessRevision;
     _blockedAccess = next;
-    _controlAccessEpoch++;
+    _invalidateAccess();
+  }
+
+  @override
+  void _invalidateAccess() {
+    _expireOpenControls();
+    _releaseSpectrumAccess();
+    _panMotions.clear();
+    _interruptFeedbackEq();
+    _interruptGain();
+    _interruptScopedSends();
+    _interruptMixDraft();
+    _interruptMixCopy();
+    _interruptGainFaders();
+    _interruptLayerAction();
+    _interruptLocalGroups();
+    _interruptMonitorGroup();
+    _interruptSendTaps();
+    closeMixerName();
+    closeStoredLan();
     _stopNativeLibrary();
     // Queued writes and captured preset editors must not outlive permission.
     _coalescer.clear();
+    // Dropping pending edits must also discard optimistic strip values.
+    for (final strip in engine.strips) {
+      final ch = strip.ch;
+      if (ps.isPending(_maps, ch, 'fader')) {
+        strip.fader = _confirmedFader[ch] ?? strip.fader;
+      }
+      if (ps.isPending(_maps, ch, 'mute')) {
+        strip.muted = _confirmedMute[ch] ?? strip.muted;
+      }
+    }
     _maps.pending.clear();
-    _invalidatePresetOperations('Local access limits changed. Reopen presets.');
+    _invalidatePresetOperations('Access limits changed. Reopen presets.');
     _libraryGeneration++;
-    _interruptAllLibrary('Local access limits changed. Reopen the library.');
+    _interruptAllLibrary('Access limits changed. Reopen the library.');
     _interruptDestinationEdits(
-      'Local access limits changed. Reopen this control.',
+      'Access limits changed. Reopen this control.',
     );
     _interruptAssignmentEdit(
-      'Local access limits changed. Reopen Quick Assign.',
+      'Access limits changed. Reopen Quick Assign.',
     );
-    _failNameEdits('Local access limits changed. Reopen the name editor.');
+    _interruptInputLink();
+    _failNameEdits('Access limits changed. Reopen the name editor.');
     _invalidateDerived();
     _syncControlNotes();
     notifyListeners();
@@ -501,7 +895,107 @@ mixin _AppStoreAccess on _AppStoreContext {
 
   bool _accessCommandAllowed(Map command) {
     final cmd = command['cmd'];
+    final policy = engine.clientPolicy;
+    if (policy != null) {
+      if (policy.waiting) {
+        // A new actor has no write authority until its own projection arrives.
+        return const {
+          'hello', 'info', 'stats', 'focus', 'local_library_status',
+          'list_shows', 'discover_devices', 'refresh_devices',
+          'native_library_cancel',
+        }.contains(cmd);
+      }
+      if (!policy.allowsSharedChanges &&
+          const {
+            'connect', 'connect_device', 'disconnect', 'scan', 'probe',
+            'probe_desk', 'refresh_devices', 'discover_devices',
+            'forget_saved_mixers', 'offline', 'offline_push', 'offline_discard',
+            'capture_scene', 'recall_scene', 'delete_scene', 'scene_save',
+            'scene_recall', 'scene_rename', 'scene_delete', 'scene_clear',
+            'local_library_mutate', 'local_library_recall',
+          }.contains(cmd)) {
+        return false;
+      }
+      if (cmd == 'file_upload' && !policy.allowFiles ||
+          cmd == 'diagnostics' && policy.role != 'admin' ||
+          !policy.allowRecall &&
+              (const {'recall_scene', 'scene_recall', 'local_library_recall', 'offline_push'}.contains(cmd) ||
+                  cmd == 'layer_action' && command['scene'] != null ||
+                  const {'fx_set_type', 'fx_set_type_guarded', 'fx_on', 'fx_bypass', 'fx_param', 'fx_param_guarded'}.contains(cmd)) ||
+          !policy.allowMain &&
+              (const {'mute_group', 'mute_group_assign'}.contains(cmd) ||
+                  cmd == 'spectrum_target' &&
+                      (command['spectrum_epoch'] != null ||
+                          command['solo_priority'] == true ||
+                          command['position'] != null ||
+                          command['resume'] == true))) {
+        return false;
+      }
+      if (const {'mixer_name', 'lan_read', 'lan_write'}.contains(cmd) &&
+          !engine.serverSetupAllowed) {
+        return false;
+      }
+      if (cmd == 'native_library' && !engine.serverNativeWriteAllowed) {
+        final action = command['action'];
+        if (action is! Map ||
+            !const {'inspect', 'refresh', 'read_show', 'export_file', 'inspect_file'}
+                .contains(action['op'])) {
+          return false;
+        }
+      }
+    }
+    if (cmd == 'spectrum_target' &&
+        (command['spectrum_epoch'] != null || command['solo_priority'] == true ||
+            command['position'] != null || command['resume'] == true)) {
+      return _spectrumCommandAllowed(command);
+    }
+    if (cmd == 'feedback_eq') return _feedbackCommandAllowed(command);
+    if (cmd == 'local_group' || cmd == 'processor_group') {
+      return _localGroupCommandAllowed(command);
+    }
+    if (cmd == 'gain_compensation') return _gainCommandAllowed(command);
+    if (cmd == 'fx_param_guarded' || cmd == 'fx_set_type_guarded') {
+      return _fxCommandAllowed(command);
+    }
+    if (cmd == 'mix_draft') return _mixDraftCommandAllowed(command);
+    if (cmd == 'mix_copy') return _mixCopyCommandAllowed(command);
+    if (cmd == 'layer_action') return _layerActionCommandAllowed(command);
+    if (cmd == 'monitor_group') return _monitorCommandAllowed(command);
+    if (cmd == 'send_tap_batch') return _sendTapCommandAllowed(command);
+    if (cmd == 'input_link') return _ownsInputLink(command);
+    if (cmd == 'route_step') {
+      if (!_ownsRouteStep(command)) return false;
+      return (command['rows'] as List).every((row) =>
+          row is Map && _accessCommandAllowed({
+            'cmd': 'route_patch',
+            'driver': command['driver'],
+            'epoch': command['epoch'],
+            'destination': row['destination'],
+            'expected': row['expected'],
+            'guard': row['guard'],
+            'source': row['source'],
+          }));
+    }
+    if (cmd == 'route_patch') {
+      final route = engine.routing
+          .where((r) => r['destination'] == command['destination'])
+          .singleOrNull;
+      final reviewed = reviewedInputAllowed(route);
+      final guard = command['guard'];
+      if (reviewed != null || guard is Map && guard.containsKey('members')) {
+        return reviewed == true &&
+            command['driver'] == engine.driver &&
+            command['epoch'] == engine.routingCaps['epoch'] &&
+            command['expected'] == route?['label'] &&
+            jsonEncode(guard) == jsonEncode(route?['guard']);
+      }
+    }
     final key = command['key'];
+    if (_blockedAccess.isEmpty && policy == null &&
+        cmd != 'param' && cmd != 'param_guarded' &&
+        !(cmd == 'input_processor' && command['partner'] != null)) {
+      return true;
+    }
     final resolved = key is String
         ? engine.strips
             .where((s) => _targetKey(s.key) == _targetKey(key))
@@ -509,6 +1003,14 @@ mixin _AppStoreAccess on _AppStoreContext {
             ?.ch
         : null;
     final ch = resolved ?? command['ch'];
+    if (cmd == 'lock' && policy != null) {
+      return ch is int && _directEditAllowed(ch);
+    }
+    if (policy != null &&
+        const {'subgroup_assign', 'mute_group_assign'}.contains(cmd) &&
+        (ch is! int || !policy.allowsStrip(ch))) {
+      return false;
+    }
     if (cmd == 'input_processor') {
       final kind = switch (command['processor']) {
         'eq' => ProcessorPresetKind.eq,
@@ -537,6 +1039,36 @@ mixin _AppStoreAccess on _AppStoreContext {
       // Raw commands share the same complete-block and partner access gate
       // as preset recall, including captures and unchanged-value checks.
       final pair = engine.stereoPairs.where((p) => p.contains(ch)).firstOrNull;
+      final partner = command['partner'];
+      if (partner != null && processing) {
+        if (!engine.inputProcessorGuard || !engine.channelProcessingGuard) {
+          return false;
+        }
+        for (final field in fields) {
+          final rows = engine.parameterMetadata[field]?['presentations'];
+          final control = rows is List
+              ? rows.whereType<Map>().where((r) => r['linked_control'] != null).singleOrNull
+              : null;
+          if (control?['paired_channel'] != true ||
+              control?['paired_preset'] != true ||
+              pair == null ||
+              pair.any((member) => !_stripParamApplies(member, field))) {
+            return false;
+          }
+        }
+      }
+      if (partner != null &&
+          (partner is! String ||
+              ch != command['ch'] ||
+              !engine.strips.any((s) => s.ch == ch && s.key == key) ||
+              pair == null ||
+              !engine.strips.any((s) =>
+                  s.ch != ch && pair.contains(s.ch) && s.key == partner) ||
+              pair.any((member) =>
+                  engine.locks.containsKey(member) ||
+                  engine.params[member]?['link'] != true))) {
+        return false;
+      }
       return (pair ?? [ch]).every(
         (member) => fields.every((field) => _accessParamAllowed(member, field)),
       );
@@ -554,6 +1086,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         cmd == 'param' || cmd == 'param_guarded'
             ? command['field'] as String
             : cmd as String,
+        command: command,
       );
     }
     if (cmd == 'patch_set' || cmd == 'patch_clear' || cmd == 'route_patch') {
@@ -612,6 +1145,12 @@ mixin _AppStoreAccess on _AppStoreContext {
       'subgroup_mute',
       'subgroup_assign',
     ].contains(cmd)) {
+      if (policy != null &&
+          (!policy.allowMain ||
+              cmd.toString().endsWith('_fader') &&
+                  !policy.allowsFader(command['value']))) {
+        return false;
+      }
       final target = cmd == 'set_main_fader' ||
               cmd.toString().startsWith('main_')
           ? 'main'
@@ -632,9 +1171,13 @@ mixin _AppStoreAccess on _AppStoreContext {
         const [
           'recall_scene',
           'scene_recall',
+          'local_library_recall',
           'offline_push',
           'file_upload',
           'local_library_mutate',
+          'mixer_name',
+          'lan_read',
+          'lan_write',
         ].contains(cmd)) {
       return false;
     }
@@ -651,16 +1194,42 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (PrefsService.instance.accessSaving) {
       throw StateError('Access policy is changing. Reopen this control.');
     }
-    final command = jsonDecode(json);
-    if (command is Map && !_outputCommandAllowed(command)) {
+    final decoded = jsonDecode(json);
+    if (decoded is Map && !_outputCommandAllowed(decoded)) {
       throw StateError(
         'Output relationship changed or this control is unavailable.',
       );
     }
-    if (_blockedAccess.isEmpty) return _api.cmd(clientId, json);
-    if (command is Map && !_accessCommandAllowed(command)) {
-      throw StateError('Blocked by this device’s local access limits.');
+    // A queued send can outlive an output link, tap, insert mode or lock
+    // change even when no local limits are configured.
+    if (_blockedAccess.isEmpty && engine.clientPolicy == null &&
+        !json.contains(r'\u') &&
+        !json.contains('"field"') &&
+        !json.contains('"route_step"') &&
+        !json.contains('"input_link"') &&
+        !json.contains('"layer_action"') &&
+        !json.contains('"fx_param_guarded"') &&
+        !json.contains('"fx_set_type_guarded"') &&
+        !json.contains('"spectrum_target"') &&
+        !json.contains('"mix_draft"') &&
+        !json.contains('"mix_copy"') &&
+        !json.contains('"send_tap_batch"') &&
+        !json.contains('"local_group"') &&
+        !json.contains('"processor_group"') &&
+        !json.contains('"gain_compensation"') &&
+        !json.contains('"monitor_group"') && !json.contains('"feedback_eq"')) {
+      return _api.cmd(clientId, Cmds.bindLiveEdit(json, engine.syncEpoch));
     }
-    await _api.cmd(clientId, json);
+    final command = decoded as Map<String, dynamic>;
+    if (!_accessCommandAllowed(command)) {
+      final field = command['field'];
+      if (field is String &&
+          (_sendField.hasMatch(field) || _legacySendField.hasMatch(field))) {
+        throw StateError('Send unavailable. Check the tap, access and locks.');
+      }
+      throw StateError('Blocked by the current access limits.');
+    }
+    await _api.cmd(clientId,
+        Cmds.bindLiveEdit(json, engine.syncEpoch, decoded: command));
   }
 }

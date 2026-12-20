@@ -16,7 +16,11 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
 import '../core/talkback_gesture.dart';
+import '../core/mixer_name.dart';
+import '../core/stored_lan.dart';
 import '../widgets/destination_control_editor.dart';
+import '../widgets/mixer_name.dart';
+import '../widgets/stored_lan.dart';
 import 'settings_access.dart';
 import 'connection.dart' show MixerType;
 
@@ -27,6 +31,7 @@ import '../mixer/components/layers.dart';
 import '../mixer/components/strip_sizing.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/surface_layout.dart';
+import '../mixer/musician_layout.dart';
 import '../mixer/strip_layout.dart';
 import '../ui/console.dart';
 import '../desktop/desktop_integration.dart';
@@ -76,6 +81,9 @@ abstract class SettingsStore extends ChangeNotifier {
   TalkbackGestureController talkbackGesture(DestinationControlVm control);
   Future<void> setTalkbackMode(TalkbackModePreference mode);
   void cancelTalkback();
+  String? get exclusiveSoloScope;
+  StoredLanStore get storedLan;
+  MixerNameStore get mixerName;
   List<DestinationControlVm> get mixerSetupControls;
   int get controlAccessEpoch;
   bool mixerSetupControlIsCurrent(DestinationControlVm control);
@@ -85,7 +93,9 @@ abstract class SettingsStore extends ChangeNotifier {
   );
 
   /// Live channel catalog for the custom-layers editor (master excluded).
-  List<({String key, String name})> get layerChannelOptions;
+  List<LayerChannelOption> get layerChannelOptions;
+  MusicianCatalog? layoutCatalog(Iterable<String> keys);
+  String? get layerEndpoint;
 
   /// Selected layer/view for the connected mixer (`layer:<id>` or a bank key).
   String get mixerSelectionKey;
@@ -509,7 +519,11 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
             confirm: _confirm,
           ),
           SettingsSection.appearance when widget.displayOnly =>
-            _DisplayPreferences(prefs: widget.store.prefs, first: true),
+            _DisplayPreferences(
+              store: widget.store,
+              prefs: widget.store.prefs,
+              first: true,
+            ),
           SettingsSection.appearance => _AppearanceDetail(
             desktop: widget.desktop,
             store: widget.store,

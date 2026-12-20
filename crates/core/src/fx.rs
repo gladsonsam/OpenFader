@@ -10,6 +10,7 @@
 //! defaulted `set_fx_param`/`get_fx_param` hooks for that.
 
 pub mod dl32s;
+pub mod edit;
 
 /// FX slot count (X-Air: 4 stereo slots).
 pub const FX_SLOT_COUNT: usize = 4;

@@ -133,6 +133,15 @@ pub fn wire_to_lin(w: f32, min: f32, max: f32, what: &str) -> anyhow::Result<f32
     crate::codec::wire_to_lin(w, min, max, "comp", what)
 }
 
+/// Knee is a six-position selector encoded as a normalized float.
+pub fn knee_to_wire(v: f32) -> anyhow::Result<f32> {
+    anyhow::ensure!(
+        v.fract() == 0.0,
+        "comp knee must be a whole number, got {v}"
+    );
+    lin_to_wire(v, COMP_KNEE_MIN, COMP_KNEE_MAX, "knee")
+}
+
 /// Firmware `log(n)` leaves.
 pub fn log_to_wire(v: f32, min: f32, max: f32, what: &str) -> anyhow::Result<f32> {
     crate::codec::log_to_wire(v, min, max, "comp", what)

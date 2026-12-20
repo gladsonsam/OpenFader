@@ -27,6 +27,7 @@ extension _InputProcessorGuard on _AppStorePresets {
           'epoch': epoch,
           'ch': target.channel,
           'key': target.key,
+          if (recall.pair case final pair?) 'partner': pair.key,
           'processor': recall.processor,
           'field': field,
           'value': value,
@@ -50,6 +51,11 @@ extension _InputProcessorGuard on _AppStorePresets {
 
   void _validateInputSnapshot(
       ProcessorPresetTarget target, Map<String, dynamic> snapshot, {bool processing = false}) {
+    final pair = processing ? _processingPairs[target] : _presetPairs[target];
+    if (pair == null && snapshot.containsKey('pair')) {
+      throw StateError('Unexpected linked processor result.');
+    }
+    pair?.verify(target, snapshot);
     final rows = snapshot['rows'];
     final fields = processing ? _channelProcessingFields(target) : _presetFields(target);
     if (snapshot['provider'] != target.driver ||

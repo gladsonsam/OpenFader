@@ -3,11 +3,40 @@
 use super::*;
 
 impl Engine {
+    pub(super) fn can_snapshot_desk(&self) -> bool {
+        !self.active_drv().is_hardware()
+            || (!self.reads_suspended.load(Ordering::Acquire)
+                && self.link.read().unwrap().state == "connected")
+    }
+
+    // An unanswered health probe must not put a new client behind a whole
+    // sequence of provider timeouts. Keep topology and link available while
+    // waiting for the ordinary recovery worker to refill observed controls.
+    async fn desk_snapshot(&self, live: bool) -> (Event, Option<Event>, Option<Event>, Vec<Event>) {
+        if !live {
+            let state = Event::State {
+                driver: self.active_driver(),
+                output_meter_targets: self.active_drv().output_meter_targets(),
+                strips: Vec::new(),
+                main_fader: None,
+                by: None,
+            };
+            return (state, None, None, Vec::new());
+        }
+        let (state, info, routing, masters) = tokio::join!(
+            self.state_message(None),
+            self.info_message(),
+            self.routing_message(),
+            self.masters_snapshot(),
+        );
+        (state, info.ok(), Some(routing), masters)
+    }
+
     /// Attach a client: allocate its id, register it, and queue the
     /// initial snapshot (`you`, `state`, `shows`, `clients`, `locks`,
     /// slim `caps` (essentials lane, the full catalogue follows on the
     /// client's first `hello`), `devices`,
-    /// `link`, `info`?, `scenes`, `fx`, `routing`,
+    /// `link`, `info`?, `scenes`, `fx`, `routing`? (while reachable),
     /// master-section frames (`bus`/`subgroup`/`mute_group` + sparse
     /// assigns + `main` + sparse `solo`), then one `params` frame per
     /// cached channel, then the read-only `native_snapshots` frame, then
@@ -20,6 +49,20 @@ impl Engine {
     /// async detach. Starts the background poller/sweeper/meter tasks on
     /// first call (requires a Tokio runtime).
     pub async fn attach(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
+        self.attach_with_policy(label, Policy::admin()).await
+    }
+
+    /// Remote sockets start without edit authority until the trusted
+    /// host binds the authenticated identity to this attachment.
+    pub async fn attach_remote(self: &Arc<Self>, label: Option<String>) -> ClientHandle {
+        self.attach_with_policy(label, Policy::musician([])).await
+    }
+
+    async fn attach_with_policy(
+        self: &Arc<Self>,
+        label: Option<String>,
+        policy: Policy,
+    ) -> ClientHandle {
         self.ensure_tasks();
         let (id, clean) = self.alloc_client(label.as_deref());
         let (tx, rx) = mpsc::unbounded_channel();
@@ -34,6 +77,7 @@ impl Engine {
             // slowest, not the sum (on hardware drivers these are desk
             // queries); the sync pieces (shows/locks/caps/devices/link/params)
             // are lock-local and stay serial.
+            let stable = !self.reads_suspended.load(Ordering::Acquire);
             let snapshot_started = Instant::now();
             // Per-mailbox realtime coalescing state: created per attach
             // attempt (a generation retry discards it with the snapshot).
@@ -41,32 +85,37 @@ impl Engine {
             let queued = Arc::new(AtomicUsize::new(0));
             let you = Event::You { id: id.clone() };
             let shows = self.shows_message();
-            let locks = self.locks_message();
             let caps = self.caps_slim_message();
             let devices = self.devices_message();
-            let link = self.link_message_cached();
+            let live = self.can_snapshot_desk();
             // Sync lock-local read (no I/O): the read-only native slot
             // frame for this snapshot.
             let native = self.native_snapshots_message();
-            let (state, info, scenes, _fx, routing, masters) = tokio::join!(
-                self.state_message(None),
-                async { self.info_message().await.ok() },
-                async { self.scenes_message() },
-                self.fx_message(),
-                self.routing_message(),
-                self.masters_snapshot()
-            );
+            let scenes = self.scenes_message();
+            let (state, info, routing, masters) = self.desk_snapshot(live).await;
 
             {
                 // No async work under these locks. Prefix, current cache replay
                 // and registration are indivisible with respect to live delivery.
-                let sync = self.sync_state.lock().unwrap();
-                if self.connection_gen.load(Ordering::Acquire) != generation {
+                let mut sync = self.sync_state.lock().unwrap();
+                if self.connection_gen.load(Ordering::Acquire) != generation
+                    || self.can_snapshot_desk() != live
+                {
                     continue;
                 }
-                let params = self.params_snapshot();
+                let link = self.link_message_cached();
+                let params = if live {
+                    self.params_snapshot()
+                } else {
+                    Vec::new()
+                };
                 let fx = self.fx_message_cached();
                 let mut clients = self.clients.write().unwrap();
+                self.policy_revisions.write().unwrap().insert(id.clone(), 0);
+                self.live_edits.attach(
+                    &id,
+                    stable && !self.reads_suspended.load(Ordering::Acquire),
+                );
                 clients.insert(
                     id.clone(),
                     ClientEntry {
@@ -76,7 +125,7 @@ impl Engine {
                         label: clean.clone(),
                         connected_at: Instant::now(),
                         last_write: None,
-                        policy: Policy::admin(),
+                        policy,
                         binary_meters: false,
                         taps: false,
                         caps_full: false,
@@ -93,14 +142,18 @@ impl Engine {
                     writers,
                 };
                 let entry = clients.get(&id).expect("client just inserted");
+                // Sample under the registration barrier after the async
+                // desk reads. Later lock broadcasts queue behind this replay.
+                let locks = self.locks_message();
                 // Read-only native slots ride after the param plane (past
                 // every position existing snapshots assert) and before the
                 // epoch barrier.
                 for frame in [you, state, shows, roster, locks, caps, devices, link]
                     .into_iter()
                     .chain(info)
-                    .chain([scenes, fx, routing])
-                    .chain(Self::partial_masters(&sync))
+                    .chain([scenes, fx])
+                    .chain(routing)
+                    .chain(Self::partial_masters(&sync).filter(|_| live))
                     .chain(masters)
                     .chain(params)
                     .chain(std::iter::once(native))
@@ -108,19 +161,26 @@ impl Engine {
                     .chain(
                         sync.typed
                             .values()
-                            .filter(|event| !matches!(event, Event::Master { .. }))
+                            .filter(|event| live && !matches!(event, Event::Master { .. }))
                             .cloned(),
                     )
                     .chain(std::iter::once(Event::SyncEpoch { epoch: generation }))
-                    .chain(self.destination_controls_message())
                 {
-                    Self::push_to(
-                        entry,
-                        SharedEvent::new(self.reconcile_event(frame, &sync, snapshot_started)),
-                    );
+                    if let Some(event) = self.reconcile_event(frame, &sync, snapshot_started) {
+                        Self::push_to(entry, SharedEvent::new(event));
+                    }
                 }
-                // Lock-free (no client/sync locks held): remember the
-                // emitted native view so the ticker stays quiet until it
+                if live {
+                    self.publish_destination_controls(
+                        &mut sync,
+                        self.active_drv().destination_controls(),
+                        Some((&id, &clients)),
+                    );
+                    if let Some(frame) = self.group_mutes_message(generation) {
+                        Self::push_to(entry, SharedEvent::new(frame));
+                    }
+                }
+                // Remember the emitted native view so the ticker stays quiet until it
                 // changes. A push landing between the sample above and
                 // this record only delays one frame (views are cumulative
                 // state, nothing is lost).
@@ -131,12 +191,13 @@ impl Engine {
             // A fresh page on a seeded-but-incomplete FX cache (boot with a
             // numbered rack) completes the params in the background instead of
             // waiting out the one-param-per-tick poller trickle.
-            if self.hydrating.load(Ordering::Acquire) != 0 || !self.fx_cache_complete() {
+            if live && (self.hydrating.load(Ordering::Acquire) != 0 || !self.fx_cache_complete()) {
                 self.kick_fill();
             }
             return ClientHandle {
                 id: id.clone(),
                 engine: Arc::clone(self),
+                runtime: tokio::runtime::Handle::try_current().ok(),
                 events: ClientMailbox::new(rx, tx, rt, queued),
             };
         }
@@ -163,18 +224,30 @@ impl Engine {
         if !attached {
             return;
         }
-        if self.active_drv().is_hardware() && !self.reads_suspended.load(Ordering::Acquire) {
+        if self.active_drv().is_hardware() && self.can_snapshot_desk() {
             // Explicit native resync is a generation boundary, unlike
             // ordinary push delivery. Hydrate within the existing 5s budget;
             // unknowns remain absent if that budget is spent.
+            let epoch = self.connection_gen.load(Ordering::Acquire);
+            let mut lease = self.key_listen.lock().await;
+            if epoch != self.connection_gen.load(Ordering::Acquire)
+                || !self.can_snapshot_desk()
+                || !self.has_client(client_id)
+            {
+                return;
+            }
+            self.finish_key_listen(&mut lease, None).await;
+            let handoff = self.live_edits.handoff().await;
             let generation = self.invalidate_connection();
+            drop(handoff);
             self.param_cache.write().unwrap().clear();
             for row in self.fx_cache.write().unwrap().iter_mut() {
                 row.params.clear();
             }
             self.hydrating.store(generation, Ordering::Release);
+            drop(lease);
             if let Err(error) = self.active_drv().refresh_streams().await {
-                eprintln!("engine: resume stream renewal failed: {error}");
+                openfader_core::diagnostic!("engine: resume stream renewal failed: {error}");
             }
             self.hydrate_initial(generation).await;
             let _ =
@@ -190,22 +263,26 @@ impl Engine {
         // what a fresh one does.
         let generation = self.connection_gen.load(Ordering::Acquire);
         let snapshot_started = Instant::now();
-        let state = self.state_message(None).await;
+        let live = self.can_snapshot_desk();
+        let (state, info, routing, masters) = self.desk_snapshot(live).await;
         let shows = self.shows_message();
         let roster = self.clients_message();
         let locks = self.locks_message();
         let caps = self.caps_message();
         let devices = self.devices_message();
-        let link = self.link_message_cached();
-        let info = self.info_message().await.ok();
         let scenes = self.scenes_message();
-        let routing = self.routing_message().await;
-        let masters = self.masters_snapshot().await;
-        let sync = self.sync_state.lock().unwrap();
-        if self.connection_gen.load(Ordering::Acquire) != generation {
+        let mut sync = self.sync_state.lock().unwrap();
+        if self.connection_gen.load(Ordering::Acquire) != generation
+            || self.can_snapshot_desk() != live
+        {
             return;
         }
-        let params = self.params_snapshot();
+        let link = self.link_message_cached();
+        let params = if live {
+            self.params_snapshot()
+        } else {
+            Vec::new()
+        };
         let fx = self.fx_message_cached();
         // Read-only native slots ride after the param plane (same position
         // as `attach`), before the epoch barrier.
@@ -213,8 +290,9 @@ impl Engine {
         for event in [state, shows, roster, locks, caps, devices, link]
             .into_iter()
             .chain(info)
-            .chain([scenes, fx, routing])
-            .chain(Self::partial_masters(&sync))
+            .chain([scenes, fx])
+            .chain(routing)
+            .chain(Self::partial_masters(&sync).filter(|_| live))
             .chain(masters)
             .chain(params)
             .chain(std::iter::once(native))
@@ -222,19 +300,72 @@ impl Engine {
             .chain(
                 sync.typed
                     .values()
-                    .filter(|event| !matches!(event, Event::Master { .. }))
+                    .filter(|event| live && !matches!(event, Event::Master { .. }))
                     .cloned(),
             )
             .chain(std::iter::once(Event::SyncEpoch { epoch: generation }))
-            .chain(self.destination_controls_message())
         {
-            self.unicast(
-                client_id,
-                self.reconcile_event(event, &sync, snapshot_started),
+            if let Some(event) = self.reconcile_event(event, &sync, snapshot_started) {
+                self.unicast(client_id, event);
+            }
+        }
+        if live {
+            self.publish_destination_controls(
+                &mut sync,
+                self.active_drv().destination_controls(),
+                Some((client_id, &self.clients.read().unwrap())),
             );
+            if let Some(frame) = self.group_mutes_message(generation) {
+                self.unicast(client_id, frame);
+            }
         }
         drop(sync);
         self.record_native_view();
+        self.publish_client_policy(client_id);
+    }
+
+    pub(super) fn publish_client_policy(&self, id: &str) {
+        if let Some(entry) = self.clients.read().unwrap().get(id) {
+            self.queue_client_policy(id, entry);
+        }
+    }
+
+    // Hold the clients lock through enqueue so no older hello/resync can
+    // overtake a policy replacement. Never put this frame on the shared bus.
+    fn queue_client_policy(&self, id: &str, entry: &ClientEntry) {
+        let policy = &entry.policy;
+        let role = match policy.role {
+            Role::Admin => "admin",
+            Role::Engineer => "engineer",
+            Role::Musician => "musician",
+        };
+        let allowed_strips = policy.allowed_strips.as_ref().map(|strips| {
+            let mut sorted: Vec<_> = strips.iter().copied().collect();
+            sorted.sort_unstable();
+            sorted
+        });
+        Self::push_to(
+            entry,
+            SharedEvent::new(Event::ClientPolicy {
+                id: id.to_owned(),
+                role: role.to_owned(),
+                allowed_strips,
+                allow_main: policy.allow_main,
+                allow_rename: policy.allow_rename,
+                allow_recall: policy.allow_recall,
+                allow_files: policy.allow_files,
+                max_fader: policy.max_fader,
+            }),
+        );
+        self.notify.notify_one();
+    }
+
+    /// Read under the same client lock used to replace the policy. A
+    /// disconnected client has no review authority, even at revision zero.
+    pub(super) fn client_policy_revision(&self, id: &str) -> Option<u64> {
+        let clients = self.clients.read().unwrap();
+        clients.get(id)?;
+        self.policy_revisions.read().unwrap().get(id).copied()
     }
 
     /// Replace a connected client's access policy (default: admin).
@@ -243,12 +374,42 @@ impl Engine {
     /// shared session; denied writes surface as unicast `error` events.
     /// Returns false when the client is unknown.
     pub fn set_client_policy(&self, id: &str, policy: Policy) -> bool {
-        match self.clients.write().unwrap().get_mut(id) {
-            Some(entry) => {
-                entry.policy = policy;
-                true
-            }
-            None => false,
+        let released = {
+            let mut clients = self.clients.write().unwrap();
+            let Some(entry) = clients.get_mut(id) else {
+                return false;
+            };
+            self.mix_drafts.revoke(id);
+            self.live_edits.interrupt_client(id, false);
+            self.feedback_eq.lock().unwrap().revoke(id, false);
+            *self
+                .policy_revisions
+                .write()
+                .unwrap()
+                .entry(id.to_owned())
+                .or_default() += 1;
+            self.monitor_groups.lock().unwrap().revoke(id);
+            entry.policy = policy;
+            self.queue_client_policy(id, entry);
+            let mut locks = self.locks.write().unwrap();
+            let before = locks.len();
+            locks.retain(|&ch, lock| {
+                if lock.holder != id
+                    || entry
+                        .policy
+                        .allow_direct_edit(StripId(ch), || self.active_drv().topology())
+                        .is_ok()
+                {
+                    return true;
+                }
+                self.feedback_eq.lock().unwrap().ownership_changed(ch);
+                false
+            });
+            before != locks.len()
+        };
+        if released {
+            self.broadcast(self.locks_message_inner());
         }
+        true
     }
 }

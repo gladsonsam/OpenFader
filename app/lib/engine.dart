@@ -5,6 +5,7 @@ export 'engine_protocol.dart';
 
 import 'dart:typed_data';
 
+import 'core/client_policy.dart';
 import 'core/master_updates.dart';
 import 'core/provider_diagnostics.dart';
 
@@ -13,6 +14,8 @@ import 'core/local_library.dart';
 import 'core/destination_controls.dart';
 import 'core/output_relationships.dart';
 import 'core/fx_presets.dart';
+import 'core/fx_edit.dart';
+export 'core/fx_edit.dart';
 export 'core/local_library.dart';
 export 'core/destination_controls.dart';
 export 'core/output_relationships.dart';
@@ -196,23 +199,32 @@ class NativeSnapshotsVm {
 /// the current selection: a null [ch] is a shared/global analyser feed.
 class AudioSpectrumFrame {
   final int? ch;
+  final int? priorityBase;
+  final int? selectorEpoch;
   final List<double> binsDb;
   final List<double> bandEdgesHz;
+  /// Optional sustained tone in this exact frame, never a demo or shared feed.
+  final int? feedbackCandidateBin;
+  final String? feedbackCandidateId;
   final String source;
   final String position;
   final int epoch;
   final DateTime receivedAt;
 
-  AudioSpectrumFrame._({
-    required this.ch,
-    required List<double> binsDb,
-    required List<double> bandEdgesHz,
-    required this.source,
-    required this.position,
-    required this.epoch,
-    required this.receivedAt,
-  }) : binsDb = List.unmodifiable(binsDb),
-       bandEdgesHz = List.unmodifiable(bandEdgesHz);
+  AudioSpectrumFrame._(
+      {required this.ch,
+      required this.priorityBase,
+      required this.selectorEpoch,
+      required List<double> binsDb,
+      required List<double> bandEdgesHz,
+      required this.feedbackCandidateBin,
+      required this.feedbackCandidateId,
+      required this.source,
+      required this.position,
+      required this.epoch,
+      required this.receivedAt})
+      : binsDb = List.unmodifiable(binsDb),
+        bandEdgesHz = List.unmodifiable(bandEdgesHz);
 
   static const maxBins = 1024;
   static const expiry = Duration(milliseconds: 1500);
@@ -228,6 +240,7 @@ class AudioSpectrumFrame {
   static AudioSpectrumFrame? fromJson(Map<String, dynamic> e) {
     final bins = e['bins_db'], edges = e['band_edges_hz'];
     final channel = e['ch'], epoch = e['epoch'];
+    final base = e['priority_base'], selector = e['selector_epoch'];
     final source = e['source'], position = e['position'];
     if (bins is! List ||
         bins.isEmpty ||
@@ -237,6 +250,8 @@ class AudioSpectrumFrame {
         epoch is! int ||
         epoch < 0 ||
         (channel != null && (channel is! int || channel < 0)) ||
+        (selector != null && (selector is! int || selector < 0 || selector > epoch)) ||
+        (base != null && (base is! int || base < 0 || selector == null || channel == null)) ||
         source is! String ||
         source.trim().isEmpty ||
         source == 'unavailable' ||
@@ -249,17 +264,35 @@ class AudioSpectrumFrame {
     for (var i = 1; i < frequencies.length; i++) {
       if (frequencies[i] <= frequencies[i - 1]) return null;
     }
+    final candidate = e['feedback_candidate_bin'];
+    final observation = e['feedback_candidate_id'];
+    final validCandidate = channel != null && base == null &&
+        position.trim().isNotEmpty &&
+        position.trim() != 'shared' &&
+        candidate is int &&
+        candidate >= 0 &&
+        candidate < bins.length;
     return AudioSpectrumFrame._(
-      ch: channel as int?,
-      binsDb: [for (final v in bins) (v as num).toDouble()],
-      bandEdgesHz: frequencies,
-      source: source.trim(),
-      position: position,
-      epoch: epoch,
-      receivedAt: DateTime.now(),
-    );
+        ch: channel as int?,
+        priorityBase: base as int?,
+        selectorEpoch: selector as int?,
+        binsDb: [for (final v in bins) (v as num).toDouble()],
+        bandEdgesHz: frequencies,
+        feedbackCandidateBin: validCandidate ? candidate : null,
+        feedbackCandidateId: validCandidate &&
+                observation is String &&
+                observation.length == 24
+            ? observation
+            : null,
+        source: source.trim(),
+        position: position,
+        epoch: epoch,
+        receivedAt: DateTime.now());
   }
 }
+
+/// Zero-based DCA strip indices and mute group indices holding a member.
+typedef GroupMuteSources = ({List<int> dcas, List<int> groups});
 
 /// One mixer strip as carried by the state event.
 class Strip {
@@ -483,18 +516,109 @@ class FxSlot {
   final String type;
   final bool on;
   final double level;
+  final String? returnMeter;
+  final String? controlTarget;
   final bool bypass;
   final String returnLabel;
   final Map<String, double> params;
-  FxSlot({
-    required this.slot,
-    required this.type,
-    this.on = true,
-    this.level = double.nan,
-    this.bypass = false,
-    this.returnLabel = '',
-    Map<String, double>? params,
-  }) : params = params ?? {};
+  final Object? guard;
+  bool get guarded => guard != null;
+
+  FxAlgorithm? get algorithm {
+    if (guard case {
+      'driver': final String driver,
+      'epoch': final int epoch,
+      'generation': final int generation,
+      'revision': final int revision,
+    }) {
+      if (driver.isEmpty ||
+          type.isEmpty ||
+          epoch < 0 ||
+          generation < 0 ||
+          revision < 0 ||
+          slot <= 0) {
+        return null;
+      }
+      return (
+        driver: driver,
+        epoch: epoch,
+        generation: generation,
+        slot: slot,
+        name: type,
+        revision: revision,
+      );
+    }
+    return null;
+  }
+
+  FxParameter? parameter(String id) {
+    final current = algorithm;
+    final value = params[id];
+    if (current == null ||
+        value == null ||
+        !value.isFinite ||
+        value < 0 ||
+        value > 1) {
+      return null;
+    }
+    if (guard case {'params': final Map revisions}) {
+      final revision = revisions[id];
+      if (revision is int && revision > 0) {
+        return (algorithm: current, id: id, revision: revision, value: value);
+      }
+    }
+    return null;
+  }
+
+  // Accept only a complete, one-to-one mapping from the current slot. Bank
+  // names, parameter order and similar labels cannot establish a pairing.
+  late final Map<String, String> _pairs = _readPairs();
+
+  Map<String, String> _readPairs() {
+    if (guard case {'pairs': final List pairs, 'scope_revision': final int s}) {
+      if (s < 0 || pairs.length * 2 != params.length) return const {};
+      final result = <String, String>{};
+      for (final pair in pairs) {
+        if (pair case [final String a, final String b]) {
+          if (a == b ||
+              result.containsKey(a) ||
+              result.containsKey(b) ||
+              parameter(a) == null ||
+              parameter(b) == null) {
+            return const {};
+          }
+          result[a] = b;
+          result[b] = a;
+        } else {
+          return const {};
+        }
+      }
+      return result;
+    }
+    return const {};
+  }
+
+  int? get pairScope =>
+      _pairs.isEmpty ? null : (guard as Map)['scope_revision'] as int;
+
+  FxPair? pairFor(String id) {
+    final peer = _pairs[id];
+    final other = peer == null ? null : parameter(peer);
+    return other == null ? null : (other: other, scopeRevision: pairScope!);
+  }
+
+  FxSlot(
+      {required this.slot,
+      required this.type,
+      this.on = true,
+      this.level = double.nan,
+      this.returnMeter,
+      this.controlTarget,
+      this.guard,
+      this.bypass = false,
+      this.returnLabel = '',
+      Map<String, double>? params})
+      : params = params ?? {};
 }
 
 /// Provider-advertised guarded processor applicability for exact strip keys.
@@ -511,6 +635,56 @@ class GuardedProcessorTargets {
 
 class EngineState {
   String clientId = '';
+  ClientPolicy? _clientPolicy;
+  bool _policyAware = false;
+  bool _waitingForHello = false;
+  bool _hostStateSeen = false;
+  ClientPolicy? get clientPolicy =>
+      _waitingForHello ? ClientPolicy.pending : _clientPolicy;
+
+  // A restarted host may reuse actor IDs and connection epochs. Its first
+  // snapshot belongs to a fresh actor even if the driver and ID are equal.
+  void beginHostSession({required bool replacement}) {
+    _waitingForHello = true;
+    _hostStateSeen = false;
+    if (!replacement) return;
+    clientId = '';
+    _syncEpoch = null;
+    awaitClientPolicy();
+    _resetDesk();
+    resetLocalLibraryStatus();
+    scenes = [];
+    shows = {};
+    devices = [];
+    deviceOperationComplete = null;
+  }
+
+  bool get _allStripsAllowed {
+    final policy = _clientPolicy;
+    return policy == null || policy.allowedStrips == null ||
+        strips.isNotEmpty && strips.every((s) => policy.allowsStrip(s.ch));
+  }
+
+  bool get serverSetupAllowed =>
+      clientPolicy == null ||
+      clientPolicy!.allowMain && clientPolicy!.allowRename &&
+          clientPolicy!.maxFader == 1 && _allStripsAllowed;
+
+  bool get serverNativeWriteAllowed =>
+      clientPolicy == null ||
+      clientPolicy!.allowMain && clientPolicy!.allowRecall &&
+          clientPolicy!.maxFader == 1 && _allStripsAllowed;
+
+  // The actor survives a desk switch. A new actor must supply its own
+  // permissions once a policy-capable host has been observed.
+  bool awaitClientPolicy() {
+    if (!_policyAware || identical(_clientPolicy, ClientPolicy.pending)) {
+      return false;
+    }
+    _clientPolicy = ClientPolicy.pending;
+    return true;
+  }
+
   String driver = 'sim';
   List<Strip> strips = [];
   List<GuardedProcessorTargets>? guardedProcessorTargets;
@@ -560,6 +734,7 @@ class EngineState {
 
   List<Map<String, dynamic>> topology = [];
   List<List<int>> stereoPairs = const [];
+  bool inputLinkPreview = false;
   Map<String, dynamic> routingCaps = {};
   List<Map<String, dynamic>> fxTypes = [];
   bool fxStateControls = false;
@@ -575,11 +750,16 @@ class EngineState {
   double? mainFader;
   bool? mainMuted;
   Set<int> solos = {};
+  // Button taps optimistically update solos. Follow uses received values only.
+  final Map<int, bool> _observedSolos = {};
+  bool? observedSolo(int ch) =>
+      valueKnown(ch, 'solo') ? _observedSolos[ch] : null;
   Map<int, Map<String, Object>> params = {};
   Map<String, List<double>> taps = {}; // tap name -> levels
   Map<int, List<double>> spectrum = {}; // legacy demo magnitudes only
   AudioSpectrumFrame? audioSpectrum;
   int? _audioSpectrumEpoch;
+  int? _retiredSelectorEpoch;
 
   /// Clear presentation without forgetting the source epoch watermark.
   void clearAudioSpectrum() {
@@ -591,6 +771,52 @@ class EngineState {
   Map<int, Map<String, double>> dynamicsMeters = {};
   Map<int, double> grGate = {};
   Map<int, double> grComp = {};
+  final _meterClock = Stopwatch()..start();
+  int _levelsAt = 0;
+  int _dynamicsAt = 0;
+  final _reductionAt = <int, int>{};
+  final _tapAt = <String, int>{};
+
+  // Partial rows stay partial; a missing processor is never set to zero.
+  void _acceptReduction(int ch, double? gate, double? comp) {
+    bool valid(double? v) => v != null && v.isFinite && v >= 0;
+    if (ch < 0 || !valid(gate) && !valid(comp)) return;
+    if (valid(gate)) grGate[ch] = gate!;
+    if (valid(comp)) grComp[ch] = comp!;
+    _reductionAt[ch] = _meterClock.elapsedMilliseconds;
+  }
+
+  /// Flat and GR frames carry no source timestamp. Expire each stream from
+  /// its last actual delivery, including when unrelated traffic continues.
+  void expireMeterSamples() {
+    final cutoff = _meterClock.elapsedMilliseconds -
+        OutputMeterSample.maxAge.inMilliseconds;
+    if (_levelsAt <= cutoff) meters.clear();
+    if (_dynamicsAt <= cutoff) dynamicsMeters.clear();
+    _reductionAt.removeWhere((ch, at) {
+      if (at > cutoff) return false;
+      grGate.remove(ch);
+      grComp.remove(ch);
+      return true;
+    });
+    _tapAt.removeWhere((tap, at) {
+      if (at > cutoff) return false;
+      taps.remove(tap);
+      return true;
+    });
+  }
+
+  void _clearMeterSamples() {
+    meters = [];
+    taps.clear();
+    _tapAt.clear();
+    _outputTelemetry.reset();
+    dynamicsMeters.clear();
+    grGate.clear();
+    grComp.clear();
+    _reductionAt.clear();
+  }
+
   final Map<int, double> automixGain = {};
   final Map<int, DateTime> _automixGainAt = {};
 
@@ -610,6 +836,8 @@ class EngineState {
   Map<int, bool> subgroupMuted = {};
   Map<int, bool> muteGroups = {};
   final Map<int, String> muteGroupNames = {};
+  final Map<int, GroupMuteSources> _groupMutes = {};
+  GroupMuteSources? groupMutesOf(int ch) => connected ? _groupMutes[ch] : null;
 
   String muteGroupLabel(int group) {
     final name = muteGroupNames[group]?.trim();
@@ -672,6 +900,7 @@ class EngineState {
   // Incremented when a desk session ends, including same-driver reconnects.
   int session = 0;
   int? _syncEpoch;
+  bool _waitingForEpochDriver = false;
   int? get syncEpoch => _syncEpoch;
   int nativeProofRevision = 0;
   bool inputProcessorGuard = false;
@@ -705,7 +934,34 @@ class EngineState {
       driver == 'sim' ? strips.isNotEmpty : linkState == 'connected';
 
   /// Discard values before a new connection, even to the same driver/IP.
-  void resetSession() {
+  void resetSession() => _resetDesk();
+
+  void _acceptDriver(String next) {
+    if (next != driver) {
+      // A provider snapshot may reach us after sync_epoch but before
+      // state/caps. It has already passed the new epoch check, and the
+      // next identical snapshot will be suppressed by the engine.
+      final keep = _waitingForEpochDriver;
+      final controls = destinationControls;
+      final relationships = outputRelationships;
+      final relationshipsValid = outputRelationshipsValid;
+      final factories = factoryFxPresets;
+      final resetTargets = fxResetTargets;
+      _resetDesk();
+      if (keep) {
+        destinationControls = controls;
+        outputRelationships = relationships;
+        outputRelationshipsValid = relationshipsValid;
+        factoryFxPresets = factories;
+        fxResetTargets = resetTargets;
+      }
+      driver = next;
+    }
+    _waitingForEpochDriver = false;
+  }
+
+  void _resetDesk() {
+    _waitingForEpochDriver = false;
     session++;
     _nativeSnapshots = null;
     _nativeSnapshotsCaps = null;
@@ -728,42 +984,36 @@ class EngineState {
     strips = [];
     topology = [];
     stereoPairs = const [];
+    inputLinkPreview = false;
     routingCaps = {};
     fxTypes = [];
     fxStateControls = false;
     clearSoloScope = null;
-    meters = [];
+    _clearMeterSamples();
     outputMeterTargets = const [];
-    _outputTelemetry.reset();
     params.clear();
-    taps.clear();
     spectrum.clear();
     audioSpectrum = null;
     _audioSpectrumEpoch = null;
+    _retiredSelectorEpoch = null;
     dynamicsMetersSupported = false;
     dynamicsMeterChannels = null;
-    dynamicsMeters.clear();
-    grGate.clear();
-    grComp.clear();
     automixGain.clear();
     _automixGainAt.clear();
-    busFaders.clear();
-    busMuted.clear();
-    subgroupFaders.clear();
-    subgroupMuted.clear();
+    _clearMasterValues();
     subgroupAssign.clear();
     muteGroupAssign.clear();
     muteGroups.clear();
     muteGroupNames.clear();
+    _groupMutes.clear();
     busCount = 0;
     muteGroupCount = 0;
     subgroupCount = 0;
     solos.clear();
+    _observedSolos.clear();
     locks.clear();
     fx = [];
     routing = [];
-    mainFader = null;
-    mainMuted = null;
     linkState = '';
     linkName = '';
     linkIp = '';
@@ -772,11 +1022,34 @@ class EngineState {
     error = '';
   }
 
+  void _clearMasterValues() {
+    mainFader = null;
+    mainMuted = null;
+    busFaders.clear();
+    busMuted.clear();
+    subgroupFaders.clear();
+    subgroupMuted.clear();
+    // A later caps or state frame reapplies cached strip aliases.
+    for (final family in topology) {
+      if (family['kind'] != 'main' && family['kind'] != 'bus') continue;
+      final first = (family['first'] as num?)?.toInt();
+      final count = (family['count'] as num?)?.toInt();
+      if (first == null || count == null) continue;
+      for (var ch = first; ch < first + count; ch++) {
+        for (final field in const ['fader', 'mute', 'muted']) {
+          knownValues[ch]?.remove(field);
+          params[ch]?.remove(field);
+        }
+      }
+    }
+  }
+
   void _applyStripValues(int ch, Map<String, Object> values) {
     _noteKnown(ch, values.keys);
     params.putIfAbsent(ch, () => {}).addAll(values);
     final solo = values['solo'];
     if (solo is bool) {
+      _observedSolos[ch] = solo;
       if (solo) {
         solos.add(ch);
       } else {
@@ -859,11 +1132,32 @@ class EngineState {
           }
           return false;
         }
-        resetSession();
+        _resetDesk();
+        _waitingForEpochDriver = true;
         return true;
       case 'you':
-        clientId = (e['id'] as String?) ?? clientId;
-        return false;
+        final id = e['id'];
+        if (id is! String || id.isEmpty || id == clientId) return false;
+        clientId = id;
+        return awaitClientPolicy();
+      case 'hello':
+        // The full catalogue and any private policy precede this ack on
+        // the host's ordered control lane, including on a legacy host.
+        if (!_waitingForHello || !_hostStateSeen || !capsReady ||
+            clientId.isEmpty || e['binary_meters'] is! bool) {
+          return false;
+        }
+        _waitingForHello = false;
+        return true;
+      case 'client_policy':
+        if (clientId.isEmpty || e['id'] != clientId) return false;
+        _policyAware = true;
+        final next = ClientPolicy.read(e);
+        if (identical(_clientPolicy, next) || _clientPolicy?.sameAs(next) == true) {
+          return false;
+        }
+        _clientPolicy = next;
+        return true;
       case 'destination_controls':
         final epoch = e['epoch'];
         final rows = e['controls'];
@@ -917,15 +1211,21 @@ class EngineState {
           return relationshipsChanged;
         }
         final controls = <DestinationControlVm>[];
-        for (final row in rows) {
+        final seen = <(String, String)>{};
+        var changed = rows.length != destinationControls.length;
+        for (var i = 0; i < rows.length; i++) {
+          final row = rows[i];
           if (row is! Map) return relationshipsChanged;
-          final control = DestinationControlVm.fromJson(epoch, row);
-          if (control == null ||
-              controls.any(
-                (c) => c.target == control.target && c.id == control.id,
-              )) {
+          final prior = i < destinationControls.length
+              ? destinationControls[i]
+              : null;
+          final control = prior != null && prior.matchesDescriptor(epoch, row)
+              ? prior
+              : DestinationControlVm.fromJson(epoch, row);
+          if (control == null || !seen.add((control.target, control.id))) {
             return relationshipsChanged;
           }
+          if (!identical(prior, control)) changed = true;
           controls.add(control);
         }
         if (resetTargets.any(
@@ -941,19 +1241,12 @@ class EngineState {
             !fxResetTargets.containsAll(resetTargets);
         fxResetTargets = Set.unmodifiable(resetTargets);
         factoryFxPresets = List.unmodifiable(factories);
-        if (!relationshipsChanged &&
-            !resetChanged &&
-            controls.length == destinationControls.length &&
-            Iterable.generate(controls.length)
-                .every((i) => controls[i] == destinationControls[i])) {
-          return false;
-        }
+        if (!relationshipsChanged && !resetChanged && !changed) return false;
         destinationControls = List.unmodifiable(controls);
         return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
-        if (nextDriver != driver) resetSession();
-        driver = nextDriver;
+        _acceptDriver(nextDriver);
         outputMeterTargets = List.unmodifiable([
           for (final target in (e['output_meter_targets'] as List? ?? const []))
             if (target is String) target,
@@ -987,6 +1280,10 @@ class EngineState {
         }
         final mf = e['main_fader'];
         if (mf is num) mainFader = mf.toDouble().clamp(0.0, 1.0);
+        if (_waitingForHello && clientId.isNotEmpty &&
+            e['driver'] is String && e['strips'] is List) {
+          _hostStateSeen = true;
+        }
         return true;
       case 'param':
         final ch = (e['ch'] as num?)?.toInt();
@@ -1026,8 +1323,7 @@ class EngineState {
         return true;
       case 'caps':
         final nextDriver = e['driver'] as String? ?? driver;
-        if (nextDriver != driver) resetSession();
-        driver = nextDriver;
+        _acceptDriver(nextDriver);
         capsReady = true;
         final factory = e['factory_processor_presets'];
         factoryProcessorPresets = factory is List
@@ -1164,6 +1460,7 @@ class EngineState {
           }
         }
         stereoPairs = validPairs ? List.unmodifiable(parsedPairs) : const [];
+        inputLinkPreview = validPairs && e['input_link_preview'] == true;
         final ps = e['params'];
         if (ps is List) {
           parameterMetadata = Map.unmodifiable({
@@ -1186,7 +1483,9 @@ class EngineState {
       case 'meters':
         final raw = (e['levels'] as List?) ?? const [];
         if (!connected && raw.isNotEmpty) return false;
-        meters = [for (final v in raw) ((v as num?) ?? 0.0).toDouble()];
+        if (raw.any((v) => v is! num || !v.isFinite)) return false;
+        meters = [for (final v in raw) (v as num).toDouble()];
+        _levelsAt = _meterClock.elapsedMilliseconds;
         return false; // meter frames ride notifiers, never rebuild
       case 'audio_spectrum':
         final epoch = e['epoch'];
@@ -1195,8 +1494,15 @@ class EngineState {
             (_audioSpectrumEpoch != null && epoch < _audioSpectrumEpoch!)) {
           return false;
         }
+        // A delayed solo frame can have a newer measurement number
+        // while still referring to the retired selector. Shared analyzers
+        // without a selector may resume within the same source epoch.
+        final selector = e['selector_epoch'];
+        if (selector is int && selector <= (_retiredSelectorEpoch ?? -1)) {
+          return false;
+        }
         _audioSpectrumEpoch = epoch;
-        audioSpectrum = AudioSpectrumFrame.fromJson(e);
+        audioSpectrum = connected ? AudioSpectrumFrame.fromJson(e) : null;
         return false; // measured frames ride their own presentation notifier
       case 'spectrum':
         final ch = (e['ch'] as num?)?.toInt();
@@ -1205,9 +1511,11 @@ class EngineState {
         spectrum[ch] = [for (final v in bins) ((v as num?) ?? 0.0).toDouble()];
         return false;
       case 'dynamics_meters':
+        _dynamicsAt = _meterClock.elapsedMilliseconds;
         for (final ch in dynamicsMeters.keys) {
           grGate.remove(ch);
           grComp.remove(ch);
+          _reductionAt.remove(ch);
         }
         dynamicsMeters.clear();
         for (final row in e['frames'] as List? ?? const []) {
@@ -1237,10 +1545,11 @@ class EngineState {
           }
           final ch = rawChannel.toInt();
           dynamicsMeters[ch] = values;
-          final gateReduction = values['gate_reduction'];
-          final compReduction = values['comp_reduction'];
-          if (gateReduction != null) grGate[ch] = gateReduction;
-          if (compReduction != null) grComp[ch] = compReduction;
+          _acceptReduction(
+            ch,
+            values['gate_reduction'],
+            values['comp_reduction'],
+          );
         }
         return false;
       case 'automix_gain':
@@ -1263,11 +1572,11 @@ class EngineState {
         }
         return false;
       case 'gr':
-        final ch = (e['ch'] as num?)?.toInt();
-        if (ch == null) return false;
+        final ch = e['ch'];
         final g = e['gate'], c = e['comp'];
-        if (g is num) grGate[ch] = g.toDouble();
-        if (c is num) grComp[ch] = c.toDouble();
+        if (ch is int && g is num && c is num) {
+          _acceptReduction(ch, g.toDouble(), c.toDouble());
+        }
         return false;
       case 'taps':
         final tap = e['tap'] as String?;
@@ -1275,6 +1584,7 @@ class EngineState {
         if (tap == null || raw is! List) return false;
         if (!connected && raw.isNotEmpty) return false;
         taps[tap] = [for (final v in raw) ((v as num?) ?? 0.0).toDouble()];
+        _tapAt[tap] = _meterClock.elapsedMilliseconds;
         return false;
       case 'bus':
         final b = (e['bus'] as num?)?.toInt();
@@ -1296,10 +1606,41 @@ class EngineState {
         if (ch == null || g == null) return false;
         subgroupAssign['$ch:$g'] = (e['member'] as bool?) ?? false;
         return true;
+      case 'group_mutes':
+        final epoch = e['epoch'];
+        if (epoch is! int || epoch != _syncEpoch) return false;
+        // A complete observation replaces every prior cause. Never infer
+        // an effective mute from optimistic assignments or master writes.
+        _groupMutes.clear();
+        final rows = e['rows'];
+        if (rows is! List) return true;
+        final next = <int, GroupMuteSources>{};
+        for (final row in rows) {
+          if (row is! Map) return true;
+          final ch = row['ch'], dcas = row['dcas'], groups = row['groups'];
+          if (ch is! int ||
+              ch < 0 ||
+              next.containsKey(ch) ||
+              dcas is! List ||
+              groups is! List ||
+              dcas.any((n) => n is! int || n < 0) ||
+              groups.any((n) => n is! int || n < 0)) {
+            return true;
+          }
+          next[ch] = (
+            dcas: List<int>.unmodifiable(dcas),
+            groups: List<int>.unmodifiable(groups),
+          );
+        }
+        _groupMutes.addAll(next);
+        return true;
       case 'mute_group':
-        final g = (e['group'] as num?)?.toInt();
-        if (g == null) return false;
-        muteGroups[g] = (e['muted'] as bool?) ?? false;
+        final g = e['group'];
+        if (g is! int || g < 0 || g >= muteGroupCount) return false;
+        final muted = e['muted'];
+        if (muted is! bool) return muteGroups.remove(g) != null;
+        if (muteGroups[g] == muted) return false;
+        muteGroups[g] = muted;
         return true;
       case 'master':
         return applyMasterFrame(this, e);
@@ -1324,9 +1665,11 @@ class EngineState {
         return true;
       case 'solo':
         final ch = (e['ch'] as num?)?.toInt();
-        if (ch == null) return false;
+        final solo = e['soloed'];
+        if (ch == null || solo is! bool) return false;
         _noteKnown(ch, ['solo']);
-        if ((e['soloed'] as bool?) ?? false) {
+        _observedSolos[ch] = solo;
+        if (solo) {
           solos.add(ch);
         } else {
           solos.remove(ch);
@@ -1394,11 +1737,16 @@ class EngineState {
             if (s is Map)
               FxSlot(
                 slot: (s['slot'] as num?)?.toInt() ?? 0,
+                guard: s['guard'],
                 type: (s['type'] as String?) ?? '',
                 on: (s['on'] as bool?) ?? true,
                 bypass: s['bypass'] as bool? ?? false,
                 returnLabel: s['ret_label'] as String? ?? '',
                 level: (s['level'] as num?)?.toDouble() ?? double.nan,
+                // Rack edits are sparse. Prefer the provider's live meter
+                // over the level held in this control snapshot.
+                returnMeter: s['return_meter'] as String?,
+                controlTarget: s['control_target'] as String?,
                 params: s['params'] is Map
                     ? {
                         for (final kv in (s['params'] as Map).entries)
@@ -1461,6 +1809,13 @@ class EngineState {
         ];
         return true;
       case 'link':
+        // A recovered transport has no proof of the master's current
+        // setting. Discard both pre-loss and mid-outage display samples.
+        if (linkState == 'reconnecting' || e['state'] == 'reconnecting') {
+          _clearMasterValues();
+          _retiredSelectorEpoch = _audioSpectrumEpoch;
+          clearAudioSpectrum();
+        }
         if (linkState == 'connected' && e['state'] != 'connected') {
           // Invalidate pending edits/dialog targets as soon as control health
           // is lost, before an optional reconnect establishes its new epoch.
@@ -1470,7 +1825,7 @@ class EngineState {
         linkState = (e['state'] as String?) ?? linkState;
         if (linkState != 'connected') {
           _nativeSnapshots = null;
-          _outputTelemetry.reset();
+          if (!connected) _clearMeterSamples();
         }
         linkName = (e['name'] as String?) ?? linkName;
         return true;
@@ -1499,15 +1854,14 @@ class EngineState {
     switch (f.kind) {
       case 'meters':
         meters = List.of(f.levels);
+        _levelsAt = _meterClock.elapsedMilliseconds;
         break;
       case 'gr':
-        if (f.ch >= 0) {
-          grGate[f.ch] = f.gate;
-          grComp[f.ch] = f.comp;
-        }
+        _acceptReduction(f.ch, f.gate, f.comp);
         break;
       case 'taps':
         taps[f.tap] = List.of(f.levels);
+        _tapAt[f.tap] = _meterClock.elapsedMilliseconds;
         break;
     }
   }

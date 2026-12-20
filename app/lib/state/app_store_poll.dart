@@ -11,6 +11,7 @@ mixin _AppStorePoll on _AppStoreContext {
   /// Engine wall-clock (ms) of the last poll batch carrying any engine
   /// frames (control or meters). Meters stream at ~20 Hz on a live link,
   /// so staleness here is a reliable dead-link signal for resume verdicts.
+  int? _hostSession;
   double _lastTrafficMs = 0;
   double get lastTrafficMs => _lastTrafficMs;
 
@@ -52,6 +53,19 @@ mixin _AppStorePoll on _AppStoreContext {
     }
     _pollLibrary(now);
     _pollNativeLibrary(now);
+    _pollRouteStep(now);
+    _pollInputLink(now);
+    _pollMixDraft();
+    _pollMixCopy(now);
+    _pollLayerAction(now);
+    _pollLocalGroups();
+    _pollMonitorGroup(now);
+    _pollSendTaps(now);
+    _pollSceneFiles(now);
+    _pollLan(now);
+    _pollMixerName(now);
+    _pollFeedbackEq(now);
+    _pollGain();
     _pollPresetRecalls(now);
     final expired = ps.sweepPending(_maps.pending, now, ps.confirmTimeoutMs);
     if (expired.isNotEmpty) {
@@ -100,6 +114,8 @@ mixin _AppStorePoll on _AppStoreContext {
     try {
       frames = await _api.poll(_clientId, 512);
     } catch (e) {
+      _cancelEqGesture();
+      _interruptFxEdits();
       _stopPresetRecalls('Could not read mixer confirmations: $e');
       _interruptAssignmentEdit(
           'Connection lost. The assignment result is uncertain.');
@@ -115,6 +131,21 @@ mixin _AppStorePoll on _AppStoreContext {
     // Master frames update separate output maps. Strip frames also carry a
     // channel, so repeated echoes in this drain need just one refresh each.
     final touchedStrips = <int>{};
+    final transport = _api;
+    if (transport is SessionEngineApi &&
+        transport.polledSession != _hostSession) {
+      final replacement = _hostSession != null;
+      _hostSession = transport.polledSession;
+      engine.beginHostSession(replacement: replacement);
+      if (replacement) {
+        _clearSessionValues();
+        // Replies from the previous socket cannot resolve this attachment.
+        _libraryRequests.clear();
+        _libraryRecalls.clear();
+        _libraryGeneration++;
+      }
+      dirty = true;
+    }
     var controlsTouched = false;
     if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
@@ -140,8 +171,80 @@ mixin _AppStorePoll on _AppStoreContext {
             if (e['type'] == 'audio_spectrum') _syncSpectrum();
             continue;
         }
+        if (e['type'] == 'route_step_result') {
+          _receiveRouteStep(e);
+          continue;
+        }
+        if (e['type'] == 'input_link_result') {
+          _receiveInputLink(e);
+          continue;
+        }
+        if (e['type'] == 'mix_draft_result') {
+          _receiveMixDraft(e);
+          continue;
+        }
+        if (e['type'] == 'mix_copy_result') {
+          _receiveMixCopy(e);
+          continue;
+        }
+        if (e['type'] == 'layer_action_result') {
+          _receiveLayerAction(e);
+          continue;
+        }
+        if (e['type'] == 'send_tap_batch_result') {
+          _receiveSendTaps(e);
+          continue;
+        }
+        if (e['type'] == 'local_group_result' ||
+            e['type'] == 'processor_group_result') {
+          _receiveLocalGroup(e);
+          continue;
+        }
+        if (e['type'] == 'monitor_group_result') {
+          _receiveMonitorGroup(e);
+          continue;
+        }
+        if (e['type'] == 'scene_file_result') {
+          _receiveSceneFile(e);
+          continue;
+        }
+        if (e['type'] == 'mixer_name_result') {
+          _receiveMixerName(e);
+          continue;
+        }
+        if (e['type'] == 'spectrum_target_result') {
+          if (_receiveSpectrumTarget(e)) dirty = true;
+          continue;
+        }
+        if (e['type'] == 'feedback_eq_result') {
+          _receiveFeedbackEq(e);
+          continue;
+        }
+        if (e['type'] == 'gain_compensation_result') {
+          if (_receiveGain(e)) dirty = true;
+          continue;
+        }
+        if (e['type'] == 'fx_param_result' || e['type'] == 'fx_type_result') {
+          _receiveFxResult(e);
+          continue;
+        }
+        if (e['type'] == 'lan_result') {
+          _receiveLan(e);
+          continue;
+        }
         final previousSession = engine.session;
+        final interrupted = e['type'] == 'link' &&
+            e['state'] == 'reconnecting' &&
+            engine.connected &&
+            engine.capsReady &&
+            engine.syncEpoch != null &&
+            engine.linkIp.isNotEmpty &&
+            engine.linkIp == e['ip'];
+        if (e['type'] == 'error') _errorRevision++;
+        if (_observeScopedSend(e)) continue;
         final controlOnly = _controlOnlyFrame(e);
+        final previousMixerName = engine.linkName;
+        final previousPolicy = engine.clientPolicy;
         var frameDirty = engine.applyFrame(e);
         if (e['type'] == 'native_controls_invalidated' && frameDirty) {
           const reason = 'Console settings changed. Reopen this control.';
@@ -155,6 +258,18 @@ mixin _AppStorePoll on _AppStoreContext {
           _presetVerifiedFields.clear();
           _confirmedFader.clear();
           _confirmedMute.clear();
+        }
+        if (transport is SessionEngineApi &&
+            e['type'] == 'hello' && frameDirty) {
+          // Never release a delayed edit at the permission boundary.
+          _invalidateAccess();
+          transport.confirmSession(_hostSession!);
+          if (engine.localLibrary == null) refreshLocalLibrary();
+        } else if (!identical(previousPolicy, engine.clientPolicy)) {
+          _invalidateAccess();
+        }
+        if (e['type'] == 'link' && engine.linkName != previousMixerName) {
+          _observeMixerNameChange();
         }
         if (e['type'] == 'caps') _observeInputPresetCatalogue();
         _observeOutputProcessingContext();
@@ -171,7 +286,10 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveNativeLibrary(e);
           frameDirty = true;
         }
-        if (e['type'] == 'local_library_result') {
+        if (e['type'] == 'local_library_recall_result') {
+          _receiveLibraryRecall(e);
+          frameDirty = true;
+        } else if (e['type'] == 'local_library_result') {
           _receiveLibraryResult(e);
           frameDirty = true;
         } else if (e['type'] == 'local_library_status' &&
@@ -187,14 +305,25 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveForgetSavedMixersResult(e);
         }
         if (previousSession != engine.session) {
-          _clearSessionValues();
+          _clearSessionValues(keepView: interrupted);
           dirty = true;
         }
         _receiveAssignmentEvent(e);
         _confirmEcho(e);
+        if (_observeMixCopy(e)) dirty = true;
+        if (frameDirty) _observeGain();
+        // A value may change and return in the same poll batch.
+        _observeLayerValues(e);
+        _observeGainFader(e);
+        if (frameDirty || controlOnly) _musicianTargets.observe();
+        if (_panMotions.isNotEmpty) {
+          for (final motion in _panMotions.values.toList()) {
+            motion.observe(e);
+          }
+        }
+        _observeEqGesture(e);
         if (e['type'] == 'error') {
-          _engineErrorAt
- = DateTime.now();
+          _engineErrorAt = DateTime.now();
           _stopPresetRecalls(
               'The mixer reported an error during recall: ${e['message'] ?? 'Unknown error'}. '
               'The last setting may have changed; its result is uncertain.');
@@ -233,6 +362,13 @@ mixin _AppStorePoll on _AppStoreContext {
       dirty = true;
     }
     _pollLibrary(_nowMs());
+    if (_expireSpectrumRequest(now)) dirty = true;
+    _pollScopedSends();
+    _pollFxEdits();
+    for (final motion in _panMotions.values.toList()) {
+      motion.settle();
+    }
+    _pollEqGesture();
     _pollPresetRecalls(_nowMs());
     _trackEngineError();
     // A successful poll carrying control traffic clears a stale transport
@@ -242,6 +378,7 @@ mixin _AppStorePoll on _AppStoreContext {
       _transportErrorAt = null;
       dirty = true;
     }
+    _pollGainFaders();
     if (_online && engine.strips.isNotEmpty) {
       _demo = engine.driver == 'sim';
     }
@@ -281,16 +418,24 @@ mixin _AppStorePoll on _AppStoreContext {
   static final _sendHotField = RegExp(r'^send[1-9]\d*_(pan|level)$');
 
   bool _isHotControlField(String field) =>
-      _stripControlFields.contains(field) || _sendHotField.hasMatch(field);
+      _stripControlFields.contains(field) ||
+      (_gainFadersActive && field == 'gain') ||
+      _sendHotField.hasMatch(field);
 
   bool _controlOnlyFrame(Map<String, dynamic> e) {
     switch (e['type']) {
+      case 'group_mutes':
+        return true;
       case 'param':
         final field = e['field'] as String?;
+        if (field == 'mute' || field == 'muted') _busRowsCache = null;
         return field != null && _isHotControlField(field);
       case 'params':
         final values = e['values'];
         if (values is! Map || values.isEmpty) return false;
+        if (values.containsKey('mute') || values.containsKey('muted')) {
+          _busRowsCache = null;
+        }
         return values.keys.every((k) => k is String && _isHotControlField(k));
       case 'master':
       case 'main':
@@ -323,7 +468,6 @@ mixin _AppStorePoll on _AppStoreContext {
         final v = e['value'];
         if (ch == null || field == null || v == null) return;
         final pv = v as ps.ParamValue;
-        ps.confirmInto(_maps.pending, ps.pendingKey(ch, field), pv);
         ps.applyParams(_maps, ch, {field: pv});
         final verified = _recordParameterAuthority(e, ch, field);
         if (verified || e['authority'] == 'accepted') {
@@ -352,7 +496,6 @@ mixin _AppStorePoll on _AppStoreContext {
         final mute = pv['mute'] ?? pv['muted'];
         if (mute is bool) _confirmedMute[ch] = mute;
         for (final kv in pv.entries) {
-          ps.confirmInto(_maps.pending, ps.pendingKey(ch, kv.key), kv.value);
           final verified = _recordParameterAuthority(e, ch, kv.key);
           final authority = e['authority'];
           if (verified ||
@@ -375,12 +518,9 @@ mixin _AppStorePoll on _AppStoreContext {
           });
           if (f is num) {
             _confirmedFader[ch] = f.toDouble();
-            ps.confirmInto(
-                _maps.pending, ps.pendingKey(ch, 'fader'), f.toDouble());
           }
           if (m is bool) {
             _confirmedMute[ch] = m;
-            ps.confirmInto(_maps.pending, ps.pendingKey(ch, 'mute'), m);
           }
         }
         _invalidateDerived();

@@ -61,8 +61,13 @@ pub struct DestinationControl {
     /// This numeric control accepts a tapped period in ms/s, or a tempo
     /// in BPM. Providers opt in only where tapping is supported.
     pub tap_tempo: bool,
-    /// Explicit provider opt-in to local press/release semantics. `talkback`
-    /// uses binary 0/1 and requires a verified guarded-write receipt.
+    /// Explicit provider opt-in to control interactions. `talkback` and
+    /// `insert_power` are separate verified 0/1 switches. `insert_source`
+    /// is a selector only. `insert_source_pairs` presents the unassigned
+    /// choice first, followed by adjacent pairs of independent choices.
+    /// `tap_mute_pairs` presents each tap immediately before its mute-aware
+    /// variant. An odd final choice is standalone. Only the advertised
+    /// choice values are valid writes, never the index or a separate mute.
     pub gesture: Option<&'static str>,
     pub choices: Vec<DestinationChoice>,
     pub range: Option<DestinationRange>,

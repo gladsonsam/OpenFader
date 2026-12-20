@@ -45,7 +45,7 @@ impl Engine {
         self.fx_refill_requested.store(true, Ordering::Release);
     }
 
-    fn invalidate_preamp(&self, ch: u16, received: Instant, source: bool) {
+    fn invalidate_preamp(&self, ch: u16, received: Instant, source: bool, keep_source: bool) {
         let candidates = self.active_drv().preamp_invalidation_fields(source);
         let mut fields = Vec::new();
         {
@@ -55,6 +55,9 @@ impl Engine {
             }
             let mut cache = self.param_cache.write().unwrap();
             for &field in candidates {
+                if keep_source && field == "source" {
+                    continue;
+                }
                 let field = field.to_string();
                 let key = (ch, field.clone());
                 if sync
@@ -80,14 +83,18 @@ impl Engine {
         }
         let driver = self.active_driver();
         {
-            let mut queue = self.focus_queue.write().unwrap();
+            let mut failures = self.read_failures.write().unwrap();
             for field in &fields {
-                if !queue
-                    .iter()
-                    .any(|(d, s, p, _)| d == &driver && *s == ch && p == field)
-                {
-                    queue.push_front((driver.clone(), ch, field.clone(), String::new()));
-                }
+                failures.remove(&(driver.clone(), ch, field.clone()));
+            }
+        }
+        {
+            let mut queue = self.focus_queue.write().unwrap();
+            // Promote an outstanding initial-fill read instead of leaving
+            // this channel's new source behind an entire catalogue sweep.
+            queue.retain(|(d, s, p, _)| d != &driver || *s != ch || !fields.contains(p));
+            for field in fields.iter().rev() {
+                queue.push_front((driver.clone(), ch, field.clone(), String::new()));
             }
         }
         self.broadcast(Event::ParamInvalidated { ch, fields });
@@ -140,31 +147,34 @@ impl Engine {
             self.fx_tick.store(0, Ordering::Release);
             return;
         }
+        if param == "_fx_editor" {
+            // This provider publishes the values and the edit revisions as
+            // one observation, including invalidation without a value change.
+            if self.active_drv().guarded_fx_parameters() {
+                self.broadcast(self.fx_message_cached());
+            }
+            return;
+        }
+        if param == "_routing_dirty" {
+            self.routing_dirty.store(true, Ordering::Release);
+            return;
+        }
         if param == "_preamp_dirty" || param == "_preamp_routes_dirty" {
             let count = self.active_drv().preamp_invalidation_count();
             if count == 0 {
                 return;
             }
             if ch == u16::MAX {
-                for strip in 0..count.min(u16::MAX as usize) as u16 {
-                    self.invalidate_preamp(strip, received, param == "_preamp_routes_dirty");
+                let visible = self.visible.read().unwrap().clone();
+                let mut strips = (0..count.min(u16::MAX as usize) as u16).collect::<Vec<_>>();
+                strips.sort_by_key(|s| visible.iter().position(|v| v == s).unwrap_or(usize::MAX));
+                for strip in strips.into_iter().rev() {
+                    self.invalidate_preamp(strip, received, param == "_preamp_routes_dirty", false);
                 }
             } else if usize::from(ch) < count {
-                self.invalidate_preamp(ch, received, true);
+                self.invalidate_preamp(ch, received, true, false);
             }
             return;
-        }
-        if param == "source" && self.active_drv().preamp_invalidation_count() > 0 {
-            let previous = self
-                .param_cache
-                .read()
-                .unwrap()
-                .get(&ch)
-                .and_then(|values| values.get("source"))
-                .cloned();
-            if previous.is_some_and(|old| old != param_value_json(pv)) {
-                self.invalidate_preamp(ch, received, true);
-            }
         }
         if param == "_sync_dirty" {
             if let ParamValue::Text(suffix) = pv {
@@ -208,10 +218,21 @@ impl Engine {
         if received < sync.epoch || query_started.is_some_and(|started| started < sync.epoch) {
             return;
         }
+        let (ch, param) = sync.master_recovery.as_ref()
+            .and_then(|masters| masters.canonical(ch, param))
+            .unwrap_or((ch, param));
         let key = (ch, param.to_string());
         if let Some((last, _)) = sync.received.get(&key) {
             if *last > query_started.unwrap_or(received) {
                 return;
+            }
+        }
+        let mut master = None;
+        if let Some(masters) = &mut sync.master_recovery {
+            match masters.observe(ch, param, pv, received, query_started) {
+                Err(()) => return,
+                Ok(Some((index, id))) => master = self.group_update_event(index, &id, pv),
+                Ok(None) => {}
             }
         }
         sync.revision += 1;
@@ -258,20 +279,33 @@ impl Engine {
                 }
             };
             drop(cache);
-            if changed {
+            if changed && !self.active_drv().guarded_fx_parameters() {
                 self.broadcast(self.fx_message_cached());
             }
             return;
         }
         let v = param_value_json(pv);
+        // A stale query must not invalidate a newer route. Once admitted,
+        // retain this source and invalidate only its dependent observations.
+        let source_changed = param == "source"
+            && self.active_drv().preamp_invalidation_count() > 0
+            && self.param_cache.read().unwrap().get(&ch)
+                .and_then(|values| values.get("source"))
+                .is_some_and(|old| *old != v);
         let changed = cache_store(&mut self.param_cache.write().unwrap(), ch, param, v.clone());
         if changed && self.active_drv().routing_param_ids().contains(&param) {
             self.routing_dirty.store(true, Ordering::Release);
         }
         let event = self.group_update_event(ch, param, pv);
         if let Some(event) = event {
-            sync.typed.insert(format!("{ch}/{param}"), event.clone());
+            let known = sync
+                .typed
+                .insert(format!("{ch}/{param}"), event.clone())
+                .is_some();
             if changed {
+                if known || matches!(pv, ParamValue::Bool(true)) {
+                    self.refresh_group_mutes(ch, param, false);
+                }
                 self.broadcast(event);
             }
             return;
@@ -294,12 +328,25 @@ impl Engine {
                 authority,
             });
         }
+        if source_changed {
+            drop(sync);
+            self.invalidate_preamp(ch, received, true, true);
+            return;
+        }
         // Main/bus library mirrors must follow exactly the same canonical cache.
         if matches!(param, "fader" | "mute") {
             let cache = self.param_cache.read().unwrap();
             let values = cache.get(&ch);
             let pair = values
                 .and_then(|v| Some((v.get("fader")?.as_f64()? as f32, v.get("mute")?.as_bool()?)));
+            // A master may recover one field at a time. Replay the partial
+            // reading, too, for an attach racing the recovery barrier.
+            if let Some(event) = master {
+                sync.typed.insert(format!("master/{ch}/{param}"), event.clone());
+                if changed && pair.is_none() {
+                    self.broadcast(event);
+                }
+            }
             if let Some((fader, muted)) = pair {
                 let topo = self.driver_topology(&self.active_driver());
                 if let Some(fam) = topo
@@ -332,12 +379,25 @@ impl Engine {
         }
     }
 
+    pub(super) fn broadcast_reconciled(&self, event: Event, sync: &SyncState, started: Instant) {
+        if let Some(event) = self.reconcile_event(event, sync, started) {
+            self.broadcast(event);
+        }
+    }
+
     pub(super) fn reconcile_event(
         &self,
         mut event: Event,
         sync: &SyncState,
         started: Instant,
-    ) -> Event {
+    ) -> Option<Event> {
+        // Initial and command snapshots may have sampled a label before a
+        // verified peer rename. Publish the current identity under the barrier.
+        match event {
+            Event::Link { .. } => return Some(self.link_message_cached()),
+            Event::Devices { .. } => return Some(self.devices_message()),
+            _ => {}
+        }
         let cache = self.param_cache.read().unwrap();
         let fresh = |ch: u16, id: &str| {
             sync.received
@@ -348,20 +408,6 @@ impl Engine {
         };
         self.reconcile_group_event(&mut event, &fresh);
         match &mut event {
-            Event::DestinationControls {
-                output_relationships,
-                epoch,
-                controls,
-                factory_fx_presets,
-                fx_reset_targets,
-            } => {
-                if *epoch == self.connection_gen.load(Ordering::Acquire) {
-                    *output_relationships = self.active_drv().output_relationships();
-                    *controls = Self::destination_rows(&self.active_drv().destination_controls());
-                    *factory_fx_presets = self.active_drv().factory_fx_presets();
-                    *fx_reset_targets = self.active_drv().fx_reset_targets();
-                }
-            }
             Event::State {
                 strips, main_fader, ..
             } => {
@@ -457,11 +503,14 @@ impl Engine {
             }
             Event::Fx { .. } => {
                 drop(cache);
-                return self.fx_message_cached();
+                return Some(self.fx_message_cached());
             }
             _ => {}
         }
-        event
+        if sync.master_recovery.as_ref().is_some_and(|m| !m.filter(&mut event, started)) {
+            return None;
+        }
+        Some(event)
     }
 }
 

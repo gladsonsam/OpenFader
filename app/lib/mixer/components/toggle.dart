@@ -9,6 +9,7 @@ import '../design.dart';
 import '../../ui/motion.dart';
 import '../../ui/controls/console_key.dart';
 import '../../design.dart';
+import 'banks.dart' show mixerSoloAction;
 
 /// Which live state a [MixerToggleCell] binds to. Both kinds share the same
 /// readiness gate, touch target and semantic toggle contract.
@@ -41,26 +42,37 @@ class MixerToggleCell extends StatelessWidget {
     final fontSize = visualHeight >= AppDesign.actionLargeHeight
         ? AppDesign.rowLabel
         : AppDesign.body;
+    // A tap that lands after a mix or page switch must not act on the new
+    // occupant of this slot.
+    final layer = controller.stripLayer;
+    bool current() =>
+        controller.onStripLayer(layer) && personalMixValid?.call() != false;
     switch (kind) {
       case MixerToggleKind.mute:
-        return ValueListenableBuilder<bool>(
-          valueListenable: controller.muteNoteOf(chIndex, isMaster),
-          builder: (context, muted, _) => MixerToggle(
-            label: 'Mute',
+        final muteNote = controller.muteNoteOf(chIndex, isMaster);
+        final groupNote = controller.store.controlGroupNoteOf(
+          isMaster ? -1 : chIndex ?? -1,
+        );
+        return ListenableBuilder(
+          listenable: Listenable.merge([muteNote, groupNote]),
+          builder: (context, _) => MixerToggle(
+            key: ValueKey(layer),
+            label: !isMaster && controller.store.sendsOnFaders
+                ? 'Ch mute'
+                : 'Mute',
             unavailableReason: ready & 2 != 0 ? null : 'Mute unavailable',
+            mutedBy: groupNote.value.mutedBy,
             visualHeight: visualHeight,
             fontSize: fontSize,
             channelName: isMaster || controller.sendsOnFadersBusName == null
                 ? ch.name
                 : '${ch.name} send to ${controller.sendsOnFadersBusName}',
-            on: ready & 2 != 0 && muted,
+            on: ready & 2 != 0 && muteNote.value,
             activeColor: ConsolePalette.of(context).mute,
             activeForeground: ConsolePalette.of(context).onDanger,
             onPressed: ready & 2 != 0
                 ? () {
-                    if (personalMixValid?.call() != false) {
-                      controller.toggleMute(ch);
-                    }
+                    if (current()) controller.toggleMute(ch, guard: current);
                   }
                 : null,
           ),
@@ -71,15 +83,25 @@ class MixerToggleCell extends StatelessWidget {
             isMaster ? -1 : (chIndex ?? -1),
           ),
           builder: (context, solo, _) => MixerToggle(
+            key: ValueKey(layer),
             label: 'Solo',
-            unavailableReason: ready & 8 != 0 ? null : 'Solo unavailable',
+            unavailableReason: ready & 8 != 0
+                ? null
+                : controller.store.soloUnavailableReason(
+                    isMaster ? -1 : chIndex ?? -1,
+                  ),
             visualHeight: visualHeight,
             fontSize: fontSize,
             channelName: ch.name,
-            on: ready & 8 != 0 && solo,
+            // Active monitoring remains visible to observers.
+            on: solo,
             activeColor: ConsolePalette.of(context).solo,
             activeForeground: ConsolePalette.of(context).onSolo,
-            onPressed: ready & 8 != 0 ? () => controller.toggleSolo(ch) : null,
+            onPressed: ready & 8 != 0
+                ? () {
+                    if (current()) mixerSoloAction(context, controller, ch);
+                  }
+                : null,
           ),
         );
     }
@@ -91,6 +113,7 @@ class MixerToggleCell extends StatelessWidget {
 class MixerToggle extends StatelessWidget {
   final String label, channelName;
   final String? unavailableReason;
+  final String? mutedBy;
   final bool on;
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
@@ -100,12 +123,14 @@ class MixerToggle extends StatelessWidget {
       required this.label,
       required this.channelName,
       this.unavailableReason,
+      this.mutedBy,
       required this.on,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
       required this.activeColor,
       required this.activeForeground,
       required this.onPressed});
+
   @override
   Widget build(BuildContext context) => Semantics(
       button: true,
@@ -114,10 +139,13 @@ class MixerToggle extends StatelessWidget {
       enabled: onPressed != null,
       onTap: onPressed,
       toggled: on,
-      label:
-          '$channelName $label${unavailableReason == null ? '' : ', $unavailableReason'}',
+      label: [
+        mutedBy == null ? '$channelName $label' : '$channelName local mute',
+        ?unavailableReason,
+        ?mutedBy,
+      ].join(', '),
       child: Tooltip(
-          message: unavailableReason ?? '$label $channelName',
+          message: mutedBy ?? unavailableReason ?? '$label $channelName',
           child: ConsolePressFeedback(
               enabled: onPressed != null,
               child: SizedBox(
@@ -131,7 +159,7 @@ class MixerToggle extends StatelessWidget {
                                 ? RubberKeySkin.filled(
                                     p, activeColor, activeForeground)
                                 : RubberKeySkin.off(p);
-                            return TextButton(
+                            return _markGroup(TextButton(
                               onPressed: onPressed,
                               style: TextButton.styleFrom(
                                       backgroundColor: Colors.transparent,
@@ -182,6 +210,22 @@ class MixerToggle extends StatelessWidget {
                                   ExcludeSemantics(
                                       child: Text(label,
                                           maxLines: 1,
-                                          overflow: TextOverflow.ellipsis)));
+                                          overflow: TextOverflow.ellipsis))));
                           }))))));
+
+  Widget _markGroup(Widget button) {
+    if (mutedBy == null) return button;
+    return Stack(children: [
+      button,
+      Positioned(
+          top: 4,
+          right: 4,
+          child: IgnorePointer(
+              child: DecoratedBox(
+                  decoration: BoxDecoration(
+                      color: on ? activeForeground : activeColor,
+                      shape: BoxShape.circle),
+                  child: const SizedBox.square(dimension: 7)))),
+    ]);
+  }
 }
