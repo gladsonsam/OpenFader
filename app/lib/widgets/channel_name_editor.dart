@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -7,15 +8,16 @@ import 'package:flutter/semantics.dart';
 
 import '../core/channel_clipboard.dart';
 import '../core/channel_name.dart';
+import '../core/channel_preset_store.dart' show ChannelPresetStore;
 import '../core/processor_presets.dart';
 import '../ui/console.dart';
+import 'channel_preset_library.dart';
 import 'channel_symbol.dart';
 
-String _identityLabel(ChannelNameTarget target) =>
-    target.label ??
-    (target.key.startsWith('bus/')
-        ? 'Bus ${int.tryParse(target.key.split('/').last) ?? target.key}'
-        : 'Channel ${target.channel + 1}');
+String _identityLabel(ChannelNameTarget target) => target.label ?? target.key;
+
+String _pairLabel(Iterable<ChannelNameTarget> pair) =>
+    pair.map((t) => t.compactLabel ?? _identityLabel(t)).join(' + ');
 
 Future<void> showChannelNameEditor(
     BuildContext context, ChannelNameStore store, ChannelNameTarget target,
@@ -54,6 +56,7 @@ enum _ChannelPage {
   assign,
   more,
   presets,
+  channelPresets,
   library,
   preset,
   presetName,
@@ -94,15 +97,20 @@ class _NameEditorState extends State<_NameEditor> {
   String? _nameError, _status;
   String _infoTitle = '', _infoText = '';
   String _confirmTitle = '', _confirmText = '', _confirmAction = '';
+  ChannelProcessingPaste? _processingReview;
+  ChannelLinkReview? _linkReview;
+  bool _readingPair = false;
   Completer<bool>? _confirmation;
   double? _appearanceValue;
   final _iconSearch = TextEditingController();
   bool _allIcons = false;
   ChannelIconSelection get _iconSelection => widget.store.iconForChannel(widget.target);
+  ({Object context, bool paired})? _nameContext, _colorContext;
   ProcessorPresetTarget? _presetTarget;
   ProcessorPreset? _preset;
   bool _renamingPreset = false, _libraryLoaded = false;
   List<ProcessorPreset> _library = const [];
+  GlobalKey<ChannelPresetPanelState>? _panel;
 
   _ChannelPage get _page => _history.last;
   InputProcessorPresetStore get _presetStore =>
@@ -122,6 +130,10 @@ class _NameEditorState extends State<_NameEditor> {
 
   void _back() {
     if (_pending || _history.length == 1) return;
+    if (_page == _ChannelPage.channelPresets &&
+        _panel?.currentState?.back() == true) {
+      return;
+    }
     if (_page == _ChannelPage.confirm) {
       _resolveConfirmation(false);
       return;
@@ -164,15 +176,18 @@ class _NameEditorState extends State<_NameEditor> {
     try {
       await action();
     } catch (error) {
-      _message('$error', error: true);
+      _message(error is StateError ? error.message : error.toString(), error: true);
     } finally {
       if (mounted) setState(() => _pending = false);
     }
   }
 
-  Future<bool> _confirm(String title, String message, String action) {
+  Future<bool> _confirm(String title, String message, String action,
+      {ChannelProcessingPaste? review, ChannelLinkReview? pair}) {
     if (_confirmation != null) return Future.value(false);
     _confirmTitle = title;
+    _processingReview = review;
+    _linkReview = pair;
     _confirmText = message;
     _confirmAction = action;
     final completion = Completer<bool>();
@@ -207,7 +222,33 @@ class _NameEditorState extends State<_NameEditor> {
     super.dispose();
   }
 
+  void _nameChanged() => setState(() {
+        _nameContext ??= widget.store.channelEditContext(widget.target, 'name');
+        _nameError = null;
+      });
+
+  String? get _nameUnavailable {
+    final target = widget.target;
+    if (_nameContext != null &&
+        _nameContext != widget.store.channelEditContext(target, 'name')) {
+      return 'Strip changed. Reopen this editor.';
+    }
+    return widget.store.nameEditError(target);
+  }
+
+  bool get _canRename =>
+      !_pending &&
+      _text.text != widget.target.name &&
+      _nameUnavailable == null &&
+      (widget.store.nameByteLimit == null ||
+          utf8.encode(_text.text).length <= widget.store.nameByteLimit!);
+
   Future<void> _rename() => _run(() async {
+        final unavailable = _nameUnavailable;
+        if (unavailable != null) {
+          setState(() => _nameError = unavailable);
+          return;
+        }
         final error =
             await widget.store.renameChannel(widget.target, _text.text);
         if (!mounted) return;
@@ -224,6 +265,7 @@ class _NameEditorState extends State<_NameEditor> {
       _allIcons = false;
     } else {
       _appearanceValue = widget.store.colorForChannel(widget.target);
+      _colorContext = widget.store.channelEditContext(widget.target, 'color');
     }
     _go(icons ? _ChannelPage.icon : _ChannelPage.color);
   }
@@ -231,6 +273,11 @@ class _NameEditorState extends State<_NameEditor> {
   Future<void> _applyAppearance() => _run(() async {
         final value = _appearanceValue;
         if (value == null) return;
+        final reason = _appearanceError;
+        if (reason != null) {
+          _message(reason, error: true);
+          return;
+        }
         final error = await widget.store.colorChannel(widget.target, value);
         if (!mounted) return;
         if (error != null) {
@@ -325,12 +372,40 @@ class _NameEditorState extends State<_NameEditor> {
   }
 
   Future<void> _link(bool linked) async {
-    final original = widget.store.linkedForChannel(widget.target);
-    if (_pending || original == null) return;
+    final store = widget.store;
+    final target = widget.target;
+    final original = store.linkedForChannel(target);
+    if (_pending || original == null || original == linked) return;
+    final action = linked ? 'Link' : 'Unlink';
+    if (store.reviewsInputLinks) {
+      ChannelLinkReview? result;
+      _readingPair = true;
+      await _run(() async {
+        result = await store.previewLink(target, linked);
+      });
+      _readingPair = false;
+      final pair = result;
+      if (pair == null) return;
+      try {
+        if (!mounted ||
+            !await _confirm('$action ${_pairLabel(pair.members)}?', '', action,
+                pair: pair) ||
+            !mounted) {
+          return;
+        }
+        await _run(() async {
+          final error = await store.applyLink(pair);
+          if (error != null) _message(error, error: true);
+        });
+      } finally {
+        store.discardLinkReview(pair);
+      }
+      return;
+    }
     if (!await _confirm(
-            linked ? 'Link channels?' : 'Unlink channels?',
-            'Stereo linking can change how the paired channels share processing and levels.',
-            linked ? 'Link' : 'Unlink') ||
+            '$action channels?',
+            linked ? 'Levels and processing may change.' : 'Separate the pair.',
+            action) ||
         !mounted) {
       return;
     }
@@ -345,15 +420,7 @@ class _NameEditorState extends State<_NameEditor> {
   }
 
   void _clipboardInfo() {
-    final target = widget.processing!;
-    final copyError = _clipboardStore.channelProcessingError(target);
-    final pasteError =
-        _clipboardStore.channelProcessingError(target, paste: true);
-    _info(
-        'Processing clipboard',
-        '$channelProcessingScope\n\n$channelProcessingExclusions'
-            '${copyError == null ? '' : '\n\nCopy: $copyError'}'
-            '${pasteError == null || pasteError == copyError ? '' : '\n\nPaste: $pasteError'}');
+    _info('Processing', '$channelProcessingScope\n\n$channelProcessingExclusions');
   }
 
   Future<void> _copyProcessing() async {
@@ -382,21 +449,17 @@ class _NameEditorState extends State<_NameEditor> {
           .prepareChannelProcessingPaste(widget.processing!);
       if (!mounted) return;
       setState(() => _pending = false);
-      final source = proposal.source;
-      final destination = proposal.destination;
-      final settings = proposal.settings;
-      if (!await _confirm(
-              'Paste processing?',
-              'Copy from $source to $destination: $settings advertised settings.\n\n'
-                  '$channelProcessingScope\n\n$channelProcessingExclusions\n\n'
-                  'Settings are applied serially with verified readback. Cancelling or a failed guard can leave a partial result; changes are not rolled back.',
-              'Paste processing') ||
+      if (proposal.settings == 0) {
+        _message(proposal.status);
+        return;
+      }
+      if (!await _confirm('Paste processing?', '', 'Paste', review: proposal) ||
           !mounted) {
         return;
       }
       await _run(() async {
         final result = await _clipboardStore.pasteChannelProcessing(proposal);
-        _result(result);
+        _message(result.error ?? proposal.status, error: !result.ok);
       });
     } catch (error) {
       _message('$error', error: true);
@@ -409,9 +472,6 @@ class _NameEditorState extends State<_NameEditor> {
       }
     }
   }
-
-  void _result(ProcessorPresetResult result) => _report(
-      result.error, '${result.confirmed} of ${result.total} settings confirmed.');
 
   Future<void> _openLibrary(ProcessorPresetTarget target) async {
     _presetTarget = target;
@@ -465,21 +525,34 @@ class _NameEditorState extends State<_NameEditor> {
     });
   }
 
-  Future<void> _recallPreset() async {
-    final preset = _preset!;
-    final name = preset.name;
-    final count = preset.values.length;
+  Future<void> _reviewProcessor([ProcessorPreset? preset]) async {
+    if (_pending) return;
     final target = _presetTarget!;
-    final destination = target.name;
+    ProcessorPresetReview? proposal;
+    await _run(() async {
+      proposal = preset == null
+          ? await _presetStore.prepareInputPaste(target)
+          : await _presetStore.prepareProcessorPreset(target, preset);
+    });
+    final review = proposal;
+    if (!mounted || review == null || _presetTarget != target) return;
+    if (review.changes == 0) {
+      _message(review.status);
+      return;
+    }
     if (!await _confirm(
-            'Recall preset?',
-            'Recall “$name” on $destination?\n\n$count saved settings. Bypass stays unchanged.',
-            'Recall') ||
+            preset == null
+                ? 'Paste ${target.kind.label}?'
+                : 'Recall “${preset.name}”?',
+            review.message,
+            preset == null ? 'Paste' : 'Recall') ||
         !mounted) {
       return;
     }
-    await _run(() async =>
-        _result(await _presetStore.recallProcessorPreset(target, preset.id)));
+    await _run(() async {
+      final result = await _presetStore.applyProcessorPreset(review);
+      _message(result.error ?? review.status, error: !result.ok);
+    });
   }
 
   Future<void> _deletePreset() async {
@@ -507,20 +580,6 @@ class _NameEditorState extends State<_NameEditor> {
     _report(_presetStore.copyInputProcessor(_presetTarget!), 'Processor copied.');
   }
 
-  Future<void> _pasteProcessor() async {
-    final target = _presetTarget!;
-    final destination = target.name;
-    if (!await _confirm(
-            'Paste processor?',
-            'Paste copied settings on $destination?\n\nBypass stays unchanged.',
-            'Paste') ||
-        !mounted) {
-      return;
-    }
-    await _run(
-        () async => _result(await _presetStore.pasteInputProcessor(target)));
-  }
-
   Widget _option(String label, IconData icon, VoidCallback? action,
       {String? reason, Widget? leading, bool navigates = true}) {
     return Padding(
@@ -545,6 +604,10 @@ class _NameEditorState extends State<_NameEditor> {
   Widget _overview() {
     final p = ConsolePalette.of(context);
     final target = widget.target;
+    final limit = widget.store.nameByteLimit;
+    final bytes = limit == null ? 0 : utf8.encode(_text.text).length;
+    final tooLong = limit != null && bytes > limit;
+    final nameUnavailable = _pending ? null : _nameUnavailable;
     final colorChoices = widget.store.colorsForChannel(target);
     final colorError = widget.store.colorEditError(target) ??
         (colorChoices.isEmpty
@@ -561,46 +624,39 @@ class _NameEditorState extends State<_NameEditor> {
           controller: _text,
           autocorrect: false,
           enableSuggestions: false,
-          enabled: !_pending && widget.store.nameEditError(target) == null,
+          enabled: !_pending && nameUnavailable == null,
           style: AppDesign.type(AppDesign.sectionTitle, color: p.text),
           decoration: InputDecoration(
               labelText: 'Channel name',
-              errorText: _nameError ?? widget.store.nameEditError(target),
+              errorText: _nameError ?? nameUnavailable,
+              suffixText: limit == null ? null : '$bytes/$limit B',
+              suffixStyle: AppDesign.type(AppDesign.smallLabel,
+                  color: tooLong ? p.mute : p.mutedText),
               errorMaxLines: 4,
               suffixIcon: widget.store.nameCanBeEmpty(target)
                   ? ConsoleIconButton(
                       label: 'Use default name',
                       onPressed: _pending ||
-                              widget.store.nameEditError(target) != null ||
+                              nameUnavailable != null ||
                               _text.text.isEmpty
                           ? null
-                          : () => setState(() {
-                                _text.clear();
-                                _nameError = null;
-                              }),
+                          : () {
+                              _text.clear();
+                              _nameChanged();
+                            },
                       child: const Icon(Icons.restart_alt))
                   : null),
-          onChanged: (_) => setState(() => _nameError = null),
+          onChanged: (_) => _nameChanged(),
           onSubmitted: (_) {
-            if (!_pending &&
-                widget.store.nameEditError(target) == null &&
-                _text.text != target.name) {
-              _rename();
-            }
+            if (_canRename) _rename();
           }),
       const SizedBox(height: AppDesign.spaceMd),
       _option(_colorSent ? 'Color, sent' : 'Color', Icons.palette_outlined,
           () => _appearance(false),
           reason: colorError,
-          leading: color?.rgb == null
+          leading: color == null || color.rgb == null && !color.inverted
               ? null
-              : Container(
-                  width: AppDesign.iconSize,
-                  height: AppDesign.iconSize,
-                  decoration: BoxDecoration(
-                      color: Color(0xff000000 | color!.rgb!),
-                      borderRadius: BorderRadius.circular(AppDesign.spaceXs),
-                      border: Border.all(color: p.line)))),
+              : _colorChip(color)),
       _option('Icon', Icons.image_outlined, () => _appearance(true),
           reason: iconError,
           leading: artwork.selection.kind == ChannelIconKind.none
@@ -619,11 +675,44 @@ class _NameEditorState extends State<_NameEditor> {
   List<ChannelColorChoice> get _appearanceChoices =>
       widget.store.colorsForChannel(widget.target);
 
-  String? get _appearanceError => widget.store.colorEditError(widget.target);
+  String? get _appearanceError {
+    if (_colorContext !=
+        widget.store.channelEditContext(widget.target, 'color')) {
+      return 'Strip changed. Reopen Color.';
+    }
+    return widget.store.colorEditError(widget.target);
+  }
+
+  Color _hue(ChannelColorChoice c, ConsolePalette p) =>
+      c.rgb == null ? p.well : Color(0xff000000 | c.rgb!);
+
+  Color _colorFill(ChannelColorChoice c, ConsolePalette p) =>
+      c.inverted ? p.inkOn(_hue(c, p)) : _hue(c, p);
+
+  Widget? _colorGlyph(ChannelColorChoice c, ConsolePalette p, double size) =>
+      c.inverted
+          ? Icon(Icons.text_fields, color: _hue(c, p), size: size * .65)
+          : c.rgb == null
+              ? Icon(Icons.palette_outlined,
+                  size: AppDesign.iconSize, color: p.mutedText)
+              : null;
+
+  Widget _colorChip(ChannelColorChoice c) {
+    final p = ConsolePalette.of(context);
+    return Container(
+        width: AppDesign.iconSize,
+        height: AppDesign.iconSize,
+        decoration: BoxDecoration(
+            color: _colorFill(c, p),
+            borderRadius: BorderRadius.circular(AppDesign.spaceXs),
+            border: Border.all(color: p.line)),
+        child: _colorGlyph(c, p, AppDesign.iconSize));
+  }
 
   Widget _appearancePage() {
     final p = ConsolePalette.of(context);
     final choices = _appearanceChoices;
+    final error = _appearanceError;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Wrap(
           spacing: AppDesign.spaceSm,
@@ -633,18 +722,15 @@ class _NameEditorState extends State<_NameEditor> {
               _swatch(
                   label: c.label,
                   selected: _appearanceValue == c.value,
-                  onTap: _pending || _appearanceError != null
+                  onTap: _pending || error != null
                       ? null
                       : () => setState(() => _appearanceValue = c.value),
-                  color: c.rgb == null ? p.well : Color(0xff000000 | c.rgb!),
-                  child: c.rgb == null
-                      ? Icon(Icons.palette_outlined,
-                          size: AppDesign.iconSize, color: p.mutedText)
-                      : null),
+                  color: _colorFill(c, p),
+                  child: _colorGlyph(c, p, AppDesign.controlHeight)),
           ]),
       const SizedBox(height: AppDesign.spaceMd),
       Text(
-          _appearanceError ??
+          error ??
               choices
                   .where((c) => c.value == _appearanceValue)
                   .firstOrNull
@@ -825,6 +911,8 @@ class _NameEditorState extends State<_NameEditor> {
             Builder(builder: (context) {
               final current =
                   widget.store.assignmentForChannel(widget.target, choice.id);
+              final guard =
+                  widget.store.channelEditContext(widget.target, choice.id);
               final unavailable = widget.store
                       .assignmentEditError(widget.target, choice.id) ??
                   (current == null ? 'Assignment state is unavailable.' : null);
@@ -835,9 +923,16 @@ class _NameEditorState extends State<_NameEditor> {
                   unavailable ?? (failed ? _assignmentFailure : null);
               final enabled =
                   !_pending && unavailable == null && current != null;
-              void toggle() => _assign(choice.id, !current!, current);
+              void toggle() {
+                if (guard ==
+                    widget.store.channelEditContext(widget.target, choice.id)) {
+                  _assign(choice.id, !current!, current);
+                } else {
+                  _message('Assignment changed. Review it.', error: true);
+                }
+              }
               void explain() => _info(choice.label, reason!);
-              final indicator = sending
+              final status = sending
                   ? SizedBox.square(
                       dimension: AppDesign.removeIconSize,
                       child: CircularProgressIndicator(
@@ -856,10 +951,20 @@ class _NameEditorState extends State<_NameEditor> {
                           : selected
                               ? p.selectedLine
                               : p.mutedText);
+              final indicator = guard?.paired == true
+                  ? Row(mainAxisSize: MainAxisSize.min, children: [
+                      status,
+                      const SizedBox(width: AppDesign.spaceXs),
+                      Icon(Icons.link,
+                          size: AppDesign.removeIconSize, color: p.mutedText),
+                    ])
+                  : status;
               return SizedBox.square(
                   dimension: extent,
                   child: Semantics(
-                      label: choice.label,
+                      label: guard?.paired == true
+                          ? '${choice.label}, linked pair'
+                          : choice.label,
                       button: true,
                       enabled: enabled,
                       selected: current,
@@ -941,8 +1046,12 @@ class _NameEditorState extends State<_NameEditor> {
   Widget _morePage() {
     final target = widget.target;
     final partner = widget.store.linkPartnerForChannel(target);
-    final label =
-        partner == null ? 'Stereo link' : 'Link with channel ${partner + 1}';
+    final peer = partner == null ? null : widget.store.captureNameTarget(partner);
+    final linked = widget.store.linkedForChannel(target);
+    final action = linked == true ? 'Unlink' : 'Link';
+    final label = peer == null || linked == null
+        ? 'Stereo link'
+        : '$action ${_pairLabel(target.channel < peer.channel ? [target, peer] : [peer, target])}';
     final linkError = widget.store.linkEditError(target);
     final processing = widget.processing;
     final selection = _iconSelection;
@@ -955,13 +1064,9 @@ class _NameEditorState extends State<_NameEditor> {
             () => _sendIcon(selection),
             reason: widget.store.nativeIconEditError(target, selection),
             navigates: false),
-      _option(label, Icons.link,
-          () => _link(widget.store.linkedForChannel(target) != true),
+      _option(label, Icons.link, () => _link(linked != true),
           reason: linkError,
-          leading: Icon(
-              widget.store.linkedForChannel(target) == true
-                  ? Icons.link
-                  : Icons.link_off,
+          leading: Icon(linked == true ? Icons.link : Icons.link_off,
               size: AppDesign.iconSize)),
       if (processing != null) ...[
         const SizedBox(height: AppDesign.spaceSm),
@@ -991,7 +1096,7 @@ class _NameEditorState extends State<_NameEditor> {
           reason: error),
       _option('Copy processor', Icons.copy_outlined, _copyProcessor,
           reason: error, navigates: false),
-      _option('Paste processor', Icons.content_paste, _pasteProcessor,
+      _option('Paste processor', Icons.content_paste, _reviewProcessor,
           reason: pasteError),
       if (_libraryLoaded && _library.isEmpty)
         const Padding(
@@ -1010,7 +1115,8 @@ class _NameEditorState extends State<_NameEditor> {
   }
 
   Widget _presetPage(String? error) => Column(children: [
-        _option('Recall', Icons.settings_backup_restore, _recallPreset,
+        _option('Recall', Icons.settings_backup_restore,
+            () => _reviewProcessor(_preset!),
             reason: error),
         _option('Rename', Icons.edit_outlined,
             () => _editPresetName(preset: _preset),
@@ -1025,10 +1131,25 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.assign => _assignPage(),
         _ChannelPage.more => _morePage(),
         _ChannelPage.presets => Column(children: [
+            if (widget.store case final ChannelPresetStore library)
+              if (widget.processing case final processing?)
+                _option('Channel presets', Icons.bookmarks_outlined,
+                    () {
+                      _panel = GlobalKey<ChannelPresetPanelState>();
+                      _go(_ChannelPage.channelPresets);
+                    },
+                    reason: library.channelProcessingError(processing)),
             for (final target in widget.presets)
               _option(
                   target.kind.label, Icons.tune, () => _openLibrary(target)),
           ]),
+        _ChannelPage.channelPresets => ChannelPresetPanel(
+            key: _panel,
+            store: widget.store as ChannelPresetStore,
+            target: widget.processing!,
+            onApplying: (value) {
+              if (mounted) setState(() => _clipboardActive = value);
+            }),
         _ChannelPage.library => _libraryPage(),
         _ChannelPage.preset => _presetPage(
             _presetStore.presetTargetError(_presetTarget!)),
@@ -1046,8 +1167,51 @@ class _NameEditorState extends State<_NameEditor> {
               if (!_pending) _savePreset();
             }),
         _ChannelPage.info => Text(_infoText),
-        _ChannelPage.confirm => Text(_confirmText),
+        _ChannelPage.confirm => switch ((_linkReview, _processingReview)) {
+            (final ChannelLinkReview pair, _) => _linkChanges(pair),
+            (_, final ChannelProcessingPaste paste) => ChannelPasteReview(paste),
+            _ => Text(_confirmText),
+          },
       };
+
+  Widget _linkChanges(ChannelLinkReview review) {
+    final p = ConsolePalette.of(context);
+    if (!widget.store.linkReviewCurrent(review)) {
+      return Text('Pair changed. Review again.',
+          style: AppDesign.type(AppDesign.body, color: p.amber));
+    }
+    final from = AppDesign.type(AppDesign.body, color: p.mutedText);
+    final to = AppDesign.type(AppDesign.body,
+        color: p.accent, weight: FontWeight.w600);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final member in review.members)
+        Container(
+            margin: const EdgeInsets.only(bottom: AppDesign.spaceSm),
+            padding: AppDesign.controlPadding,
+            decoration: BoxDecoration(color: p.well, borderRadius: AppDesign.radius),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text([
+                _identityLabel(member),
+                if (member.name?.trim().isNotEmpty == true) member.name!,
+              ].join(' · '), style: AppDesign.type(AppDesign.controlLabel,
+                  color: p.text, weight: FontWeight.w600)),
+              for (final row in review.changes.where((c) => c.key == member.key))
+                Padding(
+                    padding: const EdgeInsets.only(top: AppDesign.spaceXs),
+                    child: Wrap(
+                        spacing: AppDesign.spaceSm,
+                        alignment: WrapAlignment.spaceBetween,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(row.label, style: from),
+                          Text.rich(TextSpan(style: from, children: [
+                            TextSpan(text: '${row.before} → '),
+                            TextSpan(text: row.after, style: to),
+                          ])),
+                        ])),
+            ])),
+    ]);
+  }
 
   String get _title => switch (_page) {
         _ChannelPage.overview => _identityLabel(widget.target),
@@ -1057,6 +1221,7 @@ class _NameEditorState extends State<_NameEditor> {
         _ChannelPage.assign => 'Quick Assign',
         _ChannelPage.more => 'More',
         _ChannelPage.presets => 'Presets',
+        _ChannelPage.channelPresets => 'Channel presets',
         _ChannelPage.library => '${_presetTarget!.kind.label} presets',
         _ChannelPage.preset => _preset!.name,
         _ChannelPage.presetName =>
@@ -1068,18 +1233,17 @@ class _NameEditorState extends State<_NameEditor> {
   Widget? _footer() {
     switch (_page) {
       case _ChannelPage.overview:
-        final canRename = !_pending &&
-            widget.store.nameEditError(widget.target) == null &&
-            _text.text != widget.target.name;
         return ConsoleButton(
             label: 'Rename channel',
             variant: ConsoleButtonVariant.primary,
             size: ConsoleButtonSize.regular,
-            onPressed: canRename ? _rename : null);
+            onPressed: _canRename ? _rename : null);
       case _ChannelPage.color:
         final current = widget.store.colorForChannel(widget.target);
+        final paired = _colorContext?.paired == true;
         return ConsoleButton(
-            label: 'Apply',
+            label: paired ? 'Apply to pair' : 'Apply',
+            icon: paired ? Icons.link : null,
             variant: ConsoleButtonVariant.primary,
             size: ConsoleButtonSize.regular,
             onPressed: !_pending &&
@@ -1113,8 +1277,11 @@ class _NameEditorState extends State<_NameEditor> {
                   label: _confirmAction,
                   variant: ConsoleButtonVariant.primary,
                   size: ConsoleButtonSize.regular,
-                  onPressed:
-                      _pending ? null : () => _resolveConfirmation(true))),
+                  onPressed: _pending ||
+                          _linkReview != null &&
+                              !widget.store.linkReviewCurrent(_linkReview!)
+                      ? null
+                      : () => _resolveConfirmation(true))),
         ]);
       default:
         return null;
@@ -1222,7 +1389,9 @@ class _NameEditorState extends State<_NameEditor> {
                                 body: _body(),
                                 footer: _footer(),
                                 status: _pending
-                                    ? (_page == _ChannelPage.assign
+                                    ? (_readingPair
+                                        ? 'Checking pair…'
+                                        : _page == _ChannelPage.assign
                                         ? 'Sending assignment…'
                                         : 'Applying change…')
                                     : _status,

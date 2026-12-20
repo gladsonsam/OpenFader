@@ -1,0 +1,242 @@
+part of 'app_store.dart';
+
+// A send granted to an individual source can require a live route proof.
+// Keep one write in flight per control. A drag replaces the pending value,
+// never queues a series of mixer writes that can outlive the gesture.
+class _SendEdit {
+  final int ch, session, access;
+  final String field, source;
+  final ps.PendingEdit sent;
+  final _SendRoute? route;
+  bool Function()? guard;
+  bool delivered = false;
+  Object? verified;
+  _SendEdit(
+    this.ch,
+    this.field,
+    this.source,
+    this.session,
+    this.access,
+    this.sent,
+    this.route,
+    this.guard,
+  );
+}
+
+abstract interface class _AppStoreSendEditsContract {
+  void _reportControlNotice(String message);
+  bool _queueScopedSend(int ch, String field, Object value,
+      {bool Function()? guard});
+  bool _observeScopedSend(Map<String, dynamic> frame);
+  void _pollScopedSends();
+  void _interruptScopedSends([String? reason]);
+}
+
+mixin _AppStoreSendEdits on _AppStoreContext {
+  final _sendEdits = <String, _SendEdit>{};
+  final _sendNotice = ValueNotifier<String?>(null);
+  ValueListenable<String?> get sendNotice => _sendNotice;
+  double _noticeUntil = 0;
+  int? _sendErrorRevision;
+
+  // The transient notice already announces a rejected send. Keep the frame
+  // in connection diagnostics without moving faders mid-gesture or carrying
+  // a stale warning onto another layer. Transport errors still take priority.
+  String get mixerBanner => _transportError.isNotEmpty
+      ? _transportError
+      : _sendErrorRevision == _errorRevision
+          ? ''
+          : engine.error;
+
+  Map<String, Object> _sendCommand(_SendEdit edit) => {
+    'cmd': 'param_guarded',
+    'ch': edit.ch,
+    'key': edit.source,
+    'field': edit.field,
+    'value': edit.sent.value,
+    'expect': {
+      edit.field: engine.params[edit.ch]?[edit.field],
+      if (edit.route case final route?) ...{
+        'epoch': route.epoch.toString(),
+        'mode': jsonEncode([
+          route.from, route.to, route.generation,
+          route.sourceRevision, route.targetRevision, route.assignmentRevision,
+        ]),
+      },
+    },
+  };
+
+  @override
+  void _reportControlNotice(String message) {
+    _noticeUntil = _nowMs() + 4000;
+    _sendNotice.value = message;
+  }
+
+  @override
+  bool _queueScopedSend(int ch, String field, Object value,
+      {bool Function()? guard}) {
+    if (!field.startsWith('send')) return false;
+    final source = _explicitStripScope(ch, field);
+    if (source == null) return false;
+    final key = ps.pendingKey(ch, field);
+    final scope = _inputScope(ch, field);
+    final current = _sendEdits[key];
+    if (scope == null || guard?.call() == false ||
+        current != null && (current.route != scope.route || current.guard?.call() == false)) {
+      _finishSend(key);
+      _reportControlNotice('Send changed. Edit again.');
+      return true;
+    }
+    final pending = ps.PendingEdit(value: value, atMs: _nowMs(), held: true);
+    final edit = _SendEdit(
+      ch,
+      field,
+      source,
+      engine.session,
+      controlAccessEpoch,
+      pending,
+      scope.route,
+      guard,
+    );
+    if (!_accessParamAllowed(ch, field, command: _sendCommand(edit))) {
+      _reportControlNotice('Only lower this send in Insert mode.');
+      return true;
+    }
+    _maps.pending[key] = pending;
+    if (current == null) {
+      _dispatchSend(key, edit);
+    } else {
+      current.guard = guard;
+    }
+    return true;
+  }
+
+  void _dispatchSend(String key, _SendEdit edit) {
+    _sendEdits[key] = edit;
+    unawaited(
+      _command(_clientId, jsonEncode(_sendCommand(edit))).then<void>(
+        (_) {
+          edit.delivered = true;
+        },
+        onError: (Object error) {
+          if (!identical(_sendEdits[key], edit)) return;
+          _finishSend(key, 'Send unavailable. Check access and connection.');
+        },
+      ),
+    );
+  }
+
+  void _finishSend(String key, [String? error]) {
+    final edit = _sendEdits.remove(key);
+    if (edit == null) return;
+    _maps.pending.remove(key);
+    _invalidateDerived();
+    if (error != null) _reportControlNotice(error);
+    _syncControlNotes();
+    if (!_AppStorePoll._sendHotField.hasMatch(edit.field)) notifyListeners();
+  }
+
+  @override
+  void _interruptScopedSends([String? reason]) {
+    if (reason == null) {
+      for (final key in _sendEdits.keys) {
+        _maps.pending.remove(key);
+      }
+      _sendEdits.clear();
+      _sendNotice.value = null;
+      return;
+    }
+    for (final key in _sendEdits.keys.toList()) {
+      _finishSend(key, reason);
+    }
+  }
+
+  @override
+  bool _observeScopedSend(Map<String, dynamic> frame) {
+    final ch = frame['ch'];
+    if (frame['type'] == 'error') {
+      for (final entry in _sendEdits.entries.toList()) {
+        if (ch == null || ch == entry.value.ch) {
+          _sendErrorRevision = _errorRevision;
+          _finishSend(
+            entry.key,
+            frame['message'] as String? ?? 'Send unavailable',
+          );
+        }
+      }
+      return false;
+    }
+    final field = frame['field'];
+    if (frame['type'] != 'param' ||
+        ch is! int ||
+        field is! String ||
+        !field.startsWith('send')) {
+      return false;
+    }
+    final key = ps.pendingKey(ch, field);
+    final edit = _sendEdits[key];
+    final writer = engine.clientId.isEmpty ? _clientId : engine.clientId;
+    final own =
+        edit != null && frame['by'] == writer && frame['key'] == edit.source;
+    if (frame['authority'] == 'accepted' &&
+        _explicitStripScope(ch, field) != null) {
+      // A fallback echo contains the requested value, not a desk reading.
+      if (own) _finishSend(key, 'Send unconfirmed. Check the mixer.');
+      return true;
+    }
+    if (own && frame['authority'] == 'verified') edit.verified = frame['value'];
+    return false;
+  }
+
+  @override
+  void _pollScopedSends() {
+    final now = _nowMs();
+    if (_sendNotice.value != null && now >= _noticeUntil) {
+      _sendNotice.value = null;
+    }
+    if (_sendEdits.isEmpty) return;
+    // Settle only after draining this batch, including locks and mode changes.
+    for (final entry in _sendEdits.entries.toList()) {
+      final key = entry.key;
+      final edit = entry.value;
+      final pending = _maps.pending[key];
+      if (pending == null || now - edit.sent.atMs >= ps.confirmTimeoutMs) {
+        _finishSend(key, 'Send unconfirmed. Check the mixer.');
+      } else if (engine.session != edit.session ||
+          controlAccessEpoch != edit.access ||
+          !engine.connected ||
+          !engine.capsReady ||
+          _explicitStripScope(edit.ch, edit.field) != edit.source ||
+          !engine.valueKnown(edit.ch, edit.field) ||
+          _presetEditingBlocked(edit.ch, edit.field)) {
+        _finishSend(key, 'Send unavailable');
+      } else if (edit.guard?.call() == false ||
+          edit.route != _inputScope(edit.ch, edit.field)?.route) {
+        _finishSend(key, 'Send changed. Edit again.');
+      } else if (edit.delivered && edit.verified != null) {
+        if (edit.sent.value == pending.value ||
+            pending.value == engine.params[edit.ch]?[edit.field]) {
+          _finishSend(key);
+        } else if (engine.params[edit.ch]?[edit.field] != edit.verified) {
+          _finishSend(key, 'Send changed. Check its current value.');
+        } else if (!_accessParamAllowed(edit.ch, edit.field)) {
+          _finishSend(key, 'Send unavailable');
+        } else {
+          _dispatchSend(
+            key,
+            _SendEdit(
+              edit.ch,
+              edit.field,
+              edit.source,
+              edit.session,
+              edit.access,
+              pending,
+              edit.route,
+              edit.guard,
+            ),
+          );
+        }
+      }
+    }
+  }
+}

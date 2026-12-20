@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../engine.dart' show NativeSnapshotsVm;
+import 'layer_action.dart';
 import 'native_library.dart';
 import 'native_library_store.dart';
 
@@ -15,6 +16,8 @@ class SceneEntryVm {
   });
 }
 
+typedef LocalRecallNotice = ({String text, bool pending, bool warning});
+
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ScenesStore extends ChangeNotifier
     implements NativeLibraryStore {
@@ -22,6 +25,8 @@ abstract class ScenesStore extends ChangeNotifier
   NativeLibraryVm? get nativeLibrary => null;
   @override
   String? get nativeStatus => null;
+  @override
+  String? get nativeNotice => null;
   @override
   bool get nativeBusy => false;
   @override
@@ -31,17 +36,31 @@ abstract class ScenesStore extends ChangeNotifier
   @override
   Object get nativeContext => actionContext;
   @override
-  Future<void> nativeAction(
-      Map<String, dynamic> action, Object captured) async {}
+  NativeEndpoint? get nativeEndpoint => null;
+  @override
+  Future<NativeActionResult> nativeAction(
+      Map<String, dynamic> action, Object captured) async =>
+      NativeActionResult.rejected;
   @override
   void cancelNativeAction() {}
   List<SceneEntryVm> get entries;
   List<String> get shows;
   List<String> get showScenes;
+  bool get showOrderSupported => false;
+  bool get canDeleteEmptyShow => false;
   bool get busy;
   String? get status;
+  String? get libraryDescription => online ? null : 'Read only';
+  bool get showLibraryActions => online;
+  bool get canBrowseShows => online && !busy && shows.isNotEmpty;
   String? get show; // active show for capture/recall, null = numbered only
   bool get online;
+  bool get canRecall => online;
+  String? get fullRecallUnavailable => 'Unavailable';
+  LocalRecallNotice? get recallNotice => null;
+  void dismissRecallNotice() {}
+  bool get canStopRecall => false;
+  void stopRecall() {}
 
   /// Optional passive surface. Stores without native support remain honest.
   NativeSnapshotsVm get nativeSnapshots =>
@@ -50,16 +69,20 @@ abstract class ScenesStore extends ChangeNotifier
   // Validation rejects stale targets without sending.
   Object get actionContext;
   bool validateActionContext(Object captured);
-  bool captureWillOverwrite(String name);
+  bool captureWillOverwrite(String name, {required String inShow});
+  Future<SceneRecallMenu> sceneControls(String name, Object captured, {int? number}) =>
+      Future.value(const SceneRecallMenu.disabled());
 
   void save(String name);
   void recall(int number);
   void rename(int number, String name);
   void remove(int number);
   void clearAll();
-  void selectShow(String show);
+  void selectShow(String show, Object captured);
   void beginShow();
   void captureShow(String name);
   void recallShow(String name);
+  void moveScene(String name, int index, Object captured);
   void deleteShow(String name);
+  void deleteEmptyShow(String show, Object captured) {}
 }

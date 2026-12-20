@@ -106,10 +106,12 @@ class _PrefRow extends StatelessWidget {
 
 class _ActionRow extends StatelessWidget {
   final String label;
+  final String? desc;
   final bool danger;
   final FutureOr<void> Function() onTap;
   const _ActionRow({
     required this.label,
+    this.desc,
     this.danger = false,
     required this.onTap,
   });
@@ -123,6 +125,7 @@ class _ActionRow extends StatelessWidget {
           onTap: () => _runSettingsAction(context, onTap),
           child: ConsolePreferenceRow(
               label: label,
+              description: desc,
               foreground: danger ? ConsolePalette.of(context).mute : null,
               trailing: _SettingsIcon(Icons.chevron_right,
                   size: AppDesign.iconSize,

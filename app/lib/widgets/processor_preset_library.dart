@@ -64,7 +64,10 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
     try {
       await action();
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) {
+        setState(() =>
+            _error = error is StateError ? error.message : error.toString());
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -106,26 +109,33 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
       showConsoleConfirmation(context,
           title: title, message: message, confirmLabel: action);
 
-  Future<void> _recall(ProcessorPreset preset) => _run(() async {
+  Future<void> _review([ProcessorPreset? preset]) => _run(() async {
         final target = widget.target!;
-        if (!await _confirm(
-            'Recall ${widget.kind.label} preset?',
-            'Recall “${preset.name}” on ${target.name} '
-                '(channel ${target.channel + 1})?\n\n'
-                '${preset.values.length} saved settings. Bypass stays unchanged.',
-            'Recall')) {
+        final review = preset == null
+            ? await (widget.store as InputProcessorPresetStore)
+                .prepareInputPaste(target)
+            : await widget.store.prepareProcessorPreset(target, preset);
+        if (!mounted) return;
+        if (review.changes == 0) {
+          setState(() => _result = review.status);
           return;
         }
-        _show(await widget.store.recallProcessorPreset(target, preset.id));
+        if (!await _confirm(
+                preset == null
+                    ? 'Paste ${target.kind.label}?'
+                    : 'Recall “${preset.name}”?',
+                review.message,
+                preset == null ? 'Paste' : 'Recall') ||
+            !mounted) {
+          return;
+        }
+        final result = await widget.store.applyProcessorPreset(review);
+        if (!mounted) return;
+        setState(() {
+          _result = result.ok ? review.status : null;
+          _error = result.error;
+        });
       });
-
-  void _show(ProcessorPresetResult result) {
-    if (!mounted) return;
-    setState(() {
-      _result = '${result.confirmed} of ${result.total} settings confirmed.';
-      _error = result.error;
-    });
-  }
 
   Future<void> _copy() => _run(() async {
         final error = (widget.store as InputProcessorPresetStore)
@@ -134,23 +144,10 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
           setState(() {
             _error = error;
             if (error == null) {
-              _result = '${widget.kind.label} processor copied.';
+              _result = '${widget.kind.label} copied';
             }
           });
         }
-      });
-
-  Future<void> _paste() => _run(() async {
-        final target = widget.target!;
-        if (!await _confirm(
-          'Paste ${widget.kind.label} processor?',
-          'Paste copied settings on ${target.name} (channel ${target.channel + 1})?\n\nBypass stays unchanged.',
-          'Paste',
-        )) {
-          return;
-        }
-        _show(await (widget.store as InputProcessorPresetStore)
-            .pasteInputProcessor(target));
       });
 
   Future<void> _delete(ProcessorPreset preset) => _run(() async {
@@ -176,6 +173,13 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
             ? '${widget.kind.label} presets are unavailable for this channel.'
             : widget.store.presetTargetError(target);
         final enabled = !_busy && unavailable == null;
+        final issue = _error ?? unavailable;
+        final clipboard = widget.store is InputProcessorPresetStore
+            ? widget.store as InputProcessorPresetStore
+            : null;
+        final pasteError = target == null
+            ? 'No target'
+            : clipboard?.processorPasteError(target);
         return PopScope(
             canPop: !_busy,
             child: ConsoleDialog(
@@ -193,16 +197,14 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                           const SizedBox(height: 8),
                           if (target != null)
                             ConsoleText(
-                                '${target.name}, ${target.driver.toUpperCase()}',
+                                target.recallDestination,
                                 role: ConsoleTextRole.controlLabel),
                           const SizedBox(height: 8),
                           ConsoleButton(
                               onPressed: enabled ? () => _name() : null,
                               icon: Icons.add,
                               label: 'Save current'),
-                          if (widget.store
-                              case final InputProcessorPresetStore
-                                  clipboard) ...[
+                          if (clipboard != null) ...[
                             const SizedBox(height: AppDesign.spaceSm),
                             ConsoleActionGroup(spacing: 8, children: [
                               ConsoleButton(
@@ -210,16 +212,11 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                   icon: Icons.copy,
                                   label: 'Copy processor'),
                               Tooltip(
-                                  message: target == null
-                                      ? 'Processor unavailable.'
-                                      : clipboard.processorPasteError(target) ??
-                                          'Paste copied processor',
+                                  message: pasteError ??
+                                      'Paste copied processor',
                                   child: ConsoleButton(
-                                      onPressed: enabled &&
-                                              clipboard.processorPasteError(
-                                                      target!) ==
-                                                  null
-                                          ? _paste
+                                      onPressed: enabled && pasteError == null
+                                          ? _review
                                           : null,
                                       icon: Icons.paste,
                                       label: 'Paste processor')),
@@ -260,7 +257,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                                 ConsoleButton(
                                                     label: 'Recall',
                                                     onPressed: enabled
-                                                        ? () => _recall(preset)
+                                                        ? () => _review(preset)
                                                         : null),
                                                 if (preset.isFactory &&
                                                     widget.store is InputProcessorPresetStore)
@@ -285,7 +282,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                               ]),
                                             ]);
                                       })),
-                          ConsoleFeedback(message: _error ?? unavailable ?? _result),
+                          ConsoleFeedback(message: issue ?? _result),
                         ])),
                 actions: [
                   ConsoleButton(

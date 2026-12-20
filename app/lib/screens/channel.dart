@@ -4,12 +4,14 @@
 
 import '../core/channel_name.dart';
 import '../core/destination_controls.dart';
+import '../widgets/key_listen.dart';
 import '../core/processor_presets.dart';
 
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:math' as math;
 
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
 
@@ -17,6 +19,8 @@ import '../core/channel_views.dart';
 import '../core/control_reset.dart';
 import '../core/audio_spectrum_peaks.dart';
 import '../engine.dart' show AudioSpectrumFrame;
+import '../core/feedback_eq.dart';
+import '../core/gain_compensation.dart';
 import '../settings/prefs.dart';
 import '../mixer/geometry.dart';
 import '../widgets/processing_layout.dart';
@@ -28,13 +32,14 @@ import '../u4law.dart';
 import '../widgets/channel_widgets.dart';
 import '../widgets/processor_preset_library.dart';
 import '../widgets/destination_control_editor.dart';
-import '../widgets/compact_choice_picker.dart';
 
 part 'processing_input.dart';
+part 'processing_gain_review.dart';
 part 'channel_controls.dart';
 part 'processing_assignments.dart';
 part 'processing_eq.dart';
 part 'processing_eq_tile.dart';
+part 'processing_eq_source.dart';
 part 'processing_workspace.dart';
 part 'processing_dynamics.dart';
 part 'processing_mobile.dart';
@@ -42,9 +47,24 @@ part 'processing_mobile.dart';
 // Channel tabs: sends lives inside Input; presets is a per-processor dropdown.
 enum ChannelTab { input, gate, comp, eq }
 
+typedef SpectrumSelection = ({int epoch, String position, List<String> choices});
+
+/// Only a measured source from the owner's current lease can open a picker.
+/// A paused priority lease can still be switched off.
+typedef SpectrumSourceView = ({
+  int request,
+  int epoch,
+  int access,
+  int base,
+  int? pinned,
+  int? actual,
+  bool? priority,
+});
+typedef SpectrumSourceOption = ({int ch, String key, String label, String name});
+
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ChannelStore extends ChangeNotifier
-    implements ChannelNameStore, ProcessorPresetStore {
+    implements ChannelNameStore, ProcessorPresetStore, KeyListenStore {
   String get stripKey;
   int get connectionEpoch;
   // A removed local limit must not revive a previously captured editor.
@@ -55,6 +75,10 @@ abstract class ChannelStore extends ChangeNotifier
 
   /// Live fader notifier for the toolbar readout + typed entry.
   ValueNotifier<double> faderNote();
+
+  /// Captures the current strip fader independently of the active monitor mix.
+  /// A missing identity disables numeric entry.
+  Object? get channelFaderIdentity => null;
 
   /// Typed dB bounds supported by the provider and current UI conversion.
   List<double>? get faderEntryRange => null;
@@ -78,14 +102,14 @@ abstract class ChannelStore extends ChangeNotifier
   void cmdFocus();
   void cmdLock();
   void cmdUnlock();
-  void cmdSubgroupAssign(int g, bool on);
-  void cmdMuteGroupAssign(int g, bool on);
 
   // --- live feeds (80 ms loop target) ---
   ValueNotifier<double> get levelDb;
   ValueNotifier<List<double>> get spectrum;
   ValueListenable<AudioSpectrumFrame?> get audioSpectrum =>
       const AlwaysStoppedAnimation<AudioSpectrumFrame?>(null);
+  FeedbackEqStore? get feedbackEq => null;
+  GainCompensationStore? get gainCompensation => null;
 
   ValueListenable<AudioSpectrumPeaks> get audioSpectrumPeaks =>
       const AlwaysStoppedAnimation<AudioSpectrumPeaks>(
@@ -93,20 +117,38 @@ abstract class ChannelStore extends ChangeNotifier
       );
 
   void resetAudioSpectrumPeaks() {}
-  bool get canTargetChannelSpectrum => false;
+  bool get canTargetSpectrum => false;
   void setChannelSpectrumActive(bool active, {Object? owner}) {}
-  String get spectrumUnavailableReason => 'No RTA data for this channel.';
+  SpectrumSelection? get spectrumSelection => null;
+  SpectrumSourceView? spectrumSource(Object owner) => null;
+  List<SpectrumSourceOption> spectrumSourceOptions(SpectrumSourceView view,
+          {required Object owner}) => const [];
+  void setSpectrumSource(SpectrumSourceView view,
+      {required Object owner, SpectrumSourceOption? pin, bool? priority}) {}
+  bool get spectrumMatchesEq => true;
+  String? get spectrumNotice => null;
+  int? spectrumResumeToken(Object owner) => null;
+  void resumeSpectrum(int token, {required Object owner}) {}
+  void setSpectrumPosition(SpectrumSelection current, String position,
+      {required Object owner}) {}
   bool get hasDynamicsMeters => false;
   String? get dynamicsMetersUnavailableReason => null;
   ValueListenable<ChannelDynamicsMetersVm?> get dynamicsMeters =>
       const AlwaysStoppedAnimation<ChannelDynamicsMetersVm?>(null);
   ValueListenable<double?> get automixGain =>
       const AlwaysStoppedAnimation<double?>(null);
+  AutomixGainState get automixGainState => AutomixGainState.unavailable;
+  Listenable get reductionChanges => levelDb;
   double? grDb(DynKind kind);
   Future<void> pollMeters();
 
   // --- snapshots ---
   ChannelPreampVm get preamp;
+  ChannelPreampScopeVm? get preampScope => null;
+  void matchPreampGain(ChannelPreampScopeVm reviewed, double value);
+  Object? inputStageContext(String leaf) => null;
+  ({Object context, bool paired})? linkedEditContext(String leaf) => null;
+  Object? sendGestureContext(int slot) => null;
 
   /// Null means unknown or not a source-dependent provider.
   bool? get preampGainAvailable => null;
@@ -143,16 +185,12 @@ abstract class ChannelStore extends ChangeNotifier
 
   List<DestinationControlVm> get rtaSettings => const [];
   List<DestinationControlVm> get inputInserts => const [];
-  ChannelInsertVm? get inputInsert => null;
-  Future<String?> setInputInsert(
-    ChannelInsertVm snapshot,
-    double value,
-  ) async => 'Insert control unavailable.';
   List<DestinationControlVm> get automixSettings => const [];
   ChannelEqVm get eq;
   ChannelDynVm get gate;
   ChannelDynVm get comp;
   List<ChannelSendVm> get sends;
+  @override
   bool destinationControlIsCurrent(DestinationControlVm control) => false;
   Future<String?> setDestinationControl(
     DestinationControlVm control,
@@ -172,6 +210,7 @@ abstract class ChannelStore extends ChangeNotifier
   void selectEqBand(int band);
 
   // --- edits ---
+  EqGesture? beginEqGesture(EqBandVm band) => null;
   void setEqParam(int band, String param, double value);
 
   void setEqBandType(int band, int value);
@@ -180,8 +219,6 @@ abstract class ChannelStore extends ChangeNotifier
 
   void setDynParam(DynKind kind, String prop, double value);
   void setDynOn(DynKind kind, bool on);
-  void setCompSoftKnee(bool soft);
-
   void setSendLevel(int slot, double value);
   void setSendTap(int slot, int tap);
   void setSendMute(int slot, bool muted);
@@ -194,12 +231,22 @@ abstract class ChannelStore extends ChangeNotifier
 class ChannelFocus {
   final String title;
   final String label;
+  final String? compactLabel;
+  /// False when the control no longer describes the selected signal path.
+  final bool Function()? matchesTarget;
   final String Function() text;
   final String Function()? entryText;
   final Listenable? valueListenable;
+  /// An idle readout follows the desk. A typed entry belongs to the exact
+  /// setting and participants the operator saw when opening the editor.
+  final Object? Function()? editIdentity;
   final double _min;
   final double _max;
   final List<double>? Function()? resolveRange;
+
+  /// Maps a typed number to its exact provider step, or rejects it.
+  final double? Function(double)? resolveChoice;
+  final String choiceError;
   bool get enabled => resolveRange == null || resolveRange!() != null;
   double get min => resolveRange?.call()?.first ?? _min;
   double get max => resolveRange?.call()?.last ?? _max;
@@ -208,12 +255,17 @@ class ChannelFocus {
   const ChannelFocus({
     required this.title,
     required this.label,
+    this.compactLabel,
+    this.matchesTarget,
     required this.text,
     this.entryText,
     this.valueListenable,
+    this.editIdentity,
     required this._min,
     required this._max,
     this.resolveRange,
+    this.resolveChoice,
+    this.choiceError = 'Choose a listed value',
     required this.apply,
   });
 }
@@ -526,49 +578,11 @@ class _ChannelPageState extends State<ChannelPage> {
             final wide =
                 MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
             final selectedTab = _navigationTab(store);
-            void onFocus(ChannelFocus f) => _focus.value = f;
-            final tabContent = switch (selectedTab) {
-              ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
-              ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
-              ChannelTab.gate => _DynTab(
-                store: store,
-                onFocus: onFocus,
-                kind: DynKind.gate,
-              ),
-              ChannelTab.comp => _DynTab(
-                store: store,
-                onFocus: onFocus,
-                kind: DynKind.comp,
-              ),
-            };
-            final content = LayoutBuilder(
-              builder: (context, viewport) {
-                return SingleChildScrollView(
-                  controller: _contentScroll,
-                  // Gate and Compressor share geometry and scroll position.
-                  key: PageStorageKey(
-                    selectedTab == ChannelTab.gate ||
-                            selectedTab == ChannelTab.comp
-                        ? 'processing-dynamics'
-                        : 'processing-${selectedTab.name}',
-                  ),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: viewport.maxHeight),
-                    child: KeyedSubtree(
-                      key: ValueKey((store.stripKey, selectedTab)),
-                      child: Padding(
-                        padding: wide
-                            ? const EdgeInsets.all(12)
-                            : const EdgeInsets.symmetric(
-                                horizontal: AppDesign.spaceSm,
-                                vertical: AppDesign.spaceMd,
-                              ),
-                        child: tabContent,
-                      ),
-                    ),
-                  ),
-                );
-              },
+            final content = StripProcessorPanel(
+              store: store,
+              selectedTab: selectedTab,
+              scrollController: _contentScroll,
+              onFocus: (focus) => _focus.value = focus,
             );
             return LayoutBuilder(
               builder: (context, bounds) {
@@ -640,6 +654,62 @@ class _ChannelPageState extends State<ChannelPage> {
               },
             );
           },
+        ),
+      ),
+    );
+  }
+}
+
+/// Input and output processing use the same native parameter presentations.
+/// The parent chooses the tab without changing the state of the processor.
+class StripProcessorPanel extends StatelessWidget {
+  final ChannelStore store;
+  final ChannelTab selectedTab;
+  final ValueChanged<ChannelFocus> onFocus;
+  final ScrollController? scrollController;
+
+  const StripProcessorPanel({
+    super.key,
+    required this.store,
+    required this.selectedTab,
+    required this.onFocus,
+    this.scrollController,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+    final tabContent = switch (selectedTab) {
+      ChannelTab.input => _InputTab(store: store, onFocus: onFocus),
+      ChannelTab.eq => _EqTab(store: store, onFocus: onFocus),
+      ChannelTab.gate =>
+        _DynTab(store: store, onFocus: onFocus, kind: DynKind.gate),
+      ChannelTab.comp =>
+        _DynTab(store: store, onFocus: onFocus, kind: DynKind.comp),
+    };
+    return LayoutBuilder(
+      builder: (context, viewport) => SingleChildScrollView(
+        controller: scrollController,
+        // Gate and Compressor share geometry and scroll position.
+        key: PageStorageKey(
+          selectedTab == ChannelTab.gate || selectedTab == ChannelTab.comp
+              ? 'processing-dynamics'
+              : 'processing-${selectedTab.name}',
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: viewport.maxHeight),
+          child: KeyedSubtree(
+            key: ValueKey((store.connectionEpoch, store.stripKey, selectedTab)),
+            child: Padding(
+              padding: wide
+                  ? const EdgeInsets.all(12)
+                  : const EdgeInsets.symmetric(
+                      horizontal: AppDesign.spaceSm,
+                      vertical: AppDesign.spaceMd,
+                    ),
+              child: tabContent,
+            ),
+          ),
         ),
       ),
     );
@@ -750,6 +820,13 @@ const _tabLabels = {
   ChannelTab.eq: 'EQ',
 };
 
+bool? _tabStatus(ChannelStore store, ChannelTab tab) => switch (tab) {
+      ChannelTab.input => null,
+      ChannelTab.gate => store.paramBool('gate_on'),
+      ChannelTab.comp => store.paramBool('comp_on'),
+      ChannelTab.eq => store.paramBool('eq_on'),
+    };
+
 bool _tabOff(ChannelStore store, ChannelTab tab) => switch (tab) {
   ChannelTab.input => false,
   ChannelTab.gate => !store.gate.on,
@@ -831,18 +908,15 @@ class _MenuRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
-    final status = switch (tab) {
-      ChannelTab.input => null,
-      ChannelTab.gate => store.paramBool('gate_on'),
-      ChannelTab.comp => store.paramBool('comp_on'),
-      ChannelTab.eq => store.paramBool('eq_on'),
-    };
+    final status = _tabStatus(store, tab);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
       child: Semantics(
         button: true,
+        excludeSemantics: true,
         selected: active,
         label: '${_tabLabels[tab]} processing',
+        value: status == null ? null : status ? 'On' : 'Off',
         onTap: onTap,
         child: GestureDetector(
           onTap: onTap,
@@ -860,19 +934,22 @@ class _MenuRow extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  _tabLabels[tab]!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.entryValue,
-                    fontWeight: FontWeight.w600,
-                    color: active
-                        ? palette.accent
-                        : off
-                        ? palette.mutedText
-                        : palette.textSecondary,
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _tabLabels[tab]!,
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontFamily: AppDesign.font,
+                      fontSize: AppDesign.entryValue,
+                      fontWeight: FontWeight.w600,
+                      color: active
+                          ? palette.accent
+                          : off
+                          ? palette.mutedText
+                          : palette.textSecondary,
+                    ),
                   ),
                 ),
                 if (status != null)
@@ -904,6 +981,31 @@ class _MenuRow extends StatelessWidget {
   }
 }
 
+double? _inputGainPosition(ChannelStore store) {
+  if (!store.paramApplies('gain') || store.preampGainAvailable == false) {
+    return null;
+  }
+  final gain = store.paramNum('gain');
+  final metadata = store.paramMetadata('gain');
+  final range = store.preampGainRange ?? parameterRange(metadata);
+  if (gain == null ||
+      !gain.isFinite ||
+      metadata?['available'] == false ||
+      range == null ||
+      range.last <= range.first) {
+    return null;
+  }
+  return ((gain - range.first) / (range.last - range.first)).clamp(0.0, 1.0);
+}
+
+bool? _inputPhantomReading(ChannelStore store) {
+  if (!store.paramApplies('phantom')) return null;
+  final scope = store.preampScope;
+  // A linked preamp can report 48 V even when changes aren't allowed.
+  if (scope != null) return scope.phantom;
+  return store.preampPhantomAvailable == false ? null : store.paramBool('phantom');
+}
+
 class _NavPreview extends StatelessWidget {
   final ChannelStore store;
   final ChannelTab tab;
@@ -914,10 +1016,13 @@ class _NavPreview extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     switch (tab) {
       case ChannelTab.input:
-        final gain = (store.paramNum('gain') ?? store.preamp.gain)
-            .clamp(0.0, 60.0)
-            .toDouble();
-        final phantom = store.preamp.phantom;
+        final phantom = _inputPhantomReading(store);
+        final fraction = _inputGainPosition(store);
+        if (phantom == null && fraction == null) {
+          return Center(
+              child: Icon(Icons.input_outlined,
+                  color: ConsolePalette.of(context).mutedText));
+        }
         return Container(
           padding: const EdgeInsets.all(6),
           decoration: BoxDecoration(
@@ -928,35 +1033,38 @@ class _NavPreview extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Container(
-                height: 12,
-                decoration: BoxDecoration(
-                  color: palette.chip,
-                  borderRadius: BorderRadius.circular(3),
-                  border: Border.all(color: palette.lineCtl, width: 1.5),
-                ),
-                child: FractionallySizedBox(
-                  alignment: Alignment.centerLeft,
-                  widthFactor: (gain / 60).clamp(0.05, 1.0),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: palette.selectionFill,
-                      border: Border.all(color: palette.accent),
+              if (fraction != null)
+                Container(
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: palette.chip,
+                    borderRadius: BorderRadius.circular(3),
+                    border: Border.all(color: palette.lineCtl, width: 1.5),
+                  ),
+                  child: FractionallySizedBox(
+                    alignment: Alignment.centerLeft,
+                    widthFactor: fraction.clamp(0.05, 1.0),
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: palette.selectionFill,
+                        border: Border.all(color: palette.accent),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                '48V',
-                textAlign: TextAlign.right,
-                style: TextStyle(
-                  fontFamily: AppDesign.font,
-                  fontSize: AppDesign.caption,
-                  fontWeight: FontWeight.w700,
-                  color: phantom ? palette.phantom : palette.textSubtle,
+              if (phantom != null && fraction != null)
+                const SizedBox(height: 4),
+              if (phantom != null)
+                Text(
+                  '48V',
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontFamily: AppDesign.font,
+                    fontSize: AppDesign.caption,
+                    fontWeight: FontWeight.w700,
+                    color: phantom ? palette.phantom : palette.textSubtle,
+                  ),
                 ),
-              ),
             ],
           ),
         );
@@ -1055,10 +1163,13 @@ class _BottomCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final off = _tabOff(store, tab);
+    final status = _tabStatus(store, tab);
     return Semantics(
       button: true,
+      excludeSemantics: true,
       selected: active,
       label: '${_tabLabels[tab]} processing',
+      value: status == null ? null : status ? 'On' : 'Off',
       onTap: onTap,
       child: GestureDetector(
         onTap: onTap,

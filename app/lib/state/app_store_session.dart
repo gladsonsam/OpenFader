@@ -13,10 +13,12 @@ abstract interface class _AppStoreSessionContract {
   set _transportError(String value);
   set _transportErrorAt(DateTime? value);
   set _engineErrorAt(DateTime? value);
+  int get _errorRevision;
+  set _errorRevision(int value);
 
   void _noteTransportError(Object e);
   void _trackEngineError();
-  void _clearSessionValues();
+  void _clearSessionValues({bool keepView = false});
   void _send(String json);
 }
 
@@ -38,6 +40,9 @@ mixin _AppStoreSession on _AppStoreContext {
   String _lastEngineError = '';
   @override
   DateTime? _engineErrorAt;
+  // Each received failure is distinct even when its message repeats.
+  @override
+  int _errorRevision = 0;
 
   // ------------------------------------------------------------------
   // Lifecycle
@@ -46,6 +51,21 @@ mixin _AppStoreSession on _AppStoreContext {
   // Attach to a booted client id, then resync.
 
   Future<void> attach(String clientId) async {
+    _panMotions.clear();
+    _interruptFeedbackEq();
+    _interruptGain();
+    _ownedSolo = null;
+    _ownedManualSolos.clear();
+    _interruptScopedSends();
+    _interruptRouteStep();
+    _interruptInputLink();
+    _interruptMixDraft();
+    _interruptMixCopy();
+    _interruptGainFaders();
+    _interruptLayerAction();
+    _interruptLocalGroups();
+    _interruptMonitorGroup();
+    _interruptSendTaps();
     _invalidatePresetOperations('Connection changed. Reopen presets.');
     _interruptAllLibrary('Engine attachment changed.');
     _interruptForgetSavedMixers('Engine attachment changed.');
@@ -53,6 +73,10 @@ mixin _AppStoreSession on _AppStoreContext {
     _libraryRecalls.clear();
     _libraryGeneration++;
     engine.resetLocalLibraryStatus();
+    if (_clientId != clientId) {
+      engine.clientId = '';
+      if (engine.awaitClientPolicy()) _invalidateAccess();
+    }
     _clientId = clientId;
     _binaryMeters = true; // re-arm: a fresh attach may carry a new library
     try {
@@ -68,6 +92,7 @@ mixin _AppStoreSession on _AppStoreContext {
   void setOnline(bool v) {
     if (!v) _stopPresetRecalls('Connection changed or lost. Reopen presets.');
     if (_online == v) return;
+    if (!v) _interruptMixDraft();
     _online = v;
 
     _invalidateDerived(); // groups renders an offline placeholder
@@ -77,6 +102,9 @@ mixin _AppStoreSession on _AppStoreContext {
   // Most recent poll or cmd transport failure, or '' when none.
 
   String get transportError => _transportError;
+
+  // Selection only. The row list can be empty during a transport outage.
+  String get selectedMixId => _busId;
 
   // Transport failure wins because it explains silent probes, else the engine error frame.
 
@@ -90,6 +118,20 @@ mixin _AppStoreSession on _AppStoreContext {
 
   @override
   void _noteTransportError(Object e) {
+    _expireOpenControls();
+    _panMotions.clear();
+    _interruptFeedbackEq();
+    _interruptGain();
+    _interruptScopedSends('Send unconfirmed. Check the connection.');
+    _interruptRouteStep();
+    _interruptInputLink();
+    _interruptMixDraft();
+    _interruptMixCopy();
+    _interruptGainFaders();
+    _interruptLayerAction();
+    _interruptLocalGroups();
+    _interruptMonitorGroup();
+    _interruptSendTaps();
     _interruptDestinationEdits(
         'Connection error; the destination setting may have changed.');
     _interruptForgetSavedMixers(
@@ -99,6 +141,7 @@ mixin _AppStoreSession on _AppStoreContext {
     _stopPresetRecalls('A connection error interrupted recall: $e. '
         'The last setting may have changed; its result is uncertain.');
     final s = '$e';
+    _errorRevision++;
     _transportError = s;
 
     _transportErrorAt = DateTime.now();
@@ -137,7 +180,22 @@ mixin _AppStoreSession on _AppStoreContext {
   }
 
   @override
-  void _clearSessionValues() {
+  void _clearSessionValues({bool keepView = false}) {
+    _expireOpenControls();
+    _panMotions.clear();
+    _interruptFeedbackEq();
+    _interruptGain();
+    _ownedSolo = null;
+    _ownedManualSolos.clear();
+    _interruptScopedSends();
+    _interruptRouteStep();
+    _interruptInputLink();
+    _interruptMixDraft();
+    _interruptMixCopy();
+    _interruptLayerAction();
+    _interruptLocalGroups();
+    _interruptMonitorGroup();
+    _interruptSendTaps();
     _stopNativeLibrary();
     _interruptDestinationEdits(
         'Connection changed; the destination setting may have changed.');
@@ -150,13 +208,19 @@ mixin _AppStoreSession on _AppStoreContext {
     _failNameEdits('Connection changed or lost. Reopen the name editor.');
     _coalescer.clear();
     _maps.confirmed.clear();
+    _interruptGainFaders(reset: true);
     _maps.pending.clear();
     _confirmedFader.clear();
     _confirmedMute.clear();
-    _bank = 'view:all';
-    _outputProcessingTarget = null;
-    _busId = 'main';
+    // During a health check the driver still owns the same topology. Drop
+    // every pending edit above, but never redirect monitor faders to Main.
+    if (!keepView) {
+      _bank = 'view:all';
+      _outputProcessingTarget = null;
+      _busId = 'main';
+    }
     _focusCh = null;
+    _forgetSpectrumTarget();
     _spectrum.value = const [];
     _audioSpectrum.value = null;
     _clearAudioSpectrumPeaks();
@@ -164,6 +228,8 @@ mixin _AppStoreSession on _AppStoreContext {
   }
 
   void _prepareConnectionCommand(String json) {
+    // A denied switch must leave this client's actual desk and edits intact.
+    if (engine.clientPolicy?.allowsSharedChanges == false) return;
     final command = jsonDecode(json);
     if (command is! Map ||
         !const {

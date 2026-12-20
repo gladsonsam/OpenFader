@@ -2,9 +2,84 @@ part of 'app_store.dart';
 
 // Stable solo destinations supplement real topology strips. No synthetic ch IDs.
 extension _SoloControls on _AppStoreContext {
+  DestinationControlVm? _exclusiveSoloRow(int ch) {
+    final key = engine.strips.where((s) => s.ch == ch).singleOrNull?.key;
+    if (key == null) return null;
+    return engine.destinationControls
+        .where((row) => row.target == key && row.exclusiveSolo)
+        .singleOrNull;
+  }
+
+  bool _exclusiveSoloReady(DestinationControlVm row) {
+    if (!exclusiveSoloEnabled ||
+        _soloChangePending ||
+        !row.exclusiveSolo ||
+        !destinationControlIsCurrent(row)) {
+      return false;
+    }
+    for (final key in row.members) {
+      final strip = engine.strips.where((s) => s.key == key).singleOrNull;
+      if (strip == null ||
+          !_accessParamAllowed(strip.ch, 'solo')) {
+        return false;
+      }
+      final lock = engine.locks[strip.ch];
+      if (lock != null && lock != engine.clientId) return false;
+      final pair = engine.stereoPairs.where((p) => p.contains(strip.ch));
+      if (pair.length > 1 ||
+          pair.any((p) => p.any((ch) =>
+              !engine.valueKnown(ch, 'link') ||
+              engine.params[ch]?['link'] != false ||
+              ps.isPending(_maps, ch, 'link')))) {
+        return false;
+      }
+    }
+    // The engine broadcasts one bank to every observer. A verified bit is
+    // only ours when it still matches this client's activation receipt.
+    if (row.value == 1 || row.members.length > 1) {
+      final held = _ownedSolo;
+      if (held == null ||
+          !row.members.contains(held.target) ||
+          (row.value == 1) != (held.target == row.target) ||
+          row.revision != held.revision ||
+          row.generation != held.generation ||
+          !engine.destinationControls.contains(held)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  void _toggleExclusiveSolo(int ch) {
+    final row = _exclusiveSoloRow(ch);
+    if (row == null || !_exclusiveSoloReady(row)) return;
+    final owner = (_clientId, engine.session, engine.syncEpoch);
+    final next = row.value == 1 ? 0.0 : 1.0;
+    final result = setDestinationControlWithReceipt(row, next);
+    _syncControlNotes();
+    unawaited(result.then((receipt) {
+      if (_presetDisposed ||
+          owner != (_clientId, engine.session, engine.syncEpoch)) {
+        return;
+      }
+      if (receipt.error != null) {
+        _reportControlNotice(receipt.error!);
+      } else {
+        _ownedSolo = next == 1 ? receipt.applied : null;
+      }
+      _soloStateChanged();
+    }));
+  }
+
   bool get _hasAnySolo => _hardSoloCount > 0;
-  int get _hardSoloCount =>
-      engine.solos
+  int get _hardSoloCount => _guardedSolo
+      ? engine.strips.where((s) {
+          final row = _manualSoloRow(s.ch);
+          return row?.authority == 'verified'
+              ? row?.value == 1
+              : engine.solos.contains(s.ch);
+        }).length
+      : engine.solos
           .where((ch) =>
               _targetSolo(ch) == null && _inputSoloDescriptor(ch) == null)
           .length +

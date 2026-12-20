@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../core/remote_access.dart' show remoteClientCode;
 import '../engine_protocol.dart';
 import 'host_transport.dart';
 
@@ -23,16 +23,17 @@ class RemoteServer {
 
 /// TLS is established and the actual peer certificate checked before the
 /// HttpClient receives a socket and can send any request bytes.
-class RemoteHost implements HostTransport {
+class RemoteHost with HostMailbox implements HostTransport, RemoteClientEngine {
   RemoteHost._(this.endpoint, this._fingerprint, this.clientId, this._token);
   @override
   final Uri endpoint;
   final String _fingerprint;
   final String clientId;
+  @override
+  String get publicSessionCode => remoteClientCode(clientId);
   String? _token;
   WebSocket? _socket;
   Future<void>? _connecting;
-  final List<String> _events = [];
   bool _disposed = false;
 
   static HttpClient _client(Uri endpoint, String fingerprint) {
@@ -146,10 +147,15 @@ class RemoteHost implements HostTransport {
       Duration timeout = const Duration(seconds: 4)}) async {
     final client = _client(endpoint, fingerprint);
     try {
+      // A long verification only delays response headers. Connection setup
+      // and the small JSON acknowledgement still need short deadlines.
+      final ioTimeout = timeout > const Duration(minutes: 1)
+          ? const Duration(seconds: 10)
+          : timeout;
       final uri = endpoint.replace(scheme: 'http', path: path);
       final req =
           await (body == null ? client.getUrl(uri) : client.postUrl(uri))
-              .timeout(timeout);
+              .timeout(ioTimeout);
       req.followRedirects = false;
       req.headers.set(HttpHeaders.acceptHeader, 'application/json');
       if (token != null) {
@@ -160,7 +166,7 @@ class RemoteHost implements HostTransport {
         req.write(jsonEncode(body));
       }
       final response = await req.close().timeout(timeout);
-      final text = await utf8.decoder.bind(response).join().timeout(timeout);
+      final text = await utf8.decoder.bind(response).join().timeout(ioTimeout);
       if (response.statusCode == 401 || response.statusCode == 403) {
         throw StateError(
             'Server password incorrect, or access denied (HTTP ${response.statusCode})');
@@ -206,7 +212,7 @@ class RemoteHost implements HostTransport {
     final socket = _socket;
     _socket = null;
     await socket?.close();
-    _events.clear();
+    resetMailbox();
   }
 
   Future<void> _connect() =>
@@ -225,9 +231,10 @@ class RemoteHost implements HostTransport {
         await socket.close();
         throw StateError('Remote host disconnected');
       }
+      resetMailbox();
       _socket = socket;
       socket.listen((data) {
-        if (data is String) _events.add(data);
+        if (identical(_socket, socket) && data is String) receiveHostFrame(data);
       }, onDone: () {
         if (identical(_socket, socket)) _socket = null;
         client.close(force: true);
@@ -250,17 +257,18 @@ class RemoteHost implements HostTransport {
 
   @override
   Future<void> cmd(String clientId, String json) async {
-    await _connect();
-    _socket!.add(json);
+    final socket = _socket;
+    if (_disposed || socket == null || socket.readyState != WebSocket.open) {
+      throw StateError('Host disconnected. No command sent.');
+    }
+    checkHostCommand(json);
+    socket.add(json);
   }
 
   @override
-  Future<List<String>> poll(String clientId, int cap) async {
+  Future<List<Object>> poll(String clientId, int cap) async {
     await _connect();
-    final count = min(cap, _events.length);
-    final result = _events.sublist(0, count);
-    _events.removeRange(0, count);
-    return result;
+    return drainHostFrames(cap);
   }
 
   @override

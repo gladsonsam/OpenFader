@@ -25,14 +25,15 @@ Future<void> cmd({required String clientId, required String json}) =>
     OpenfaderBridge.instance.api.crateApiCmd(clientId: clientId, json: json);
 
 /// Drain queued Event JSON frames (broadcast-time serialization shared
-/// across clients — byte-identical to the WS relay) for `client_id`, up to
+/// across clients, byte-identical to the WS relay) for `client_id`, up to
 /// `cap` frames (`0` = default). Overflow stays queued for the next call.
 /// Unknown clients get `[]`.
 ///
 /// Frames set aside by [`poll_binary`] (non-meter events seen while the
-/// Dart side drained the binary meter path) come first, in order — the
+/// Dart side drained the binary meter path) come first, in order, the
 /// JSON poll is the lossless fallback for everything binary does not
-/// carry.
+/// carry. JSON-only output meters use one latest-only slot after control
+/// frames, so delaying this poll cannot accumulate realtime telemetry.
 Future<List<String>> poll({required String clientId, required int cap}) =>
     OpenfaderBridge.instance.api.crateApiPoll(clientId: clientId, cap: cap);
 
@@ -44,7 +45,7 @@ Future<void> resync({required String clientId}) =>
 
 /// Edge stats: queue depth behind the push fan-out for `client_id`
 /// (same shape as the engine's `ipc_stats`, minus the counters the
-/// collapse layer will own — see the module TODO).
+/// collapse layer will own, see the module TODO).
 String stats({required String clientId}) =>
     OpenfaderBridge.instance.api.crateApiStats(clientId: clientId);
 
@@ -61,7 +62,7 @@ String stats({required String clientId}) =>
 ///
 /// Framing/version compat: the Dart side splits on the `u32` length
 /// prefix and decodes each frame with the existing `parseBinary`
-/// counterpart of `to_binary` — same type bytes (`1=meters, 2=gr,
+/// counterpart of `to_binary`, same type bytes (`1=meters, 2=gr,
 /// 3=taps`), same `BIN_VERSION` gate (unknown versions decode to null
 /// and are skipped), same payload quantisation. A layout bump in
 /// protocol.rs only needs the Dart gate bumped to match; old frames
@@ -69,8 +70,13 @@ String stats({required String clientId}) =>
 ///
 /// Non-meter events drained by this call are NOT dropped: they are set
 /// aside as JSON text in the client's pending queue and come back first
-/// from the next [`poll`] — the hot meter path never loses control
+/// from the next [`poll`], the hot meter path never loses control
 /// frames. Unknown clients get `[]`.
+/// JSON-only output meters instead replace the client's pending output slot.
 Future<Uint8List> pollBinary({required String clientId, required int cap}) =>
     OpenfaderBridge.instance.api
         .crateApiPollBinary(clientId: clientId, cap: cap);
+
+/// Device-local MIDI. Does not boot or connect a mixer engine.
+Future<String> surfaceMidi({required String request}) =>
+    OpenfaderBridge.instance.api.crateApiSurfaceMidi(request: request);

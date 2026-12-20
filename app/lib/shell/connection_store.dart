@@ -22,30 +22,136 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   late final ConnectionRecovery _recovery;
 
+  // Only view identifiers survive an automatic redial. Wait for the new
+  // catalogue and row before exposing faders, including on a slow fill.
+  ({
+    RecoveryTarget target,
+    String name,
+    String model,
+    String bank,
+    String mix,
+    String? output,
+  })? _view;
+  final _fillWait = Stopwatch();
+  bool _viewUnavailable = false;
+  bool get viewUnavailable => _viewUnavailable;
+  bool get waitingForView => _view != null || _viewUnavailable;
+  bool get recovering => _recovery.active ||
+      _view != null && engine.connected ||
+      engine.linkState == 'reconnecting' && !_recovery.exhausted;
+
+  void acceptCurrentView() {
+    if (!_viewUnavailable) return;
+    _viewUnavailable = false;
+    notifyListeners();
+  }
+
+  void _forgetView() {
+    _view = null;
+    _viewUnavailable = false;
+    _fillWait
+      ..stop()
+      ..reset();
+  }
+
+  void _restoreView() {
+    final view = _view;
+    if (view == null) return;
+    if (!_maySwitch || _probing || engine.linkState == 'offline' ||
+        engine.linkState == 'disconnected') {
+      _forgetView();
+      notifyListeners();
+      return;
+    }
+    if (!engine.connected) {
+      _fillWait
+        ..stop()
+        ..reset();
+      return;
+    }
+    _fillWait.start();
+    final sameDesk = view.name.isNotEmpty &&
+        view.model.isNotEmpty &&
+        view.target.driver == engine.driver &&
+        view.target.host == engine.linkIp &&
+        engine.linkName == view.name &&
+        engine.model == view.model;
+    final ready = sameDesk &&
+        engine.capsReady &&
+        engine.strips.isNotEmpty &&
+        app.busRows.any((row) => row.id == view.mix) &&
+        app.banks.any((bank) => bank.key == view.bank) &&
+        (view.output == null || app.outputTargets.containsKey(view.output));
+    if (!ready && _fillWait.elapsed < const Duration(seconds: 8)) return;
+    _forgetView();
+    if (ready) {
+      app.setBank(view.bank);
+      app.selectBus(view.mix);
+      if (view.output != null) app.openOutputProcessing(view.output!);
+    }
+    _viewUnavailable = !ready ||
+        app.selectedMixId != view.mix ||
+        app.outputProcessingTarget != view.output;
+    notifyListeners();
+  }
+
   void _recoveryChanged() {
     if (!isDisposed) notifyListeners();
   }
 
-  void tickRecovery() => _recovery.tick(
-    enabled: PrefsService.instance.reconnectLast,
-    busy: _probing,
-    connected: engine.connected,
-    state: engine.linkState,
-    driver: engine.driver,
-    host: engine.linkIp,
-  );
+  bool get _maySwitch => engine.clientPolicy?.allowsSharedChanges != false;
+
+  bool _blockedByServer() {
+    if (_maySwitch) return false;
+    _operationError = 'Mixer connections are managed by the host.';
+    notifyListeners();
+    return true;
+  }
+
+  void tickRecovery() {
+    _restoreView();
+    _recovery.tick(
+      enabled: _maySwitch && PrefsService.instance.reconnectLast,
+      busy: _probing,
+      connected: engine.connected,
+      state: engine.linkState,
+      driver: engine.driver,
+      host: engine.linkIp,
+    );
+  }
 
   Future<bool> _recover(RecoveryTarget target) async {
     final run = _connectionRun;
-    if (!await WifiNet.prepareConnection(target.host)) {
+    final ready = await WifiNet.prepareConnection(target.host);
+    if (isDisposed ||
+        !_maySwitch ||
+        run != _connectionRun ||
+        !PrefsService.instance.reconnectLast ||
+        _probing ||
+        engine.driver != target.driver ||
+        engine.linkIp.isNotEmpty && engine.linkIp != target.host) {
+      return false;
+    }
+    // The engine can recover, or the operator can leave, while the OS
+    // prepares the network. Neither case calls for a new handshake.
+    if (engine.connected) return engine.linkIp == target.host;
+    if (engine.linkState == 'offline' || engine.linkState == 'disconnected') {
+      return false;
+    }
+    if (!ready) {
       throw StateError(
         'Could not prepare the network route to ${target.host}.',
       );
     }
-    if (isDisposed ||
-        run != _connectionRun ||
-        !PrefsService.instance.reconnectLast) {
-      return false;
+    if (engine.linkIp == target.host && engine.capsReady) {
+      _view ??= (
+        target: target,
+        name: engine.linkName,
+        model: engine.model,
+        bank: app.bank,
+        mix: app.selectedMixId,
+        output: app.outputProcessingTarget,
+      );
     }
     app.clearErrors();
     await app.sendCommand(Cmds.connect(target.driver, target.host));
@@ -80,6 +186,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   @override
   void dispose() {
     _connectionRun++;
+    _forgetView();
     _recovery.dispose();
     app.removeListener(_settle);
     _scanTimer?.cancel();
@@ -87,6 +194,16 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void _settle() {
+    if (!_maySwitch && (_scanning || _probing)) {
+      _cancelConnection();
+      if (_scanning) {
+        _deviceRequest = null;
+        _scanning = false;
+        _scanTimer?.cancel();
+        unawaited(WifiNet.scanStop());
+      }
+      _blockedByServer();
+    }
     final complete = engine.deviceOperationComplete;
     if (_deviceRequest != null && complete?['request_id'] == _deviceRequest) {
       _deviceRequest = null;
@@ -318,7 +435,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   String? checkStatusOf(String host) => _checks[host.trim().toLowerCase()];
 
   void _findDevices({List<String>? hosts, bool authorized = false}) {
-    if (_scanning || _probing) return;
+    if (_scanning || _probing || _blockedByServer()) return;
     _scanning = true;
     _scanAccess = null;
     _operationError = null;
@@ -382,7 +499,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   void probe(String addr, {MixerType mixerType = MixerType.automatic}) {
     // Ignore repeated submissions for the same pending target and type.
 
-    if (_probing || addr.trim().isEmpty) return;
+    if (_probing || addr.trim().isEmpty || _blockedByServer()) return;
     _cancelConnection();
     _lastProbe = addr.trim();
     _lastMixerType = mixerType;
@@ -393,6 +510,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   Future<void> retryProbe() {
+    if (_blockedByServer()) return Future.value();
     _cancelConnection();
     return _probeLoop(_lastProbe.isNotEmpty ? _lastProbe : engine.linkIp);
   }
@@ -509,6 +627,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     _returningFromSettings = false;
     _scanAccess = null;
     _connectionRun++;
+    _forgetView();
     _recovery.cancel();
     _probing = false;
     _connectionProgress = '';
@@ -516,7 +635,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   void connectDevice(String id) {
-    if (_probing) return;
+    if (_probing || _blockedByServer()) return;
     final host = hostOf(id);
     if (host.isNotEmpty) {
       final device = devices.firstWhere((d) => d.id == id);
@@ -530,6 +649,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   void connectSim() {
+    if (_blockedByServer()) return;
     _cancelConnection();
     unawaited(WifiNet.unbindWifi());
     send(Cmds.connectSim());
@@ -537,6 +657,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   void disconnect() {
+    if (_blockedByServer()) return;
     _cancelConnection();
     // Explicit leave: the next cold start must not redial this desk.
     unawaited(PrefsService.instance.setReconnectArmed(false));

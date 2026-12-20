@@ -22,9 +22,11 @@ class ConsoleIconButton extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     return Semantics(
       button: true,
+      excludeSemantics: true,
       enabled: onPressed != null,
       selected: selected,
       label: label,
+      onTap: onPressed,
       child: Tooltip(
         message: label,
         child: SizedBox.square(

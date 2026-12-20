@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'core/destination_controls.dart';
 import 'core/fx_presets.dart';
+import 'core/fx_edit.dart';
 import 'core/local_library.dart';
 import 'core/output_relationships.dart';
 
@@ -59,6 +60,32 @@ class Cmds {
     'value': value,
     'revision': revision,
   });
+
+  // Direct edits have no reviewed plan of their own. Bind them before the
+  // transport can enqueue them behind a mixer change. Reviewed commands
+  // retain their original target and epoch.
+  static const _liveEdits = {
+    'fader', 'mute', 'main_fader', 'set_main_fader', 'main_mute',
+    'solo', 'clear_solo', 'param', 'param_guarded',
+    'bus_fader', 'bus_mute', 'subgroup_fader', 'subgroup_mute',
+    'subgroup_assign', 'mute_group', 'mute_group_assign',
+    'fx_set_type', 'fx_param', 'fx_on', 'fx_bypass',
+  };
+
+  static bool isLiveEdit(Object? name) => _liveEdits.contains(name);
+
+  static String bindLiveEdit(String json, int? epoch,
+      {Map<String, dynamic>? decoded}) {
+    final command = decoded ?? jsonDecode(json) as Map<String, dynamic>;
+    if (!isLiveEdit(command['cmd'])) return json;
+    if (epoch == null ||
+        command.containsKey('epoch') && command['epoch'] != epoch) {
+      throw StateError('Mixer changed. Reopen the control.');
+    }
+    if (command.containsKey('epoch')) return json;
+    return jsonEncode({...command, 'epoch': epoch});
+  }
+
   static String connectSim() => '{"cmd":"connect","driver":"sim"}';
   static String connect([String driver = 'sim', String? addr]) => addr == null
       ? '{"cmd":"connect","driver":${_q(driver)}}'
@@ -181,8 +208,23 @@ class Cmds {
     'value': value,
     'expect': expect,
   });
-  static String spectrumTarget(int? ch) =>
-      '{"cmd":"spectrum_target","ch":${ch ?? 'null'}}';
+  static String spectrumTarget(int? ch,
+          {int? requestId,
+          int? epoch,
+          int? spectrumEpoch,
+          String? position,
+          bool resume = false,
+          bool soloPriority = false}) =>
+      jsonEncode({
+        'cmd': 'spectrum_target',
+        'ch': ch,
+        'request_id': ?requestId,
+        'epoch': ?epoch,
+        'spectrum_epoch': ?spectrumEpoch,
+        'position': ?position,
+        if (resume) 'resume': true,
+        if (soloPriority) 'solo_priority': true,
+      });
   static String focus(List<int> chs) => chs.length == 1
       ? '{"cmd":"focus","ch":${chs.first}}'
       : '{"cmd":"focus","chs":[${chs.join(',')}]}';
@@ -190,6 +232,15 @@ class Cmds {
   static String unlock(int ch) => '{"cmd":"unlock","ch":$ch}';
   static String listShows() => '{"cmd":"list_shows"}';
   static String localLibraryStatus() => '{"cmd":"local_library_status"}';
+  static String localLibraryRecall(
+          String requestId, String driver, int epoch, LocalRecallTarget target) =>
+      jsonEncode({
+        'cmd': 'local_library_recall',
+        'request_id': requestId,
+        'driver': driver,
+        'epoch': epoch,
+        'scene': target.toJson(),
+      });
   static String localLibraryMutate(
     String requestId,
     int expectedRevision,
@@ -216,8 +267,36 @@ class Cmds {
 
   static String fxSetType(int slot, String type) =>
       '{"cmd":"fx_set_type","slot":$slot,"type":${_q(type)}}';
+  static String fxSetTypeGuarded(String requestId, FxAlgorithm before,
+          String next, Object guard, Map<String, double> expected) =>
+      jsonEncode({
+        'cmd': 'fx_set_type_guarded',
+        'request_id': requestId,
+        'slot': before.slot,
+        'algorithm': before.name,
+        'next': next,
+        'guard': guard,
+        'expected': expected,
+      });
   static String fxParam(int slot, String id, double value) =>
       '{"cmd":"fx_param","slot":$slot,"id":${_q(id)},"value":$value}';
+  static String fxParamGuarded(String requestId, FxParameter param, double value,
+          {FxPair? paired}) =>
+      jsonEncode({
+        'cmd': 'fx_param_guarded',
+        'request_id': requestId,
+        'driver': param.algorithm.driver,
+        'epoch': param.algorithm.epoch,
+        'generation': param.algorithm.generation,
+        'revision': param.algorithm.revision,
+        'slot': param.algorithm.slot,
+        'algorithm': param.algorithm.name,
+        'id': param.id,
+        'param_revision': param.revision,
+        'expected': param.value,
+        'value': value,
+        if (paired != null) 'paired': fxPairGuard(paired),
+      });
   static String fxBypass(int slot, bool bypass) =>
       '{"cmd":"fx_bypass","slot":$slot,"bypass":$bypass}';
   static String fxOn(int slot, bool on) =>
@@ -308,4 +387,30 @@ abstract class EngineApi {
   // on [poll] (JSON fallback, never lost).
   Future<Uint8List> pollBinary(String clientId, int cap);
   Future<void> resync(String clientId);
+}
+
+/// An automatically reconnecting transport may replace its underlying
+/// actor without replacing the EngineApi. Only the consumer of that actor's
+/// ordered snapshot and hello can enable commands on its connection.
+abstract interface class SessionEngineApi implements EngineApi {
+  int get polledSession;
+  void confirmSession(int session);
+}
+
+/// Public sign-in label for matching an authorized client with the owner's
+/// client list. No credential crosses this boundary.
+abstract interface class RemoteClientEngine implements SessionEngineApi {
+  String get publicSessionCode;
+}
+
+/// Explicit opt-in for commands carrying the contents of local documents.
+/// Browser and remote transports must never forward those contents.
+abstract interface class LocalSceneFileEngine implements EngineApi {}
+
+/// Device-local control surface only. Neither command transport nor the
+/// remote host receives port names, controller addresses or MIDI frames.
+abstract interface class LocalMidiEngine implements EngineApi {
+  bool get midiSupported;
+  Object? get midiOwner;
+  Future<String> surfaceMidi(String request);
 }

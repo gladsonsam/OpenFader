@@ -1,7 +1,7 @@
 import '../design.dart';
 import 'strip_sizing.dart';
 import '../../core/selected_control_readout.dart';
-
+import '../../core/channel_views.dart' show ParameterStepValues;
 import 'package:material_ui/material_ui.dart';
 import '../../widgets/channel_symbol.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -9,9 +9,9 @@ import 'package:flutter_svg/flutter_svg.dart';
 import '../controller.dart';
 import '../../u4law.dart';
 
-import 'package:flutter/services.dart';
 
 import '../../ui/console.dart';
+import 'banks.dart' show mixerSoloAction;
 
 class MixerToolbar extends StatelessWidget {
   final MixerController controller;
@@ -21,7 +21,9 @@ class MixerToolbar extends StatelessWidget {
   final VoidCallback? onHome;
   final String homeLabel;
   final VoidCallback? onOpenTools;
+  final VoidCallback? onSnapshotSteps;
   final Widget? readoutContent;
+  final Widget? pendingAction;
   final String? pageTitle;
   final bool compact;
   const MixerToolbar({
@@ -31,7 +33,9 @@ class MixerToolbar extends StatelessWidget {
     this.onHome,
     this.homeLabel = 'Mixer',
     this.onOpenTools,
+    this.onSnapshotSteps,
     this.readoutContent,
+    this.pendingAction,
     this.pageTitle,
     required this.compact,
   });
@@ -196,6 +200,25 @@ class MixerToolbar extends StatelessWidget {
       homeLabel: homeLabel,
       readout: readout,
       actions: [
+        ?pendingAction,
+        if (pageTitle == null &&
+            MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint &&
+            controller.hasSolo) ...[
+          ConsoleIconButton(
+            label: controller.store.exclusiveSoloEnabled
+                ? 'Release solo'
+                : 'Clear solos',
+            onPressed: controller.store.canClearSolos
+                ? () => mixerSoloAction(context, controller)
+                : null,
+            child: Icon(
+              Icons.headset_off,
+              size: AppDesign.iconSize,
+              color: ConsolePalette.of(context).solo,
+            ),
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+        ],
         ConsoleIconButton(
           label: 'Effects',
           selected: pageTitle == 'FX',
@@ -226,11 +249,18 @@ class MixerToolbar extends StatelessWidget {
         SizedBox(
           width: compact ? 56 : 80,
           height: AppDesign.touchTarget,
-          child: ConsoleButton(
-            label: pageTitle == 'Tools' ? 'Mixer' : 'Tools',
-            onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
-            size: ConsoleButtonSize.regular,
-            padding: ConsoleButtonPadding.none,
+          child: Semantics(
+            onLongPressHint: onSnapshotSteps == null ? null : 'Step snapshots',
+            onLongPress: onSnapshotSteps,
+            child: GestureDetector(
+              onLongPress: onSnapshotSteps,
+              child: ConsoleButton(
+                label: pageTitle == 'Tools' ? 'Mixer' : 'Tools',
+                onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
+                size: ConsoleButtonSize.regular,
+                padding: ConsoleButtonPadding.none,
+              ),
+            ),
           ),
         ),
       ],
@@ -344,7 +374,10 @@ class _MixerConnectionStatus extends StatelessWidget {
       listenable: Listenable.merge(notes),
       builder: (context, _) {
         final ready = notes.where((note) => note.value & 3 == 3).length;
-        final syncing = notes.isNotEmpty && ready < notes.length;
+        final syncing =
+            notes.isNotEmpty &&
+            ready < notes.length &&
+            !controller.store.mixPathInactive;
         return Text(
           syncing
               ? 'Syncing $ready/${notes.length}'
@@ -401,7 +434,7 @@ String _controlLabel(MixerReadoutControl control, {String? sendMix}) =>
     switch (control) {
       MixerReadoutControl.volume =>
         sendMix == null ? 'Volume' : 'Send to $sendMix',
-      MixerReadoutControl.pan => 'Pan',
+      MixerReadoutControl.pan => sendMix == null ? 'Pan' : 'Pan to $sendMix',
       MixerReadoutControl.gain => 'Gain',
     };
 
@@ -426,9 +459,11 @@ class _SelectedLevelState extends State<_SelectedLevel> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   bool _editing = false;
-  int? _epoch;
-  String? _mixTarget;
+  Object? _entryLayer;
   String? _editKey;
+  Object? _gainContext;
+  bool Function()? _entryCurrent;
+  Listenable? _entryChanges;
   MixerReadoutControl? _editControl;
   String? _error;
   MixerController get controller => widget.controller;
@@ -439,15 +474,16 @@ class _SelectedLevelState extends State<_SelectedLevel> {
   @override
   void didUpdateWidget(covariant _SelectedLevel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.channel?.key != channel?.key ||
+    if (oldWidget.controller != controller ||
+        oldWidget.channel?.key != channel?.key ||
         oldWidget.control != control) {
-      _editing = false;
-      _focus.unfocus();
+      _endEntry();
     }
   }
 
   @override
   void dispose() {
+    _entryChanges?.removeListener(_checkEntry);
     _text.dispose();
     _focus.dispose();
     super.dispose();
@@ -455,18 +491,39 @@ class _SelectedLevelState extends State<_SelectedLevel> {
 
   void _begin() {
     final ch = channel;
-    if (ch == null) return;
+    if (ch == null || _editing || !_ready(ch)) return;
     final initial = switch (control) {
-      MixerReadoutControl.volume => posToDb(
+      MixerReadoutControl.volume => faderDb(
         controller.faderNoteOf(ch.channel, ch.master).value,
       ),
-      MixerReadoutControl.pan => controller.panNoteOf(ch.channel!).value * 100,
+      MixerReadoutControl.pan => controller.store
+          .mixerPanScale(ch.channel!)
+          ?.value(controller.panNoteOf(ch.channel!).value),
       MixerReadoutControl.gain => (ch.params['gain'] as num?)?.toDouble() ?? 0,
     };
-    _epoch = controller.store.connectionEpoch;
-    _mixTarget = controller.store.masterProcessingTarget;
+    if (initial == null) return;
+    _entryLayer = (controller.stripLayer, controller.activeLayer);
     _editKey = ch.key;
+    _gainContext = control == MixerReadoutControl.gain
+        ? controller.gainContextOf(ch)
+        : null;
+    _entryCurrent = control == MixerReadoutControl.gain
+        ? null
+        : controller.store.captureMixerEntry(ch.master ? null : ch.channel,
+            pan: control == MixerReadoutControl.pan);
     _editControl = control;
+    // Unmounting the field alone leaves its draft alive if the mix returns.
+    // Observe just the selected control for the lifetime of this entry.
+    _entryChanges = Listenable.merge([
+      controller,
+      controller.readoutFocus,
+      if (control != MixerReadoutControl.gain)
+        controller.store.controlReadyNote(ch.master ? -1 : ch.channel!),
+      if (control == MixerReadoutControl.volume)
+        controller.faderNoteOf(ch.channel, ch.master),
+      if (control == MixerReadoutControl.pan)
+        controller.panNoteOf(ch.channel!),
+    ])..addListener(_checkEntry);
     _text.text = initial.isFinite ? initial.toStringAsFixed(1) : '-inf';
     _text.selection = TextSelection(
       baseOffset: 0,
@@ -479,28 +536,46 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     _focus.requestFocus();
   }
 
-  void _cancel() {
-    setState(() => _editing = false);
+  void _endEntry() {
+    _entryChanges?.removeListener(_checkEntry);
+    _entryChanges = null;
+    _entryCurrent = null;
+    _editing = false;
     _focus.unfocus();
+  }
+
+  void _cancel() {
+    if (_editing) setState(_endEntry);
+  }
+
+  bool _ready(MixerChannel ch) {
+    if (control == MixerReadoutControl.gain) {
+      return controller.gainRangeOf(ch) != null;
+    }
+    final ready =
+        controller.store.controlReadyNote(ch.master ? -1 : ch.channel!).value;
+    return control == MixerReadoutControl.volume ? ready & 1 != 0 : ready & 4 != 0;
+  }
+
+  bool _current(MixerChannel ch) =>
+      ch.key == _editKey &&
+      control == _editControl &&
+      controller.readoutChannel?.key == _editKey &&
+      controller.readoutFocus.value.control == control &&
+      (controller.stripLayer, controller.activeLayer) == _entryLayer &&
+      _ready(ch) &&
+      (control == MixerReadoutControl.gain
+          ? controller.gainContextOf(ch) == _gainContext
+          : _entryCurrent?.call() == true);
+
+  void _checkEntry() {
+    final ch = channel;
+    if (_editing && (ch == null || !_current(ch))) _cancel();
   }
 
   void _submit() {
     final ch = channel;
-    if (ch == null ||
-        ch.key != _editKey ||
-        control != _editControl ||
-        controller.readoutChannel?.key != _editKey ||
-        controller.readoutFocus.value.control != control ||
-        controller.store.connectionEpoch != _epoch ||
-        controller.store.masterProcessingTarget != _mixTarget) {
-      _cancel();
-      return;
-    }
-    final ready = controller.store
-        .controlReadyNote(ch.master ? -1 : ch.channel!)
-        .value;
-    if ((control == MixerReadoutControl.volume && ready & 1 == 0) ||
-        (control == MixerReadoutControl.pan && ready & 4 == 0)) {
+    if (!_editing || ch == null || !_current(ch)) {
       _cancel();
       return;
     }
@@ -510,39 +585,58 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         .replaceAll(',', '.')
         .replaceAll('−', '-');
     final volume = control == MixerReadoutControl.volume;
-    final silence = volume && (raw == '-inf' || raw == '-∞');
+    final silence = volume && const {'-inf', '-infinity', '-∞'}.contains(raw);
     final parsed = double.tryParse(raw);
     if (!silence && (parsed == null || !parsed.isFinite)) {
       setState(() => _error = 'Enter a number');
       return;
     }
     final range = switch (control) {
-      MixerReadoutControl.volume => controller.store.faderEntryRange,
+      MixerReadoutControl.volume => controller.store.mixerEntryRange(ch.channel),
       MixerReadoutControl.gain => controller.gainRangeOf(ch),
-      MixerReadoutControl.pan => null,
+      MixerReadoutControl.pan =>
+        controller.store.mixerPanScale(ch.channel!)?.range,
     };
-    if (control != MixerReadoutControl.pan && range == null) {
+    if (range == null) {
       _cancel();
       return;
     }
     final value = silence ? double.negativeInfinity : parsed!;
+    // Check the full entry before rounding so an out-of-range value never
+    // becomes a valid command at the limit.
+    final low = value < range.first;
+    if (!silence && (low || value > range.last)) {
+      final boundary = low ? range.first : range.last;
+      final limit = (volume ? boundary.toStringAsFixed(1) : boundary.toString())
+          .replaceFirst(RegExp(r'\.0$'), '');
+      final unit = compact || control == MixerReadoutControl.pan ? '' : ' dB';
+      setState(() => _error = '${low ? 'Min' : 'Max'} $limit$unit');
+      return;
+    }
     final rounded = value.isFinite ? (value * 10).roundToDouble() / 10 : value;
+    final level = rounded < range.first || rounded > range.last ? value : rounded;
     switch (control) {
       case MixerReadoutControl.volume:
-        controller.setPosition(
-          ch,
-          silence
-              ? 0
-              : MixerFaderScale.positionForDb(
-                  rounded.clamp(range!.first, range.last),
-                ),
-        );
+        _cancel();
+        controller.setLevelDb(ch, level);
       case MixerReadoutControl.pan:
-        controller.setPan(ch, rounded.clamp(-100, 100) / 100);
+        final scale = controller.store.mixerPanScale(ch.channel!);
+        if (scale == null) {
+          _cancel();
+          return;
+        }
+        _cancel();
+        controller.setPan(ch, scale.position(value));
       case MixerReadoutControl.gain:
-        controller.setGain(ch, rounded.clamp(range!.first, range.last));
+        final step = controller.gainStepOf(ch);
+        if (step != null && step.resolve(value) == null) {
+          setState(() => _error = 'Use ${step.size} dB steps');
+          return;
+        }
+        _cancel();
+        controller.setGain(ch, step == null ? level : value,
+            expected: _gainContext);
     }
-    _cancel();
   }
 
   @override
@@ -550,7 +644,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     final ch = channel;
     if (ch == null) return _value(context, '-');
     if (control == MixerReadoutControl.volume &&
-        controller.store.faderEntryRange == null) {
+        controller.store.mixerEntryRange(ch.channel) == null) {
       return _value(context, '-', enabled: false);
     }
     if (control == MixerReadoutControl.gain) {
@@ -567,6 +661,16 @@ class _SelectedLevelState extends State<_SelectedLevel> {
             ? _value(context, '-', enabled: false)
             : _liveValue(context, ch),
       );
+    }
+    if (control == MixerReadoutControl.pan) {
+      if (ch.channel == null || ch.master) {
+        return _value(context, '-', enabled: false);
+      }
+      return ValueListenableBuilder<int>(
+          valueListenable: controller.store.controlReadyNote(ch.channel!),
+          builder: (context, ready, _) => ready & 4 == 0
+              ? _value(context, '-', enabled: false)
+              : _liveValue(context, ch));
     }
     return _liveValue(context, ch);
   }
@@ -604,16 +708,14 @@ class _SelectedLevelState extends State<_SelectedLevel> {
             decimal: true,
           ),
           textInputAction: TextInputAction.done,
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[-+0-9.,infIN∞−]')),
-          ],
           style: _valueStyle(context, compact),
           decoration: InputDecoration(
             isDense: true,
-            contentPadding: const EdgeInsets.symmetric(
-              vertical: 8,
-              horizontal: 4,
+            contentPadding: EdgeInsets.symmetric(
+              vertical: _error == null ? AppDesign.spaceSm : 0,
+              horizontal: AppDesign.spaceXs,
             ),
+            errorStyle: const TextStyle(fontSize: AppDesign.caption, height: 1),
             hintText: text,
             errorText: _error,
           ),
@@ -627,11 +729,13 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     }
     return Semantics(
       button: onEdit != null,
+      excludeSemantics: true,
       label: ch == null
           ? controller.connected
                 ? 'No channel selected'
                 : 'Connecting'
-          : '${_targetLabel(ch)} ${_controlLabel(control, sendMix: ch.master ? null : controller.sendsOnFadersBusName)}, $text, activate to type a value',
+          : '${_targetLabel(ch)} ${_controlLabel(control, sendMix: ch.master ? null : controller.sendsOnFadersBusName)}, $text',
+      hint: onEdit == null ? null : 'Activate to type a value',
       onTap: onEdit,
       child: GestureDetector(
         onTap: onEdit,
@@ -669,15 +773,14 @@ class _BrandButton extends StatelessWidget {
     final logo = SizedBox(
       width: AppDesign.touchTarget,
       height: AppDesign.touchTarget,
-      child: SvgPicture.asset(
-        'assets/brand/open-fader-logo.svg',
-        semanticsLabel: 'OpenFader',
-      ),
+      child: SvgPicture.asset('assets/brand/open-fader-logo.svg'),
     );
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Semantics(
+          excludeSemantics: true,
+          enabled: onHome != null,
           button: true,
           label: 'OpenFader - $label',
           onTap: onHome,
@@ -725,7 +828,12 @@ class SelectedControlReadout extends StatelessWidget {
       Expanded(
         child: Semantics(
           button: data.onEdit != null,
-          label: '${data.target}, ${data.label}, ${data.value}',
+          excludeSemantics: true,
+          onTap: data.onEdit,
+          label:
+              '${data.target}, ${data.label}, ${data.value}'
+              '${data.unconfirmed ? ', unconfirmed' : ''}',
+          hint: data.onEdit == null ? null : 'Activate to type a value',
           child: InkWell(
             onTap: data.onEdit,
             child: Center(

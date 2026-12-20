@@ -10,8 +10,9 @@ class _MixerSetupDetail extends StatelessWidget {
       return const _Note('Connect to a mixer to view its setup.');
     }
     final controls = store.mixerSetupControls;
-    if (controls.isEmpty) {
-      return const _Note('No setup controls are available for this mixer.');
+    final lanBlock = store.storedLan.lanUnavailable;
+    if (controls.isEmpty && lanBlock != null) {
+      return _Note(lanBlock);
     }
     // Put the live gesture first, keeping its settings with the same target.
     final groups = <(String, String), List<DestinationControlVm>>{};
@@ -30,11 +31,22 @@ class _MixerSetupDetail extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        MixerIdentityRow(store: store.mixerName),
         for (final group in groups.values) ...[
-          _section(context, group, first: group == groups.values.first),
+          _section(context, group, first: false),
           if (group.first.surface == 'clock_rate')
             const _Note('Mute Main LR before changing the sample rate.'),
         ],
+        _Section(
+          title: 'Network',
+          children: [
+            _ActionRow(
+              label: 'Stored LAN settings',
+              desc: lanBlock,
+              onTap: () => showStoredLan(context, store.storedLan),
+            ),
+          ],
+        ),
       ],
     );
   }

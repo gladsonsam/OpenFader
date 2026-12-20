@@ -1,21 +1,35 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
 import '../engine.dart';
 import '../core/channel_name.dart';
 import '../core/mixer_provider_policy.dart';
+import '../core/monitor_group.dart';
+import '../core/output_meters.dart' show MeterReduction;
 import '../core/access_limits.dart';
 import '../screens/channel.dart' show ChannelTab;
-import '../core/channel_views.dart' show EqPreviewBand, parameterRange;
+import '../core/channel_views.dart'
+    show
+        EqPreviewBand,
+        ParameterStep,
+        ParameterStepValues,
+        parameterRange,
+        parameterStep;
 import '../settings/prefs.dart';
 import '../state/app_store.dart';
 import '../u4law.dart';
-import '../core/fader_law.dart' show lawForDriver, designLaw;
 import '../core/control_reset.dart';
 import 'design.dart';
 import 'mixer_layers.dart';
 import 'store.dart' show CustomMixerView;
+import 'musician_layout.dart';
+import 'pan_control.dart';
+
+part 'midi_controls.dart';
+part 'musician_controls.dart';
+part 'linked_members.dart';
 
 enum MixerDestination {
   meters,
@@ -30,7 +44,11 @@ enum MixerDestination {
 
 enum MixerReadoutControl { volume, pan, gain }
 
+/// A single live, relative fine gesture. A null result cancels the gesture.
+typedef FineFaderMove = double? Function(double travel, {bool? nudge});
+
 typedef MixerReadoutFocus = ({String? key, MixerReadoutControl control});
+typedef MonitorSpill = ({MonitorGroupMenu menu, MonitorGroup group});
 
 /// Immutable strip input shared by phone/tablet/desktop. Meter notifications
 /// are independent of control snapshots and go straight to the meter painter.
@@ -45,6 +63,7 @@ class MixerChannel {
   final double fader, pan;
   final bool muted, solo, selected, master;
   final ValueListenable<double> meter;
+  final ValueListenable<MeterReduction?>? reduction;
   final Map<String, Object> params;
   final List<double>? eqPreview;
 
@@ -67,6 +86,7 @@ class MixerChannel {
     required this.selected,
     required this.master,
     required this.meter,
+    this.reduction,
     required this.params,
     this.eqPreview,
     this.eqBands,
@@ -80,6 +100,7 @@ class MixerChannel {
 /// It adapts AppStore; it does not own a second poll loop or engine state.
 class MixerController extends ChangeNotifier {
   final AppStore store;
+  late final MidiControls midi = MidiControls._(this);
   String? _selectedKey;
   String? _monitorKey;
 
@@ -121,28 +142,18 @@ class MixerController extends ChangeNotifier {
   MixerChannel? get readoutChannel {
     final key = readoutFocus.value.key;
     if (key == 'master') return master;
-    for (final strip in store.strips) {
+    for (final strip in _selectionStrips) {
       if (strip.key == key) return _channel(strip);
     }
     return selected;
   }
 
-  void _focusReadout(MixerChannel ch, MixerReadoutControl control) {
+  void focusReadout(MixerChannel ch, MixerReadoutControl control) {
     readoutFocus.value = (key: ch.key, control: control);
   }
 
   static const MixerReadoutFocus _noFocus =
       (key: null, control: MixerReadoutControl.volume);
-
-  /// Drop readout focus on a strip the current surface no longer has.
-  void _dropMissingFocus() {
-    final focusKey = readoutFocus.value.key;
-    if (focusKey != null &&
-        focusKey != 'master' &&
-        !store.strips.any((s) => s.key == focusKey)) {
-      readoutFocus.value = _noFocus;
-    }
-  }
 
   int _page = 0;
   int _pageSize = 8;
@@ -160,6 +171,7 @@ class MixerController extends ChangeNotifier {
   bool _disposed = false;
   String _driver;
   MixerController(this.store) : _driver = store.engine.driver {
+    _memberSession = (store.engine.driver, store.connectionEpoch);
     store.addListener(_changed);
     PrefsService.instance.addListener(_layersChanged);
     _maybeRestoreSelection();
@@ -174,21 +186,114 @@ class MixerController extends ChangeNotifier {
   }
 
   String? get sendsOnFadersBusName =>
-      store.masterProcessingTarget.startsWith('bus/') ? store.masterName : null;
+      store.sendsOnFaders ? store.masterName : null;
 
   String get mixerScope => store.mixerScope;
 
-  String get error => store.visibleError;
+  String get error => store.mixerBanner;
   int get page => _page;
   int get pageSize => _pageSize;
-  List<int>? _linkedPair(int channel) => store.engine.stereoPairs
-      .where(
-        (pair) =>
-            pair.contains(channel) &&
-            store.engine.valueKnown(pair.first, 'link') &&
-            store.engine.params[pair.first]?['link'] == true,
-      )
-      .firstOrNull;
+  List<int>? _linkedPair(int channel) {
+    final members = store.mixerFaderScope(channel)?.members;
+    return members != null && members.length > 1 ? members : null;
+  }
+
+  final _secondMembers = <(String, String)>{};
+  final _spillSeconds = <(String, String)>{};
+  late (String, int) _memberSession;
+
+  MonitorSpill? _spill;
+  MonitorSpill? get spill => _spill;
+  ({String? key, MixerReadoutFocus focus, int page, String bank, String layer})?
+      _beforeSpill;
+  Iterable<Strip> get _pageStrips => _effectiveStrips
+      .skip(_page * effectivePageSize)
+      .take(effectivePageSize);
+
+  // A custom tile arrangement binds its controls independently of paging.
+  Iterable<Strip> get _selectionStrips =>
+      musicianLayout == null ? _pageStrips : _effectiveStrips;
+
+  void _alignPageSelection() {
+    if (_page >= pageCount) _page = 0;
+    final visible = _selectionStrips;
+    bool present(String? key) =>
+        key == 'master' ||
+        (key != null && _isPinned(key)) ||
+        visible.any((strip) => strip.key == key);
+    if (!present(_selectedKey)) _selectedKey = visible.firstOrNull?.key;
+    final focusKey = readoutFocus.value.key;
+    if (focusKey != null && !present(focusKey)) {
+      readoutFocus.value =
+          (key: _selectedKey, control: MixerReadoutControl.volume);
+    }
+  }
+
+  bool _spillAvailable(MonitorSpill entry) {
+    if (!store.monitorGroupsCurrent(entry.menu) ||
+        !entry.menu.complete(entry.group.strips)) {
+      return false;
+    }
+    try {
+      return store.monitorGroups(entry.menu).any(entry.group.matches) &&
+          entry.group.strips.every(
+              (key) => store.monitorMemberAvailable(entry.menu, key));
+    } on MonitorGroupException {
+      return false;
+    }
+  }
+
+  /// A spill temporarily overrides the layer and bank without writing
+  /// either preference. Never drop an unavailable member from the group.
+  bool startSpill(MonitorSpill entry) {
+    if (!_spillAvailable(entry)) return false;
+    _beforeSpill ??= (
+      key: _selectedKey,
+      focus: readoutFocus.value,
+      page: _page,
+      bank: store.bank,
+      layer: activeLayer.id,
+    );
+    _spill = entry;
+    _spillSeconds.clear();
+    _page = 0;
+    _selectedKey = entry.menu.levelScope(entry.group.strips.first).first;
+    readoutFocus.value = (key: _selectedKey, control: MixerReadoutControl.volume);
+    notifyListeners();
+    return true;
+  }
+
+  void _restoreSpill() {
+    final previous = _beforeSpill;
+    _spill = null;
+    _spillSeconds.clear();
+    _beforeSpill = null;
+    if (previous == null) return;
+    _selectedKey = previous.key;
+    _page = previous.page < pageCount ? previous.page : 0;
+    final keys = {'master', for (final s in _selectionStrips) s.key};
+    _selectedKey = keys.contains(previous.key)
+        ? previous.key : channels.firstOrNull?.key;
+    readoutFocus.value = keys.contains(previous.focus.key)
+        ? previous.focus
+        : (key: null, control: MixerReadoutControl.volume);
+  }
+
+  void endSpill() {
+    if (_spill == null) return;
+    _restoreSpill();
+    notifyListeners();
+  }
+
+  void _checkSpill() {
+    final entry = _spill;
+    if (entry != null &&
+        (_beforeSpill?.bank != store.bank ||
+            _beforeSpill?.layer != activeLayer.id ||
+            !_spillAvailable(entry))) {
+      _restoreSpill();
+    }
+  }
 
   /// Stereo-link collapse: a linked secondary drops out only when its
   /// primary is also among [present].
@@ -203,7 +308,10 @@ class MixerController extends ChangeNotifier {
   /// Saved keys resolved to visible live strips in saved order. Unknown keys
   /// (desk reconfigured since the layout was saved) are ignored; duplicates
   /// collapse to first occurrence.
-  List<Strip> _stripsForKeys(Iterable<String> keys) {
+  List<Strip> _stripsForKeys(Iterable<String> keys) =>
+      _collapseLinked(_resolveKeys(keys));
+
+  List<Strip> _resolveKeys(Iterable<String> keys) {
     final byKey = {
       for (final s in store.engine.strips)
         if (s.key != 'main' && store.isMixerStripVisible(s)) s.key: s,
@@ -214,11 +322,8 @@ class MixerController extends ChangeNotifier {
       if (strip == null || picked.any((s) => s.key == key)) continue;
       picked.add(strip);
     }
-    return _collapseLinked(picked);
+    return picked;
   }
-
-  List<Strip> get _surfaceStrips =>
-      _collapseLinked(store.strips.where((s) => s.key != 'main').toList());
 
   /// Active custom layer for this mixer connection, or the built-in All
   /// layer. The selection is scoped to the connection, so changing mixers,
@@ -235,7 +340,7 @@ class MixerController extends ChangeNotifier {
     return MixerLayer.all();
   }
 
-  bool get isCustomLayerActive => !activeLayer.isAll;
+  bool get isCustomLayerActive => _spill == null && !activeLayer.isAll;
 
   static const _layerSelectionPrefix = 'layer:';
 
@@ -282,7 +387,7 @@ class MixerController extends ChangeNotifier {
           strip.key != 'main' &&
           store.isMixerStripVisible(strip) &&
           store.accessTargetAllowed(strip.key))
-        (key: strip.key, name: strip.name.isEmpty ? strip.key : strip.name),
+        layerChannel(store.engine, strip),
   ];
 
   LayerChannelOption? channelOptionFor(String key) {
@@ -344,14 +449,30 @@ class MixerController extends ChangeNotifier {
   /// Custom layers ignore the bank rail: their channel source is the layer's
   /// own [MixerLayer.channelKeys] order, not the bank-filtered surface
   /// strips. The All layer keeps today's bank paging behavior unchanged.
-  List<Strip> get _effectiveStrips {
+  List<Strip> get _viewMembers {
+    final entry = _spill;
+    if (entry != null) {
+      final byKey = {for (final strip in store.engine.strips) strip.key: strip};
+      final members = entry.menu
+          .levelKeys(entry.group.strips)
+          .expand(entry.menu.levelScope)
+          .map((key) => byKey[key])
+          .toList();
+      return members.contains(null) ? const [] : members.cast<Strip>();
+    }
     final layer = activeLayer;
-    return layer.isAll ? _surfaceStrips : _stripsForKeys(layer.channelKeys);
+    if (layer.isAll) {
+      return store.strips.where((s) => s.key != 'main').toList(growable: false);
+    }
+    return _resolveKeys(layer.channelKeys);
   }
 
   /// Custom layers page by their own density; All keeps the configured size.
-  int get effectivePageSize =>
-      isCustomLayerActive ? activeLayer.effectiveStripsPerPage : _pageSize;
+  int get effectivePageSize {
+    final entry = _spill;
+    if (entry != null) return entry.menu.levelKeys(entry.group.strips).length;
+    return isCustomLayerActive ? activeLayer.effectiveStripsPerPage : _pageSize;
+  }
 
   int get pageCount => (_effectiveStrips.length / effectivePageSize).ceil();
   int get muteGroupCount => store.engine.muteGroupCount;
@@ -368,11 +489,8 @@ class MixerController extends ChangeNotifier {
       master || ch == null ? store.masterMutedNote : store.muteOf(ch);
   ValueListenable<double> panNoteOf(int ch) => store.panNoteOf(ch);
   ValueListenable<bool> soloNoteOf(int ch) => store.soloNoteOf(ch);
-  List<MixerChannel> get channels => _effectiveStrips
-      .skip(_page * effectivePageSize)
-      .take(effectivePageSize)
-      .map(_channel)
-      .toList(growable: false);
+  List<MixerChannel> get channels =>
+      _pageStrips.map(_channel).toList(growable: false);
 
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.
@@ -410,13 +528,26 @@ class MixerController extends ChangeNotifier {
   }
 
   String _stripNumber(Strip strip) {
+    final pair = _linkedPair(strip.ch);
+    if (pair != null && pair.length == 2) {
+      final rows = {for (final s in store.engine.strips) s.ch: s};
+      final a = rows[pair.first], b = rows[pair.last];
+      if (a != null && b != null) {
+        return '${_singleNumber(a)}–${_singleNumber(b)}';
+      }
+    }
+    return _singleNumber(strip);
+  }
+
+  String _singleNumber(Strip strip) {
     final family = store.engine.topology.where((row) {
       final first = (row['first'] as num).toInt();
       final count = (row['count'] as num).toInt();
       return strip.ch >= first && strip.ch < first + count;
     }).firstOrNull;
-    if (family == null || family['kind'] == 'in') return '${strip.ch + 1}';
+    if (family == null) return '${strip.ch + 1}';
     final index = strip.ch - (family['first'] as num).toInt() + 1;
+    if (family['kind'] == 'in') return '$index';
     return switch (family['key']) {
       'aux' => 'AUX',
       'fxret' => 'FX $index',
@@ -431,23 +562,26 @@ class MixerController extends ChangeNotifier {
     Strip s, {
     bool? selected,
     bool monitor = false,
+    double? levelOverride,
+    String? nameOverride,
   }) => MixerChannel(
     key: s.key,
-    name: s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name,
-    number: _linkedPair(s.ch) != null
-        ? '${_linkedPair(s.ch)!.first + 1}–${_linkedPair(s.ch)!.last + 1}'
-        : _stripNumber(s),
+    name:
+        nameOverride ??
+        (s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+    number: _stripNumber(s),
     channel: s.ch,
     artwork: demo ? s.ch.clamp(0, 7) : -1,
     colorChoice: store.channelColorChoice(s.ch),
     icon: _icon(s.ch),
-    fader: store.mixerFaderOf(s.ch).value,
+    fader: levelOverride ?? store.mixerFaderOf(s.ch).value,
     pan: store.panOf(s.ch),
     muted: store.muteOf(s.ch).value,
     solo: store.soloOf(s.ch),
     selected: selected ?? _selectedKey == s.key,
     master: false,
     meter: store.meterOf(s.ch),
+    reduction: store.reductionOf(s.ch),
     eqPreview: monitor ? null : store.eqPreviewFor(s.ch),
     eqBands: monitor ? null : store.eqPreviewBandsFor(s.ch),
     params: monitor
@@ -505,6 +639,7 @@ class MixerController extends ChangeNotifier {
       selected: (personalMix ? _monitorKey : _selectedKey) == 'master',
       master: true,
       meter: store.masterMeter,
+      reduction: strip == null ? null : store.reductionOf(strip.ch),
       eqPreview: strip == null ? null : store.eqPreviewFor(strip.ch),
       eqBands: strip == null ? null : store.eqPreviewBandsFor(strip.ch),
       params: strip == null
@@ -535,8 +670,82 @@ class MixerController extends ChangeNotifier {
     return null;
   }
 
+  Object? _soloSession;
+  Map<({String key, String? peer, int? generation}), bool?> _previousSoloBank =
+      const {};
+  int _followRevision = 0;
+  int get followRevision => _followRevision;
+  bool _gridAttached = false;
+
+  // A custom musician view and processing pages have no strip list to
+  // follow. Treat each return to that list as a fresh observation.
+  void stripGridAttached(bool attached) {
+    if (_disposed || _gridAttached == attached) return;
+    _gridAttached = attached;
+    _followSolo(reset: true);
+  }
+
+  void _followSolo({bool reset = false}) {
+    final engine = store.engine;
+    if (!_gridAttached ||
+        !PrefsService.instance.followLastSolo ||
+        !engine.connected ||
+        !engine.capsReady ||
+        !store.accessFamilyAllowed(AccessFamily.channelSolo)) {
+      _soloSession = null;
+      _previousSoloBank = const {};
+      return;
+    }
+    final session = (
+      engine.driver,
+      engine.session,
+      engine.syncEpoch,
+      store.controlAccessEpoch,
+    );
+    final previous = _previousSoloBank;
+    final canFollow = !reset && _soloSession == session;
+    _soloSession = session;
+    final current = _previousSoloBank = store.observedSoloBank;
+    if (!canFollow) return;
+    // For a verified pair the two notifications can arrive in different
+    // frames. Carry only one partial transition, never an ambiguous batch.
+    final rising = current.keys.where(
+        (key) => current[key] == true && previous[key] != true);
+    if (current.containsValue(null)) {
+      final split = current.keys.where((key) => current[key] == null).singleOrNull;
+      if (split != null && rising.isEmpty) current[split] = previous[split];
+      return;
+    }
+    final target = rising.singleOrNull;
+    if (target == null || previous[target] != false) return;
+    final keys = {target.key, ?target.peer};
+    if (!keys.every(store.accessTargetAllowed)) return;
+    // Stay on the selected or displayed side of a folded pair. If a
+    // custom layer contains only one side, never reveal the hidden one.
+    // Follow may intentionally move to a different page.
+    final members = target.peer == null ? _viewMembers : _effectiveStrips;
+    final visible = members.where((s) => keys.contains(s.key));
+    final next = visible.where((s) => s.key == _selectedKey).firstOrNull ??
+        visible.firstOrNull;
+    if (next == null) return;
+    final index = _memberPageIndex(next);
+    if (index < 0) return;
+    _rememberMember(next.ch);
+    _page = index ~/ effectivePageSize;
+    _selectedKey = next.key;
+    readoutFocus.value = (key: next.key, control: MixerReadoutControl.volume);
+    _followRevision++;
+  }
+
   void _changed() {
     if (_disposed) return;
+    final session = (store.engine.driver, store.connectionEpoch);
+    if (_memberSession != session) {
+      _memberSession = session;
+      _secondMembers.clear();
+      _spillSeconds.clear();
+    }
+    _checkSpill();
     if (_driver != store.engine.driver) {
       _driver = store.engine.driver;
       _selectedKey = null;
@@ -547,34 +756,8 @@ class MixerController extends ChangeNotifier {
     }
     _maybeRestoreSelection();
     _sanitizeSelection();
-    for (final strip in store.strips) {
-      if (strip.key != _selectedKey) continue;
-      final pair = _linkedPair(strip.ch);
-      if (pair != null && pair.last == strip.ch) {
-        final primary = store.strips
-            .where((s) => s.ch == pair.first)
-            .firstOrNull;
-        if (primary != null) {
-          _selectedKey = primary.key;
-          if (readoutFocus.value.key == strip.key) {
-            readoutFocus.value = (
-              key: primary.key,
-              control: readoutFocus.value.control,
-            );
-          }
-        }
-      }
-      break;
-    }
-    if (_page >= pageCount) _page = 0;
-    if (_selectedKey != null &&
-        _selectedKey != 'master' &&
-        !_isPinned(_selectedKey!) &&
-        !store.strips.any((s) => s.key == _selectedKey)) {
-      _selectedKey = channels.firstOrNull?.key;
-    }
-    _selectedKey ??= channels.firstOrNull?.key;
-    _dropMissingFocus();
+    _followSolo();
+    _alignPageSelection();
     notifyListeners();
   }
 
@@ -681,14 +864,9 @@ class MixerController extends ChangeNotifier {
   void _layersChanged() {
     if (_disposed) return;
     _sanitizeSelection();
-    if (_page >= pageCount) _page = 0;
-    if (_selectedKey != null &&
-        _selectedKey != 'master' &&
-        !_isPinned(_selectedKey!) &&
-        !_effectiveStrips.any((s) => s.key == _selectedKey)) {
-      _selectedKey = channels.firstOrNull?.key;
-    }
-    _dropMissingFocus();
+    _followSolo(reset: true);
+    _checkSpill();
+    _alignPageSelection();
     notifyListeners();
   }
 
@@ -696,7 +874,9 @@ class MixerController extends ChangeNotifier {
     if (_pageSize == count) return;
     final first = _page * _pageSize;
     _pageSize = count;
+    if (isCustomLayerActive || _spill != null) return;
     _page = first ~/ count;
+    _alignPageSelection();
     notifyListeners();
   }
 
@@ -751,7 +931,7 @@ class MixerController extends ChangeNotifier {
       return false;
     }
     final strip = store.engine.strips.where((s) => s.key == target).firstOrNull;
-    if (strip == null) return false;
+    if (strip == null || !store.hasStripEq(strip.ch)) return false;
     store.openChannel(strip.ch);
     store.setTab(tab);
     return true;
@@ -765,37 +945,162 @@ class MixerController extends ChangeNotifier {
   }
 
   void select(MixerChannel channel) {
-    _focusReadout(channel, MixerReadoutControl.volume);
     final selectionChanged = _selectedKey != channel.key;
+    if (selectionChanged && channel.channel != null) {
+      _rememberMember(channel.channel!);
+    }
     _selectedKey = channel.key;
+    focusReadout(channel, MixerReadoutControl.volume);
     // A driver change or direct navigation can leave the open channel behind
     // the mixer selection. openChannel is a no-op when already aligned.
     if (channel.channel != null) store.openChannel(channel.channel!);
     if (selectionChanged) notifyListeners();
   }
 
+  void selectFader(MixerChannel channel) {
+    if (PrefsService.instance.selectOnFaderTouch) {
+      select(channel);
+    } else {
+      focusReadout(channel, MixerReadoutControl.volume);
+    }
+  }
+
+  // A second pointer can change mixes before Flutter retires the old
+  // recognizer. Also reject a switch away and back between frames.
+  Object get stripLayer => (_memberScope, store.mixerLayerRevision, _page);
+  bool onStripLayer(Object layer) => !_disposed && stripLayer == layer;
+
+  Object? faderScope(MixerChannel ch) {
+    final identity = store.mixerFaderIdentity(ch.master ? null : ch.channel);
+    return identity == null ? null : (stripLayer, ch.key, ch.channel, identity);
+  }
+
+  bool _faderCurrent(MixerChannel ch, Object? scope) =>
+      !_disposed &&
+      scope != null &&
+      scope == faderScope(ch) &&
+      (ch.master
+          ? store.masterControlKnown('fader')
+          : ch.channel != null && store.canEditMixerFader(ch.channel!));
+
+  /// A cap selects on pointer-down. Two fingers must not alternate global
+  /// selection on every movement event, so drags pass [selectChannel] false.
   void setPosition(
     MixerChannel ch,
     double position, {
+    required Object? scope,
     bool selectChannel = true,
   }) {
-    // A cap selects on pointer-down. Two fingers must not alternate global
-    // selection (and rebuild every strip) on every movement event.
-    if (selectChannel) select(ch);
-    final value = MixerFaderScale.toEngine(position);
+    bool current() => _faderCurrent(ch, scope);
+    if (!position.isFinite || !current()) return;
+    _setLevel(
+      ch,
+      MixerFaderScale.toEngine(position),
+      guard: current,
+      reviewedMotion: true,
+      selectChannel: selectChannel,
+    );
+  }
+
+  FineFaderMove? beginFineFader(
+      MixerChannel ch, Object scope, double initial) {
+    final channel = ch.master ? null : ch.channel;
+    final note = faderNoteOf(channel, ch.master);
+    bool current() => _faderCurrent(ch, scope);
+    if (!initial.isFinite || note.value != initial || !current()) return null;
+    // Stay in the existing UI level coordinate. Several finite low values
+    // share the bottom painted position and cannot be recovered from it.
+    var accumulated = initial;
+    var visible = initial;
+    // Keep the finger's sub-step travel while our own replies catch up.
+    // A move outside this short history expires the drag instead of jumping
+    // the remote fader back to an old position.
+    final positions = <double>[initial];
+    return (displacement, {nudge}) {
+      if (!current() || !note.value.isFinite) return null;
+      if (note.value != visible) {
+        if (!positions.any((value) => (value - note.value).abs() < .000001)) {
+          return null;
+        }
+        visible = note.value;
+      }
+      if (displacement == 0) return visible;
+      accumulated = faderFromDrag(accumulated, displacement, 1, true);
+      // At silence a single small keyboard nudge can still land within
+      // the display law's floor. Advance to a representable position.
+      if (nudge == true && !posToDb(accumulated).isFinite) {
+        accumulated = faderFromDrag(accumulated, displacement, 1, true);
+      }
+      final target = store.fineFaderTarget(channel, accumulated, nudge: nudge);
+      if (target == null) return null;
+      // An upward drag at the lower limit must never silence a finite source.
+      if (target.value == 0 && displacement > 0) return visible;
+      if ((target.value - positions.last).abs() < .000001) return visible;
+      _setLevel(ch, target.value,
+          enteredDb: target.db, guard: current, reviewedMotion: true);
+      positions.add(target.value);
+      if (positions.length > 32) positions.removeAt(0);
+      return visible = note.value;
+    };
+  }
+
+  void nudgeFineSelected(bool increase) {
+    final ch = selected;
+    if (ch == null) return;
+    final scope = faderScope(ch);
+    if (scope == null) return;
+    final initial = faderNoteOf(ch.channel, ch.master).value;
+    beginFineFader(ch, scope, initial)
+        ?.call(increase ? .01 : -.01, nudge: increase);
+  }
+
+  // Typed dB entries can reach below the last painted mark. Do not turn
+  // those finite values into a bottom-of-travel gesture.
+  void setLevelDb(MixerChannel ch, double db) {
+    if (!db.isFinite && db != double.negativeInfinity) return;
+    final scope = faderScope(ch);
+    bool current() => _faderCurrent(ch, scope);
+    if (!current()) return;
+    final position = store.mixerEntryPosition(ch.master ? null : ch.channel, db);
+    if (position == null) return;
+    _setLevel(ch, position,
+        enteredDb: db, guard: current, reviewedMotion: true);
+  }
+
+  void _setLevel(
+    MixerChannel ch,
+    double value, {
+    double? enteredDb,
+    bool Function()? guard,
+    bool reviewedMotion = false,
+    bool selectChannel = true,
+  }) {
+    if (selectChannel) selectFader(ch);
     if (ch.master) {
-      store.setMasterFader(value);
+      store.setMasterFader(value, guard: guard);
     } else {
       final channel = ch.channel!;
-      store.setMixerFader(channel, value);
-      // Stereo-locked pair: drive the mate to the SAME engine value so both
-      // optimistic notifiers move together and the pair never separates
-      // mid-drag. Fader only - pan/mute/solo stay independent. setFader
-      // guards per-channel editability, so a locked-out mate is a safe no-op.
-      final pair = _linkedPair(channel);
-      if (pair != null) {
-        final mate = pair.first == channel ? pair.last : pair.first;
-        if (mate != channel) store.setMixerFader(mate, value);
+      final scope = store.mixerFaderScope(channel);
+      if (scope == null || !store.canEditMixerFader(channel)) return;
+      if (!scope.native && store.sendsOnFaders &&
+          !scope.members.every(store.canEditMixerFader)) {
+        return;
+      }
+      void apply(int index) {
+        if (enteredDb != null && store.sendsOnFaders) {
+          store.setMixerSendDb(index, enteredDb,
+              guard: guard, reviewedMotion: reviewedMotion);
+        } else {
+          store.setMixerFader(index, value,
+              guard: guard, reviewedMotion: reviewedMotion);
+        }
+      }
+      apply(channel);
+      // Client-managed pairs still require one command per channel.
+      if (!scope.native) {
+        for (final mate in scope.members) {
+          if (mate != channel) apply(mate);
+        }
       }
     }
   }
@@ -804,6 +1109,7 @@ class MixerController extends ChangeNotifier {
   /// reconnect, destination switch or relationship/link change ends this edit;
   /// store writes still validate current capabilities and device access.
   ValueChanged<double> beginPositionEdit(MixerChannel ch) {
+    final scope = faderScope(ch);
     final engine = store.engine;
     final session = engine.session;
     final destination = store.mixerFaderDestination;
@@ -822,15 +1128,20 @@ class MixerController extends ChangeNotifier {
           (ch.channel != null && !listEquals(_linkedPair(ch.channel!), pair))) {
         return;
       }
-      setPosition(ch, position, selectChannel: false);
+      setPosition(ch, position, scope: scope, selectChannel: false);
     };
   }
 
   bool canUnity(MixerChannel ch) {
-    final law = store.engine.driver == 'sim'
-        ? designLaw
-        : lawForDriver(store.engine.driver);
-    if (law == null) return false;
+    final channel = ch.master ? null : ch.channel;
+    if (ch.master
+        ? !store.masterControlKnown('fader')
+        : channel == null ||
+            !(_linkedPair(channel) ?? [channel]).every(store.canEditMixerFader)) {
+      return false;
+    }
+    final range = store.mixerEntryRange(channel);
+    if (range == null) return false;
     final live = ch.master
         ? store.masterFaderNote.value
         : ch.channel != null
@@ -842,29 +1153,24 @@ class MixerController extends ChangeNotifier {
         ? store.muteOf(ch.channel!).value
         : true;
     if (!live.isFinite) return false;
-    return canResetLevelToUnity(
-      posToDb(live),
-      muted: muted,
-      min: law.floorDb,
-      max: law.topDb,
-    );
+    return canResetLevelToUnity(posToDb(live),
+        muted: muted, min: range.first, max: range.last);
   }
 
-  void unity(MixerChannel ch) {
-    if (!canUnity(ch)) return;
-    setPosition(ch, MixerFaderScale.positionForDb(0));
+  void unity(MixerChannel ch, {required Object? scope}) {
+    if (!_faderCurrent(ch, scope) || !canUnity(ch)) return;
+    setPosition(ch, MixerFaderScale.positionForDb(0), scope: scope);
   }
 
-  void toggleMute(MixerChannel ch) {
+  void toggleMute(MixerChannel ch, {bool Function()? guard}) {
     if (ch.master) {
       store.setMasterMuted(!store.masterMutedNote.value);
     } else {
       // Read the live notifier, not the snapshot: the page no longer
       // rebuilds on mute taps so ch.muted may be stale.
-      final live = ch.channel != null
-          ? store.muteOf(ch.channel!).value
-          : ch.muted;
-      store.setMute(ch.channel!, !live);
+      final live =
+          ch.channel != null ? store.muteOf(ch.channel!).value : ch.muted;
+      store.setMute(ch.channel!, !live, guard: guard);
     }
   }
 
@@ -872,11 +1178,23 @@ class MixerController extends ChangeNotifier {
     store.toggleSolo(ch.master ? -1 : ch.channel!);
   }
 
+  MixerPanDrag? beginPan(MixerChannel ch) {
+    if (ch.master || ch.channel == null) return null;
+    focusReadout(ch, MixerReadoutControl.pan);
+    return store.beginMixerPan(ch.channel!);
+  }
+
   void setPan(MixerChannel ch, double value) {
     if (ch.master) return;
-    _focusReadout(ch, MixerReadoutControl.pan);
+    focusReadout(ch, MixerReadoutControl.pan);
     store.setPan(ch.channel!, value);
   }
+
+  List<MixerChannel> get gainStrips => [
+    for (final strip in store.engine.strips)
+      if (store.accessTargetAllowed(strip.key) && store.gainFaderApplies(strip.ch))
+        _channel(strip),
+  ];
 
   List<double>? gainRangeOf(MixerChannel ch) {
     final index = ch.channel;
@@ -890,9 +1208,33 @@ class MixerController extends ChangeNotifier {
                 !store.engine.valueKnown(index, 'gain')))) {
       return null;
     }
+    final scope = store.preampScopeFor(index);
+    final metadata = store.gainPresentationFor(index);
+    if (metadata == null) return null;
+    if (scope != null &&
+        (!scope.editable || scope.gainMatch.isNotEmpty ||
+            scope.gain == null || scope.gain != ch.params['gain'])) {
+      return null;
+    }
     return mixerProviderPolicy(store.engine.driver).requiresRoutedPreamp
         ? store.preampGainRangeFor(index)
-        : parameterRange(store.paramMetadata('gain'));
+        : parameterRange(metadata);
+  }
+
+  Object? gainContextOf(MixerChannel ch) {
+    if (ch.master || ch.channel == null) return null;
+    final scope = store.preampScopeFor(ch.channel!);
+    return scope == null ? null : (scope.context, scope.gain, ch.key);
+  }
+
+  ParameterStep? gainStepOf(MixerChannel ch) {
+    final range = gainRangeOf(ch);
+    if (range == null) return null;
+    return parameterStep({
+      ...?store.gainPresentationFor(ch.channel!),
+      'min': range.first,
+      'max': range.last,
+    });
   }
 
   bool hasPhantomOf(MixerChannel ch) =>
@@ -902,22 +1244,33 @@ class MixerController extends ChangeNotifier {
       (!mixerProviderPolicy(store.engine.driver).requiresRoutedPreamp ||
           store.preampPhantomAvailableFor(ch.channel!) == true);
 
-  void setGain(MixerChannel ch, double value) {
+  void setGain(MixerChannel ch, double value, {Object? expected}) {
     final range = gainRangeOf(ch);
-    if (range == null || !value.isFinite) return;
-    _focusReadout(ch, MixerReadoutControl.gain);
+    if (range == null ||
+        !value.isFinite ||
+        gainContextOf(ch) != expected) {
+      return;
+    }
+    final step = gainStepOf(ch);
+    if (store.gainPresentationFor(ch.channel!)?['step'] != null && step == null) {
+      return;
+    }
+    focusReadout(ch, MixerReadoutControl.gain);
     store.openChannel(ch.channel!);
-    store.cmdParam('gain', value.clamp(range.first, range.last));
+    if (store.stripKey != ch.key || gainContextOf(ch) != expected) return;
+    store.cmdParam('gain', step?.snap(value) ?? value.clamp(range.first, range.last));
   }
 
   void nextPage(int delta) {
     final next = (_page + delta).clamp(0, (pageCount - 1).clamp(0, 999));
     if (next == _page) return;
     _page = next;
+    _alignPageSelection();
     notifyListeners();
   }
 
   Future<void> setBank(String key) async {
+    endSpill();
     if (!store.banks.any((bank) => bank.key == key)) return;
     if (store.bank == key && !isCustomLayerActive) {
       await _rememberSelection(key);
@@ -939,6 +1292,7 @@ class MixerController extends ChangeNotifier {
   /// [activeLayer] would otherwise silently change the view). The selection is
   /// saved for this mixer connection only. Choosing All opens the All bank.
   Future<void> setActiveLayer(String id) async {
+    endSpill();
     final prefs = PrefsService.instance;
     final known =
         id == MixerLayer.allLayerId ||
@@ -1004,16 +1358,16 @@ class MixerController extends ChangeNotifier {
   /// without jumping to the master or a different strip family.
   void moveProcessingSelection(int delta) {
     if (delta == 0 || store.outputProcessingTarget != null) return;
-    final all = _effectiveStrips;
     final family = store.stripKey.split('/').first;
-    final siblings = all
-        .where((s) => s.key.split('/').first == family)
-        .toList();
+    final siblings = _processingMembers
+        .where((s) => s.key.split('/').first == family).toList();
     final current = siblings.indexWhere((s) => s.key == store.stripKey);
     final next = current + delta.sign;
     if (current < 0 || next < 0 || next >= siblings.length) return;
     final target = siblings[next];
-    _page = all.indexWhere((s) => s.key == target.key) ~/ effectivePageSize;
+    final index = _memberPageIndex(target);
+    if (index < 0) return;
+    _page = index ~/ effectivePageSize;
     select(_channel(target));
   }
 
@@ -1033,20 +1387,22 @@ class MixerController extends ChangeNotifier {
           : ch.channel != null
           ? store.mixerFaderOf(ch.channel!).value
           : ch.fader;
-      setPosition(ch, MixerFaderScale.fromEngine(live) + delta);
+      if (!live.isFinite) return;
+      setPosition(
+        ch,
+        MixerFaderScale.fromEngine(live) + delta,
+        scope: faderScope(ch),
+      );
     }
   }
 
-  void toggleMuteGroup(int index) {
-    if (index < 0 || index >= muteGroupCount) return;
-    store.sendRaw(
-      Cmds.muteGroup(index, !(store.engine.muteGroups[index] ?? false)),
-    );
-  }
+  /// Rail shortcut; groups that need a member review stay in the sheet.
+  void toggleMuteGroup(int index) => store.muteGroup(index).toggle?.call();
 
   @override
   void dispose() {
     _disposed = true;
+    midi.dispose();
     store.removeListener(_changed);
     PrefsService.instance.removeListener(_layersChanged);
     readoutFocus.dispose();

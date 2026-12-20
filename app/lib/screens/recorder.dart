@@ -8,29 +8,42 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as path;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/native_library.dart';
+import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
+import '../core/remote_access.dart';
 
 import '../ui/console.dart';
+import '../widgets/remote_client_access.dart';
 import 'recorder_arrangement.dart';
 import 'recorder_header.dart';
 import 'recorder_setup.dart';
 import 'recorder_takes.dart';
 
+part 'recorder_snapshot.dart';
+
 /// Recorder data and commands are supplied by the shell's host adapter.
 abstract class RecorderStore extends ChangeNotifier {
   bool get canAdminRemote;
+  bool get canOperate;
+  Object? get automaticOwner;
+  int get playbackEpoch;
   Map<String, dynamic> get remoteStatus;
   List<String> get remoteClients;
+  RemoteAccessView? get remoteAccess;
+  Future<void> setRemoteAccess(RemoteAccessEdit edit);
   String? get remoteError;
   bool get remotePending;
   Future<void> remoteAction(String action, [String? value]);
   bool get connected;
   bool get pending;
   String? get error;
+  String? get recordingAccessHint => null;
   Map<String, dynamic> get state;
   List<Map<String, dynamic>> get devices;
   List<Map<String, dynamic>> get takes;
@@ -41,7 +54,7 @@ abstract class RecorderStore extends ChangeNotifier {
   /// setup view shows them. Best effort: never sets [error] or [pending].
   void setInputMeter(bool wanted);
   Future<bool> quitHost();
-  Future<void> refreshDevices();
+  Future<bool> refreshDevices();
   Future<Map<String, dynamic>> inspectTake(String takeId);
   Future<Map<String, dynamic>> waveform(
     String takeId,
@@ -49,6 +62,18 @@ abstract class RecorderStore extends ChangeNotifier {
     int end,
     int buckets,
   );
+}
+
+String? _inputWarning(Object? value) {
+  if (value is! Map) return null;
+  final threshold = value['below_dbfs'];
+  return switch (value['kind']) {
+    'no_frames' => 'No input frames. Check the audio interface.',
+    'digital_zero' => 'All inputs are zero. Check routing and mutes.',
+    'low_level' when threshold is int =>
+      'All inputs below $threshold dBFS. Check input gain.',
+    _ => null,
+  };
 }
 
 // Host supplies state.channels and take.channels (or manifest.channels), 1..64.
@@ -579,6 +604,8 @@ class _RecorderPageState extends State<RecorderPage> {
   bool _playbackView = false;
 
   Map<String, dynamic> _snapshotLinks = {};
+  late final Future<bool> _linksLoaded;
+  bool _editingLink = false;
   Map<String, String> _importNames = {};
   static const _snapshotKey = 'recorder.native_snapshot_links.v1';
   static const _importNamesKey = 'recorder.import_names.v1';
@@ -588,7 +615,7 @@ class _RecorderPageState extends State<RecorderPage> {
   void initState() {
     super.initState();
     store.addListener(_observeCapture);
-    _loadSnapshotLinks();
+    _linksLoaded = _loadSnapshotLinks();
     _loadImportNames();
   }
 
@@ -656,15 +683,17 @@ class _RecorderPageState extends State<RecorderPage> {
     }
   }
 
-  Future<void> _loadSnapshotLinks() async {
+  Future<bool> _loadSnapshotLinks() async {
     try {
       final value = await _readJsonPref(_snapshotKey);
       if (mounted && value is Map) {
         setState(() => _snapshotLinks = Map<String, dynamic>.from(value));
+        return true;
       }
     } catch (_) {
       _fail('Could not read snapshot links on this device.');
     }
+    return false;
   }
 
   void _snapshotMessage(String text) {
@@ -690,167 +719,46 @@ class _RecorderPageState extends State<RecorderPage> {
   bool _takeAvailable(String id) =>
       store.takes.any((t) => t['id'] == id && t['complete'] == true);
 
-  Future<void> _unlinkSnapshot(String takeId) async {
-    final updated = Map<String, dynamic>.from(_snapshotLinks)..remove(takeId);
+  Future<void> _editSnapshot(String takeId, {bool remove = false}) async {
+    if (_startingPlay || _editingLink) return;
+    setState(() => _editingLink = true);
     try {
+      if (!await _linksLoaded || !mounted) return;
+      final updated = Map<String, dynamic>.from(_snapshotLinks);
+      if (remove) {
+        updated.remove(takeId);
+      } else {
+        final picked = await _pickSnapshot(takeId);
+        if (!mounted || picked == null || !picked.current()) return;
+        updated[takeId] = picked.link;
+      }
       await _writeJsonPref(_snapshotKey, updated);
       if (mounted) setState(() => _snapshotLinks = updated);
-    } catch (e) {
-      _fail('Could not remove the snapshot link: $e');
-    }
-  }
-
-  Future<bool> _continueWithoutSnapshot() async {
-    if (!mounted) return false;
-    return showConsoleConfirmation(
-      context,
-      title: 'Linked snapshot unavailable',
-      message: 'The linked snapshot cannot be verified on the connected mixer.',
-      confirmLabel: 'Continue without snapshot',
-    );
-  }
-
-  Future<void> _linkSnapshot(String takeId) async {
-    final native = widget.nativeStore;
-    if (!store.canAdminRemote || native.nativeBusy || !native.nativeWritable) {
-      _fail(
-        'Linking snapshots needs the local recorder and a writable mixer connection.',
-      );
-      return;
-    }
-    await native.nativeAction({'op': 'inspect'}, native.nativeContext);
-    if (!mounted) return;
-    final view = native.nativeLibrary;
-    if (view == null || !view.connected || !view.supports('recall')) {
-      _fail(
-        native.nativeStatus ?? 'This mixer does not support snapshot recall.',
-      );
-      return;
-    }
-    final captured = native.nativeContext;
-    final selected = await showConsoleSelection<Map<String, dynamic>>(
-      context,
-      title: 'Link native mixer snapshot',
-      message: 'Stored on the mixer, separate from OpenFader scenes. Manage them in Scenes.',
-      options: [
-        for (final slot in view.slots)
-          ConsoleSelectionOption(
-            label:
-                '${slot['slot']}, ${slot['name'] == '' ? '(unnamed)' : slot['name']}',
-            value: slot,
-          ),
-        if (_snapshotLinks.containsKey(takeId))
-          const ConsoleSelectionOption(
-            label: 'Remove link',
-            value: <String, dynamic>{},
-          ),
-      ],
-    );
-    if (!mounted || selected == null) return;
-    if (native.nativeContext != captured ||
-        !native.nativeWritable ||
-        !_takeAvailable(takeId)) {
-      _fail('The mixer or take changed. Choose the snapshot again.');
-      return;
-    }
-    final updated = Map<String, dynamic>.from(_snapshotLinks);
-    if (selected.isEmpty) {
-      updated.remove(takeId);
-    } else {
-      updated[takeId] = {
-        'slot': selected['slot'],
-        'name': selected['name'],
-        'label': view.label,
-        'authority': view.authority,
-      };
-    }
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      if (native.nativeContext != captured ||
-          !native.nativeWritable ||
-          !_takeAvailable(takeId)) {
-        _fail('The mixer or take changed. Choose the snapshot again.');
-        return;
-      }
-      if (!await prefs.setString(_snapshotKey, jsonEncode(updated))) {
-        throw StateError('Preferences write failed');
-      }
-      if (mounted) setState(() => _snapshotLinks = updated);
-    } catch (e) {
-      _fail('Could not save the snapshot link: $e');
+    } catch (_) {
+      _fail('Could not update this snapshot link.');
+    } finally {
+      if (mounted) setState(() => _editingLink = false);
     }
   }
 
   bool get _safeToRecall =>
+      store.canOperate &&
       store.state['input_mode'] == 'live' &&
       store.state['transport'] == 'stopped' &&
       !store.pending &&
       store.connected;
 
-  Future<bool> _offerSnapshotRecall(String takeId) async {
-    final link = _snapshotLinks[takeId];
-    if (link is! Map) return true;
-    final native = widget.nativeStore;
-    if (kIsWeb ||
-        !store.canAdminRemote ||
-        !_safeToRecall ||
-        native.nativeBusy ||
-        !native.nativeWritable) {
-      return _continueWithoutSnapshot();
+  /// Recall is a separate take action; playback never recalls a snapshot.
+  Future<void> _recallLinkedSnapshot(String takeId) async {
+    if (_startingPlay || _editingLink || !_safeToRecall) return;
+    setState(() => _editingLink = true);
+    try {
+      if (await _offerSnapshotRecall(takeId) && mounted) {
+        _snapshotMessage('Snapshot recalled. Check the mixer.');
+      }
+    } finally {
+      if (mounted) setState(() => _editingLink = false);
     }
-    await native.nativeAction({'op': 'inspect'}, native.nativeContext);
-    if (!mounted) return false;
-    final view = native.nativeLibrary;
-    bool matches() =>
-        view != null &&
-        view.connected &&
-        view.supports('recall') &&
-        view.label == link['label'] &&
-        view.authority == link['authority'] &&
-        view.slots.any(
-          (s) => s['slot'] == link['slot'] && s['name'] == link['name'],
-        );
-    if (!matches()) {
-      return _continueWithoutSnapshot();
-    }
-    final captured = native.nativeContext;
-    final recall = await showConsoleChoice<bool>(
-      context,
-      title: 'Recall linked mixer snapshot?',
-      message:
-          'Slot ${link['slot']} “${link['name']}” on ${link['label']}. Recall '
-          'changes mixer settings; check this is the right mixer.',
-      actions: [
-        const ConsoleDialogAction(
-          label: 'Continue without recall',
-          value: false,
-        ),
-        const ConsoleDialogAction(
-          label: 'Recall snapshot',
-          value: true,
-          variant: ConsoleButtonVariant.primary,
-        ),
-      ],
-    );
-    if (!mounted || recall == null) return false;
-    if (!_safeToRecall ||
-        native.nativeContext != captured ||
-        !native.nativeWritable ||
-        !matches() ||
-        !_takeAvailable(takeId)) {
-      _fail('The mixer or take changed. Try the recall again.');
-      return false;
-    }
-    if (!recall) return true;
-    await native.nativeAction({'op': 'recall', 'slot': link['slot']}, captured);
-    if (!mounted) return false;
-    final status = native.nativeStatus;
-    _snapshotMessage(
-      status ?? 'Recall not confirmed. Check the mixer before continuing.',
-    );
-    return native.nativeLastConfirmed &&
-        _safeToRecall &&
-        _takeAvailable(takeId);
   }
 
   bool _transferBusy = false;
@@ -966,17 +874,22 @@ class _RecorderPageState extends State<RecorderPage> {
     );
     if (!mounted || format == null) return;
     String? selected;
-    if (importing && format == 'wav') {
-      selected = (await FilePicker.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['wav'],
-      )).firstOrNull?.path;
-    } else {
-      selected = (await FilePicker.pickDirectory(
-        dialogTitle: importing
-            ? 'Choose take folder'
-            : 'Choose export destination',
-      ))?.toFilePath();
+    try {
+      if (importing && format == 'wav') {
+        selected = (await FilePicker.pickFiles(
+          type: FileType.custom,
+          allowedExtensions: ['wav'],
+        )).firstOrNull?.path;
+      } else {
+        selected = (await FilePicker.pickDirectory(
+          dialogTitle: importing
+              ? 'Choose take folder'
+              : 'Choose export destination',
+        ))?.toFilePath();
+      }
+    } catch (_) {
+      _fail('Could not open the picker. Check file access.');
+      return;
     }
     if (!mounted || selected == null) return;
     setState(() {
@@ -1239,6 +1152,7 @@ class _RecorderPageState extends State<RecorderPage> {
       _fail(_playbackUnavailableReason!);
       return;
     }
+    if (_editingLink) return;
     if (takeId == null) {
       _fail('Select a completed take to play.');
       return;
@@ -1490,6 +1404,7 @@ class _RecorderPageState extends State<RecorderPage> {
   }
 
   bool get _canPrepare =>
+      store.canOperate &&
       store.connected &&
       !_transferBusy &&
       !store.pending &&
@@ -1722,6 +1637,8 @@ class _RecorderPageState extends State<RecorderPage> {
     final transfer = !kIsWeb && store.canAdminRemote && _localTransferAvailable;
     final canLink =
         store.canAdminRemote &&
+        !_editingLink &&
+        !_startingPlay &&
         !store.pending &&
         live &&
         widget.nativeStore.nativeWritable;
@@ -1779,7 +1696,7 @@ class _RecorderPageState extends State<RecorderPage> {
       case RecorderTakeAction.export:
         if (id != null) await _transferTake(importing: false, takeId: id);
       case RecorderTakeAction.linkSnapshot:
-        if (id != null) await _linkSnapshot(id);
+        if (id != null) await _editSnapshot(id);
       case RecorderTakeAction.recover:
         if (id != null) await _recoverTake(id);
     }
@@ -1802,6 +1719,7 @@ class _RecorderPageState extends State<RecorderPage> {
     final s0 = store.state;
     final complete = take?['complete'] == true;
     final linked = take != null && _snapshotLinks.containsKey(take['id']);
+    final editing = _startingPlay || _editingLink;
     final action = await showAnchoredMenu<String>(anchor, [
       _menuItem(
         'new',
@@ -1863,18 +1781,18 @@ class _RecorderPageState extends State<RecorderPage> {
           ),
           _menuItem(
             'snapshot',
-            'Link mixer snapshot',
-            enabled: enabled && !recording && !soundcheck,
+            linked ? 'Change linked snapshot' : 'Link mixer snapshot',
+            enabled: enabled && !editing && !recording && !soundcheck,
             reason: 'Needs live inputs and a writable mixer connection.',
           ),
           if (linked) ...[
             _menuItem(
               'recall',
               'Recall linked snapshot…',
-              enabled: _safeToRecall,
+              enabled: _safeToRecall && !editing,
               reason: 'Needs live inputs and a verified mixer.',
             ),
-            _menuItem('unlink', 'Remove snapshot link'),
+            _menuItem('unlink', 'Remove snapshot link', enabled: !editing),
           ],
         ],
         _menuItem(
@@ -1952,11 +1870,13 @@ class _RecorderPageState extends State<RecorderPage> {
           await _transferTake(importing: false, takeId: take['id'] as String);
         }
       case 'snapshot':
-        if (take != null) await _linkSnapshot(take['id'] as String);
+        if (take != null) await _editSnapshot(take['id'] as String);
       case 'recall':
-        if (take != null) await _offerSnapshotRecall(take['id'] as String);
+        if (take != null) await _recallLinkedSnapshot(take['id'] as String);
       case 'unlink':
-        if (take != null) await _unlinkSnapshot(take['id'] as String);
+        if (take != null) {
+          await _editSnapshot(take['id'] as String, remove: true);
+        }
       case 'delete':
         if (take != null) {
           await _deleteTake(store, take['id'] as String, _takeName(take));
@@ -2012,7 +1932,10 @@ class _RecorderPageState extends State<RecorderPage> {
       final take = store.takes.where((t) => t['id'] == previewId).firstOrNull;
       final prepared = soundcheck && previewId == selectedTake;
       final enabled =
-          store.connected && !store.pending && s['available'] == true;
+          store.canOperate &&
+          store.connected &&
+          !store.pending &&
+          s['available'] == true;
       final caps = s['capabilities'] is Map
           ? s['capabilities'] as Map
           : const {};
@@ -2024,6 +1947,8 @@ class _RecorderPageState extends State<RecorderPage> {
           : take?['sample_rate'] ?? s['sample_rate'] ?? device?['sample_rate'];
       final recordReason = !store.connected
           ? 'Recorder computer unavailable. Reconnect to continue.'
+          : !store.canOperate
+          ? 'Recording requires full access.'
           : s['available'] != true
           ? '${s['unavailable_reason'] ?? 'Recording is unavailable on this host.'}'
           : recovery
@@ -2035,14 +1960,15 @@ class _RecorderPageState extends State<RecorderPage> {
           : recording
           ? null
           : caps['recording'] != true
-          ? 'Recording is unavailable. Check audio setup.'
-          : _draftId != null && _draftDeviceId != s['selected_device_id']
-          ? 'The audio interface changed. Review the named take.'
-          : device == null
-          ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Recording setup.'}'
-          : (device['input_channels'] as num? ?? 0) <= 0
-          ? 'This interface has no capture inputs. Choose another in Recording setup.'
-          : null;
+          ? '${s['recording_reason'] ?? 'Recording is unavailable. Check audio setup.'}'
+          : store.recordingAccessHint ??
+                (_draftId != null && _draftDeviceId != s['selected_device_id']
+                    ? 'The audio interface changed. Review the named take.'
+                    : device == null
+                    ? '${s['device_restore_reason'] ?? 'Choose an audio interface in Recording setup.'}'
+                    : (device['input_channels'] as num? ?? 0) <= 0
+                    ? 'This interface has no capture inputs. Choose another in Recording setup.'
+                    : null);
       Widget panel({required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
         color: p.panel,
@@ -2059,6 +1985,7 @@ class _RecorderPageState extends State<RecorderPage> {
       final canRecord =
           _canPrepare &&
           caps['recording'] == true &&
+          store.recordingAccessHint == null &&
           !_startingRecord &&
           device != null &&
           (device['input_channels'] as num? ?? 0) > 0 &&
@@ -2068,6 +1995,7 @@ class _RecorderPageState extends State<RecorderPage> {
           !recording &&
           !recovery &&
           !_startingPlay &&
+          (!_editingLink || soundcheck) &&
           !_transferBusy &&
           (soundcheck || _playbackUnavailableReason == null) &&
           (take?['complete'] == true || soundcheck);
@@ -2082,9 +2010,11 @@ class _RecorderPageState extends State<RecorderPage> {
               (_loopTake == previewId && _loopStart != null));
       final playReason = !store.connected
           ? 'Recorder computer unavailable. Reconnect to continue.'
+          : !store.canOperate
+          ? 'Playback requires full access.'
           : recovery
           ? 'Resolve routing recovery first.'
-          : store.pending || _startingPlay
+          : store.pending || _startingPlay || _editingLink
           ? 'Waiting for the recorder…'
           : _transferBusy
           ? 'Wait for the transfer to finish.'
@@ -2267,7 +2197,7 @@ class _RecorderPageState extends State<RecorderPage> {
                       tone: ConsoleKeyTone.danger,
                       on: true,
                       width: _recordKeyWidth,
-                      onPressed: store.pending
+                      onPressed: store.pending || !store.canOperate
                           ? null
                           : () => store.command('stop'),
                       unavailableReason: 'Waiting for the recorder…',
@@ -2385,6 +2315,8 @@ class _RecorderPageState extends State<RecorderPage> {
         final monitorState = RecorderMonitorSummary.fromState(s);
         final note = monitorState.error != null
             ? 'Monitor, ${monitorState.error}'
+            : recording
+            ? _inputWarning(s['capture_warning'])
             : recordReason != null && !recording && store.connected
             ? recordReason
             : null;
@@ -2511,6 +2443,8 @@ class _RecorderPageState extends State<RecorderPage> {
                           ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
                           : s['capture_error'] != null
                           ? 'Recording problem: ${s['capture_error']}'
+                          : s['playback_error'] != null
+                          ? 'Playback problem: ${s['playback_error']}'
                           : s['error'] != null
                           ? 'Recorder host error: ${s['error']}'
                           : null),
@@ -3011,6 +2945,8 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
             'Microphone access is managed by the operating system and audio interface driver.',
             style: TextStyle(color: p.mutedText),
           ),
+        if (store.recordingAccessHint case final hint?)
+          Text(hint, style: TextStyle(color: p.amber)),
         ConsoleActionGroup(
           children: [
             if (!kIsWeb && Platform.isMacOS)
@@ -3039,23 +2975,32 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
           'Authorized clients',
           style: TextStyle(color: p.text, fontWeight: FontWeight.bold),
         ),
-        if (store.remoteClients.isEmpty)
-          Text('No authorized clients', style: TextStyle(color: p.mutedText)),
-        for (final client in store.remoteClients)
-          Row(
-            children: [
-              Expanded(
-                child: SelectableText(client, style: TextStyle(color: p.text)),
-              ),
-              ConsoleButton(
-                variant: ConsoleButtonVariant.quiet,
-                onPressed: store.remotePending
-                    ? null
-                    : () => store.remoteAction('revoke', client),
-                label: 'Revoke',
-              ),
-            ],
-          ),
+        if (store.remoteAccess case final view?)
+          RemoteClientAccess(
+            view: view,
+            busy: store.remotePending,
+            onApply: store.setRemoteAccess,
+            onRevoke: (id) => store.remoteAction('revoke', id),
+          )
+        else ...[
+          if (store.remoteClients.isEmpty)
+            Text('No authorized clients', style: TextStyle(color: p.mutedText)),
+          for (final client in store.remoteClients)
+            Row(
+              children: [
+                Expanded(
+                  child: SelectableText(client, style: TextStyle(color: p.text)),
+                ),
+                ConsoleButton(
+                  variant: ConsoleButtonVariant.quiet,
+                  onPressed: store.remotePending
+                      ? null
+                      : () => store.remoteAction('revoke', client),
+                  label: 'Revoke',
+                ),
+              ],
+            ),
+        ],
       ],
     );
   }

@@ -69,12 +69,12 @@ class OpenfaderBridge extends BaseEntrypoint<OpenfaderBridgeApi,
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1810086009;
+  int get rustContentHash => 1548990652;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
     stem: 'openfader_flutter_bridge',
-    ioDirectory: '../../crates/flutter_bridge/target/release/',
+    ioDirectory: '../crates/flutter_bridge/target/release/',
     webPrefix: 'pkg/',
     wasmBindgenName: 'wasm_bindgen',
   );
@@ -94,6 +94,8 @@ abstract class OpenfaderBridgeApi extends BaseApi {
   Future<void> crateApiResync({required String clientId});
 
   String crateApiStats({required String clientId});
+
+  Future<String> crateApiSurfaceMidi({required String request});
 }
 
 class OpenfaderBridgeApiImpl extends OpenfaderBridgeApiImplPlatform
@@ -251,6 +253,30 @@ class OpenfaderBridgeApiImpl extends OpenfaderBridgeApiImplPlatform
   TaskConstMeta get kCrateApiStatsConstMeta => const TaskConstMeta(
         debugName: "stats",
         argNames: ["clientId"],
+      );
+
+  @override
+  Future<String> crateApiSurfaceMidi({required String request}) {
+    return handler.executeNormal(NormalTask(
+      callFfi: (port_) {
+        final serializer = SseSerializer(generalizedFrbRustBinding);
+        sse_encode_String(request, serializer);
+        pdeCallFfi(generalizedFrbRustBinding, serializer,
+            funcId: 7, port: port_);
+      },
+      codec: SseCodec(
+        decodeSuccessData: sse_decode_String,
+        decodeErrorData: null,
+      ),
+      constMeta: kCrateApiSurfaceMidiConstMeta,
+      argValues: [request],
+      apiImpl: this,
+    ));
+  }
+
+  TaskConstMeta get kCrateApiSurfaceMidiConstMeta => const TaskConstMeta(
+        debugName: "surface_midi",
+        argNames: ["request"],
       );
 
   @protected

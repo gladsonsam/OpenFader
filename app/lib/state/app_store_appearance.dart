@@ -69,11 +69,26 @@ mixin _AppStoreAppearance on _AppStoreContext {
         rawName is String ? rawName : null,
         accessEpoch: controlAccessEpoch,
         label: label,
+        compactLabel: family?['kind'] == 'in' ? '$index' : null,
         iconScope: PrefsService.instance.channelIcons?.scope(engine.driver),
       );
       return target;
     }
     return null;
+  }
+
+  @override
+  ({Object context, bool paired})? channelEditContext(
+      ChannelNameTarget target, String field) {
+    final fields = _linkedEditFields(field);
+    if (fields == null ||
+        engine.session != target.session ||
+        target.accessEpoch != controlAccessEpoch ||
+        !engine.strips.any(
+            (s) => s.ch == target.channel && s.key == target.key)) {
+      return null;
+    }
+    return _linkedEdit(target.channel, field, fields)?.identity;
   }
 
   @override
@@ -88,7 +103,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
     if (!engine.connected || engine.session != target.session) {
       return 'Connection changed or lost. Reopen the name editor.';
     }
-    if (engine.locks.containsKey(target.channel)) {
+    final holder = engine.locks[target.channel];
+    if (holder != null && holder != engine.clientId) {
       return 'This channel is locked by another controller.';
     }
     if (!engine.capsReady || !engine.supportedParams.contains('name')) {
@@ -100,6 +116,14 @@ mixin _AppStoreAppearance on _AppStoreContext {
         !engine.strips
             .any((s) => s.ch == target.channel && s.key == target.key)) {
       return 'The channel name is not available. Reopen the name editor.';
+    }
+    if (_linkedEditFields('name') != null) {
+      if (_maps.confirmed[target.channel]?['name'] != target.name) {
+        return 'Name changed. Reopen this editor.';
+      }
+      if (channelEditContext(target, 'name') == null) {
+        return 'Waiting for the strip name.';
+      }
     }
     return null;
   }
@@ -200,7 +224,9 @@ mixin _AppStoreAppearance on _AppStoreContext {
 
   @override
   Future<String?> linkChannel(ChannelNameTarget target, bool linked) =>
-      _appearanceChannel(target, 'link', linked);
+      reviewsInputLinks
+          ? Future.value('Review the pair first.')
+          : _appearanceChannel(target, 'link', linked);
 
   Iterable<double> _appearanceChoices(ChannelNameTarget target, String field) =>
       field == 'icon'
@@ -209,7 +235,15 @@ mixin _AppStoreAppearance on _AppStoreContext {
 
   @override
   String? colorEditError(ChannelNameTarget target) =>
-      _appearanceEditError(target, 'color');
+      _appearanceEditError(target, 'color') ??
+      (_linkedEditFields('color')?.contains('name') == true &&
+              _maps.confirmed[target.channel]?['name'] != target.name
+          ? 'Name changed. Reopen this editor.'
+          : null) ??
+      (_linkedEditFields('color') != null &&
+              channelEditContext(target, 'color') == null
+          ? 'Color unavailable. Check the linked strip.'
+          : null);
   @override
   String? iconEditError(ChannelNameTarget target) {
     final repository = PrefsService.instance.channelIcons;
@@ -283,7 +317,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
             .any((s) => s.ch == target.channel && s.key == target.key)) {
       return 'Connection changed or lost. Reopen the $field editor.';
     }
-    if (engine.locks.containsKey(target.channel)) {
+    final holder = engine.locks[target.channel];
+    if (holder != null && holder != engine.clientId) {
       return 'This channel is locked by another controller.';
     }
     if (!engine.capsReady ||
@@ -391,7 +426,9 @@ mixin _AppStoreAppearance on _AppStoreContext {
     String field,
     Object value,
   ) async {
-    final error = _appearanceEditError(target, field);
+    final error = field == 'color'
+        ? colorEditError(target)
+        : _appearanceEditError(target, field);
     if (error != null) return error;
     if (field == 'link'
         ? value is! bool
@@ -405,6 +442,12 @@ mixin _AppStoreAppearance on _AppStoreContext {
     if (_appearanceEdits.containsKey(key) || _maps.pending.containsKey(key)) {
       return 'A $field change is already pending.';
     }
+    final fields = _linkedEditFields(field);
+    final guard =
+        fields == null ? null : _linkedEdit(target.channel, field, fields);
+    if (fields != null && guard == null) {
+      return 'Strip changed. Review the $field setting.';
+    }
     final done = Completer<String?>();
     _appearanceEdits[key] = (
       target: target,
@@ -415,20 +458,25 @@ mixin _AppStoreAppearance on _AppStoreContext {
       deadline: _nowMs() + (field == 'link' ? 90000 : ps.confirmTimeoutMs),
       done: done,
     );
-    ps.noteOptimistic(_maps, target.channel, field, value, _nowMs());
-    notifyListeners();
-    unawaited(
-      Future<void>.sync(
-        () => _command(
-          _clientId,
-          Cmds.param(
+    if (guard == null) {
+      ps.noteOptimistic(_maps, target.channel, field, value, _nowMs());
+    }
+    final command = guard == null
+        ? Cmds.param(
             target.channel,
             field,
             value,
             relationship: relationship?.relationship,
-          ),
-        ),
-      ).then(
+          )
+        : Cmds.paramGuarded(
+            target.channel,
+            field,
+            value,
+            guard.expected,
+            relationship: relationship?.relationship,
+          );
+    unawaited(
+      Future<void>.sync(() => _command(_clientId, command)).then(
         (_) {},
         onError: (Object e) {
           if (identical(_appearanceEdits[key]?.done, done)) {
@@ -437,6 +485,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         },
       ),
     );
+    notifyListeners();
     return done.future;
   }
 
@@ -469,6 +518,13 @@ mixin _AppStoreAppearance on _AppStoreContext {
       true;
 
   @override
+  int? get nameByteLimit {
+    final limit =
+        parameterTextRules(engine.parameterMetadata['name'])?['max_utf8_bytes'];
+    return limit is num && limit.isFinite && limit > 0 ? limit.floor() : null;
+  }
+
+  @override
   Future<String?> renameChannel(ChannelNameTarget target, String name) async {
     final unavailable = nameEditError(target);
     if (unavailable != null) return unavailable;
@@ -480,10 +536,8 @@ mixin _AppStoreAppearance on _AppStoreContext {
         )) {
       return 'Enter a name without control characters or invalid Unicode.';
     }
-    final maxBytes = rules?['max_utf8_bytes'];
-    if (maxBytes is num &&
-        maxBytes.isFinite &&
-        utf8.encode(name).length > maxBytes) {
+    final maxBytes = nameByteLimit;
+    if (maxBytes != null && utf8.encode(name).length > maxBytes) {
       return 'This name is too long for this mixer. Try a shorter name.';
     }
     if (rules?['allow_edge_whitespace'] == false && name != name.trim()) {
@@ -496,23 +550,35 @@ mixin _AppStoreAppearance on _AppStoreContext {
     if (_maps.pending.containsKey(key) || _nameEdits.containsKey(key)) {
       return 'A name change is already pending.';
     }
+    final fields = _linkedEditFields('name');
+    final guard =
+        fields == null ? null : _linkedEdit(target.channel, 'name', fields);
+    if (fields != null && (guard == null || guard.observed != target.name)) {
+      return 'Name changed. Reopen this editor.';
+    }
     final done = Completer<String?>();
     _nameEdits[key] = done;
     _nameEditValues[key] = name;
     _nameEditDeadlines[key] = _nowMs() + ps.confirmTimeoutMs;
-    ps.noteOptimistic(_maps, target.channel, 'name', name, _nowMs());
-    unawaited(
-      Future<void>.sync(
-        () => _command(
-          _clientId,
-          Cmds.param(
+    if (guard == null) {
+      ps.noteOptimistic(_maps, target.channel, 'name', name, _nowMs());
+    }
+    final command = guard == null
+        ? Cmds.param(
             target.channel,
             'name',
             name,
             relationship: relationship?.relationship,
-          ),
-        ),
-      ).then(
+          )
+        : Cmds.paramGuarded(
+            target.channel,
+            'name',
+            name,
+            guard.expected,
+            relationship: relationship?.relationship,
+          );
+    unawaited(
+      Future<void>.sync(() => _command(_clientId, command)).then(
         (_) {},
         onError: (Object e) {
           // A late transport failure must not cancel a newer edit of this channel.

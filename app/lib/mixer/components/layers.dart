@@ -1,12 +1,16 @@
 import '../../widgets/inline_feedback.dart';
 import '../../ui/console.dart';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+
 import '../../settings/prefs.dart';
 import '../controller.dart';
 import '../design.dart';
 import '../mixer_layers.dart';
 import '../store.dart' show CustomMixerView;
+import '../musician_layout.dart';
+import 'arrange_musician.dart';
 
 /// Shared spacing for the mixer layers surface and its persistent bar. Visual
 /// padding stays inside these insets while every control keeps its 44-point
@@ -20,6 +24,49 @@ abstract final class MixerLayerMetrics {
       EdgeInsets.symmetric(horizontal: inset, vertical: tightGap);
   static const EdgeInsets headingPadding =
       EdgeInsets.fromLTRB(inset, AppDesign.spaceLg, inset, tightGap);
+}
+
+/// Channel catalog for the layer editor, from live surface strips. The
+/// master strip is never part of a layer - it stays fixed on the mixer page.
+List<LayerChannelOption> layerChannelOptionsOf(MixerController controller) =>
+    layerChannels(controller.store.engine);
+
+class LayerChannelTitle extends StatelessWidget {
+  final LayerChannelOption option;
+  const LayerChannelTitle(this.option, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        flex: 2,
+        child: Text(
+          option.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: mixerType(context, 16),
+        ),
+      ),
+      if (option.source case final label?) ...[
+        const SizedBox(width: 8),
+        Flexible(
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: mixerType(
+                context,
+                12,
+                color: ConsolePalette.of(context).mutedText,
+              ),
+            ),
+          ),
+        ),
+      ],
+    ],
+  );
 }
 
 String _optionName(List<LayerChannelOption> channels, String key) {
@@ -46,13 +93,20 @@ Future<void> saveMixerLayer(MixerLayer layer) async {
   await prefs.setMixerLayers(layers);
 }
 
-Future<MixerLayer> duplicateMixerLayer(MixerLayer layer) async {
+Future<MixerLayer> duplicateMixerLayer(MixerLayer layer,
+    {required String? endpoint}) async {
+  final layout = layer.arrangements[endpoint];
   final copy = MixerLayer(
     id: MixerLayer.newId(),
     name: '${layer.name} copy',
     channelKeys: [...layer.channelKeys],
     stripsPerPage: layer.stripsPerPage,
     deviceHint: layer.deviceHint,
+    // A local copy can retain the visible layout for this mixer only.
+    // No live bindings, MIDI session or armed actions follow the copy.
+    arrangements: {
+      if (endpoint != null && layout != null) endpoint: layout,
+    },
   );
   await saveMixerLayer(copy);
   return copy;
@@ -179,6 +233,7 @@ Future<void> showMixerLayers(
   bool editActive = false,
   VoidCallback? onEditLayout,
 }) {
+  controller.midi.disarm();
   final wide = MediaQuery.sizeOf(context).width >=
       AppDesign.compactToolbarBreakpoint;
   final palette = ConsolePalette.of(context);
@@ -1052,6 +1107,7 @@ Future<void> showMixerLayerEditor(
   BuildContext context, {
   required MixerLayer layer,
   required List<LayerChannelOption> channels,
+  required MusicianCatalog? Function(Iterable<String>) catalog,
 }) =>
     showModalBottomSheet<void>(
       sheetAnimationStyle: AnimationStyle.noAnimation,
@@ -1068,6 +1124,7 @@ Future<void> showMixerLayerEditor(
           builder: (context, scroll) => _LayerEditor(
             layerId: layer.id,
             channels: channels,
+            catalog: catalog,
             scroll: scroll,
           ),
         ),
@@ -1077,15 +1134,18 @@ Future<void> showMixerLayerEditor(
 class _LayerEditor extends StatefulWidget {
   final String layerId;
   final List<LayerChannelOption> channels;
+  final MusicianCatalog? Function(Iterable<String>) catalog;
   final ScrollController scroll;
   const _LayerEditor(
-      {required this.layerId, required this.channels, required this.scroll});
+      {required this.layerId, required this.channels, required this.scroll,
+       required this.catalog});
 
   @override
   State<_LayerEditor> createState() => _LayerEditorState();
 }
 
 class _LayerEditorState extends State<_LayerEditor> {
+  String? _layoutError;
   late final TextEditingController _name;
   late final TextEditingController _deviceHint;
 
@@ -1132,6 +1192,36 @@ class _LayerEditorState extends State<_LayerEditor> {
     if (mounted) Navigator.pop(context);
   }
 
+  Future<void> _arrange(MixerLayer layer) async {
+    final catalog = widget.catalog(layer.channelKeys);
+    if (catalog == null || catalog.mixes.isEmpty &&
+        !layer.arrangements.containsKey(catalog.endpoint)) {
+      setState(() => _layoutError = 'Connect to an available mix to arrange controls.');
+      return;
+    }
+    setState(() => _layoutError = null);
+    await arrangeMusicianLayer(context, catalog: catalog, layer: layer,
+      channels: widget.channels, save: (next) async {
+        final fresh = widget.catalog(layer.channelKeys);
+        if (!mounted || _layer != layer || fresh == null ||
+            fresh.owner != catalog.owner) {
+          throw StateError('Mixer, layer or access changed. Reopen Arrange.');
+        }
+        final layouts = {...layer.arrangements};
+        if (next == null) {
+          layouts.remove(catalog.endpoint);
+        } else {
+          if (!next.valid || next.tiles.any((tile) =>
+              !fresh.supports(tile) &&
+              layouts[catalog.endpoint]?.tiles.contains(tile) != true)) {
+            throw StateError('A control is unavailable. Check the mix and access.');
+          }
+          layouts[catalog.endpoint] = next;
+        }
+        await saveMixerLayer(layer.copyWith(arrangements: layouts));
+      });
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: PrefsService.instance,
@@ -1149,168 +1239,194 @@ class _LayerEditorState extends State<_LayerEditor> {
             _deviceHint.text = hintText;
           }
           final inLayer = layer.channelKeys.toSet();
-          final muted = ConsolePalette.of(context).mutedText;
-          return ListView(
-            controller: widget.scroll,
+          return Column(
             children: [
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text('Edit layer',
-                    style: mixerType(context, 20, weight: FontWeight.w600)),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-                child: TextField(
-                  controller: _name,
-                  textCapitalization: TextCapitalization.words,
-                  decoration: const InputDecoration(labelText: 'Name'),
-                  onChanged: (value) {
-                    final trimmed = value.trim();
-                    if (trimmed.isNotEmpty && trimmed != layer.name) {
-                      saveMixerLayer(layer.copyWith(name: trimmed));
-                    }
-                  },
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                child: TextField(
-                  controller: _deviceHint,
-                  textCapitalization: TextCapitalization.none,
-                  decoration: const InputDecoration(
-                    labelText: 'Device tag',
-                    hintText: 'Optional, e.g. X32',
+                padding: const EdgeInsetsDirectional.only(start: 6, end: 16),
+                child: Row(children: [
+                  ConsoleIconButton(
+                    label: 'Close layer editor',
+                    onPressed: () => Navigator.pop(context),
+                    child: const Icon(Icons.close),
                   ),
-                  onChanged: (value) {
-                    final trimmed = value.trim();
-                    final next = trimmed.isEmpty ? null : trimmed;
-                    if (next != layer.deviceHint) {
-                      saveMixerLayer(layer.copyWith(
-                        deviceHint: next,
-                        clearDeviceHint: next == null,
-                      ));
-                    }
-                  },
-                ),
+                  Expanded(child: Text('Edit layer', maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: mixerType(context, 20, weight: FontWeight.w600))),
+                  ConsoleButton(
+                    onPressed: () => _arrange(layer),
+                    icon: Icons.grid_view_outlined,
+                    label: 'Arrange',
+                  ),
+                ]),
               ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
-                child: Text('Strips per page',
-                    style: mixerType(context, 15, color: muted)),
-              ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: ConsoleActionGroup(
-                  children: [
-                    for (final option in MixerLayer.stripsPerPageOptions)
-                      ChoiceChip(
-                        label: Text('$option'),
-                        selected: layer.effectiveStripsPerPage == option,
-                        onSelected: (_) => saveMixerLayer(
-                            layer.copyWith(stripsPerPage: option)),
-                      ),
-                  ],
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-                child: Text(
-                  'Channels (${inLayer.length} of ${widget.channels.length})',
-                  style: mixerType(context, 15, color: muted),
-                ),
-              ),
-              for (final option in widget.channels)
-                CheckboxListTile(
-                  dense: true,
-                  title: Text(option.name, style: mixerType(context, 16)),
-                  subtitle: Text(option.key,
-                      style: mixerType(context, 12, color: muted)),
-                  value: inLayer.contains(option.key),
-                  onChanged: (on) async {
-                    final keys = [...layer.channelKeys];
-                    if (on == true) {
-                      if (!keys.contains(option.key)) {
-                        keys.add(option.key);
-                      }
-                    } else {
-                      keys.remove(option.key);
-                    }
-                    await saveMixerLayer(layer.copyWith(channelKeys: keys));
-                  },
-                ),
-              if (layer.channelKeys.isNotEmpty) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
-                  child: Text('Order (drag to reorder)',
-                      style: mixerType(context, 15, color: muted)),
-                ),
-                ReorderableListView.builder(
-                  shrinkWrap: true,
-                  physics: const NeverScrollableScrollPhysics(),
-                  itemCount: layer.channelKeys.length,
-                  itemBuilder: (context, i) {
-                    final key = layer.channelKeys[i];
-                    return ListTile(
-                      key: ValueKey(key),
-                      dense: true,
-                      title: Text(_optionName(widget.channels, key),
-                          style: mixerType(context, 16)),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          ConsoleIconButton(
-                            label: 'Remove from layer',
-                            child: const Icon(Icons.remove_circle_outline,
-                                size: 20),
-                            onPressed: () {
-                              final keys = [...layer.channelKeys]..remove(key);
-                              saveMixerLayer(layer.copyWith(channelKeys: keys));
-                            },
-                          ),
-                          ReorderableDragStartListener(
-                            index: i,
-                            child: Semantics(
-                                label: 'Reorder ${_optionName(widget.channels, key)}',
-                                child: Icon(Icons.drag_handle,
-                                    color:
-                                        ConsolePalette.of(context).mutedText)),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
-                  onReorderItem: (oldIndex, newIndex) async {
-                    final keys = [...layer.channelKeys];
-                    final key = keys.removeAt(oldIndex);
-                    keys.insert(newIndex, key);
-                    await saveMixerLayer(layer.copyWith(channelKeys: keys));
-                  },
-                ),
-                const SizedBox(height: 16),
-              ],
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    ConsoleButton(
-                      label: 'Close',
-                      variant: ConsoleButtonVariant.quiet,
-                      size: ConsoleButtonSize.regular,
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    const SizedBox(width: AppDesign.spaceSm),
-                    ConsoleButton(
-                      label: 'Save',
-                      variant: ConsoleButtonVariant.primary,
-                      size: ConsoleButtonSize.regular,
-                      onPressed: _save,
-                    ),
-                  ],
+              Expanded(
+                child: ListView(
+                  controller: widget.scroll,
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                  padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+                  children: _controls(context, layer, inLayer),
                 ),
               ),
             ],
           );
         },
       );
+
+  List<Widget> _controls(BuildContext context, MixerLayer layer, Set<String> inLayer) => [
+        if (_layoutError != null)
+          Padding(padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(_layoutError!, style: mixerType(context, 14,
+                color: ConsolePalette.of(context).amber))),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: TextField(
+            controller: _name,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Name'),
+            onChanged: (value) {
+              final trimmed = value.trim();
+              if (trimmed.isNotEmpty && trimmed != layer.name) {
+                saveMixerLayer(layer.copyWith(name: trimmed));
+              }
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+          child: TextField(
+            controller: _deviceHint,
+            textCapitalization: TextCapitalization.none,
+            decoration: const InputDecoration(
+              labelText: 'Device tag',
+              hintText: 'Optional, e.g. X32',
+            ),
+            onChanged: (value) {
+              final trimmed = value.trim();
+              final next = trimmed.isEmpty ? null : trimmed;
+              if (next != layer.deviceHint) {
+                saveMixerLayer(layer.copyWith(
+                  deviceHint: next,
+                  clearDeviceHint: next == null,
+                ));
+              }
+            },
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+          child: Text('Strips per page',
+              style: mixerType(context, 15,
+                  color: ConsolePalette.of(context).mutedText)),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: ConsoleActionGroup(
+            children: [
+              for (final option in MixerLayer.stripsPerPageOptions)
+                ChoiceChip(
+                  label: Text('$option'),
+                  selected: layer.effectiveStripsPerPage == option,
+                  onSelected: (_) => saveMixerLayer(
+                      layer.copyWith(stripsPerPage: option)),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
+          child: Text(
+            'Channels (${inLayer.length} of ${widget.channels.length})',
+            style: mixerType(context, 15,
+                color: ConsolePalette.of(context).mutedText),
+          ),
+        ),
+        for (final option in widget.channels)
+          CheckboxListTile(
+            dense: true,
+            title: LayerChannelTitle(option),
+            value: inLayer.contains(option.key),
+            onChanged: (on) async {
+              final keys = [...layer.channelKeys];
+              if (on == true) {
+                if (!keys.contains(option.key)) {
+                  keys.add(option.key);
+                }
+              } else {
+                keys.remove(option.key);
+              }
+              await saveMixerLayer(layer.copyWith(channelKeys: keys));
+            },
+          ),
+        if (layer.channelKeys.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 6),
+            child: Text('Order (drag to reorder)',
+                style: mixerType(context, 15,
+                    color: ConsolePalette.of(context).mutedText)),
+          ),
+          ReorderableListView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: layer.channelKeys.length,
+            itemBuilder: (context, i) {
+              final key = layer.channelKeys[i];
+              return ListTile(
+                key: ValueKey(key),
+                dense: true,
+                title: Text(_optionName(widget.channels, key),
+                    style: mixerType(context, 16)),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ConsoleIconButton(
+                      label: 'Remove from layer',
+                      child: const Icon(Icons.remove_circle_outline,
+                          size: 20),
+                      onPressed: () {
+                        final keys = [...layer.channelKeys]..remove(key);
+                        saveMixerLayer(layer.copyWith(channelKeys: keys));
+                      },
+                    ),
+                    ReorderableDragStartListener(
+                      index: i,
+                      child: Semantics(
+                          label: 'Reorder ${_optionName(widget.channels, key)}',
+                          child: Icon(Icons.drag_handle,
+                              color: ConsolePalette.of(context).mutedText)),
+                    ),
+                  ],
+                ),
+              );
+            },
+            onReorderItem: (oldIndex, newIndex) async {
+              final keys = [...layer.channelKeys];
+              final key = keys.removeAt(oldIndex);
+              keys.insert(newIndex, key);
+              await saveMixerLayer(layer.copyWith(channelKeys: keys));
+            },
+          ),
+          const SizedBox(height: 16),
+        ],
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              ConsoleButton(
+                label: 'Close',
+                variant: ConsoleButtonVariant.quiet,
+                size: ConsoleButtonSize.regular,
+                onPressed: () => Navigator.pop(context),
+              ),
+              const SizedBox(width: AppDesign.spaceSm),
+              ConsoleButton(
+                label: 'Save',
+                variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
+                onPressed: _save,
+              ),
+            ],
+          ),
+        ),
+      ];
 }

@@ -113,6 +113,7 @@ abstract final class AppDesign {
   /// Narrow content panes (not the whole window).
   static const narrowBreakpoint = 600.0;
   static const phoneBreakpoint = 700.0;
+  static const mixerRailBreakpoint = 600.0;
   static const compactToolbarBreakpoint = 800.0;
   static const settingsSidebarBreakpoint = 900.0;
   static const menuConstraints = BoxConstraints(

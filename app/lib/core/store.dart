@@ -1,8 +1,8 @@
 // W2a param store: confirmed values and optimistic pending
 // edits. Pure Dart: no Flutter, no transport.
 //
-// The confirmation epsilon covers the desk quantization quantum (~2e-3,
-// 10-bit fader steps): a confirmed echo must clear its optimistic edit.
+// Keep every confirmed position. Tolerances apply only when matching a
+// submitted edit to a reply, never when storing what the desk reported.
 library;
 
 /// Wire param value: string | bool | finite number (mirrors TS ParamValue).
@@ -16,9 +16,25 @@ typedef ChannelValues = Map<int, Map<String, ParamValue>>;
 class PendingEdit {
   final ParamValue value;
   final double atMs;
-  final bool held;
+  bool _held;
+  bool get held => _held;
+  final double? expectedPosition;
 
-  const PendingEdit({required this.value, required this.atMs, this.held = false});
+  PendingEdit({
+    required this.value,
+    required this.atMs,
+    this._held = false,
+    this.expectedPosition,
+  });
+
+  void markDispatched() => _held = false;
+
+  bool matches(ParamValue observed) {
+    final expected = expectedPosition;
+    if (expected == null) return valuesEqual(value, observed);
+    // Allow f32 serialization noise. A neighboring position is a different edit.
+    return observed is num && (observed - expected).abs() <= 2e-7;
+  }
 }
 
 /// Optimistic edits awaiting confirmation, keyed `${ch}:${id}`.
@@ -43,7 +59,7 @@ bool applyParams(StoreMaps maps, int ch, Map<String, ParamValue> values) {
   for (final e in values.entries) {
     if (e.key.isEmpty || !validValue(e.value)) continue;
     final slot = maps.confirmed.putIfAbsent(ch, () => {});
-    if (!valuesEqual(slot[e.key], e.value)) {
+    if (slot[e.key] != e.value) {
       slot[e.key] = e.value;
       changed = true;
     }
@@ -62,7 +78,7 @@ bool valuesEqual(ParamValue? a, ParamValue b) {
 bool confirmInto(PendingMap pending, String key, ParamValue value) {
   final edit = pending[key];
   if (edit == null) return false;
-  if (!edit.held && valuesEqual(edit.value, value)) {
+  if (!edit.held && edit.matches(value)) {
     pending.remove(key);
     return true;
   }
@@ -71,9 +87,11 @@ bool confirmInto(PendingMap pending, String key, ParamValue value) {
 
 /// The display shows the pending value at once, before confirmation.
 String noteOptimistic(
-    StoreMaps maps, int ch, String id, ParamValue value, double nowMs) {
+    StoreMaps maps, int ch, String id, ParamValue value, double nowMs,
+    {bool held = false, double? expectedPosition}) {
   final key = pendingKey(ch, id);
-  maps.pending[key] = PendingEdit(value: value, atMs: nowMs);
+  maps.pending[key] = PendingEdit(value: value, atMs: nowMs,
+      held: held, expectedPosition: expectedPosition);
   return key;
 }
 
@@ -100,6 +118,9 @@ List<String> sweepPending(PendingMap pending, double nowMs, int timeoutMs) {
 /// Pending optimistic edits win over confirmed values in the display.
 ParamValue? optimisticValue(StoreMaps maps, int ch, String id) =>
     maps.pending[pendingKey(ch, id)]?.value ?? maps.confirmed[ch]?[id];
+
+bool isPending(StoreMaps maps, int ch, String id) =>
+    maps.pending.containsKey(pendingKey(ch, id));
 
 bool confirmedKnown(StoreMaps maps, int ch, String id) =>
     maps.confirmed[ch]?.containsKey(id) ?? false;

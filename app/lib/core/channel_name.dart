@@ -10,19 +10,23 @@ class ChannelNameTarget {
 
   /// Provider-qualified strip identity, independent of its editable name.
   final String? label;
+  /// Short strip identifier for use next to an editable name.
+  final String? compactLabel;
 
   /// Actual parameter value; null means it was not available at capture.
   final String? name;
   final String? iconScope;
   const ChannelNameTarget(this.session, this.channel, this.key, this.name,
-      {this.accessEpoch, this.label, this.iconScope});
+      {this.accessEpoch, this.label, this.compactLabel, this.iconScope});
 }
 
 class ChannelColorChoice {
   final double value;
   final String label;
   final int? rgb;
-  const ChannelColorChoice(this.value, this.label, this.rgb);
+  final bool inverted;
+  const ChannelColorChoice(this.value, this.label, this.rgb,
+      {this.inverted = false});
 }
 
 class ChannelIconChoice {
@@ -76,7 +80,8 @@ List<ChannelColorChoice> channelColorChoices(Map<String, dynamic>? metadata) {
                   (row['rgb'] as int) >= 0 &&
                   (row['rgb'] as int) <= 0xffffff)))
         ChannelColorChoice((row['value'] as num).toDouble(),
-            row['label'] as String, row['rgb'] as int?),
+            row['label'] as String, row['rgb'] as int?,
+            inverted: row['inverted'] == true),
   ];
 }
 
@@ -92,6 +97,25 @@ class ChannelAssignmentResult {
   const ChannelAssignmentResult(this.error);
 }
 
+typedef ChannelLinkChange = ({
+  String key,
+  String field,
+  String label,
+  String before,
+  String after,
+});
+
+/// Ordered by the provider. A review is for one pair in one session.
+class ChannelLinkReview {
+  final bool linked;
+  final List<ChannelNameTarget> members;
+  final List<ChannelLinkChange> changes;
+  ChannelLinkReview(this.linked, List<ChannelNameTarget> pair,
+      List<ChannelLinkChange> differences)
+      : members = List.unmodifiable(pair),
+        changes = List.unmodifiable(differences);
+}
+
 abstract class ChannelNameStore implements Listenable {
   List<ChannelAssignmentChoice> assignmentsForChannel(ChannelNameTarget target,
       {bool includeUnknown = false});
@@ -103,7 +127,10 @@ abstract class ChannelNameStore implements Listenable {
       ChannelNameTarget target, String id, bool value,
       {required bool expected});
   ChannelNameTarget? captureNameTarget([int? channel]);
+  ({Object context, bool paired})? channelEditContext(
+      ChannelNameTarget target, String field);
   String? nameEditError(ChannelNameTarget target);
+  int? get nameByteLimit;
 
   /// Null after a matching accepted/verified receipt. Readback authority stays separate.
   Future<String?> renameChannel(ChannelNameTarget target, String name);
@@ -131,5 +158,10 @@ abstract class ChannelNameStore implements Listenable {
   int? linkPartnerForChannel(ChannelNameTarget target);
   bool? linkedForChannel(ChannelNameTarget target);
   String? linkEditError(ChannelNameTarget target);
+  bool get reviewsInputLinks;
+  Future<ChannelLinkReview> previewLink(ChannelNameTarget target, bool linked);
+  bool linkReviewCurrent(ChannelLinkReview review);
+  void discardLinkReview(ChannelLinkReview review);
+  Future<String?> applyLink(ChannelLinkReview review);
   Future<String?> linkChannel(ChannelNameTarget target, bool linked);
 }

@@ -1,7 +1,14 @@
 part of 'app_store.dart';
 
 class _PresetRecall {
-  _PresetRecall(this.target, this.generation, {this.processing = false});
+  _PresetRecall(this.target, this.generation,
+      {this.processing = false, this.pair});
+  final _PresetPair? pair;
+  bool tracks(int channel) =>
+      channel == target.channel || channel == pair?.channel;
+  final Map<String, Object> peerObserved = {};
+  Map<String, Object> valuesFor(int channel) =>
+      channel == target.channel ? observed : peerObserved;
   final bool processing;
   String get processor => processing ? 'channel_processing' : target.kind.name;
   bool contains(String field) => processing
@@ -91,6 +98,7 @@ extension _InputPresetGuards on _AppStorePresets {
   String? _inputPresetProtection(ProcessorPresetTarget target) {
     final pair =
         engine.stereoPairs.where((p) => p.contains(target.channel)).firstOrNull;
+    final reviewed = _presetPairs[target];
     for (final ch in pair ?? [target.channel]) {
       if (engine.locks.containsKey(ch)) {
         return 'This channel or its stereo partner is locked.';
@@ -101,12 +109,25 @@ extension _InputPresetGuards on _AppStorePresets {
       if (_presetFields(target).any((f) => !_accessParamAllowed(ch, f))) {
         return 'This processor or its stereo partner is limited on this device.';
       }
-      // Shared processing cannot be safely snapshotted through the legacy
-      // parameter plane. Do not infer an unlinked state from missing evidence.
-      if (pair != null &&
-          (engine.params[ch]?['link'] != false ||
-              _presetVerifiedFields[ch]?.contains('link') != true)) {
-        return 'Waiting for verified unlinked channel and stereo partner readback. Open channel processing, then reopen presets.';
+      if (pair != null) {
+        final linked = engine.params[ch]?['link'];
+        if (linked is! bool ||
+            _presetVerifiedFields[ch]?.contains('link') != true) {
+          return 'Checking stereo link…';
+        }
+        if (linked != (reviewed != null)) {
+          return linked
+              ? 'Linked presets unavailable. Check the pair.'
+              : 'Input pair changed. Reopen presets.';
+        }
+      }
+    }
+    if (reviewed != null) {
+      final current = _readPresetPair(target.channel, target.kind);
+      if (current == null ||
+          current.context != reviewed.context ||
+          !setEquals(current.shared, reviewed.shared)) {
+        return 'Input pair changed. Reopen presets.';
       }
     }
     return null;
@@ -121,23 +142,25 @@ extension _InputPresetGuards on _AppStorePresets {
         ? event['value']
         : (event['values'] as Map?)?[field];
     for (final recall in _presetRecalls.values) {
-      if (recall.target.channel != channel ||
-          !(field == 'link' ||
-              recall.contains(field))) {
+      if (!recall.tracks(channel) ||
+          !(field == 'link' || recall.contains(field))) {
         continue;
       }
-      final previous = recall.observed[field];
+      final observed = recall.valuesFor(channel);
+      final previous = observed[field];
       if (previous != null && !ps.valuesEqual(previous, value)) {
         final waiting = recall.waiting;
         if (waiting == null ||
             waiting.field != field ||
+            (channel != recall.target.channel &&
+                recall.pair?.shared.contains(field) != true) ||
             !ps.valuesEqual(waiting.value, value)) {
           recall.stop(
             'Processor changed during recall. No further settings were sent; result uncertain.',
           );
         }
       }
-      if (value != null) recall.observed[field] = value;
+      if (value != null) observed[field] = value;
     }
   }
 }

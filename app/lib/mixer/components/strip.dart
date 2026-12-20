@@ -12,6 +12,7 @@ import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
 import '../design.dart' show MixerStripMetrics;
 import '../strip_layout.dart';
+import 'banks.dart';
 import 'fader.dart';
 import 'nameplate.dart';
 import 'pan.dart';
@@ -440,7 +441,9 @@ class _MixerStripState extends State<MixerStrip> {
               ),
               place(
                 StripElement.pan,
-                MixerPanCell(
+                isMaster && !personal
+                    ? MixerMixPicker(controller: controller)
+                    : MixerPanCell(
                   personalMixValid: widget.personalMixValid,
                   channel: ch,
                   controller: controller,
@@ -455,7 +458,7 @@ class _MixerStripState extends State<MixerStrip> {
                       : null,
                   onControlFocus: onControlFocus,
                 ),
-                leadingHitInset: panOverhang,
+                leadingHitInset: isMaster && !personal ? 0 : panOverhang,
               ),
               place(
                 StripElement.mute,
@@ -503,6 +506,7 @@ class _MixerStripState extends State<MixerStrip> {
                   height: positions[StripElement.nameplate]?.height ?? 0,
                   child: MixerNameplate(
                     channel: ch,
+                    members: controller.linkedMembers(ch),
                     showArtwork: layout.showArtwork && ch.showsArtwork,
                     showNumber: layout.showNumber,
                     iconHeight: identityHeight,
