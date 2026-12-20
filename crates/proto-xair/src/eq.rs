@@ -115,7 +115,7 @@ pub fn freq_hz_to_wire(hz: f32) -> anyhow::Result<f32> {
     Ok((hz / EQ_FREQ_MIN_HZ).ln() / (EQ_FREQ_MAX_HZ / EQ_FREQ_MIN_HZ).ln())
 }
 
-/// xair-api `log_get(20, 20000, v)`, rounded to 0.1 Hz.
+/// Retain native corner precision for preset round trips.
 pub fn wire_to_freq_hz(v: f32) -> anyhow::Result<f32> {
     if !v.is_finite() {
         anyhow::bail!("eq freq wire value must be finite, got {v}");
@@ -123,7 +123,7 @@ pub fn wire_to_freq_hz(v: f32) -> anyhow::Result<f32> {
     if !(0.0..=1.0).contains(&v) {
         anyhow::bail!("eq freq wire value {v} outside 0..=1");
     }
-    Ok((EQ_FREQ_MIN_HZ * (v * (EQ_FREQ_MAX_HZ / EQ_FREQ_MIN_HZ).ln()).exp() * 10.0).round() / 10.0)
+    crate::codec::wire_to_log(v, EQ_FREQ_MIN_HZ, EQ_FREQ_MAX_HZ, "eq", "frequency")
 }
 
 /// Wire runs INVERTED: xair-api `1.0 - log_set(0.3, 10, q)`, firmware `q log(72) // 10..0.3`.
@@ -137,7 +137,7 @@ pub fn q_to_wire(q: f32) -> anyhow::Result<f32> {
     Ok(1.0 - (q / EQ_Q_MIN).ln() / (EQ_Q_MAX / EQ_Q_MIN).ln())
 }
 
-/// xair-api `log_get(0.3, 10, 1 - v)`, rounded to 0.1.
+/// Adjacent low-Q steps can differ by much less than a displayed tenth.
 pub fn wire_to_q(v: f32) -> anyhow::Result<f32> {
     if !v.is_finite() {
         anyhow::bail!("eq Q wire value must be finite, got {v}");
@@ -145,7 +145,7 @@ pub fn wire_to_q(v: f32) -> anyhow::Result<f32> {
     if !(0.0..=1.0).contains(&v) {
         anyhow::bail!("eq Q wire value {v} outside 0..=1");
     }
-    Ok((EQ_Q_MIN * ((1.0 - v) * (EQ_Q_MAX / EQ_Q_MIN).ln()).exp() * 10.0).round() / 10.0)
+    crate::codec::wire_to_log(1.0 - v, EQ_Q_MIN, EQ_Q_MAX, "eq", "Q")
 }
 
 /// Whole-number floats `0..=5` become the wire int.

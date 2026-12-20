@@ -27,23 +27,35 @@ impl XAirDriver {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
-        self.driver_set_param_checked(strip, param, value, None)
+        self.driver_set_param_checked(strip, param, value, None, None)
             .await
     }
 
-    pub async fn set_bus_send_checked(
+    pub async fn set_send_checked(
         &self,
         strip: StripId,
         param: &str,
         value: ParamValue,
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let (slot, leaf) = generic_send(param)?;
+        self.set_send_checked_at(strip, param, value, None, check)
+            .await
+    }
+
+    pub async fn set_send_checked_at(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: Option<f32>,
+        check: &SendCheck<'_>,
+    ) -> anyhow::Result<()> {
+        generic_send(param)?;
         anyhow::ensure!(
-            (1..=6).contains(&slot) && matches!(leaf, "level" | "tap" | "pan" | "grpon"),
-            "not a bus send"
+            expected.is_none() || cross_fx_send(strip.0, param).is_some(),
+            "Unsupported FX send guard"
         );
-        self.driver_set_param_checked(strip, param, value, Some(check))
+        self.driver_set_param_checked(strip, param, value, Some(check), expected)
             .await
     }
 
@@ -54,7 +66,7 @@ impl XAirDriver {
         value: ParamValue,
         check: &SendCheck<'_>,
     ) -> anyhow::Result<()> {
-        self.driver_set_param_checked(strip, param, value, Some(check))
+        self.driver_set_param_checked(strip, param, value, Some(check), None)
             .await
     }
 
@@ -79,8 +91,38 @@ impl XAirDriver {
         param: &str,
         value: ParamValue,
         check: Option<&SendCheck<'_>>,
+        expected: Option<f32>,
     ) -> anyhow::Result<()> {
-        let _dispatch = self.bus_dispatch.read().await;
+        if self.has_xr18_profile() && param.starts_with("dca") {
+            return self
+                .write_verified_dca_membership(strip, param, value, None, check.unwrap_or(&|_| Ok(())))
+                .await;
+        }
+        // Input link changes take the exclusive side in write_stereo_link_checked.
+        let _dispatch = if param == "link" {
+            None
+        } else {
+            Some(self.bus_dispatch.read().await)
+        };
+        let _processor = if openfader_core::input_processors::member("channel_processing", param) {
+            Some(self.processor_lane.read().await)
+        } else {
+            None
+        };
+        self.dispatch_param(strip, param, value, check, expected)
+            .await
+    }
+
+    /// Caller holds bus dispatch and the relevant processor lane. Recall
+    /// keeps both across capture, this same native encoder and readback.
+    pub(super) async fn dispatch_param(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        check: Option<&SendCheck<'_>>,
+        expected: Option<f32>,
+    ) -> anyhow::Result<()> {
         if let Ok((slot, "on")) = generic_send(param) {
             if (1..=10).contains(&slot) {
                 anyhow::bail!("xair: send on/off is unsupported");
@@ -94,38 +136,56 @@ impl XAirDriver {
             );
         }
         if openfader_core::params::find(param).is_some() {
-            check_scope(param, kind)?;
+            check_scope(param, kind, strip.0, self.has_xr18_profile())?;
         }
         let ch = || self.check_channel(strip.0);
         let authorize = || {
-            if kind == openfader_core::StripKind::Bus {
-                if let Some(check) = check {
+            if let Some(check) = check {
+                if kind == openfader_core::StripKind::Bus {
                     check(&self.current_output_control_members(strip, param)?)?;
+                } else {
+                    check(&[strip])?;
                 }
             }
             Ok(())
         };
+        // Exact native positions avoid reinterpretation by the desk when
+        // a captured logarithmic value is encoded a second time. Continuous
+        // direct clients still use the ordinary validated encoders below.
+        if self.has_xr18_profile() {
+            if let (ParamValue::Float(v), Some(grid)) = (&value, processor_steps::scale(param)) {
+                if let Some(raw) = grid.exact_wire(param, *v) {
+                    let path = input_processors::address(strip, &root, param)?;
+                    return self
+                        .session()
+                        .await?
+                        .as_ref()
+                        .unwrap()
+                        .send_checked(&path, vec![OscType::Float(raw)], &authorize)
+                        .await;
+                }
+            }
+        }
         match (param, value) {
             ("fader", ParamValue::Float(v)) => self.set_fader(strip, v).await,
             ("mute", ParamValue::Bool(m)) => self.set_mute(strip, m).await,
-            ("name", ParamValue::Text(n))
-                if kind == openfader_core::StripKind::Bus && check.is_some() =>
-            {
+            ("name", ParamValue::Text(n)) if check.is_some() => {
+                if self.has_xr18_profile() {
+                    look::validate_name(&n)?;
+                }
                 self.send_authorized(&strip_config_name(&root), OscType::String(n), &authorize)
                     .await
             }
             ("name", ParamValue::Text(n)) => self.set_name(strip, &n).await,
             ("link", ParamValue::Bool(linked)) => {
-                if let Some(check) = check {
-                    self.write_stereo_link_checked(strip, linked, check)
-                        .await
-                        .map(|_| ())
-                } else {
-                    self.write_stereo_link(strip, linked).await.map(|_| ())
-                }
+                // Keep the low-level codec for standalone transports. Checked
+                // callers must use the complete pair transaction.
+                anyhow::ensure!(check.is_none(), "Review the stereo pair before changing its link");
+                self.write_stereo_link(strip, linked).await.map(|_| ())
             }
             ("pan", ParamValue::Float(pan)) => {
                 let wire = mix::pan_to_wire(pan)?;
+                let _input_lane = self.input_mix_lane(strip, kind).await?;
                 self.send_authorized(&format!("{root}/mix/pan"), OscType::Float(wire), &authorize)
                     .await
             }
@@ -300,10 +360,7 @@ impl XAirDriver {
                         comp::comp_thr(&root),
                         comp::lin_to_wire(v, comp::COMP_THR_MIN_DB, comp::COMP_THR_MAX_DB, "thr")?,
                     ),
-                    "comp_knee" => (
-                        comp::comp_knee(&root),
-                        comp::lin_to_wire(v, comp::COMP_KNEE_MIN, comp::COMP_KNEE_MAX, "knee")?,
-                    ),
+                    "comp_knee" => (comp::comp_knee(&root), comp::knee_to_wire(v)?),
                     "comp_makeup" => (
                         comp::comp_makeup(&root),
                         comp::lin_to_wire(
@@ -432,64 +489,53 @@ impl XAirDriver {
                     )
                     .await
             }
-            (p, ParamValue::Float(v)) if p.starts_with("send") => {
-                let (n, leaf) = generic_send(p)?;
-                let ch = ch()?;
-                let slot = mix::generic_send_slot(n)?;
-                let guard = self.session().await?;
-                let session = guard.as_ref().unwrap();
-                let authorize = || self.authorize_send(strip, n.into(), check);
-                match leaf {
-                    "level" => {
-                        let wire = mix::send_db_to_wire(v)?;
-                        session
-                            .send_checked(
-                                &mix::send_level(ch, slot)?,
-                                vec![OscType::Float(wire)],
-                                &authorize,
-                            )
-                            .await
+            (p, value) if p.starts_with("send") => {
+                let (slot, leaf) = generic_send(p)?;
+                // Use the same scoped address as query and push, including /rtn/aux.
+                let addr = sync_decode::address(strip.0, p)
+                    .ok_or_else(|| anyhow::anyhow!("xair: unsupported send {p:?}"))?;
+                let arg = match (leaf, value) {
+                    ("level", ParamValue::Float(db)) => OscType::Float(mix::send_db_to_wire(db)?),
+                    ("tap", ParamValue::Float(v)) => {
+                        anyhow::ensure!(
+                            slot <= mix::AUX_SENDS || v != mix::TAP_MAX as f32,
+                            "FX sends cannot select subgroup mode"
+                        );
+                        mix::tap_to_arg(v)?
                     }
-                    "tap" => {
-                        session
-                            .send_checked(
-                                &mix::send_tap(&root, slot)?,
-                                vec![mix::tap_to_arg(v)?],
-                                &authorize,
-                            )
-                            .await
-                    }
-                    "pan" => {
-                        let wire = mix::pan_to_wire(v)?;
-                        session
-                            .send_checked(
-                                &mix::send_pan(&root, slot)?,
-                                vec![OscType::Float(wire)],
-                                &authorize,
-                            )
-                            .await
-                    }
-                    _ => anyhow::bail!("{}: unknown param {p:?}", self.name()),
-                }
-            }
-            (p, ParamValue::Bool(on)) if p.starts_with("send") => {
-                // `sendN_on` and `sendN_grpon` (level/tap/pan are floats):
-                // wrong-leaf bools fall through to the unknown-param error
-                // below. The addresses are root-based; the scope check above
-                // already confined this to input strips.
-                let (n, leaf) = generic_send(p)?;
-                let slot = mix::generic_send_slot(n)?;
-                let guard = self.session().await?;
-                let addr = match leaf {
-                    "on" => mix::send_on(&root, slot)?,
-                    "grpon" => mix::send_grpon(&root, slot)?,
-                    _ => anyhow::bail!("{}: unknown param {p:?}", self.name()),
+                    ("pan", ParamValue::Float(v)) => OscType::Float(mix::pan_to_wire(v)?),
+                    ("grpon", ParamValue::Bool(on)) => codec::bool_arg(on),
+                    _ => anyhow::bail!("{}: invalid value for {p:?}", self.name()),
                 };
-                let authorize = || self.authorize_send(strip, n.into(), check);
+                if let Some((source, destination)) = cross_fx_send(strip.0, p) {
+                    anyhow::ensure!(check.is_some(), "FX return sends require a guarded write");
+                    let session = self.session().await?.as_ref().unwrap().clone();
+                    return self
+                        .send_fx_route(
+                            &session,
+                            fx_routes::Change::Cross {
+                                source,
+                                destination,
+                                expected,
+                            },
+                            &addr,
+                            arg,
+                            &|| self.authorize_send(strip, slot.into(), check),
+                        )
+                        .await;
+                }
+                let guard = self.session().await?;
                 guard
                     .as_ref()
                     .unwrap()
-                    .send_checked(&addr, vec![codec::bool_arg(on)], &authorize)
+                    .send_checked(&addr, vec![arg], &|| {
+                        // Cross-return reductions use their own live proof
+                        // above, even when a slot is already inserted.
+                        if slot > mix::AUX_SENDS && check.is_some() && self.has_xr18_profile() {
+                            self.fx_send_revision(slot - mix::AUX_SENDS)?;
+                        }
+                        self.authorize_send_field(strip, slot.into(), p, check)
+                    })
                     .await
             }
             ("gain", ParamValue::Float(db)) => {
@@ -503,43 +549,52 @@ impl XAirDriver {
             ("usbreturn", ParamValue::Float(_)) => {
                 anyhow::bail!("xair: USB return requires guarded input routing")
             }
+            (input::RETURN_TRIM_ID, _) => {
+                anyhow::bail!("xair: USB return trim requires the current source and value")
+            }
             ("trim", ParamValue::Float(db)) => {
                 let ch = self.check_channel(strip.0)?;
-                let wire = input::rtntrim_db_to_wire(db)?;
-                self.send_one(&input::preamp_rtntrim(ch), OscType::Float(wire))
+                let wire = if self.has_xr18_profile() {
+                    input::return_trim_to_wire(db)?
+                } else {
+                    input::rtntrim_db_to_wire(db)?
+                };
+                self.send_authorized(&input::preamp_rtntrim(ch), OscType::Float(wire), &authorize)
                     .await
             }
             ("polarity", ParamValue::Bool(on)) => {
                 let ch = self.check_channel(strip.0)?;
-                self.send_one(&input::preamp_invert(ch), codec::bool_arg(on))
+                self.send_authorized(&input::preamp_invert(ch), codec::bool_arg(on), &authorize)
                     .await
             }
             ("hpf_on", ParamValue::Bool(on)) => {
                 let ch = self.check_channel(strip.0)?;
-                self.send_one(&input::preamp_hpf_on(ch), codec::bool_arg(on))
+                self.send_authorized(&input::preamp_hpf_on(ch), codec::bool_arg(on), &authorize)
                     .await
             }
             ("hpf_freq", ParamValue::Float(hz)) => {
                 let ch = self.check_channel(strip.0)?;
                 let wire = input::hpf_hz_to_wire(hz)?;
-                self.send_one(&input::preamp_hpf(ch), OscType::Float(wire))
+                self.send_authorized(&input::preamp_hpf(ch), OscType::Float(wire), &authorize)
                     .await
             }
             ("automix_weight", ParamValue::Float(w)) => {
-                // Channels only (the scope check above already rejected
-                // buses/returns/mains); no engineering curve is verified,
-                // so the wire float rides verbatim.
+                // The API keeps the normalized wire value. The driver
+                // publishes the corresponding engineering-unit display.
                 let guard = self.session().await?;
+                anyhow::ensure!(self.has_xr18_profile(), "xair: automix weight unavailable");
                 guard
                     .as_ref()
                     .unwrap()
-                    .send(
+                    .send_checked(
                         &automix::automix_weight(&root),
                         vec![OscType::Float(automix::weight_to_wire(w)?)],
+                        &authorize,
                     )
                     .await
             }
             ("automix_on", ParamValue::Bool(on)) => {
+                anyhow::ensure!(self.has_xr18_profile(), "xair: automix unavailable");
                 // No standalone leaf: read the container (keeping the
                 // current weight) and rewrite it with the new enable bit.
                 // Two queries, one write — the enable survives verbatim.
@@ -569,17 +624,19 @@ impl XAirDriver {
                     "invalid automix group"
                 );
                 let guard = self.session().await?;
-                let session = guard.as_ref().unwrap();
-                let reply = session.query(&automix::automix(&root)).await?;
-                let (_, weight) = automix::automix_group_from_msg(&reply)?;
-                session
-                    .send(
-                        &automix::automix(&root),
-                        vec![OscType::Int(value as i32), OscType::Float(weight)],
+                anyhow::ensure!(self.has_xr18_profile(), "xair: automix group unavailable");
+                guard
+                    .as_ref()
+                    .unwrap()
+                    .send_checked(
+                        &automix::group_address(&root),
+                        vec![OscType::Int(value as i32)],
+                        &authorize,
                     )
                     .await
             }
             (p, ParamValue::Bool(member)) if p.starts_with("dca") => {
+                anyhow::ensure!(!self.has_xr18_profile(), "Use a reviewed DCA assignment");
                 // Read-modify-write on the `{root}/grp/dca` bitmask (the
                 // desk has no per-group leaf). Out-of-range groups and
                 // upper bits never reach the desk (see `groups`).
@@ -602,23 +659,30 @@ impl XAirDriver {
                 // 2026-10-20). The scope check above already confined this
                 // to channel/bus/main strips (returns/sends/masters have no
                 // insert leaf — the desk is silent there).
-                self.send_authorized(&insert::insert_on(&root), codec::bool_arg(on), &authorize)
-                    .await
+                let session = self.session().await?.as_ref().unwrap().clone();
+                self.send_fx_route(
+                    &session,
+                    fx_routes::Change::Insert(None),
+                    &insert::insert_on(&root),
+                    codec::bool_arg(on),
+                    &authorize,
+                )
+                .await
             }
             ("insert_sel", ParamValue::Float(v)) => {
                 // Insert select (`{root}/insert/sel`, raw int `0..=8`,
                 // rig-verified 2026-10-20 — NOT 1..4 FX slots, so no slot
                 // mapping is asserted). Same scoping as `insert_on`.
-                let guard = self.session().await?;
-                guard
-                    .as_ref()
-                    .unwrap()
-                    .send_checked(
-                        &insert::insert_sel(&root),
-                        vec![insert::sel_to_arg(v)?],
-                        &authorize,
-                    )
-                    .await
+                let arg = insert::sel_to_arg(v)?;
+                let session = self.session().await?.as_ref().unwrap().clone();
+                self.send_fx_route(
+                    &session,
+                    fx_routes::Change::Insert(None),
+                    &insert::insert_sel(&root),
+                    arg,
+                    &authorize,
+                )
+                .await
             }
             (p, _) => anyhow::bail!("{}: unknown param {p:?}", self.name()),
         }
@@ -626,12 +690,39 @@ impl XAirDriver {
 }
 
 impl XAirDriver {
-    fn authorize_send(
+    pub(super) fn authorize_send(
         &self,
         strip: StripId,
         slot: u16,
         check: Option<&SendCheck<'_>>,
     ) -> anyhow::Result<()> {
+        self.authorize_send_field(strip, slot, "send", check)
+    }
+
+    fn authorize_send_field(
+        &self,
+        strip: StripId,
+        slot: u16,
+        field: &str,
+        check: Option<&SendCheck<'_>>,
+    ) -> anyhow::Result<()> {
+        if slot > u16::from(mix::AUX_SENDS) {
+            let Some(key) = self.fx_send_master_key(slot) else {
+                anyhow::ensure!(
+                    strip.0 < addrs::XR18_CHANNELS && check.is_none(),
+                    "FX send destination unavailable"
+                );
+                return Ok(());
+            };
+            if let Some(check) = check {
+                let index = openfader_core::strip_index_for_key(&XAIR_TOPOLOGY, &key)
+                    .ok_or_else(|| anyhow::anyhow!("missing FX send master {key}"))?;
+                let mut members = self.stereo_control_members(strip, "send")?;
+                members.push(StripId(u16::try_from(index)?));
+                check(&members)?;
+            }
+            return Ok(());
+        }
         let Some(check) = check else {
             return Ok(());
         };
@@ -650,12 +741,15 @@ impl XAirDriver {
             );
             buses.push(StripId(index as u16));
         }
-        let unlinked = self.bus_link_cache.lock().unwrap()[usize::from((slot - 1) / 2)]
-            .1
-            .is_some_and(|(at, linked)| {
-                !linked && at.elapsed() <= std::time::Duration::from_secs(5)
-            });
-        let mut members = self.stereo_control_members(strip, "send")?;
+        let pair = usize::from((slot - 1) / 2);
+        let unlinked = self.bus_link_pending.load(std::sync::atomic::Ordering::Acquire)
+            & (1 << pair) == 0
+            && self.bus_link_cache.lock().unwrap()[pair]
+                .1
+                .is_some_and(|(at, linked)| {
+                    !linked && at.elapsed() <= std::time::Duration::from_secs(5)
+                });
+        let mut members = self.direct_control_members(strip, field)?;
         if unlinked {
             members.push(buses[usize::from((slot - 1) % 2)]);
         } else {

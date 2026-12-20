@@ -27,6 +27,7 @@ Future<void> main(List<String> args) async {
   final originals = <String, num>{};
   final events = <Map<String, dynamic>>[];
   Map<String, dynamic>? caps, info;
+  int? epoch;
   var sequence = 0, infoSequence = 0;
   final values = <String, dynamic>{};
   final observed = <String, int>{};
@@ -56,6 +57,7 @@ Future<void> main(List<String> args) async {
         infoSequence = sequence;
       }
       if (event['type'] == 'sync_epoch') {
+        epoch = event['epoch'] as int?;
         values.clear();
         observed.clear();
       }
@@ -74,7 +76,8 @@ Future<void> main(List<String> args) async {
     await check(
       'Automatic identification, topology and capability attachment',
       () async {
-        await until(() => caps != null && info != null, 'Provider attachment');
+        await until(() => caps != null && info != null && epoch != null,
+            'Provider attachment');
         require(
           (caps!['params'] as List).isNotEmpty,
           'No parameter descriptors',
@@ -108,6 +111,9 @@ Future<void> main(List<String> args) async {
     final first = inputs['first'] as int;
     final count = inputs['count'] as int;
     require(count > 1, 'Fixture must exercise distinct input boundaries');
+    final targetEpoch = epoch;
+    void sendEdit(String command) =>
+        socket!.add(Cmds.bindLiveEdit(command, targetEpoch));
     for (final index in [0, count - 1]) {
       final channel = first + index;
       final native = index + 1;
@@ -124,7 +130,7 @@ Future<void> main(List<String> args) async {
           // Named fixture wire conversion; never a shared fallback law.
           const db = -60.0;
           final value = wing ? (db + 144.0) / 154.0 : 383.0 / 1023.0;
-          socket!.add(
+          sendEdit(
             Cmds.fader(
               channel,
               value,
@@ -136,7 +142,7 @@ Future<void> main(List<String> args) async {
       );
       await check('Input $native mute polarity in both directions', () async {
         for (final muted in [true, false]) {
-          socket!.add(
+          sendEdit(
             Cmds.mute(
               channel,
               muted,

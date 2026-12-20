@@ -31,6 +31,21 @@
 
 use crate::{ParamValue, StripKind};
 
+/// Native coupling of an individual control on a linked input. Shared
+/// controls accept one write and require authorization of both members.
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
+pub enum LinkedControl {
+    Independent,
+    Shared,
+    Policy {
+        target: &'static str,
+        control: &'static str,
+        shared: f32,
+        independent: f32,
+    },
+}
+
 /// A provider-labelled value. Values retain their native engineering units.
 #[derive(Clone, Copy, Debug)]
 pub struct ParamChoice {
@@ -110,6 +125,9 @@ pub struct ParamPresentation {
     pub hidden: bool,
     /// Optional verified transfer-curve model for this processor mode.
     /// `gate_attenuation` means input minus Range below Threshold.
+    /// `duck_attenuation` applies Range above Threshold instead.
+    /// `expansion_2_1`, `expansion_3_1` and `expansion_4_1` describe
+    /// downward expansion below Threshold, capped at Range.
     /// `hard_knee` means an abrupt compressor threshold (zero knee width).
     /// `fixed_shelf` means EQ shelves retain but do not use bell Q.
     pub curve: Option<&'static str>,

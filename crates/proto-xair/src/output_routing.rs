@@ -1,5 +1,6 @@
 //! XR18 physical output source and tap controls. OSC has no atomic compare-and-swap.
 use super::*;
+mod write;
 use openfader_core::destinations::{DestinationChoice, DestinationControl, DestinationValue};
 use openfader_core::routing::{OutputPlane, RouteState};
 use std::sync::atomic::Ordering;
@@ -9,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-const TAP_LABELS: [&str; 11] = [
+pub(super) const TAP_LABELS: [&str; 11] = [
     "Analog input",
     "Analog input + mute",
     "Input",
@@ -22,58 +23,60 @@ const TAP_LABELS: [&str; 11] = [
     "Pre fader + mute",
     "Post fader",
 ];
-const SHARED: &[(&str, &str, usize)] = &[
-    ("Ch", "Channels", 16),
-    ("Aux", "Aux input", 2),
+type SourceGroups = &'static [(&'static str, &'static str, usize)];
+const SHARED: SourceGroups = &[
+    ("Ch", "Ch", 16),
+    ("Aux", "Aux", 2),
     ("FxReturn", "FX returns", 8),
-    ("Bus", "Buses", 6),
-    ("FxSend", "FX sends", 4),
+    ("Bus", "Bus", 6),
+    ("FxSend", "FX send", 4),
     ("Main", "Main L/R", 2),
-    ("USB", "USB returns", 18),
+    ("USB", "USB", 18),
 ];
-const DIGITAL: &[(&str, &str, usize)] = &[
-    ("Ch", "Channels", 16),
-    ("Aux", "Aux input", 2),
-    ("FxReturn", "FX returns", 8),
-    ("Bus", "Buses", 6),
-    ("FxSend", "FX sends", 4),
-    ("Main", "Main L/R", 2),
-];
-const STEREO: &[(&str, &str, usize)] = &[
+const STEREO: SourceGroups = &[
     ("Main", "Main L/R", 1),
     ("Monitor", "Monitor L/R", 1),
     ("USBPair", "USB pairs", 9),
 ];
+// USB sends omit the USB-return source family.
+const MONO: [(&str, &str, u16, SourceGroups); 3] = [
+    ("physical/aux", "Aux out", 6, SHARED),
+    ("physical/p16", "P16", 16, SHARED),
+    (
+        "physical/usb",
+        "USB send",
+        18,
+        SHARED.split_at(SHARED.len() - 1).0,
+    ),
+];
 
 pub fn planes() -> Vec<OutputPlane> {
-    [
-        ("physical/aux", "Aux output", 6, SHARED),
-        ("physical/p16", "Ultranet output", 16, SHARED),
-        ("physical/usb", "USB output", 18, DIGITAL),
-    ]
-    .into_iter()
-    .map(|(key, label, count, sources)| OutputPlane {
-        key,
-        label,
-        count,
-        clearable: false,
-        sources: sources.to_vec(),
-    })
-    .collect()
+    MONO.into_iter()
+        .map(|(key, label, count, sources)| OutputPlane {
+            key,
+            label,
+            count,
+            clearable: false,
+            sources: sources.to_vec(),
+        })
+        .collect()
 }
 pub fn stereo_sources() -> Vec<(&'static str, &'static str, usize)> {
     STEREO.to_vec()
 }
 
-#[derive(Clone)]
 struct Target {
     id: String,
     label: String,
     src: String,
     tap: Option<String>,
-    groups: &'static [(&'static str, &'static str, usize)],
+    groups: SourceGroups,
 }
-fn targets() -> Vec<Target> {
+fn targets() -> &'static [Target] {
+    static ALL: std::sync::LazyLock<Vec<Target>> = std::sync::LazyLock::new(build_targets);
+    &ALL
+}
+fn build_targets() -> Vec<Target> {
     let mut all = vec![
         Target {
             id: "physical/main".into(),
@@ -90,15 +93,12 @@ fn targets() -> Vec<Target> {
             groups: STEREO,
         },
     ];
-    for (family, wire, label, count, groups) in [
-        ("aux", "aux", "Aux output", 6, SHARED),
-        ("p16", "p16", "Ultranet output", 16, SHARED),
-        ("usb", "usb", "USB output", 18, DIGITAL),
-    ] {
+    for (plane, label, count, groups) in MONO {
+        let wire = plane.strip_prefix("physical/").unwrap();
         for n in 1..=count {
             let root = format!("/routing/{wire}/{n:02}");
             all.push(Target {
-                id: format!("physical/{family}/{n:02}"),
+                id: format!("{plane}/{n:02}"),
                 label: format!("{label} {n}"),
                 src: format!("{root}/src"),
                 tap: Some(format!("{root}/pos")),
@@ -108,9 +108,24 @@ fn targets() -> Vec<Target> {
     }
     all
 }
-fn target(id: &str) -> anyhow::Result<Target> {
+/// Review the complete routable mono inventory. A direct input route
+/// can bypass a compensated monitor contribution at several tap points.
+pub(crate) fn direct_paths() -> impl Iterator<Item = &'static str> {
+    targets().iter().filter(|t| t.tap.is_some()).map(Target::root)
+}
+
+pub(crate) fn require_no_direct_input(root: &str, source: i32, strip: StripId) -> anyhow::Result<()> {
+    let target = targets().iter().find(|t| t.root() == root)
+        .ok_or_else(|| anyhow::anyhow!("Unknown physical output"))?;
+    let label = decode(target.groups, source)
+        .ok_or_else(|| anyhow::anyhow!("Unknown output source"))?;
+    anyhow::ensure!(label != format!("Ch {}", strip.0 + 1), "Direct output · {}", target.label);
+    Ok(())
+}
+
+fn target(id: &str) -> anyhow::Result<&'static Target> {
     targets()
-        .into_iter()
+        .iter()
         .find(|t| t.id == id)
         .ok_or_else(|| anyhow::anyhow!("Unknown physical output"))
 }
@@ -138,69 +153,156 @@ fn encode(groups: &[(&str, &str, usize)], label: &str) -> Option<i32> {
     }
     None
 }
-#[derive(Clone, Default)]
-struct Cell {
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Fields {
     source: Option<i32>,
     tap: Option<i32>,
+}
+
+impl Fields {
+    fn accepts(self, update: Fields) -> bool {
+        update.source.is_none_or(|v| self.source == Some(v))
+            && update.tap.is_none_or(|v| self.tap == Some(v))
+    }
+}
+
+impl Target {
+    fn contains(&self, address: &str) -> bool {
+        self.src == address || self.tap.as_deref() == Some(address) || self.root() == address
+    }
+
+    fn root(&self) -> &str {
+        self.src.strip_suffix("/src").unwrap()
+    }
+
+    // XR18 1.20: main/phones report [source], all mono ports [source, tap].
+    // A malformed event at a known path invalidates the whole port.
+    fn packet(&self, msg: &OscMessage) -> Option<Fields> {
+        let fields = match msg.args.as_slice() {
+            [OscType::Int(src)]
+                if msg.addr == self.src || (msg.addr == self.root() && self.tap.is_none()) =>
+            {
+                Fields {
+                    source: Some(*src),
+                    tap: None,
+                }
+            }
+            [OscType::Int(tap)] if self.tap.as_deref() == Some(&msg.addr) => Fields {
+                source: None,
+                tap: Some(*tap),
+            },
+            [OscType::Int(src), OscType::Int(tap)]
+                if msg.addr == self.root() && self.tap.is_some() =>
+            {
+                Fields {
+                    source: Some(*src),
+                    tap: Some(*tap),
+                }
+            }
+            _ => return None,
+        };
+        (fields.tap.is_none_or(|v| (0..=10).contains(&v))
+            && fields
+                .source
+                .is_none_or(|v| decode(self.groups, v).is_some()))
+        .then_some(fields)
+    }
+
+    async fn read(&self, session: &OscSession) -> anyhow::Result<Fields> {
+        let msg = session
+            .query_timeout(self.root(), Duration::from_millis(350))
+            .await?;
+        self.packet(&msg)
+            .ok_or_else(|| anyhow::anyhow!("Invalid output routing at {}", self.root()))
+    }
+}
+
+#[derive(Default)]
+struct Cell {
+    fields: Fields,
     revision: u64,
     pending: bool,
     source_at: Option<Instant>,
     tap_at: Option<Instant>,
+    not_before: Option<Instant>,
 }
+
+impl Cell {
+    fn available(&self) -> bool {
+        !self.pending && self.not_before.is_none()
+    }
+
+    fn writing(&self) -> bool {
+        self.pending && self.not_before.is_none()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Cache {
     generation: u64,
     next_revision: u64,
     cells: BTreeMap<String, Cell>,
+    refresh: Arc<tokio::sync::Notify>,
+    not_before: Option<Instant>,
 }
-type Shared = Arc<StdMutex<Cache>>;
-fn observe(cache: &Shared, generation: u64, when: Instant, msg: &OscMessage) {
-    if !msg.addr.starts_with("/routing/") {
-        return;
+
+impl Cache {
+    fn invalidate(&mut self) {
+        let barrier = Instant::now();
+        // A resume or observer overrun on this session must not upgrade an
+        // interrupted edit to a verified route using only its aggregate.
+        self.cells.retain(|_, cell| {
+            if cell.available() {
+                return false;
+            }
+            *cell = Cell {
+                not_before: Some(barrier),
+                ..Cell::default()
+            };
+            true
+        });
+        self.not_before = Some(barrier);
+        self.refresh.notify_one();
     }
-    let [OscType::Int(value)] = msg.args.as_slice() else {
-        return;
-    };
-    let Some((target, is_tap)) = targets().into_iter().find_map(|t| {
-        if t.src == msg.addr {
-            Some((t, false))
-        } else if t.tap.as_deref() == Some(msg.addr.as_str()) {
-            Some((t, true))
-        } else {
-            None
-        }
-    }) else {
-        return;
-    };
-    if (is_tap && !(0..=10).contains(value)) || (!is_tap && decode(target.groups, *value).is_none())
-    {
-        return;
-    }
-    let mut cache = cache.lock().unwrap();
-    if cache.generation != generation {
-        return;
-    }
-    let changed = {
-        let cell = cache.cells.entry(target.id.clone()).or_default();
-        let (old, at) = if is_tap {
-            (&mut cell.tap, &mut cell.tap_at)
-        } else {
-            (&mut cell.source, &mut cell.source_at)
-        };
-        if at.is_some_and(|prior| prior > when) {
+
+    fn observe(&mut self, t: &Target, when: Instant, msg: &OscMessage) {
+        if self.not_before.is_some_and(|at| when < at) {
             return;
         }
-        let changed = *old != Some(*value);
-        *old = Some(*value);
-        *at = Some(when);
-        changed
-    };
-    if changed {
-        cache.next_revision = cache.next_revision.wrapping_add(1);
-        let revision = cache.next_revision;
-        cache.cells.get_mut(&target.id).unwrap().revision = revision;
+        let cell = self.cells.entry(t.id.clone()).or_default();
+        if cell.not_before.is_some_and(|at| when < at) {
+            return;
+        }
+        let old = cell.fields;
+        if let Some(values) = t.packet(msg) {
+            if values.source.is_some() {
+                cell.fields.source = values.source;
+                cell.source_at = Some(when);
+            }
+            if values.tap.is_some() {
+                cell.fields.tap = values.tap;
+                cell.tap_at = Some(when);
+            }
+        } else {
+            cell.fields = Fields::default();
+            cell.source_at = None;
+            cell.tap_at = None;
+            if !cell.pending && old != cell.fields {
+                self.refresh.notify_one();
+            }
+        }
+        // After an interrupted edit, even a complete aggregate can be
+        // stale. A later desk event can wake the existing repair worker.
+        if !cell.pending && cell.not_before.is_some() {
+            self.refresh.notify_one();
+        }
+        if cell.fields != old {
+            self.next_revision = self.next_revision.wrapping_add(1);
+            cell.revision = self.next_revision;
+        }
     }
 }
+
 impl XAirDriver {
     /// Read the declared inventory, not the filtered presentation cache.
     /// Two matching passes include source context so a route change cannot
@@ -209,13 +311,13 @@ impl XAirDriver {
         &self,
     ) -> anyhow::Result<Vec<openfader_core::routing::OutputTapState>> {
         anyhow::ensure!(
-            self.model == addrs::XAirModel::Xr18,
+            self.has_xr18_profile(),
             "Output tap capture requires XR18 geometry"
         );
         let _lane = self.output_route_write.lock().await;
         let generation = self.connection_generation.load(Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
-        let inventory: Vec<_> = targets().into_iter().filter(|t| t.tap.is_some()).collect();
+        let inventory: Vec<_> = targets().iter().filter(|t| t.tap.is_some()).collect();
         let check = || -> anyhow::Result<()> {
             anyhow::ensure!(
                 self.connected.load(Ordering::Acquire)
@@ -280,9 +382,9 @@ impl XAirDriver {
                 inventory.iter().zip(&captured).zip(&receipts).all(
                     |((t, &(source, tap)), &(source_at, tap_at))| {
                         cache.cells.get(&t.id).is_some_and(|cell| {
-                            !cell.pending
-                                && cell.source == Some(source)
-                                && cell.tap == Some(tap)
+                            cell.available()
+                                && cell.fields.source == Some(source)
+                                && cell.fields.tap == Some(tap)
                                 && cell.source_at.is_some_and(|at| at >= source_at)
                                 && cell.tap_at.is_some_and(|at| at >= tap_at)
                         })
@@ -304,7 +406,7 @@ impl XAirDriver {
             .zip(captured)
             .map(|(t, (source, tap))| {
                 Ok(openfader_core::routing::OutputTapState {
-                    target: t.id,
+                    target: t.id.clone(),
                     source: decode(t.groups, source)
                         .ok_or_else(|| anyhow::anyhow!("Output source unavailable"))?,
                     tap: u8::try_from(tap)?,
@@ -314,11 +416,15 @@ impl XAirDriver {
     }
 
     pub(super) fn start_output_routing(&self, session: Arc<OscSession>, generation: u64) {
+        if !self.has_xr18_profile() {
+            return;
+        }
         let cache = self.output_routes.clone();
+        let refresh = Arc::new(tokio::sync::Notify::new());
         *cache.lock().unwrap() = Cache {
             generation,
-            next_revision: 0,
-            cells: BTreeMap::new(),
+            refresh: refresh.clone(),
+            ..Cache::default()
         };
         let mut rx = session.subscribe_received_updates();
         let since = self.receive_since.clone();
@@ -326,56 +432,112 @@ impl XAirDriver {
         let writer_cache = cache.clone();
         let task = tokio::spawn(async move {
             loop {
-                match rx.recv().await {
+                let packet = rx.recv().await;
+                if active.load(Ordering::Acquire) != generation {
+                    break;
+                }
+                match packet {
                     Ok((at, msg)) => {
-                        if active.load(Ordering::Acquire) != generation {
-                            break;
+                        if !msg.addr.starts_with("/routing/") || at < *since.lock().unwrap() {
+                            continue;
                         }
-                        if at >= *since.lock().unwrap() {
-                            observe(&writer_cache, generation, at, &msg);
+                        let Some(target) = targets().iter().find(|t| t.contains(&msg.addr)) else {
+                            continue;
+                        };
+                        let mut cache = writer_cache.lock().unwrap();
+                        if cache.generation == generation {
+                            cache.observe(target, at, &msg);
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         let mut cache = writer_cache.lock().unwrap();
-                        cache.cells.clear();
-                        cache.next_revision = cache.next_revision.wrapping_add(1);
+                        if cache.generation == generation {
+                            cache.invalidate();
+                        }
                     }
                     Err(_) => break,
                 }
             }
         });
         self.tasks.lock().unwrap().push(task);
-        self.refresh_output_routing(session, generation);
-    }
-    pub(super) fn refresh_output_routing(&self, session: Arc<OscSession>, generation: u64) {
-        {
-            let mut cache = self.output_routes.lock().unwrap();
-            if cache.generation != generation {
-                return;
-            }
-            cache.cells.clear();
-            cache.next_revision = cache.next_revision.wrapping_add(1);
-        }
+
+        // One session-owned worker for initial hydration, resume and damaged
+        // rows. Only missing ports are queried, with bounded read-only retries.
         let active = self.connection_generation.clone();
-        let task = tokio::spawn(async move {
-            for t in targets() {
-                for address in std::iter::once(&t.src).chain(t.tap.iter()) {
-                    if active.load(Ordering::Acquire) != generation {
-                        return;
+        let worker = tokio::spawn(async move {
+            loop {
+                refresh.notified().await;
+                for delay in [0, 30, 90] {
+                    if delay > 0 {
+                        tokio::time::sleep(Duration::from_millis(delay)).await;
                     }
-                    let _ = session
-                        .query_timeout(address, Duration::from_millis(350))
-                        .await;
+                    let mut missing = false;
+                    for t in targets() {
+                        if active.load(Ordering::Acquire) != generation {
+                            return;
+                        }
+                        let repair = {
+                            let mut cache = cache.lock().unwrap();
+                            match cache.cells.get_mut(&t.id) {
+                                Some(cell) if cell.pending => continue,
+                                Some(cell) if cell.not_before.is_some() => {
+                                    cell.pending = true;
+                                    cell.not_before
+                                }
+                                Some(cell)
+                                    if cell.fields.source.is_some()
+                                        && (t.tap.is_none() || cell.fields.tap.is_some()) =>
+                                {
+                                    continue
+                                }
+                                _ => None,
+                            }
+                        };
+                        missing = true;
+                        let result = t.read(&session).await;
+                        let Some(barrier) = repair else { continue };
+                        let confirmed = match result {
+                            Ok(fields)
+                                if t.confirm(&session, &cache, generation, fields)
+                                    .await
+                                    .is_ok() =>
+                            {
+                                Some(fields)
+                            }
+                            _ => None,
+                        };
+                        let mut cache = cache.lock().unwrap();
+                        if let Some(cell) = cache
+                            .cells
+                            .get_mut(&t.id)
+                            .filter(|c| c.pending && c.not_before == Some(barrier))
+                        {
+                            cell.pending = false;
+                            cell.not_before = (confirmed != Some(cell.fields)).then(Instant::now);
+                        }
+                    }
+                    if !missing {
+                        break;
+                    }
                 }
             }
         });
-        self.tasks.lock().unwrap().push(task);
+        self.tasks.lock().unwrap().push(worker);
+        self.refresh_output_routing(generation);
     }
+
+    pub(super) fn refresh_output_routing(&self, generation: u64) {
+        let mut cache = self.output_routes.lock().unwrap();
+        if cache.generation == generation && self.has_xr18_profile() {
+            cache.invalidate();
+        }
+    }
+
     pub fn output_route(&self, id: &str) -> anyhow::Result<RouteState> {
         let t = target(id)?;
         let generation = self.connection_generation.load(Ordering::Acquire);
         anyhow::ensure!(
-            self.connected.load(Ordering::Acquire),
+            self.has_xr18_profile() && self.connected.load(Ordering::Acquire),
             "Output session unavailable"
         );
         let cache = self.output_routes.lock().unwrap();
@@ -383,14 +545,15 @@ impl XAirDriver {
         let cell = cache
             .cells
             .get(id)
-            .filter(|c| !c.pending)
+            .filter(|c| c.available())
             .ok_or_else(|| anyhow::anyhow!("Waiting for output readback"))?;
         let src = cell
+            .fields
             .source
             .and_then(|v| decode(t.groups, v))
             .ok_or_else(|| anyhow::anyhow!("Output source unavailable"))?;
         if t.tap.is_some() {
-            anyhow::ensure!(cell.tap.is_some(), "Output tap unavailable")
+            anyhow::ensure!(cell.fields.tap.is_some(), "Output tap unavailable")
         };
         let since = *self.receive_since.lock().unwrap();
         anyhow::ensure!(
@@ -406,7 +569,7 @@ impl XAirDriver {
     }
     pub(super) fn routing_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.connected.load(Ordering::Acquire) {
+        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let cache = self.output_routes.lock().unwrap();
@@ -415,16 +578,16 @@ impl XAirDriver {
         }
         let since = *self.receive_since.lock().unwrap();
         targets()
-            .into_iter()
+            .iter()
             .filter(|t| t.tap.is_some())
             .filter_map(|t| {
                 let cell = cache.cells.get(&t.id).filter(|c| {
-                    !c.pending
-                        && c.source.is_some()
+                    c.available()
+                        && c.fields.source.is_some()
                         && c.source_at.is_some_and(|at| at >= since)
                         && c.tap_at.is_some_and(|at| at >= since)
                 })?;
-                let value = cell.tap?;
+                let value = cell.fields.tap?;
                 Some(DestinationControl {
                     active_when: None,
                     read_only: false,
@@ -432,8 +595,8 @@ impl XAirDriver {
                     generation: Some(generation),
                     preset: false,
                     members: vec![t.id.clone()],
-                    target: t.id,
-                    target_label: t.label,
+                    target: t.id.clone(),
+                    target_label: t.label.clone(),
                     target_name: None,
                     send_slot: None,
                     surface: "routing".into(),
@@ -441,7 +604,7 @@ impl XAirDriver {
                     id: "tap".into(),
                     label: "Tap position".into(),
                     tap_tempo: false,
-                    gesture: None,
+                    gesture: Some("tap_mute_pairs"),
                     choices: TAP_LABELS
                         .iter()
                         .enumerate()
@@ -469,7 +632,9 @@ impl XAirDriver {
         let t = target(id)?;
         let value = encode(t.groups, source)
             .ok_or_else(|| anyhow::anyhow!("Output source is not advertised"))?;
-        self.write_output(&t, false, value, expected, check).await
+        self.write_output(t, false, value, expected, check)
+            .await
+            .map(|_| ())
     }
     pub(super) async fn set_routing_tap(
         &self,
@@ -509,145 +674,19 @@ impl XAirDriver {
             "Output source changed"
         );
         let t = target(id)?;
-        self.write_output(&t, true, value as i32, &route, check)
+        let revision = self
+            .write_output(t, true, value as i32, &route, check)
             .await?;
         self.routing_controls()
             .into_iter()
-            .find(|c| c.target == id)
-            .ok_or_else(|| anyhow::anyhow!("Tap write result uncertain"))
-    }
-    async fn write_output(
-        &self,
-        t: &Target,
-        tap: bool,
-        value: i32,
-        expected: &RouteState,
-        check: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<()> {
-        let _lane = self.output_route_write.lock().await;
-        let generation = self.connection_generation.load(Ordering::Acquire);
-        anyhow::ensure!(
-            check() && self.output_route(&t.id)? == *expected,
-            "Output session or route changed"
-        );
-        let session = self.session().await?.as_ref().unwrap().clone();
-        let src = read_int(&session, &t.src).await?;
-        let pos = if let Some(addr) = &t.tap {
-            Some(read_int(&session, addr).await?)
-        } else {
-            None
-        };
-        {
-            let cache = self.output_routes.lock().unwrap();
-            let cell = cache
-                .cells
-                .get(&t.id)
-                .ok_or_else(|| anyhow::anyhow!("Output unavailable"))?;
-            anyhow::ensure!(
-                cell.source == Some(src)
-                    && cell.tap == pos
-                    && !cell.pending
-                    && cell.revision == expected.revision
-                    && generation == cache.generation,
-                "Output source or tap changed"
-            );
-        }
-        anyhow::ensure!(
-            check() && self.connection_generation.load(Ordering::Acquire) == generation,
-            "Output session changed"
-        );
-        {
-            let mut cache = self.output_routes.lock().unwrap();
-            anyhow::ensure!(
-                cache
-                    .cells
-                    .get(&t.id)
-                    .is_some_and(|cell| cell.revision == expected.revision && !cell.pending),
-                "Output changed"
-            );
-            cache.next_revision = cache.next_revision.wrapping_add(1);
-            let revision = cache.next_revision;
-            let cell = cache.cells.get_mut(&t.id).unwrap();
-            cell.pending = true;
-            cell.revision = revision;
-        }
-        let address = if tap {
-            t.tap
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("No tap for output"))?
-        } else {
-            &t.src
-        };
-        if let Err(e) = session
-            .send_checked(address, vec![OscType::Int(value)], &|| {
-                anyhow::ensure!(
-                    check() && self.connection_generation.load(Ordering::Acquire) == generation,
-                    "Output session or authority changed before dispatch"
-                );
-                Ok(())
+            .find(|c| {
+                c.target == id
+                    && c.revision == Some(revision)
+                    && c.generation == Some(route.generation)
+                    && c.current
+                        .as_ref()
+                        .is_some_and(|v| v.verified && v.value == value)
             })
-            .await
-        {
-            anyhow::bail!("Output command delivery uncertain: {e}")
-        }
-        // Drain earlier socket traffic before requesting independent readback.
-        // OSC over UDP has no request IDs; this barrier reduces, but cannot
-        // eliminate, ambiguity from delayed peer broadcasts.
-        if session
-            .query_timeout(addrs::INFO, Duration::from_millis(500))
-            .await
-            .is_err()
-        {
-            anyhow::bail!("Output command sent but readback barrier failed; result uncertain")
-        }
-        for _ in 0..4 {
-            tokio::time::sleep(Duration::from_millis(40)).await;
-            if !check() || self.connection_generation.load(Ordering::Acquire) != generation {
-                anyhow::bail!("Output command result uncertain: session changed")
-            };
-            if let Ok(read) = read_int(&session, address).await {
-                if read == value {
-                    let mut cache = self.output_routes.lock().unwrap();
-                    anyhow::ensure!(
-                        cache.generation == generation
-                            && cache.cells.get(&t.id).is_some_and(|cell| cell.pending
-                                && if tap {
-                                    cell.source == Some(src)
-                                } else {
-                                    cell.tap == pos
-                                }),
-                        "Output command result uncertain: companion setting changed"
-                    );
-                    cache.next_revision = cache.next_revision.wrapping_add(1);
-                    let revision = cache.next_revision;
-                    let cell = cache
-                        .cells
-                        .get_mut(&t.id)
-                        .ok_or_else(|| anyhow::anyhow!("Output command result uncertain"))?;
-                    if tap {
-                        cell.tap = Some(read);
-                        cell.tap_at = Some(Instant::now())
-                    } else {
-                        cell.source = Some(read);
-                        cell.source_at = Some(Instant::now())
-                    }
-                    cell.pending = false;
-                    cell.revision = revision;
-                    return Ok(());
-                }
-            }
-        }
-        anyhow::bail!("Output command sent but readback unconfirmed; reconnect to refresh")
-    }
-}
-async fn read_int(session: &OscSession, address: &str) -> anyhow::Result<i32> {
-    let reply = session
-        .query_with_args_timeout(address, Vec::new(), Duration::from_millis(500), |msg| {
-            matches!(msg.args.as_slice(), [OscType::Int(_)])
-        })
-        .await?;
-    match reply.args.as_slice() {
-        [OscType::Int(v)] => Ok(*v),
-        _ => anyhow::bail!("Invalid output routing reply for {address}"),
+            .ok_or_else(|| anyhow::anyhow!("Tap write result uncertain"))
     }
 }

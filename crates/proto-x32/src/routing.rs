@@ -1688,11 +1688,11 @@ async fn refresh_ids(
         set.spawn(async move {
             for id in &chunk {
                 if let Err(error) = refresh_route_on(&session, generation, id).await {
-                    eprintln!("x32: route refresh {id} unavailable (retry on renewal or desk push): {error:#}");
+                    openfader_core::diagnostic!("x32: route refresh {id} unavailable (retry on renewal or desk push): {error:#}");
                     continue;
                 }
                 if let Err(error) = refresh_output_controls_on(&session, generation, id).await {
-                    eprintln!("x32: output control refresh {id} unavailable (retry on renewal or desk push): {error:#}");
+                    openfader_core::diagnostic!("x32: output control refresh {id} unavailable (retry on renewal or desk push): {error:#}");
                 }
             }
         });

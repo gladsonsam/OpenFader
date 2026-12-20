@@ -12,7 +12,6 @@ use tokio::sync::{broadcast, Mutex};
 
 pub mod automix;
 mod automix_settings;
-mod cell_blocks;
 pub mod codec;
 pub mod comp;
 mod desk_settings;
@@ -23,10 +22,15 @@ pub mod gate;
 pub mod groups;
 pub mod headamp;
 pub mod input;
+mod input_processors;
+pub use input_processors::GroupInput;
+mod feedback_eq;
 pub mod input_routing;
 pub mod insert;
 pub mod look;
 pub mod mix;
+mod mix_copy;
+pub use mix_copy::TargetMixReview;
 mod native_library;
 mod output_geq;
 mod output_misc;
@@ -34,7 +38,11 @@ pub mod output_routing;
 mod preamp;
 mod prefs;
 mod presentations;
+mod processor_steps;
+pub mod return_routing;
 pub mod rta;
+mod scene_capture;
+pub mod scene_file;
 pub mod solo;
 pub mod soundcheck_profile;
 pub mod soundcheck_readback;
@@ -45,16 +53,31 @@ mod assignments;
 mod clock_rate;
 mod discovery;
 mod fx_driver;
+mod fx_insert;
+mod fx_routes;
 mod inbound;
+mod key_listen;
+mod exclusive_solo;
 pub mod lan;
+mod layer_action;
 mod lifecycle;
+pub mod gain_compensation;
+pub mod local_group;
+pub mod input_link;
 mod link_policy;
 mod link_settings;
+mod linked_controls;
+mod linked_edits;
 mod mapping;
 mod metadata;
+mod meter_banks;
 mod midi_setup;
+mod mixer_name;
 mod monitor;
+mod monitor_settings;
 mod mute_behavior;
+mod mute_group;
+pub use mute_group::ReviewedMemberships;
 mod param_read;
 mod param_write;
 mod surface;
@@ -69,6 +92,7 @@ pub use metadata::{XAIR_CAPABILITIES, XAIR_STRIPS, XAIR_TOPOLOGY};
 type LevelSample = Option<(std::time::Instant, Vec<f32>)>;
 type AutomixGainCache = std::sync::Arc<tokio::sync::Mutex<Option<(std::time::Instant, [f32; 16])>>>;
 type LinkCache = std::sync::Arc<std::sync::Mutex<[Option<(std::time::Instant, bool)>; 8]>>;
+type LinkWrites = std::sync::Arc<std::sync::Mutex<[Option<std::time::Instant>; 8]>>;
 
 type BusLinkCache =
     std::sync::Arc<std::sync::Mutex<[(u64, Option<(std::time::Instant, bool)>); 3]>>;
@@ -80,6 +104,8 @@ pub struct XAirDriver {
     connection_generation: std::sync::Arc<std::sync::atomic::AtomicU64>,
     connected: std::sync::atomic::AtomicBool,
     lan_operations: tokio::sync::Mutex<()>,
+    mixer_name_operations: tokio::sync::Mutex<()>,
+    mixer_name_changes: tokio::sync::watch::Sender<openfader_core::mixer_name::Change>,
     link_cache: LinkCache,
     safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     safe_levels_write: tokio::sync::Mutex<()>,
@@ -87,13 +113,18 @@ pub struct XAirDriver {
     clock_rate: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate_write: tokio::sync::Mutex<()>,
     main_mute_write: tokio::sync::Mutex<()>,
+    input_mix_lanes: Vec<layer_action::InputMix>,
     usb_interface_write: tokio::sync::Mutex<()>,
-    target_solo: std::sync::Arc<std::sync::Mutex<target_solo::Cache>>,
+    exclusive_solo: std::sync::Arc<std::sync::Mutex<exclusive_solo::Cache>>,
     target_solo_write: tokio::sync::Mutex<()>,
+    key_listen: std::sync::Arc<std::sync::Mutex<key_listen::Cache>>,
+    key_listen_write: tokio::sync::Mutex<()>,
     midi_setup: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     midi_setup_write: tokio::sync::Mutex<()>,
     mute_behavior: std::sync::Arc<std::sync::Mutex<mute_behavior::Cache>>,
     mute_behavior_write: tokio::sync::Mutex<()>,
+    mute_group: std::sync::Arc<std::sync::Mutex<mute_group::Cache>>,
+    mute_group_write: tokio::sync::Mutex<()>,
     link_policy_cache: link_policy::Cache,
     link_policy_pending: std::sync::Arc<std::sync::atomic::AtomicU8>,
     link_policy_write: tokio::sync::Mutex<()>,
@@ -101,26 +132,41 @@ pub struct XAirDriver {
     bus_link_observations: BusLinkCache,
     bus_link_pending: std::sync::Arc<std::sync::atomic::AtomicU8>,
     bus_link_write: tokio::sync::Mutex<()>,
-    bus_dispatch: tokio::sync::RwLock<()>,
-    link_writes: std::sync::Mutex<[Option<std::time::Instant>; 8]>,
+    bus_dispatch: std::sync::Arc<tokio::sync::RwLock<()>>,
+    input_link_window: input_link::SurfaceWindow,
+    link_writes: LinkWrites,
     preamp_write: tokio::sync::Mutex<()>,
+    preamp_scope: preamp::scope::Cache,
+    capture_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    return_reviews: std::sync::Arc<std::sync::Mutex<return_routing::Cache>>,
+    processor_lane: tokio::sync::RwLock<()>,
+    processor_history: std::sync::Arc<std::sync::Mutex<Option<input_processors::History>>>,
     output_routes: std::sync::Arc<std::sync::Mutex<output_routing::Cache>>,
     output_route_write: tokio::sync::Mutex<()>,
-    output_geq: cell_blocks::Shared,
+    output_geq: std::sync::Arc<std::sync::Mutex<output_geq::Cache>>,
     output_geq_write: tokio::sync::Mutex<()>,
-    automix_settings: cell_blocks::Shared,
+    automix_settings: std::sync::Arc<std::sync::Mutex<automix_settings::Cache>>,
     automix_settings_write: tokio::sync::Mutex<()>,
-    output_misc: cell_blocks::Shared,
+    output_misc: std::sync::Arc<std::sync::Mutex<output_misc::Cache>>,
     output_misc_write: tokio::sync::Mutex<()>,
-    monitor_settings: std::sync::Arc<std::sync::Mutex<desk_settings::Cache>>,
+    fx_insert: std::sync::Arc<std::sync::Mutex<fx_insert::Cache>>,
+    fx_slot_write: tokio::sync::Mutex<()>,
+    fx_route_write: tokio::sync::Mutex<()>,
+    monitor_settings: std::sync::Arc<std::sync::Mutex<monitor_settings::Cache>>,
     monitor_settings_write: tokio::sync::Mutex<()>,
     rta_settings: std::sync::Arc<std::sync::Mutex<desk_settings::Cache>>,
     rta_settings_write: tokio::sync::Mutex<()>,
     rta: std::sync::Mutex<Option<std::sync::Arc<rta::RtaStream>>>,
     native: std::sync::Mutex<native_library::Inventory>,
+    scene_capture: Mutex<()>,
     session: Mutex<Option<std::sync::Arc<OscSession>>>,
+    // Read-only probe handle. Ordinary commands can queue on session for
+    // several timeouts during an outage. Health must not wait behind them.
+    health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
     model: addrs::XAirModel,
+    xr18_profile: std::sync::atomic::AtomicBool,
+    xr18_v120: std::sync::atomic::AtomicBool,
     /// Last decoded `/meters/6` ALL DYN frame (`None` until the first blob
     /// is ingested). Serves the `gate_gr` / `comp_gr` param reads — the
     /// desk has no GR query address, so there is nothing else to read.
@@ -139,9 +185,8 @@ pub struct XAirDriver {
     /// arrives. Filled by the cache-drain task that
     /// [`MixerDriver::subscribe_meters`] installs; read by `poll_meters`.
     meter_latest: std::sync::Arc<std::sync::Mutex<LevelSample>>,
-    /// Timestamped `/meters/5` physical-output bank, separate from strip meters.
-    output_latest: std::sync::Arc<std::sync::Mutex<LevelSample>>,
-    input_latest: std::sync::Arc<std::sync::Mutex<LevelSample>>,
+    /// Independently timestamped secondary level banks.
+    meter_banks: std::sync::Arc<std::sync::Mutex<meter_banks::Banks>>,
 }
 
 impl Default for XAirDriver {
@@ -167,16 +212,21 @@ impl XAirDriver {
             connection_generation: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             connected: std::sync::atomic::AtomicBool::new(false),
             lan_operations: Default::default(),
+            mixer_name_operations: Default::default(),
+            mixer_name_changes: tokio::sync::watch::channel(Default::default()).0,
             link_cache: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
-            link_writes: std::sync::Mutex::new([None; 8]),
+            link_writes: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             safe_levels: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
             usb_interface: Default::default(),
-            target_solo: Default::default(),
+            exclusive_solo: Default::default(),
             target_solo_write: Default::default(),
+            key_listen: Default::default(),
+            key_listen_write: Default::default(),
             clock_rate: Default::default(),
             clock_rate_write: Default::default(),
             main_mute_write: Default::default(),
+            input_mix_lanes: (0..XAIR_STRIPS).map(|_| Default::default()).collect(),
             usb_interface_write: tokio::sync::Mutex::new(()),
             midi_setup: Default::default(),
             midi_setup_write: tokio::sync::Mutex::new(()),
@@ -184,6 +234,8 @@ impl XAirDriver {
                 mute_behavior::Cache::default(),
             )),
             mute_behavior_write: tokio::sync::Mutex::new(()),
+            mute_group: Default::default(),
+            mute_group_write: tokio::sync::Mutex::new(()),
             link_policy_cache: std::sync::Arc::new(std::sync::Mutex::new([(0, None); 4])),
             link_policy_pending: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
             link_policy_write: tokio::sync::Mutex::new(()),
@@ -191,16 +243,20 @@ impl XAirDriver {
             bus_link_observations: std::sync::Arc::new(std::sync::Mutex::new([(0, None); 3])),
             bus_link_pending: std::sync::Arc::new(std::sync::atomic::AtomicU8::new(0)),
             bus_link_write: tokio::sync::Mutex::new(()),
-            bus_dispatch: tokio::sync::RwLock::new(()),
+            bus_dispatch: Default::default(),
+            input_link_window: Default::default(),
             preamp_write: tokio::sync::Mutex::new(()),
+            preamp_scope: Default::default(),
+            capture_revision: Default::default(),
+            return_reviews: Default::default(),
+            processor_lane: tokio::sync::RwLock::new(()),
+            processor_history: Default::default(),
             output_routes: std::sync::Arc::new(std::sync::Mutex::new(
                 output_routing::Cache::default(),
             )),
             output_route_write: tokio::sync::Mutex::new(()),
             output_geq: Default::default(),
-            monitor_settings: std::sync::Arc::new(std::sync::Mutex::new(
-                desk_settings::Cache::new(&desk_settings::MONITOR),
-            )),
+            monitor_settings: Default::default(),
             monitor_settings_write: tokio::sync::Mutex::new(()),
             rta_settings: std::sync::Arc::new(std::sync::Mutex::new(desk_settings::Cache::new(
                 &desk_settings::RTA,
@@ -211,18 +267,40 @@ impl XAirDriver {
             automix_settings_write: tokio::sync::Mutex::new(()),
             output_misc: Default::default(),
             output_misc_write: tokio::sync::Mutex::new(()),
+            fx_insert: Default::default(),
+            fx_slot_write: Default::default(),
+            fx_route_write: Default::default(),
             rta: std::sync::Mutex::new(None),
             native: std::sync::Mutex::new(native_library::Inventory::default()),
+            scene_capture: Mutex::new(()),
             session: Mutex::new(None),
+            health_session: Default::default(),
             peer: Mutex::new(String::new()),
             model,
+            xr18_profile: std::sync::atomic::AtomicBool::new(model == addrs::XAirModel::Xr18),
+            xr18_v120: std::sync::atomic::AtomicBool::new(false),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
             update_tx,
             meter_latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            output_latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            input_latest: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            meter_banks: Default::default(),
         }
+    }
+
+    /// Offline catalogues use the configured geometry. A connected mixer
+    /// must also have identified itself as an XR18 in its own /info reply.
+    pub fn has_xr18_profile(&self) -> bool {
+        self.xr18_profile.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// The actual peer includes the selected port after discovery or sweep.
+    pub async fn connected_peer(&self) -> String {
+        self.peer.lock().await.clone()
+    }
+
+    /// The alternate geometry has no verified FX send/return strip identities.
+    pub fn has_xr18_fx_strips(&self) -> bool {
+        self.has_xr18_profile()
     }
 
     /// 0-based strip index to 1-based wire channel, validated against this
@@ -269,10 +347,38 @@ impl XAirDriver {
 }
 
 impl MixerDriver for XAirDriver {
+    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
+        // A requested value and its nearest physical step must both fit.
+        let level = mix::send_db_to_wire(db)?;
+        let steps = mix_copy::SEND_INTERVALS;
+        Ok(level.max((level * steps).round() / steps))
+    }
+
+    fn input_processor_guard(&self) -> bool {
+        self.has_xr18_profile() && self.connected.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    fn channel_processing_guard(&self) -> bool {
+        self.input_processor_guard()
+    }
+
+    async fn input_processor(
+        &self,
+        strip: StripId,
+        processor: &str,
+        write: Option<(&str, ParamValue)>,
+        expected: Option<&serde_json::Value>,
+        check: openfader_core::input_processors::RecallCheck<'_>,
+    ) -> anyhow::Result<serde_json::Value> {
+        self.guarded_processor(strip, processor, write, expected, check, None)
+            .await
+            .map(|(snapshot, _)| snapshot)
+    }
+
     fn param_text_rules(&self, param: &str) -> Option<openfader_core::params::ParamTextRules> {
-        (self.model == addrs::XAirModel::Xr18 && param == "name").then_some(
+        (self.has_xr18_profile() && param == "name").then_some(
             openfader_core::params::ParamTextRules {
-                max_utf8_bytes: None,
+                max_utf8_bytes: Some(look::NAME_BYTES),
                 allow_empty: true,
                 allow_edge_whitespace: true,
             },
@@ -281,11 +387,12 @@ impl MixerDriver for XAirDriver {
 
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         let mut controls = self.routing_controls();
-        controls.extend(self.block_controls(&output_geq::SPEC, &self.output_geq));
-        controls.extend(self.block_controls(&automix_settings::SPEC, &self.automix_settings));
+        controls.extend(self.geq_controls());
+        controls.extend(self.automix_setting_controls());
         controls.extend(self.setting_controls(&desk_settings::RTA));
-        controls.extend(self.setting_controls(&desk_settings::MONITOR));
-        controls.extend(self.block_controls(&output_misc::SPEC, &self.output_misc));
+        controls.extend(self.monitor_setting_controls());
+        controls.extend(self.misc_controls());
+        controls.extend(self.fx_insert_controls());
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
         controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
@@ -293,11 +400,14 @@ impl MixerDriver for XAirDriver {
         controls.extend(self.clock_rate_controls());
         controls.extend(self.midi_setup_controls());
         controls.extend(self.mute_behavior_controls());
+        controls.extend(self.mute_group_controls());
         controls.extend(self.target_solo_controls());
+        controls.extend(self.exclusive_solo_controls());
+        controls.extend(self.key_listen_controls());
         controls
     }
 
-    async fn set_target_solo(
+    async fn set_fx_control_guarded(
         &self,
         target: &str,
         control: &str,
@@ -306,7 +416,7 @@ impl MixerDriver for XAirDriver {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<openfader_core::destinations::DestinationControl> {
-        self.set_target_solo_checked(target, control, value, expected, snapshot, context)
+        self.set_fx_insert_checked(target, control, value, expected, snapshot, context)
             .await
     }
 
@@ -320,6 +430,9 @@ impl MixerDriver for XAirDriver {
     }
 
     async fn read_automix_settings(&self) -> anyhow::Result<Option<[bool; 4]>> {
+        if !self.has_xr18_profile() {
+            return Ok(None);
+        }
         self.read_automix_snapshot().await.map(Some)
     }
 
@@ -327,7 +440,7 @@ impl MixerDriver for XAirDriver {
         &self,
         target: &str,
     ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.has_xr18_profile() {
             return Ok(None);
         }
         self.read_output_geq_snapshot(target).await.map(Some)
@@ -336,7 +449,7 @@ impl MixerDriver for XAirDriver {
     async fn read_output_taps(
         &self,
     ) -> anyhow::Result<Option<Vec<openfader_core::routing::OutputTapState>>> {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.has_xr18_profile() {
             return Ok(None);
         }
         self.read_output_tap_snapshot().await.map(Some)
@@ -345,18 +458,16 @@ impl MixerDriver for XAirDriver {
     async fn read_monitor_settings(
         &self,
     ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.has_xr18_profile() {
             return Ok(None);
         }
-        self.read_settings_snapshot(&desk_settings::MONITOR)
-            .await
-            .map(Some)
+        self.read_monitor_snapshot().await.map(Some)
     }
 
     async fn read_rta_settings(
         &self,
     ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.has_xr18_profile() {
             return Ok(None);
         }
         self.read_settings_snapshot(&desk_settings::RTA)
@@ -420,31 +531,13 @@ impl MixerDriver for XAirDriver {
                 .await
                 .map(Some)
         } else if target == "automix" {
-            self.set_block_control(
-                &automix_settings::SPEC,
-                &self.automix_settings,
-                &self.automix_settings_write,
-                target,
-                control,
-                value,
-                expected,
-                snapshot,
-                context,
-            )
-            .await
-            .map(Some)
+            self.set_automix_setting(target, control, value, expected, snapshot, context)
+                .await
+                .map(Some)
         } else if target == "monitor" {
-            self.set_setting(
-                &desk_settings::MONITOR,
-                target,
-                control,
-                value,
-                expected,
-                snapshot,
-                context,
-            )
-            .await
-            .map(Some)
+            self.set_monitor_setting(target, control, value, expected, snapshot, context)
+                .await
+                .map(Some)
         } else if target == "rta" {
             self.set_setting(
                 &desk_settings::RTA,
@@ -461,33 +554,13 @@ impl MixerDriver for XAirDriver {
             .first()
             .is_some_and(|row| matches!(row.surface.as_str(), "output_controls" | "input_insert"))
         {
-            self.set_block_control(
-                &output_misc::SPEC,
-                &self.output_misc,
-                &self.output_misc_write,
-                target,
-                control,
-                value,
-                expected,
-                snapshot,
-                context,
-            )
-            .await
-            .map(Some)
+            self.set_misc_control(target, control, value, expected, snapshot, context)
+                .await
+                .map(Some)
         } else {
-            self.set_block_control(
-                &output_geq::SPEC,
-                &self.output_geq,
-                &self.output_geq_write,
-                target,
-                control,
-                value,
-                expected,
-                snapshot,
-                context,
-            )
-            .await
-            .map(Some)
+            self.set_geq_control(target, control, value, expected, snapshot, context)
+                .await
+                .map(Some)
         }
     }
 
@@ -542,26 +615,35 @@ impl MixerDriver for XAirDriver {
     }
 
     async fn control_members(&self, strip: StripId, param: &str) -> anyhow::Result<Vec<StripId>> {
+        if let Some(members) = self.reviewed_insert_members(strip, param)? {
+            return Ok(members);
+        }
+        if let Some(members) = self.geq_members(strip, param)? {
+            return Ok(members);
+        }
         if let Some(members) = self.bus_control_members(strip).await? {
             return Ok(members);
         }
         if matches!(param, "gain" | "phantom") {
             return self.preamp_control_members(strip).await;
         }
-        self.stereo_control_members(strip, param)
+        self.direct_control_members(strip, param)
     }
 
-    async fn set_stereo_link(
-        &self,
-        strip: StripId,
-        linked: bool,
-    ) -> anyhow::Result<Vec<(StripId, String, ParamValue)>> {
-        self.write_stereo_link(strip, linked).await
-    }
     fn native_library(&self) -> Option<serde_json::Value> {
-        Some(self.native_inventory())
+        self.has_xr18_profile().then(|| self.native_inventory())
     }
 
+    async fn mixer_name(
+        &self,
+        action: &openfader_core::mixer_name::Action,
+        authorize: &(dyn Fn() -> bool + Send + Sync),
+    ) -> openfader_core::mixer_name::Receipt {
+        self.checked_mixer_name(action, authorize).await
+    }
+    fn lan_capabilities(&self) -> Option<openfader_core::lan::LanCapabilities> {
+        self.connected_lan_profile()
+    }
     async fn read_lan(&self) -> anyhow::Result<openfader_core::lan::LanSnapshot> {
         self.read_lan_snapshot().await
     }
@@ -594,12 +676,45 @@ impl MixerDriver for XAirDriver {
 
     /// Loopback-tested param-plane set (see [`XAIR_CAPABILITIES`]).
     fn capabilities(&self) -> &'static [&'static str] {
-        XAIR_CAPABILITIES
+        if self.has_xr18_profile() {
+            return XAIR_CAPABILITIES;
+        }
+        // Other profiles have no verified stereo return map or automix controls.
+        static ALTERNATE: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
+        ALTERNATE.get_or_init(|| {
+            XAIR_CAPABILITIES
+                .iter()
+                .copied()
+                .filter(|id| {
+                    !matches!(
+                        *id,
+                        input::RETURN_TRIM_ID
+                            | preamp::stage::ID
+                            | "automix_on"
+                            | "automix_group"
+                            | "automix_weight"
+                            | "xair:automix_gain"
+                    )
+                })
+                .collect()
+        })
     }
 
     fn param_defs(&self) -> &'static [openfader_core::params::ParamDef] {
         use openfader_core::params::{ParamDef, ParamDefault, ParamKind, ParamScope, SCOPES_INPUT};
         static DEFS: &[ParamDef] = &[
+            input::RETURN_TRIM_DEF,
+            ParamDef {
+                id: preamp::stage::ID,
+                kind: ParamKind::Text,
+                scope: ParamScope::Channel,
+                scopes: SCOPES_INPUT,
+                min: 0.0,
+                max: 0.0,
+                unit: "",
+                default: ParamDefault::Text(""),
+                label: "Channel preamp control scope",
+            },
             ParamDef {
                 id: "xair:automix_gain",
                 kind: ParamKind::Float,
@@ -620,7 +735,7 @@ impl MixerDriver for XAirDriver {
                 max: 2.0,
                 unit: "",
                 default: ParamDefault::Float(0.0),
-                label: "automix group",
+                label: "Automix group",
             },
             ParamDef {
                 id: "xair:preamp_state",
@@ -638,6 +753,14 @@ impl MixerDriver for XAirDriver {
     }
     fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
         presentations::PRESENTATIONS
+    }
+
+    fn param_label_overrides(&self) -> Vec<(&'static str, String)> {
+        if self.has_xr18_profile() {
+            vec![("trim", "USB trim".into())]
+        } else {
+            Vec::new()
+        }
     }
 
     fn param_numeric_display(&self, param: &str) -> Option<(f32, f32, &'static str)> {
@@ -728,11 +851,8 @@ impl MixerDriver for XAirDriver {
         addrs::MUTE_GROUPS
     }
 
-    /// Mute-group master mute (`/config/mute/N`, int). Polarity is
-    /// INFERRED from the leaf name (`1` = group muted): only `0` has ever
-    /// been observed live and the master has never been toggled on hardware
-    /// (toggling could mute member channels audibly), so the `1` direction
-    /// is UNVERIFIED-ON-RIG. Same-value writes round-trip bit-exact.
+    /// XR18 1.20, overlapping groups 3 and 4. A master value of 1 mutes.
+    /// Soft release changes member mix/on, hard mute leaves it unchanged.
     async fn set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
         self.driver_set_mute_group(group, muted).await
     }
@@ -790,14 +910,20 @@ impl MixerDriver for XAirDriver {
     /// Strip-ordered meter levels (one entry per strip, [`XAIR_STRIPS`]).
     /// The `/meters/1` blob has 40 levels: channels 0–15, aux 16–17,
     /// FX returns 18–25, buses 26–31, FX sends 32–35 and main LR 36–37.
-    /// Stereo strips use the louder side; DCA levels remain unmapped.
+    /// Stereo strips use the louder side. DCAs use the separate /meters/8 bank.
     /// Missing or stale data returns an empty frame.
     fn poll_meters(&self) -> openfader_core::MeterFrame {
         self.driver_poll_meters()
     }
     fn output_meter_targets(&self) -> Vec<String> {
-        let mut targets = Self::physical_output_targets();
-        targets.extend(Self::physical_input_targets());
+        if !self.has_xr18_profile() {
+            return Vec::new();
+        }
+        let mut targets: Vec<_> = meter_banks::OUTPUTS.targets().collect();
+        targets.extend(Self::dca_meter_targets());
+        targets.extend(meter_banks::INPUTS.targets());
+        targets.extend(self.fx_return_targets().map(|(_, key)| key));
+        targets.extend(self.fx_processor_taps().map(|(target, _)| target));
         targets
     }
     fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot> {

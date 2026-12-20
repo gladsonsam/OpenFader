@@ -136,6 +136,8 @@ pub struct ClientHandle {
     /// Server-side id (`client-N`); matches later `by` tags.
     pub id: String,
     pub(super) engine: Arc<Engine>,
+    /// A native adapter may dispose of this handle outside its runtime.
+    pub(super) runtime: Option<tokio::runtime::Handle>,
     /// Live event mailbox: an unbounded channel plus per-mailbox
     /// latest-only realtime slots. Slow clients never
     /// apply backpressure, but they no longer accumulate meter-class frames
@@ -160,12 +162,16 @@ impl ClientHandle {
     /// error) lands in the sender's mailbox *before* the broadcasts the
     /// command triggered, so a client waiting for its reply never consumes
     /// its own follow-up frames first.
-    pub async fn send(&self, cmd: Cmd) -> anyhow::Result<()> {
-        if !self.engine.has_client(&self.id) {
-            anyhow::bail!("client {} is detached", self.id);
+    pub fn send(&self, cmd: Cmd) -> impl Future<Output = anyhow::Result<()>> + '_ {
+        // Capture the destination before the caller queues this future.
+        let epoch = self.engine.connection_generation();
+        async move {
+            if !self.engine.has_client(&self.id) {
+                anyhow::bail!("client {} is detached", self.id);
+            }
+            self.engine.apply_cmd(&self.id, cmd, Some(epoch)).await;
+            Ok(())
         }
-        self.engine.apply_cmd(&self.id, cmd).await;
-        Ok(())
     }
 
     /// Send one raw JSON command line (what adapters get off the socket).
@@ -181,19 +187,23 @@ impl ClientHandle {
 
     /// Explicit detach (roster update + lock auto-release).
     pub async fn detach(&self) {
-        self.engine.remove_client(&self.id);
+        self.engine.detach_client(&self.id).await;
     }
 }
 
 impl Drop for ClientHandle {
     fn drop(&mut self) {
-        self.engine.remove_client(&self.id);
+        self.engine.drop_client(&self.id, self.runtime.as_ref());
     }
 }
 
 impl Engine {
     pub(super) fn has_client(&self, id: &str) -> bool {
-        self.clients.read().unwrap().contains_key(id)
+        self.clients
+            .read()
+            .unwrap()
+            .get(id)
+            .is_some_and(|entry| !entry.mailbox.is_closed())
     }
 }
 
@@ -209,13 +219,14 @@ pub(super) enum RtSlot {
     Spectrum(u16),
     Audio(u16),
     Gr(u16),
+    Automix(u16),
     Dynamics,
     Outputs,
 }
 
 /// Classify a frame: `Some` key for supersede-by-newer meter-class frames
 /// (`meters`, per-tap `taps`, envelope `spectrum`, provider
-/// `audio_spectrum`, per-channel `gr`), `None` for everything else.
+/// `audio_spectrum`, per-channel `gr` and `automix_gain`), `None` otherwise.
 /// Control frames (state changes, params, roster, locks, errors, link,
 /// scenes, …) are never coalescible: they queue reliably in order.
 pub(super) fn rt_slot_key(event: &Event) -> Option<RtSlot> {
@@ -225,6 +236,7 @@ pub(super) fn rt_slot_key(event: &Event) -> Option<RtSlot> {
         Event::Spectrum { ch, .. } => Some(RtSlot::Spectrum(*ch)),
         Event::AudioSpectrum { ch, .. } => Some(RtSlot::Audio(ch.unwrap_or(u16::MAX))),
         Event::Gr { ch, .. } => Some(RtSlot::Gr(*ch)),
+        Event::AutomixGain { ch, .. } => Some(RtSlot::Automix(*ch)),
         Event::OutputMeters { .. } => Some(RtSlot::Outputs),
         Event::DynamicsMeters { .. } => Some(RtSlot::Dynamics),
         _ => None,
@@ -252,6 +264,7 @@ pub(super) struct RtSlots {
     pub(super) spectrum: HashMap<u16, SharedEvent>,
     pub(super) audio: HashMap<u16, SharedEvent>,
     pub(super) gr: HashMap<u16, SharedEvent>,
+    pub(super) automix: BTreeMap<u16, SharedEvent>,
 }
 
 impl RtSlots {
@@ -279,6 +292,9 @@ impl RtSlots {
             }
             RtSlot::Gr(ch) => {
                 self.gr.insert(ch, frame);
+            }
+            RtSlot::Automix(ch) => {
+                self.automix.insert(ch, frame);
             }
         }
     }
@@ -308,6 +324,7 @@ impl RtSlots {
         let mut gr: Vec<_> = std::mem::take(&mut self.gr).into_iter().collect();
         gr.sort_by_key(|(ch, _)| *ch);
         out.extend(gr.into_iter().map(|(_, frame)| frame));
+        out.extend(std::mem::take(&mut self.automix).into_values());
         out
     }
 
@@ -320,6 +337,7 @@ impl RtSlots {
             + self.spectrum.len()
             + self.audio.len()
             + self.gr.len()
+            + self.automix.len()
     }
 }
 

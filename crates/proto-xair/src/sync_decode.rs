@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) fn decode(p: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
     if matches!(p, "gate_on" | "comp_on") {
-        return osc::is_on(msg).map(ParamValue::Bool);
+        return gate::int_leaf_from_msg(msg, 0, 1, p).map(|v| ParamValue::Bool(v == 1));
     }
     if p.starts_with("gate_") {
         return match p {
@@ -48,7 +48,10 @@ pub(super) fn decode(p: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
                 "keysrc",
             )
             .map(|i| i as f32),
-            "gate_filter_on" => return osc::is_on(msg).map(ParamValue::Bool),
+            "gate_filter_on" => {
+                return gate::int_leaf_from_msg(msg, 0, 1, "filter on")
+                    .map(|v| ParamValue::Bool(v == 1))
+            }
             "gate_filter_type" => gate::int_leaf_from_msg(
                 msg,
                 gate::GATE_FILTER_TYPE_MIN,
@@ -118,9 +121,11 @@ pub(super) fn decode(p: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
                 comp::COMP_MIX_MAX,
                 "mix",
             ),
-            "comp_auto" => return osc::is_on(msg).map(ParamValue::Bool),
+            "comp_auto" | "comp_filter_on" => {
+                return comp::int_leaf_from_msg(msg, 0, 1, p)
+                    .map(|v| ParamValue::Bool(v == 1))
+            }
             "comp_key_src" => comp::int_leaf_from_msg(msg, 0, 22, "keysrc").map(|i| i as f32),
-            "comp_filter_on" => return osc::is_on(msg).map(ParamValue::Bool),
             "comp_filter_type" => {
                 comp::int_leaf_from_msg(msg, 0, 8, "filter type").map(|i| i as f32)
             }
@@ -130,16 +135,23 @@ pub(super) fn decode(p: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
         .map(ParamValue::Float);
     }
     match p {
-        "gate_on" | "comp_on" => osc::is_on(msg).map(ParamValue::Bool),
         "phantom" | "polarity" | "rtnsw" => osc::is_on(msg).map(ParamValue::Bool),
         "trim" => input::rtntrim_wire_to_db(osc::fader_value(msg)?).map(ParamValue::Float),
+        input::RETURN_TRIM_ID => input::return_trim_from_msg(msg).map(ParamValue::Float),
         "usbreturn" => input::usbreturn_from_msg(msg).map(|i| ParamValue::Float(i as f32)),
         "automix_weight" => automix::wire_to_weight(osc::fader_value(msg)?).map(ParamValue::Float),
         p if p.starts_with("send") => {
-            let (_, leaf) = generic_send(p)?;
+            let (slot, leaf) = generic_send(p)?;
             match leaf {
                 "level" => mix::wire_to_send_db(mix::send_level_value(msg)?).map(ParamValue::Float),
-                "tap" => mix::tap_from_msg(msg).map(|i| ParamValue::Float(i as f32)),
+                "tap" => {
+                    let tap = mix::tap_from_msg(msg)?;
+                    anyhow::ensure!(
+                        slot <= mix::AUX_SENDS || tap < mix::TAP_MAX,
+                        "invalid FX send tap"
+                    );
+                    Ok(ParamValue::Float(tap as f32))
+                }
                 "pan" => mix::wire_to_pan(osc::fader_value(msg)?).map(ParamValue::Float),
                 "grpon" => osc::is_on(msg).map(ParamValue::Bool),
                 _ => anyhow::bail!("unsupported send leaf"),
@@ -151,8 +163,15 @@ pub(super) fn decode(p: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
 
 pub(super) fn address(strip: u16, p: &str) -> Option<String> {
     let (kind, root) = strip_root(strip).ok()?;
+    if p == input::RETURN_TRIM_ID {
+        return input::RETURN_TRIM_DEF
+            .scopes
+            .contains(&kind)
+            .then(|| format!("{root}/preamp/rtntrim"));
+    }
     if p != "rtnsw" {
-        check_scope(p, kind).ok()?;
+        // Static XR18 table. Live sessions additionally verify desk identity.
+        check_scope(p, kind, strip, true).ok()?;
     }
     if p == "rtnsw" && kind != openfader_core::StripKind::In {
         return None;
@@ -238,14 +257,32 @@ pub(super) fn expand(msg: &OscMessage) -> Vec<OscMessage> {
     };
     let leaves: &[&str] = match block {
         "config" if root.starts_with("/ch/") => &["name", "color", "", "rtnsrc"],
+        "config" if root.starts_with("/rtn/") && matches!(msg.args.as_slice(),
+            [OscType::String(_), OscType::Int(_), OscType::Int(_)]) =>
+        {
+            &["name", "color", "rtnsrc"]
+        }
         "config" => &["name", "color"],
         "preamp" if root.starts_with("/ch/") => &["rtntrim", "rtnsw", "invert", "hpon", "hpf"],
+        "preamp" if root.starts_with("/rtn/") && matches!(msg.args.as_slice(),
+            [OscType::Float(_), OscType::Int(_)]) =>
+        {
+            &["rtntrim", "rtnsw"]
+        }
+        "preamp" if root.starts_with("/rtn/") => &["rtntrim"],
         "gate" => &[
             "on", "mode", "thr", "range", "attack", "hold", "release", "keysrc",
         ],
-        "dyn" => &[
+        // XR18 1.20: channel and bus dynamics end in keysrc, auto.
+        // LR has no key selector. Never read a truncated row as LR.
+        "dyn" if root == "/lr" && msg.args.len() == 13 => &[
             "on", "mode", "det", "env", "thr", "ratio", "knee", "mgain", "attack", "hold",
-            "release", "mix", "auto", "keysrc",
+            "release", "mix", "auto",
+        ],
+        "dyn" if (root.starts_with("/ch/") || root.starts_with("/bus/"))
+            && msg.args.len() == 14 => &[
+            "on", "mode", "det", "env", "thr", "ratio", "knee", "mgain", "attack", "hold",
+            "release", "mix", "keysrc", "auto",
         ],
         "filter" if root.ends_with("/dyn") || root.ends_with("/gate") => &["on", "type", "f"],
         "eq" => &["on"],

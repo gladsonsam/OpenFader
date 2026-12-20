@@ -29,3 +29,6 @@ base64 = "0.23"
 
 [lints]
 workspace = true
+
+[target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "ios", target_os = "windows"))'.dependencies]
+midir = "=0.11.2"

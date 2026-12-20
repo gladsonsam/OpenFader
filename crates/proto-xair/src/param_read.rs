@@ -8,14 +8,23 @@ impl XAirDriver {
         param: &str,
     ) -> anyhow::Result<ParamValue> {
         let (kind, root) = strip_root(strip.0)?;
-        if param == "automix_group" {
+        if param == input::RETURN_TRIM_ID {
             anyhow::ensure!(
-                kind == openfader_core::StripKind::In,
-                "automix group is input-only"
+                self.has_xr18_profile() && input::RETURN_TRIM_DEF.scopes.contains(&kind),
+                "xair: USB return trim requires a stereo return"
+            );
+        }
+        if matches!(
+            param,
+            "automix_on" | "automix_group" | "automix_weight" | "xair:automix_gain"
+        ) {
+            anyhow::ensure!(
+                self.has_xr18_profile() && kind == openfader_core::StripKind::In,
+                "xair: automix unavailable on this strip"
             );
         }
         if openfader_core::params::find(param).is_some() {
-            check_scope(param, kind)?;
+            check_scope(param, kind, strip.0, self.has_xr18_profile())?;
         }
         let ch = || self.check_channel(strip.0);
         if let Some(suffix) = param.strip_prefix("_node/") {
@@ -61,6 +70,7 @@ impl XAirDriver {
             "name" => self.get_name(strip).await.map(ParamValue::Text),
             "source" => self.active_source_label(strip).await.map(ParamValue::Text),
             "xair:preamp_state" => self.active_preamp_state(strip).await.map(ParamValue::Text),
+            preamp::stage::ID => self.input_stage_state(strip).await,
             "color" => {
                 let guard = self.session().await?;
                 let reply = guard
@@ -68,8 +78,7 @@ impl XAirDriver {
                     .unwrap()
                     .query(&look::strip_color(&root))
                     .await?;
-                look::int_from_msg(&reply, look::COLOR_MIN, look::COLOR_MAX, "color")
-                    .map(|i| ParamValue::Float(i as f32))
+                look::color_from_msg(&reply).map(|i| ParamValue::Float(i as f32))
             }
             "icon" => {
                 let guard = self.session().await?;
@@ -103,7 +112,16 @@ impl XAirDriver {
                     .await?;
                 input::hpf_wire_to_hz(osc::fader_value(&reply)?).map(ParamValue::Float)
             }
-            "automix_on" | "automix_group" => {
+            "automix_group" => {
+                let guard = self.session().await?;
+                let reply = guard
+                    .as_ref()
+                    .unwrap()
+                    .query(&automix::group_address(&root))
+                    .await?;
+                Ok(ParamValue::Float(automix::group_leaf(&reply)? as f32))
+            }
+            "automix_on" => {
                 // No standalone leaf (the desk is silent on
                 // `{root}/automix/on`): read the container and take pos0.
                 let guard = self.session().await?;
@@ -113,11 +131,7 @@ impl XAirDriver {
                     .query(&automix::automix(&root))
                     .await?;
                 let (group, _) = automix::automix_group_from_msg(&reply)?;
-                Ok(if param == "automix_on" {
-                    ParamValue::Bool(group != 0)
-                } else {
-                    ParamValue::Float(group as f32)
-                })
+                Ok(ParamValue::Bool(group != 0))
             }
             p if p.starts_with("dca") => {
                 // DCA membership bits of the `{root}/grp/dca` bitmask
@@ -159,7 +173,7 @@ impl XAirDriver {
                     .unwrap()
                     .query(&format!("{root}/mix/pan"))
                     .await?;
-                mix::wire_to_pan(osc::fader_value(&reply)?).map(ParamValue::Float)
+                mix::strip_pan(&reply).map(ParamValue::Float)
             }
             "lr_assign" => {
                 let guard = self.session().await?;

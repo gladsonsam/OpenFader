@@ -1,4 +1,5 @@
 //! Serialized desktop audio worker. The service and streams remain on its thread.
+use crate::remote_access::RecorderPermit;
 use serde_json::{json, Value};
 use std::{
     collections::HashMap,
@@ -17,6 +18,15 @@ pub mod soundcheck_backend;
 #[cfg(any(windows, test))]
 #[path = "device_scan.rs"]
 mod device_scan;
+
+// STOPPED confirms stream teardown, not successful finalization of the take.
+fn capture_stop_error(reply: &Value) -> Option<String> {
+    [&reply["status"]["error"], &reply["stop_error"]]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .find(|message| !message.is_empty())
+        .map(str::to_owned)
+}
 
 pub(crate) fn recorder_device_matches(
     descriptor: &openfader_engine::drivers::RecorderDescriptor,
@@ -120,9 +130,15 @@ fn available_storage_bytes(_: &std::path::Path) -> std::io::Result<u64> {
     ))
 }
 
+// Permissions travel outside the client-supplied JSON, including in the
+// in-flight and completed-request cache. An ID alone cannot resume a start.
+type Message = (Value, oneshot::Sender<Value>, Option<RecorderPermit>);
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+type RequestCache = HashMap<String, (Value, Value, Option<RecorderPermit>)>;
+
 #[derive(Clone)]
 pub struct Recorder {
-    tx: tokio::sync::mpsc::UnboundedSender<(Value, oneshot::Sender<Value>)>,
+    tx: tokio::sync::mpsc::UnboundedSender<Message>,
 }
 
 /// A symlink, or on Windows any reparse point.
@@ -180,8 +196,16 @@ fn take_storage_bytes(root: &Path, id: &str) -> std::io::Result<u64> {
 impl Recorder {
     #[cfg(test)]
     pub(crate) fn with_test_mailbox(
-        tx: tokio::sync::mpsc::UnboundedSender<(Value, oneshot::Sender<Value>)>,
+        pairs: tokio::sync::mpsc::UnboundedSender<(Value, oneshot::Sender<Value>)>,
     ) -> Self {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
+        tokio::spawn(async move {
+            while let Some((value, reply, _)) = rx.recv().await {
+                if pairs.send((value, reply)).is_err() {
+                    break;
+                }
+            }
+        });
         Self { tx }
     }
     pub fn start(root: PathBuf, engine: std::sync::Arc<openfader_engine::Engine>) -> Self {
@@ -198,7 +222,7 @@ impl Recorder {
         engine: std::sync::Arc<openfader_engine::Engine>,
         backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
     ) -> Self {
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<(Value, oneshot::Sender<Value>)>();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Message>();
         let worker_tx = tx.downgrade();
         std::thread::spawn(move || {
             tokio::runtime::Builder::new_current_thread()
@@ -217,8 +241,24 @@ impl Recorder {
     /// Admit requests synchronously in caller order; waiting for an earlier
     /// reply must not prevent a later Stop from reaching the worker.
     pub(crate) fn enqueue(&self, value: Value) -> oneshot::Receiver<Value> {
+        self.enqueue_with_permit(value, None)
+    }
+    pub(crate) async fn request_with_permit(
+        &self,
+        value: Value,
+        permit: Option<RecorderPermit>,
+    ) -> Value {
+        self.enqueue_with_permit(value, permit)
+            .await
+            .unwrap_or_else(|_| json!({"error":"recorder worker unavailable"}))
+    }
+    fn enqueue_with_permit(
+        &self,
+        value: Value,
+        permit: Option<RecorderPermit>,
+    ) -> oneshot::Receiver<Value> {
         let (tx, rx) = oneshot::channel();
-        let _ = self.tx.send((value, tx));
+        let _ = self.tx.send((value, tx, permit));
         rx
     }
 }
@@ -509,29 +549,29 @@ fn pump_monitor_scan(
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker(
     root: PathBuf,
-    rx: tokio::sync::mpsc::UnboundedReceiver<(Value, oneshot::Sender<Value>)>,
+    rx: tokio::sync::mpsc::UnboundedReceiver<Message>,
     engine: std::sync::Arc<openfader_engine::Engine>,
     backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
-    tx: tokio::sync::mpsc::WeakUnboundedSender<(Value, oneshot::Sender<Value>)>,
+    tx: tokio::sync::mpsc::WeakUnboundedSender<Message>,
 ) {
     worker_with_config(root, rx, None, Some(engine), backend, Some(tx)).await;
 }
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 async fn worker_with_config(
     root: PathBuf,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<(Value, oneshot::Sender<Value>)>,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<Message>,
     fixture: Option<(PathBuf, openfader_audio::DeviceInfo)>,
     engine: Option<std::sync::Arc<openfader_engine::Engine>>,
     mut backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
     // A weak sender lets the unattended monitor scheduler enqueue ordinary
     // worker requests without keeping the actor alive after Recorder is dropped.
-    tx: Option<tokio::sync::mpsc::WeakUnboundedSender<(Value, oneshot::Sender<Value>)>>,
+    tx: Option<tokio::sync::mpsc::WeakUnboundedSender<Message>>,
 ) {
     let mut soundcheck = crate::soundcheck::Soundcheck::new(
         crate::routing_transaction::RoutingTransaction::new(root.join("routing-journal.json")),
     );
     let mut service = openfader_audio::RecorderService::new(&root);
-    let mut requests: HashMap<String, (Value, Value)> = HashMap::new();
+    let mut requests = RequestCache::new();
     let mut shutting_down = false;
     // CoreAudio device drivers can block indefinitely while enumerating. Keep
     // that call off the serialized transport worker and never spawn a second
@@ -670,6 +710,7 @@ async fn worker_with_config(
             bool,
         )>,
         u64,
+        Option<RecorderPermit>,
     );
     let mut backend_task: Option<BackendTask> = None;
     let mut queued_stops: Vec<(Value, oneshot::Sender<Value>)> = Vec::new();
@@ -679,6 +720,8 @@ async fn worker_with_config(
     let mut backend_deadline: Option<tokio::time::Instant> = None;
     let mut backend_overdue = false;
     let mut rx_open = true;
+    let mut guard_poll = tokio::time::interval(Duration::from_millis(80));
+    guard_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         if !rx_open && backend_task.is_none() && queued_stops.is_empty() {
             break;
@@ -716,13 +759,31 @@ async fn worker_with_config(
         // polling. A running helper is polled independently of the UI.
         let monitor_health = (client.is_some() && monitor_pref.is_some() && !shutting_down)
             .then_some(monitor_health_at);
-        let (request, reply) = tokio::select! {
+        let playback_guard = backend.as_ref().and_then(|b| b.active_playback_guard());
+        let (request, reply, permit) = tokio::select! {
+            // No client needs to keep the recorder page open for the host to
+            // detect a routing conflict. A pause without a prompt
+            // acknowledgement must terminate the helper.
+            _ = guard_poll.tick(), if playback_guard.is_some() && !quarantined => {
+                let b = backend.as_mut().expect("guard belongs to this backend");
+                let result = tokio::time::timeout(
+                    Duration::from_millis(250), b.poll_playback_guard(),
+                ).await;
+                if !matches!(result, Ok(Ok(()))) {
+                    let handle = playback_guard.expect("active playback");
+                    handle.cancel();
+                    quarantined = true;
+                    quarantine_handle = Some(handle);
+                }
+                cached_backend = Some((b.state(), b.available()));
+                continue;
+            },
             _ = async { tokio::time::sleep_until(tokio::time::Instant::from_std(monitor_health.unwrap())).await }, if monitor_health.is_some() => {
                 monitor_health_at = Instant::now() + Duration::from_secs(2);
                 monitor_health_seq = monitor_health_seq.wrapping_add(1);
                 if let Some(tx) = tx.as_ref().and_then(|tx| tx.upgrade()) {
                     let (reply, _) = oneshot::channel();
-                    let _ = tx.send((json!({"op":"monitor_status","id":monitor_health_seq}), reply));
+                    let _ = tx.send((json!({"op":"monitor_status","id":monitor_health_seq}), reply, None));
                 }
                 continue;
             },
@@ -730,7 +791,7 @@ async fn worker_with_config(
                 let now = Instant::now();
                 let mut next = now + Duration::from_millis(500);
                 if let Some(id) = monitor_auto_request.clone() {
-                    if let Some((_, response)) = requests.get(&id) {
+                    if let Some((_, response, _)) = requests.get(&id) {
                         monitor_auto_request = None;
                         if response["ok"] == true {
                             monitor_retry_delay = Duration::from_secs(2);
@@ -755,7 +816,7 @@ async fn worker_with_config(
                         next = now + monitor_retry_delay;
                         if let Some(tx) = tx.as_ref().and_then(|tx| tx.upgrade()) {
                             let (reply, _) = oneshot::channel();
-                            let _ = tx.send((json!({"op":"refresh_devices"}), reply));
+                            let _ = tx.send((json!({"op":"refresh_devices"}), reply, None));
                         }
                     } else if let (Some(saved), Some(device)) =
                         (monitor_pref.as_ref(), selected.as_ref())
@@ -784,6 +845,7 @@ async fn worker_with_config(
                             let _ = tx.send((
                                 json!({"op":"command","command":{"request_id":id,"action":"start_monitor","args":{}}}),
                                 reply,
+                                None,
                             ));
                             monitor_auto_request = Some(id);
                         }
@@ -809,9 +871,13 @@ async fn worker_with_config(
             completion = async { (&mut backend_task.as_mut().unwrap().3).await }, if backend_task.is_some() => {
                 backend_deadline = None;
                 backend_overdue = false;
-                let (id, cmd, replies, _, operation) = backend_task.take().unwrap();
+                let (id, cmd, replies, _, operation, owner) = backend_task.take().unwrap();
                 let stale = operation != backend_operation;
                 let handle = backend_cancel.take();
+                // The initiator's grant covers only the pending start.
+                if let Some(handle) = &handle {
+                    handle.finish_remote_start();
+                }
                 let cancelled = stale || handle.as_ref().is_some_and(|h| h.cancellation_requested());
                 let read_only = cmd["action"] == "prepare_soundcheck";
                 if cancelled && !read_only {
@@ -858,11 +924,11 @@ async fn worker_with_config(
                     }
                     Err(e) => json!({"ok":false,"request_id":id,"error":format!("backend task failed: {e}")}),
                 };
-                requests.insert(id, (cmd, response.clone()));
+                requests.insert(id, (cmd, response.clone(), owner));
                 for reply in replies { let _ = reply.send(response.clone()); }
                 continue;
             },
-            queued = async { queued_stops.remove(0) }, if backend_task.is_none() && !queued_stops.is_empty() => queued,
+            queued = async { queued_stops.remove(0) }, if backend_task.is_none() && !queued_stops.is_empty() => (queued.0, queued.1, None),
             completion = async { (&mut pending.as_mut().unwrap().3).await }, if pending.is_some() => {
                 let (id, cmd, replies, _) = pending.take().unwrap();
                 let response = match completion {
@@ -873,7 +939,7 @@ async fn worker_with_config(
                         json!({"ok":false,"request_id":id,"error":error})
                     },
                 };
-                requests.insert(id, (cmd, response.clone()));
+                requests.insert(id, (cmd, response.clone(), None));
                 for reply in replies { let _ = reply.send(response.clone()); }
                 continue;
             },
@@ -898,7 +964,7 @@ async fn worker_with_config(
                         json!({"ok":false,"request_id":id,"error":error})
                     }
                 };
-                requests.insert(id, (cmd, response.clone()));
+                requests.insert(id, (cmd, response.clone(), None));
                 for reply in replies { let _ = reply.send(response.clone()); }
                 continue;
             },
@@ -1001,11 +1067,14 @@ async fn worker_with_config(
         }
         if descriptor_read_safe && descriptor_job.as_ref().is_some_and(|job| job.is_finished()) {
             match descriptor_job.take().unwrap().await {
-                Ok(Ok(Some(descriptor))) => {
+                Ok(Ok(Some(descriptor)))
+                    if engine.as_ref().map(|e| e.connection_generation())
+                        == descriptor_generation =>
+                {
                     recorder_descriptor = Some(descriptor);
                     descriptor_reason = None;
                 }
-                Ok(Ok(None)) => {
+                Ok(Ok(_)) => {
                     recorder_descriptor = None;
                     descriptor_reason = Some("The connected provider has no verified capture naming or interface descriptor".into());
                 }
@@ -1208,9 +1277,12 @@ async fn worker_with_config(
                                                 .await
                                             {
                                                 Ok(stopped) => {
-                                                    capture_error = stopped["stop_error"]
-                                                        .as_str()
-                                                        .map(str::to_owned);
+                                                    capture_error = capture_stop_error(&stopped)
+                                                        .or_else(|| {
+                                                            status["error"]
+                                                                .as_str()
+                                                                .map(str::to_owned)
+                                                        });
                                                     capture_status =
                                                         Some(stopped["status"].clone());
                                                 }
@@ -1270,9 +1342,7 @@ async fn worker_with_config(
                         let mut v = capture_status.clone().unwrap_or_else(|| {
                             serde_json::to_value(s.status()).unwrap_or_else(|_| json!({}))
                         });
-                        if let Some(e) = &capture_error {
-                            v["capture_error"] = json!(e);
-                        }
+                        v["capture_error"] = json!(capture_error);
                         v["control_error"] = json!(control_error);
                         if let Some(o) = v.as_object_mut() {
                             o.insert("available".into(), json!(true));
@@ -1462,9 +1532,26 @@ async fn worker_with_config(
                             o.insert("take_storage_error".into(), json!(measured_error));
                             o.insert("transfer_directory".into(), json!(root.join("transfers")));
                             o.insert("disk_space_error".into(), json!(disk_space_error));
+                            let recording_reason = if !helper.as_ref().is_some_and(|p| p.is_file())
+                            {
+                                Some(
+                                    "Recording helper missing. Check the desktop installation."
+                                        .to_owned(),
+                                )
+                            } else if selected.as_ref().is_some_and(|device| {
+                                openfader_audio::ChannelLayout::new(device.input_channels).is_err()
+                            }) {
+                                Some(format!(
+                                    "Choose an interface with 1 to {} inputs.",
+                                    openfader_audio::MAX_CHANNELS
+                                ))
+                            } else {
+                                None
+                            };
+                            o.insert("recording_reason".into(), json!(recording_reason));
                             o.insert(
                                 "capabilities".into(),
-                                json!({"recording":helper.as_ref().is_some_and(|p| p.is_file()),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some()}),
+                                json!({"recording":recording_reason.is_none(),"soundcheck":cached_backend.as_ref().is_some_and(|(_, available)| *available), "prepare_playback":backend.is_some() || backend_task.is_some(), "play": backend.is_some(), "pause": backend.is_some(), "seek": backend.is_some(), "loop": backend.is_some()}),
                             );
                         }
                         v
@@ -1560,6 +1647,23 @@ async fn worker_with_config(
                             || cached_backend
                                 .as_ref()
                                 .is_some_and(|(state, _)| state.input_mode != "live");
+                        // An earlier scan can complete after selection. Never silently
+                        // retarget a live helper or retain changed device capabilities.
+                        if !transport_active
+                            && scan.is_none()
+                            && selected.as_ref().is_some_and(|d| {
+                                let mut matches = devices.iter().filter(|seen| seen.id == d.id);
+                                matches.next() != Some(d) || matches.next().is_some()
+                            })
+                        {
+                            selected = None;
+                            capture_status = None;
+                            if let Some(backend) = &mut backend {
+                                backend.configure(helper.clone(), None);
+                                cached_backend = Some((backend.state(), backend.available()));
+                                soundcheck_reason = backend.unavailable_reason();
+                            }
+                        }
                         if transport_active && request["op"] == "refresh_devices" {
                             scan_error = Some("Stop capture or playback and return to live before refreshing audio interfaces".into());
                         }
@@ -1607,9 +1711,13 @@ async fn worker_with_config(
                         let id = cmd["request_id"].as_str().unwrap_or("");
                         if id.is_empty() || id.len() > 128 {
                             json!({"ok":false,"request_id":cmd["request_id"],"error":"request_id must be a nonempty string of at most 128 bytes"})
+                        } else if permit.as_ref().is_some_and(|grant| {
+                            !grant.current() || cmd["action"] != "enter_soundcheck"
+                        }) {
+                            json!({"ok":false,"request_id":id,"error":"Recorder access changed. Review playback."})
                         } else if backend_task.as_ref().is_some_and(|p| p.0 == id) {
                             let p = backend_task.as_mut().unwrap();
-                            if p.1 == *cmd {
+                            if p.1 == *cmd && p.5 == permit {
                                 p.2.push(reply);
                                 continue;
                             }
@@ -1637,8 +1745,8 @@ async fn worker_with_config(
                                 continue;
                             }
                             json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
-                        } else if let Some((old, result)) = requests.get(id) {
-                            if old == cmd {
+                        } else if let Some((old, result, owner)) = requests.get(id) {
+                            if old == cmd && *owner == permit {
                                 result.clone()
                             } else {
                                 json!({"ok":false,"request_id":id,"error":"request_id already used for a different command"})
@@ -1664,7 +1772,10 @@ async fn worker_with_config(
                                         quarantine_handle = backend_cancel.clone();
                                         json!({"ok":false,"request_id":id,"error":"cancellation requested; output termination and routing recovery unconfirmed"})
                                     };
-                                    requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                    requests.insert(
+                                        id.to_owned(),
+                                        (cmd.clone(), response.clone(), permit.clone()),
+                                    );
                                     let _ = reply.send(response);
                                     continue;
                                 }
@@ -1674,7 +1785,10 @@ async fn worker_with_config(
                                     "soundcheck operation pending"
                                 };
                                 let response = json!({"ok":false,"request_id":id,"error":error});
-                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
                                 let _ = reply.send(response);
                                 continue;
                             }
@@ -1692,7 +1806,10 @@ async fn worker_with_config(
                                         .is_some_and(|h| h.output_terminated())))
                             {
                                 let response = json!({"ok":false,"request_id":id,"error":"routing recovery required; wait for backend and confirmed output termination, then rebind recovery and return live"});
-                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
                                 let _ = reply.send(response);
                                 continue;
                             }
@@ -1754,7 +1871,10 @@ async fn worker_with_config(
                                     close_meter!();
                                     json!({"ok":true,"request_id":id,"error":null})
                                 };
-                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
                                 let _ = reply.send(response);
                                 continue;
                             }
@@ -2042,7 +2162,7 @@ async fn worker_with_config(
                                         {
                                             task.abort();
                                             let response = json!({"ok":false,"request_id":id,"error":"monitor start cancelled"});
-                                            requests.insert(id, (cmd, response.clone()));
+                                            requests.insert(id, (cmd, response.clone(), None));
                                             for reply in replies {
                                                 let _ = reply.send(response.clone());
                                             }
@@ -2107,9 +2227,7 @@ async fn worker_with_config(
                                                         .get("monitor")
                                                         .cloned()
                                                         .filter(|value| !value.is_null());
-                                                    let stop_error = value["stop_error"]
-                                                        .as_str()
-                                                        .map(str::to_owned);
+                                                    let stop_error = capture_stop_error(&value);
                                                     capture_error = stop_error.clone();
                                                     match stop_error {
                                                         Some(error) => Err(error),
@@ -2126,7 +2244,10 @@ async fn worker_with_config(
                                     Ok(()) => json!({"ok":true,"request_id":id,"error":null}),
                                     Err(e) => json!({"ok":false,"request_id":id,"error":e}),
                                 };
-                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
                                 let _ = reply.send(response);
                                 continue;
                             }
@@ -2168,7 +2289,10 @@ async fn worker_with_config(
                                 } else {
                                     json!({"ok":false,"request_id":id,"error":"select an interface first"})
                                 };
-                                requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                requests.insert(
+                                    id.to_owned(),
+                                    (cmd.clone(), response.clone(), permit.clone()),
+                                );
                                 let _ = reply.send(response);
                                 continue;
                             }
@@ -2194,7 +2318,10 @@ async fn worker_with_config(
                                 if let Some(error) = error {
                                     let response =
                                         json!({"ok":false,"request_id":id,"error":error});
-                                    requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                    requests.insert(
+                                        id.to_owned(),
+                                        (cmd.clone(), response.clone(), permit.clone()),
+                                    );
                                     let _ = reply.send(response);
                                     continue;
                                 }
@@ -2218,6 +2345,20 @@ async fn worker_with_config(
                                     _ => false,
                                 };
                             if dispatch {
+                                // Never attach a new client's grant to an active helper.
+                                if permit.is_some()
+                                    && cached_backend.as_ref().is_none_or(|(state, _)| {
+                                        state.input_mode != "live" || state.transport != "stopped"
+                                    })
+                                {
+                                    let response = json!({"ok":false,"request_id":id,"error":"Return to live before starting another soundcheck"});
+                                    requests.insert(
+                                        id.to_owned(),
+                                        (cmd.clone(), response.clone(), permit),
+                                    );
+                                    let _ = reply.send(response);
+                                    continue;
+                                }
                                 backend_operation = backend_operation
                                     .checked_add(1)
                                     .expect("backend operation id exhausted");
@@ -2232,6 +2373,9 @@ async fn worker_with_config(
                                     owned.configure(helper.clone(), selected.clone());
                                 }
                                 let cancellation = owned.cancellation_handle();
+                                if let Some(grant) = permit.clone() {
+                                    cancellation.bind_remote(grant);
+                                }
                                 backend_cancel = Some(cancellation.clone());
                                 let monitor = if playback_entry { client.take() } else { None };
                                 if monitor.is_some() {
@@ -2272,6 +2416,7 @@ async fn worker_with_config(
                                     vec![reply],
                                     task,
                                     backend_operation,
+                                    permit,
                                 ));
                                 continue;
                             }
@@ -2288,9 +2433,14 @@ async fn worker_with_config(
                                     .as_str()
                                     .ok_or_else(|| "device_id required".to_string())
                                     .and_then(|id| {
-                                        devices.iter().find(|d| d.id == id).cloned().ok_or_else(
-                                            || "device is not in the latest scan".to_string(),
-                                        )
+                                        let mut found = devices.iter().filter(|d| d.id == id);
+                                        let device = found.next().ok_or_else(|| {
+                                            "device is not in the latest scan".to_string()
+                                        })?;
+                                        if found.next().is_some() {
+                                            return Err("ambiguous audio interface".to_string());
+                                        }
+                                        Ok(device.clone())
                                     })
                                     .and_then(|device| {
                                         if pending.is_some()
@@ -2307,6 +2457,8 @@ async fn worker_with_config(
                                         write_device_preference(&root, &device, &names)?;
                                         s.select_discovered_device(device.clone())
                                             .map_err(|e| e.to_string())?;
+                                        // The stopped helper still describes the previous interface.
+                                        capture_status = None;
                                         selected = Some(device.clone());
                                         capture_channel_names = names.clone();
                                         saved_device = Some((device.clone(), names));
@@ -2461,7 +2613,7 @@ async fn worker_with_config(
                                                 let response = json!({"ok":false,"request_id":id,"error":error});
                                                 requests.insert(
                                                     id.to_owned(),
-                                                    (cmd.clone(), response.clone()),
+                                                    (cmd.clone(), response.clone(), permit.clone()),
                                                 );
                                                 let _ = reply.send(response);
                                                 continue;
@@ -2598,7 +2750,7 @@ async fn worker_with_config(
                                     if let Some((id, cmd, replies, task)) = pending.take() {
                                         task.abort();
                                         let response = json!({"ok":false,"request_id":id,"error":"capture cancelled"});
-                                        requests.insert(id, (cmd, response.clone()));
+                                        requests.insert(id, (cmd, response.clone(), None));
                                         for reply in replies {
                                             let _ = reply.send(response.clone());
                                         }
@@ -2606,7 +2758,7 @@ async fn worker_with_config(
                                     if let Some((id, cmd, replies, task)) = monitor_pending.take() {
                                         task.abort();
                                         let response = json!({"ok":false,"request_id":id,"error":"monitor start cancelled"});
-                                        requests.insert(id, (cmd, response.clone()));
+                                        requests.insert(id, (cmd, response.clone(), None));
                                         for reply in replies {
                                             let _ = reply.send(response.clone());
                                         }
@@ -2632,7 +2784,7 @@ async fn worker_with_config(
                                                 }
                                                 Err(error) => {
                                                     let response = json!({"ok":false,"request_id":id,"error":format!("cannot confirm capture transport: {error}")});
-                                                    requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                                                    requests.insert(id.to_owned(), (cmd.clone(), response.clone(), permit.clone()));
                                                     let _ = reply.send(response);
                                                     continue;
                                                 }
@@ -2654,9 +2806,7 @@ async fn worker_with_config(
                                                         .get("monitor")
                                                         .cloned()
                                                         .filter(|value| !value.is_null());
-                                                    let stop_error = value["stop_error"]
-                                                        .as_str()
-                                                        .map(str::to_owned);
+                                                    let stop_error = capture_stop_error(&value);
                                                     capture_error = stop_error.clone();
                                                     match stop_error {
                                                         Some(error) => Err(error),
@@ -2942,7 +3092,10 @@ async fn worker_with_config(
                                 Err(e) => json!({"ok":false,"request_id":id,"error":e}),
                             };
                             // Retain for the process lifetime: eviction could repeat a side effect.
-                            requests.insert(id.to_owned(), (cmd.clone(), response.clone()));
+                            requests.insert(
+                                id.to_owned(),
+                                (cmd.clone(), response.clone(), permit.clone()),
+                            );
                             response
                         }
                     }
@@ -2956,12 +3109,12 @@ async fn worker_with_config(
 #[cfg(not(any(target_os = "macos", target_os = "windows", target_os = "linux")))]
 async fn worker(
     _root: PathBuf,
-    mut rx: tokio::sync::mpsc::UnboundedReceiver<(Value, oneshot::Sender<Value>)>,
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<Message>,
     _engine: std::sync::Arc<openfader_engine::Engine>,
     _backend: Option<Box<dyn soundcheck_backend::SoundcheckBackend>>,
 ) {
     let _ = HashMap::<String, String>::new();
-    while let Some((_, reply)) = rx.recv().await {
+    while let Some((_, reply, _)) = rx.recv().await {
         let _ = reply.send(json!({"error":"recorder unsupported on this platform"}));
     }
 }

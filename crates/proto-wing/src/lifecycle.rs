@@ -181,7 +181,7 @@ impl WingDriver {
         {
             Ok(meters) => Some(meters),
             Err(error) => {
-                eprintln!("WING: native meters unavailable: {error}");
+                openfader_core::diagnostic!("WING: native meters unavailable: {error}");
                 None
             }
         };

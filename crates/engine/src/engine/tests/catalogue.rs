@@ -307,6 +307,7 @@ async fn poll_list_is_channel_major() {
         let total: usize = topo.iter().map(|f| f.count).sum();
         let mut expect = 0usize;
         for fam in &topo {
+            let provider = engine.drv(driver);
             let n = engine
                 .driver_capabilities(driver)
                 .iter()
@@ -314,7 +315,10 @@ async fn poll_list_is_channel_major() {
                     engine
                         .registry(driver)
                         .find(id)
-                        .map(|def| openfader_core::params::supports_kind(def, fam.kind))
+                        .map(|def| {
+                            openfader_core::params::supports_kind(def, fam.kind)
+                                || provider.extra_param_families(id).contains(&fam.key)
+                        })
                         .unwrap_or(true)
                 })
                 .count();
@@ -336,7 +340,10 @@ async fn poll_list_is_channel_major() {
                         engine
                             .registry(driver)
                             .find(id)
-                            .map(|def| openfader_core::params::supports_kind(def, fam.kind))
+                            .map(|def| {
+                                openfader_core::params::supports_kind(def, fam.kind)
+                                    || provider.extra_param_families(id).contains(&fam.key)
+                            })
                             .unwrap_or(true)
                     })
                     .copied()

@@ -88,7 +88,8 @@ class X32Probe {
         ? sent['request_id'] as String
         : null;
     if (destinationId != null) destinationReceipts.remove(destinationId);
-    socket.add(c);
+    socket.add(Cmds.bindLiveEdit(c, latest['sync_epoch']?['epoch'] as int?,
+        decoded: sent));
     await barrier();
     final found = errors.sublist(start);
     if (destinationId != null && found.isEmpty) {
@@ -209,6 +210,7 @@ class X32Probe {
     await until(
       () =>
           caps != null &&
+          latest['sync_epoch']?['epoch'] is int &&
           infoSequence > 0 &&
           latest['info']?['driver'] == 'x32' &&
           helloSequence > 0,

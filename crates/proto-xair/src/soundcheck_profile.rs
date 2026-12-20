@@ -3,6 +3,9 @@
 //! This validates a supplied readback only; callers must acquire fresh values
 //! under a pinned engine session before using it to plan any routing changes.
 
+mod isolation;
+pub use isolation::playback_preflight;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UsbSend {
     pub source: i32,
@@ -119,7 +122,8 @@ pub struct Preflight {
     pub expected: std::collections::HashMap<u16, InputRouteSelectors>,
 }
 
-// The provider has already assessed two matching, generation-guarded readbacks.
+/// Input mapping for capture labels and the mono part of a playback plan.
+/// Automatic playback must use [playback_preflight] to check stereo consumers.
 pub fn preflight(readback: &Value) -> anyhow::Result<Preflight> {
     anyhow::ensure!(
         matches!(readback["model"].as_str(), Some("XR18" | "MR18"))

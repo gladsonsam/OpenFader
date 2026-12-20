@@ -1,10 +1,10 @@
 //! XR18 shared input-link preparation and verified recall.
 use super::super::*;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub(in crate::engine) struct InputLink {
-    pair: [u16; 2],
-    wanted: bool,
+    pub(in crate::engine) pair: [u16; 2],
+    pub(in crate::engine) wanted: bool,
 }
 
 impl Engine {
@@ -67,7 +67,13 @@ impl Engine {
                 }
             }
             if let Some(wanted) = wanted {
-                self.read_scene_input_link(driver, pair, check).await?;
+                // Local scenes cannot currently present the native pairing
+                // side effects. Stop before the first global/strip write.
+                anyhow::ensure!(
+                    self.read_scene_input_link(driver, pair, check).await? == wanted,
+                    "Review inputs {}–{} before recalling this scene",
+                    pair[0] + 1, pair[1] + 1
+                );
                 result.push(InputLink { pair, wanted });
             }
         }
@@ -102,35 +108,18 @@ impl Engine {
         driver_writer: (&str, &str),
         links: &[InputLink],
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
-        affected: &std::sync::Mutex<BTreeSet<u16>>,
         topo: &[openfader_core::StripFamily],
         out: &mut Vec<Event>,
     ) -> anyhow::Result<()> {
         let (driver, writer) = driver_writer;
         for link in links {
             let operation = async {
-                if self.read_scene_input_link(driver, link.pair, check).await? != link.wanted {
-                    check()?;
-                    self.drv(driver)
-                        .set_param_guarded_checked(
-                            StripId(link.pair[0]),
-                            "link",
-                            ParamValue::Bool(link.wanted),
-                            &BTreeMap::new(),
-                            &|members| {
-                                check()?;
-                                let actual: BTreeSet<_> = members.iter().map(|m| m.0).collect();
-                                anyhow::ensure!(
-                                    members.len() == 2 && actual == BTreeSet::from(link.pair),
-                                    "snapshot input link members changed"
-                                );
-                                affected.lock().unwrap().extend(actual);
-                                Ok(())
-                            },
-                        )
-                        .await?;
-                    check()?;
-                }
+                // Never apply a stale link on an operator's behalf.
+                anyhow::ensure!(
+                    self.read_scene_input_link(driver, link.pair, check).await? == link.wanted,
+                    "Inputs {}–{} changed. Review the pair again.",
+                    link.pair[0] + 1, link.pair[1] + 1
+                );
                 let mut verified = None;
                 for attempt in 0..5 {
                     check()?;

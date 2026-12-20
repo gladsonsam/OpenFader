@@ -40,15 +40,19 @@ mod capabilities;
 mod clients;
 mod conditional_controls;
 mod commands;
+mod live_edits;
 mod destinations;
 mod discovery;
 mod fx;
+mod host_access;
+pub use host_access::{ControlCatalogue, ControlTarget, HostGrant};
 mod group_updates;
 mod hydration;
 mod library_status;
 mod library_transactions;
 mod link;
 mod mailbox;
+mod master_recovery;
 mod metadata;
 mod models;
 mod offline;
@@ -101,6 +105,14 @@ use saved_mixers::*;
 /// Rebuilt when the visible set changes (focus is infrequent).
 type PollVisibleCache = Option<(String, Vec<u16>, Vec<(u16, &'static str)>)>;
 
+/// Numeric strip indices have meaning only on this connected desk.
+#[derive(PartialEq, Eq)]
+struct LockScope {
+    driver: String,
+    endpoint: String,
+    topology: Vec<openfader_core::StripFamily>,
+}
+
 /// One strip lock: holder id + expiry.
 #[derive(Clone, Debug)]
 struct StripLock {
@@ -144,8 +156,15 @@ pub struct Engine {
     driver_order: Vec<String>,
     active: RwLock<String>,
     clients: RwLock<HashMap<String, ClientEntry>>,
+    // Only live attachments have entries. Queued work can recheck a grant
+    // without keeping the engine alive or borrowing its client roster.
+    policy_revisions: Arc<RwLock<HashMap<String, u64>>>,
     next_client: AtomicU64,
     locks: RwLock<HashMap<u16, StripLock>>,
+    // Linked block reviews start only with both locks free. A subsequent
+    // acquisition invalidates the review even if its holder already left.
+    lock_acquisitions: RwLock<HashMap<u16, u64>>,
+    lock_scope: std::sync::Mutex<Option<LockScope>>,
     shows: RwLock<Vec<Show>>,
     /// Param-plane cache: channel -> catalogue id -> last broadcast
     /// engineering-unit JSON value. Provenance invariant (R2 preset-truth
@@ -221,7 +240,10 @@ pub struct Engine {
     devices: RwLock<Vec<DeviceDesc>>,
     scanned_at: AtomicU64,
     /// R2 link state behind the `link` event.
-    link: RwLock<LinkState>,
+    link: Arc<RwLock<LinkState>>,
+    /// Serialize a key-listen receipt with client exit and epoch changes.
+    /// This identifies who to ask. Only the driver can prove ownership.
+    key_listen: Mutex<Option<(u64, String)>>,
     /// R2 numbered scene library (slot -> scene) + current slot marker.
     /// Persisted as `scenes.json` under `data_dir` when configured, through
     /// the durable kernel (`crate::local_library`): strict whole-document
@@ -235,6 +257,16 @@ pub struct Engine {
     routing_mutation: Arc<Mutex<()>>,
     lib_lock: Mutex<()>,
     native_lane: Mutex<()>,
+    fx_preset_stops: commands::FxPresetStops,
+    processor_groups: commands::ProcessorGroups,
+    local_groups: commands::LocalGroups,
+    mix_drafts: commands::MixDrafts,
+    gain_reviews: commands::GainReviews,
+    input_links: commands::InputLinks,
+    mix_copies: Mutex<commands::MixCopies>,
+    monitor_groups: std::sync::Mutex<commands::MonitorGroups>,
+    layer_actions: std::sync::Mutex<commands::LayerActions>,
+    feedback_eq: std::sync::Mutex<commands::FeedbackEq>,
     native_requests: std::sync::Mutex<commands::NativeRequests>,
     console_requests: std::sync::Mutex<commands::ConsoleRequests>,
     /// Durability health of the local library (ready/error/uncertain +
@@ -275,6 +307,9 @@ pub struct Engine {
     /// dead control path still surfaces as `reconnecting` after bounded failures and is
     /// never masked by fresh meters.
     health_strikes: AtomicU8,
+    // Long-lived selector leases must also see a complete interruption
+    // between their checks, without changing the connection generation.
+    control_recoveries: Arc<AtomicU64>,
     read_failures: RwLock<ReadFailures>,
     /// R2 offline-editing state.
     offline: RwLock<OfflineState>,
@@ -344,19 +379,20 @@ pub struct Engine {
     fill_notify: Arc<Notify>,
     /// Invalidates in-flight reads even when reconnecting the same driver.
     selector_nonce: [u8; 16],
-    connection_gen: AtomicU64,
+    connection_gen: Arc<AtomicU64>,
     /// Advances before native console writes without changing the connection epoch.
     native_control_generation: AtomicU64,
     native_control_in_flight: AtomicBool,
     fill_connection_gen: AtomicU64,
     connection_changed: Notify,
+    live_edits: live_edits::LiveEdits,
     connection_lifecycle: crate::connection_lifecycle::ConnectionLifecycle,
     /// Commands retain their selected provider across awaits; connection intents
     /// take the write side before selecting or disconnecting a provider.
     command_session: tokio::sync::RwLock<()>,
     /// Nonzero while the XR18 startup pass owns the read lane.
     hydrating: AtomicU64,
-    reads_suspended: AtomicBool,
+    reads_suspended: Arc<AtomicBool>,
 }
 
 impl Engine {
@@ -414,13 +450,22 @@ impl Engine {
             rows.into_iter().map(|r| (r.name.to_string(), r)).collect();
         // Saved files can outlive a provider registration; ignore unavailable drivers.
         desk_addrs.retain(|driver, _| drivers.contains_key(driver));
+        // A queued web edit must not accidentally match generation 1 or 2
+        // on a restarted host. Start within 48 bits and keep ample headroom
+        // for monotonic increments within JavaScript's exact integer range.
+        let mut seed = [0u8; 8];
+        getrandom::fill(&mut seed).expect("random initial connection epoch");
+        let epoch = 1 + (u64::from_ne_bytes(seed) >> 16);
         let engine = Arc::new(Self {
             drivers,
             driver_order,
             active: RwLock::new("sim".to_string()),
             clients: RwLock::new(HashMap::new()),
+            policy_revisions: Arc::default(),
             next_client: AtomicU64::new(1),
             locks: RwLock::new(HashMap::new()),
+            lock_acquisitions: RwLock::new(HashMap::new()),
+            lock_scope: Default::default(),
             shows: RwLock::new(shows_lib),
             param_cache: RwLock::new(HashMap::new()),
             routing_dirty: AtomicBool::new(false),
@@ -442,12 +487,23 @@ impl Engine {
             tasks_started: AtomicBool::new(false),
             devices: RwLock::new(Vec::new()),
             scanned_at: AtomicU64::new(0),
-            link: RwLock::new(LinkState::default()),
+            link: Arc::new(RwLock::new(LinkState::default())),
+            key_listen: Mutex::new(None),
             scenes_lib: RwLock::new(scenes_lib),
             scenes_current: RwLock::new(None),
             routing_mutation: Arc::new(Mutex::new(())),
             lib_lock: Mutex::new(()),
             native_lane: Mutex::new(()),
+            fx_preset_stops: Default::default(),
+            processor_groups: Default::default(),
+            local_groups: Default::default(),
+            mix_drafts: Default::default(),
+            gain_reviews: Default::default(),
+            input_links: Default::default(),
+            mix_copies: Mutex::new(Default::default()),
+            monitor_groups: std::sync::Mutex::new(Default::default()),
+            layer_actions: std::sync::Mutex::new(Default::default()),
+            feedback_eq: std::sync::Mutex::new(Default::default()),
             native_requests: std::sync::Mutex::new(Default::default()),
             console_requests: std::sync::Mutex::new(Default::default()),
             lib_health: RwLock::new(lib_health),
@@ -462,6 +518,7 @@ impl Engine {
             sync_state: std::sync::Mutex::new(SyncState::default()),
             repair_dirty: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
+            control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),
             visible: RwLock::new(Vec::new()),
@@ -483,15 +540,16 @@ impl Engine {
                 getrandom::fill(&mut nonce).expect("secure random selector nonce");
                 nonce
             },
-            connection_gen: AtomicU64::new(1),
+            live_edits: Default::default(),
+            connection_gen: Arc::new(AtomicU64::new(epoch)),
             native_control_generation: AtomicU64::new(0),
             native_control_in_flight: AtomicBool::new(false),
-            fill_connection_gen: AtomicU64::new(1),
+            fill_connection_gen: AtomicU64::new(epoch),
             connection_changed: Notify::new(),
             connection_lifecycle: Default::default(),
             command_session: Default::default(),
             hydrating: AtomicU64::new(0),
-            reads_suspended: AtomicBool::new(false),
+            reads_suspended: Arc::new(AtomicBool::new(false)),
         });
         // FX cache for the default driver (sim): seeded synchronously so
         // the first attach already carries the rack.

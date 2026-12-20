@@ -1,0 +1,381 @@
+//! Guarded live scene transitions. Keep a muted source closed while the
+//! rest of the snapshot is restored. A refusal never starts a rollback.
+use super::*;
+use anyhow::{ensure, Result};
+use openfader_core::{
+    layer_action::{Control, SceneLinks},
+    link_settings::StereoLinkSettings,
+    validate_fader,
+};
+use std::collections::BTreeSet;
+
+pub(super) struct InputLinks {
+    strips: Vec<StripId>,
+    settings: StereoLinkSettings,
+    pairs: SceneLinks,
+}
+
+pub(super) struct Position {
+    pub(super) start: f32,
+    level: f32,
+    muted: bool,
+    target_mute: bool,
+    contexts: BTreeMap<&'static str, String>,
+    faders: Vec<StripId>,
+    mutes: Vec<StripId>,
+}
+
+impl Position {
+    fn matches_level(&self, driver: &dyn DynDriver, observed: f32) -> bool {
+        driver
+            .param_readback_equivalent(
+                "fader",
+                &ParamValue::Float(observed),
+                &ParamValue::Float(self.level),
+            )
+            .unwrap_or_else(|| {
+                observed == self.level || observed.to_bits().abs_diff(self.level.to_bits()) == 1
+            })
+    }
+
+    pub(super) fn check(
+        &self,
+        driver: &dyn DynDriver,
+        strip: StripId,
+        field: &str,
+        members: &[StripId],
+    ) -> Result<()> {
+        ensure!(
+            self.contexts.get(field) == driver.interactive_send_context(strip, field)?.as_ref(),
+            "Scene send mode or effect changed"
+        );
+        let pinned = if field == "mute" {
+            &self.mutes
+        } else {
+            &self.faders
+        };
+        ensure!(
+            pinned.len() == members.len() && pinned.iter().all(|s| members.contains(s)),
+            "Scene control links changed"
+        );
+        Ok(())
+    }
+}
+
+impl ScopedSceneFade<'_> {
+    /// Direct gestures can use recent link evidence, but a scene must
+    /// also catch a newly linked peer whose notification was lost.
+    async fn pin_inputs(&mut self, selected: &[(&StoredStrip, u16)]) -> Result<()> {
+        let strips = self
+            .driver
+            .stereo_pairs()
+            .into_iter()
+            .filter(|pair| selected.iter().any(|(_, index)| pair.contains(index)))
+            .flatten()
+            .map(StripId)
+            .collect::<Vec<_>>();
+        if strips.is_empty() {
+            return Ok(());
+        }
+        (self.check)()?;
+        let settings = self
+            .driver
+            .read_link_settings()
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("Scene link settings unavailable"))?;
+        (self.check)()?;
+        let mut pairs = self.driver.layer_scene_links(&strips, &settings).await?;
+        // Link restoration immediately precedes this phase. Allow a
+        // settling pair one more read, with no additional link write.
+        if strips.iter().any(|s| !pairs.contains_key(s)) {
+            tokio::time::sleep(Duration::from_millis(550)).await;
+            (self.check)()?;
+            pairs = self.driver.layer_scene_links(&strips, &settings).await?;
+        }
+        ensure!(
+            strips.iter().all(|s| pairs.contains_key(s)),
+            "Scene input links unavailable"
+        );
+        self.input_links = Some(InputLinks {
+            strips,
+            settings,
+            pairs,
+        });
+        Ok(())
+    }
+
+    async fn verify_inputs(&self) -> Result<()> {
+        if let Some(links) = &self.input_links {
+            (self.check)()?;
+            ensure!(
+                self.driver
+                    .layer_scene_links(&links.strips, &links.settings)
+                    .await?
+                    == links.pairs,
+                "Scene input links changed"
+            );
+        }
+        Ok(())
+    }
+
+    fn shared_peer(&self, strip: StripId, field: Control) -> Option<StripId> {
+        let pair = self.input_links.as_ref()?.pairs.get(&strip)?.as_ref()?;
+        pair.shared.contains(&field).then_some(pair.partner)
+    }
+
+    pub(super) fn skip_level_write(&self, strip: StripId) -> bool {
+        self.positions
+            .get(&strip.0)
+            .is_some_and(|p| p.start == p.level)
+            || self
+                .shared_peer(strip, Control::Fader)
+                .is_some_and(|peer| peer.0 < strip.0 && self.positions.contains_key(&peer.0))
+    }
+
+    /// A fade on a checked physical surface must start from the desk. The
+    /// shared fade helper otherwise turns an unreadable start into a jump.
+    pub(super) async fn prepare(
+        &mut self,
+        strips: &[(&StoredStrip, u16)],
+        want_fader: bool,
+        want_mute: bool,
+        scope: Option<&RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> Result<()> {
+        if !(want_fader || want_mute)
+            || !self.driver.is_hardware()
+            || !self.driver.guarded_link_writes()
+            || self.driver.linked_control("fader").is_none()
+            || self.driver.linked_control("mute").is_none()
+        {
+            return Ok(());
+        }
+        ensure!(
+            self.driver.readback_confirms_writes(),
+            "Scene readback unavailable"
+        );
+        self.recall_mutes = false;
+        self.pin_inputs(strips).await?;
+        for &(saved, index) in strips {
+            let strip = StripId(index);
+            (self.check)()?;
+            let mut members = [Vec::new(), Vec::new()];
+            for ((control, enabled), group) in
+                [(Control::Fader, want_fader), (Control::Mute, want_mute)]
+                    .into_iter()
+                    .zip(&mut members)
+            {
+                if !enabled {
+                    continue;
+                }
+                let field = control.field();
+                *group = self.driver.control_members(strip, field).await?;
+                (self.check)()?;
+                if self
+                    .input_links
+                    .as_ref()
+                    .is_some_and(|links| links.pairs.contains_key(&strip))
+                {
+                    ensure!(
+                        match self.shared_peer(strip, control) {
+                            Some(peer) =>
+                                group.len() == 2
+                                    && group.contains(&peer)
+                                    && strips.iter().any(|(_, i)| *i == peer.0),
+                            None => group.len() == 1,
+                        },
+                        "Select the current linked inputs together"
+                    );
+                }
+                ensure!(
+                    group.contains(&strip)
+                        && group
+                            .iter()
+                            .all(|member| scope.is_none_or(|sc| sc.matches_strip(member.0, topo))),
+                    "Scene {field} affects another strip. Select both linked inputs or buses"
+                );
+            }
+            let [faders, mutes] = members;
+            let start = validate_fader(self.driver.get_fader(strip).await?)?;
+            (self.check)()?;
+            let muted = self.driver.get_mute(strip).await?;
+            (self.check)()?;
+            ensure!(
+                !self.positions.contains_key(&index),
+                "Duplicate scene strip"
+            );
+            let level = if want_fader {
+                validate_fader(saved.fader)?
+            } else {
+                start
+            };
+            if want_fader && self.driver.layer_action_target(strip) {
+                ensure!(
+                    self.driver
+                        .layer_scene_number(Control::Fader, level)
+                        .is_some(),
+                    "Scene level unavailable on this mixer"
+                );
+            }
+            // A mode-dependent master must be writable before starting
+            // the fade. An unchanged, inactive one needs no dispatch.
+            let target_mute = if want_mute { saved.mute } else { muted };
+            let mut contexts = BTreeMap::new();
+            for (field, changed) in [("fader", start != level), ("mute", muted != target_mute)] {
+                if !changed {
+                    continue;
+                }
+                if let Some(context) = self.driver.interactive_send_context(strip, field)? {
+                    contexts.insert(field, context);
+                }
+            }
+            self.positions.insert(
+                index,
+                Position {
+                    start,
+                    level,
+                    muted,
+                    target_mute,
+                    contexts,
+                    faders,
+                    mutes,
+                },
+            );
+        }
+        for (&index, row) in &self.positions {
+            for control in [Control::Fader, Control::Mute] {
+                if let Some(member) = self.shared_peer(StripId(index), control) {
+                    ensure!(
+                        self.positions
+                            .get(&member.0)
+                            .is_some_and(|peer| match control {
+                                Control::Fader => row.start == peer.start,
+                                _ => row.muted == peer.muted,
+                            }),
+                        "Linked scene controls disagree"
+                    );
+                }
+            }
+            for member in &row.faders {
+                if let Some(peer) = self.positions.get(&member.0) {
+                    ensure!(row.level == peer.level, "Conflicting linked scene levels");
+                }
+            }
+            for member in &row.mutes {
+                if let Some(peer) = self.positions.get(&member.0) {
+                    ensure!(
+                        row.target_mute == peer.target_mute,
+                        "Conflicting linked scene mutes"
+                    );
+                }
+            }
+        }
+        self.verify_inputs().await
+    }
+
+    async fn verify(&self, released: bool) -> Result<()> {
+        for (&index, row) in &self.positions {
+            let strip = StripId(index);
+            (self.check)()?;
+            let level = validate_fader(self.driver.get_fader(strip).await?)?;
+            (self.check)()?;
+            let muted = self.driver.get_mute(strip).await?;
+            (self.check)()?;
+            if !released && row.muted && !row.target_mute {
+                // Refuse a changed send scope before opening any earlier
+                // source. The same check runs again at actual dispatch.
+                let members = self.driver.control_members(strip, "mute").await?;
+                row.check(self.driver.as_ref(), strip, "mute", &members)?;
+            }
+            ensure!(
+                row.matches_level(self.driver.as_ref(), level)
+                    && muted == (row.target_mute || (!released && row.muted)),
+                "Strip {} level or mute changed during scene recall",
+                usize::from(index) + 1
+            );
+        }
+        self.verify_inputs().await
+    }
+
+    /// A linked switch can change two physical strips. Check each leg
+    /// independently and never repeat a write to repair a missing reply.
+    pub(super) async fn switches(&self, muted: bool) -> Result<()> {
+        let mut changed = BTreeSet::new();
+        for (&index, row) in &self.positions {
+            if row.target_mute != muted || row.muted == muted {
+                continue;
+            }
+            (self.check)()?;
+            let strip = StripId(index);
+            let current = self.driver.get_mute(strip).await?;
+            if changed.contains(&index) {
+                if current == muted {
+                    continue;
+                }
+                // A peer advertised as physically shared is an independent
+                // witness. It cannot be used as a second write attempt.
+                ensure!(
+                    self.shared_peer(strip, Control::Mute).is_none(),
+                    "Linked scene mute unconfirmed"
+                );
+            }
+            ensure!(
+                current == row.muted,
+                "Scene mute changed on strip {}",
+                usize::from(index) + 1
+            );
+            if !muted {
+                (self.check)()?;
+                let level = validate_fader(self.driver.get_fader(strip).await?)?;
+                ensure!(
+                    row.matches_level(self.driver.as_ref(), level),
+                    "Scene level changed on strip {}",
+                    usize::from(index) + 1
+                );
+            }
+            self.write(strip, "mute", ParamValue::Bool(muted)).await?;
+            // Some desks briefly return the old state after dispatch.
+            // A second observation may settle it, never a second send.
+            (self.check)()?;
+            if self.driver.get_mute(strip).await? != muted {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                (self.check)()?;
+                ensure!(
+                    self.driver.get_mute(strip).await? == muted,
+                    "Scene mute unconfirmed on strip {}",
+                    usize::from(index) + 1
+                );
+            }
+            changed.extend(row.mutes.iter().map(|s| s.0));
+        }
+        Ok(())
+    }
+
+    pub(super) async fn after_levels(&self) -> Result<()> {
+        if !self.positions.is_empty() {
+            // A delayed fader ACK is not proof that a level was applied.
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            self.verify(false).await?;
+        }
+        Ok(())
+    }
+
+    pub(super) async fn finish(&self) -> Result<()> {
+        // A lost level write or a later external edit must never be
+        // followed by an unmute at a different gain.
+        self.verify(false).await?;
+        if self
+            .positions
+            .values()
+            .any(|row| row.muted && !row.target_mute)
+        {
+            self.switches(false).await?;
+            self.verify(true).await?;
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn incomplete(error: anyhow::Error) -> anyhow::Error {
+    anyhow::anyhow!("Snapshot recall incomplete: {error}; mixer may be partly changed")
+}

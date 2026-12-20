@@ -1,11 +1,12 @@
-//! Injectable provider-neutral soundcheck commands and playback preparation.
+//! Injectable provider-neutral soundcheck commands, playback preparation and
+//! per-operation playback supervision.
 use serde_json::Value;
 use std::{
     future::Future,
     pin::Pin,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, Mutex,
     },
 };
 
@@ -14,6 +15,7 @@ use std::{
 pub struct CancellationHandle {
     pub(crate) requested: Arc<AtomicBool>,
     pub(crate) terminated: Arc<AtomicBool>,
+    remote: Arc<Mutex<Option<crate::remote_access::RecorderPermit>>>,
 }
 impl CancellationHandle {
     pub fn cancel(&self) {
@@ -21,6 +23,27 @@ impl CancellationHandle {
     }
     pub fn cancellation_requested(&self) -> bool {
         self.requested.load(Ordering::Acquire)
+            || self
+                .remote
+                .lock()
+                .unwrap()
+                .as_ref()
+                .is_some_and(|grant| !grant.current())
+    }
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) fn bind_remote(&self, permit: crate::remote_access::RecorderPermit) {
+        *self.remote.lock().unwrap() = Some(permit);
+    }
+    // Only the pending start belongs to its initiator. Once committed,
+    // transport, Stop and live recovery remain available to other operators.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub(crate) fn finish_remote_start(&self) -> bool {
+        let mut permission = self.remote.lock().unwrap();
+        let lost = permission.take().is_some_and(|grant| !grant.current());
+        if lost {
+            self.cancel();
+        }
+        lost
     }
     pub fn output_terminated(&self) -> bool {
         self.terminated.load(Ordering::Acquire)
@@ -35,6 +58,16 @@ pub struct SoundcheckState {
 /// Implementations must enforce the verified device/profile gate before entering.
 pub trait SoundcheckBackend: Send {
     fn state(&self) -> SoundcheckState;
+    /// The live automatic playback handle, never a new reservation. Manual
+    /// playback operates independently of the mixer's selector observations.
+    fn active_playback_guard(&self) -> Option<CancellationHandle> {
+        None
+    }
+    fn poll_playback_guard(
+        &mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async { Ok(()) })
+    }
     /// Refresh actual playback telemetry; fake backends may omit it.
     fn telemetry(&mut self) -> Pin<Box<dyn Future<Output = Option<Value>> + Send + '_>> {
         Box::pin(async { None })

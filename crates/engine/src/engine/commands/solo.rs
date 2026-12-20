@@ -21,8 +21,12 @@ impl Engine {
             })
             .collect()
     }
-    pub(super) fn check_solo_scope(&self, targets: &[String], writer: &str) -> anyhow::Result<()> {
-        self.check_target_control_scope(targets, writer)
+    pub(in crate::engine) fn check_solo_scope(
+        &self,
+        targets: &[String],
+        writer: &str,
+    ) -> anyhow::Result<()> {
+        self.check_control_scope(targets, writer, None)
     }
 
     /// Stable destination scopes share legacy strip locks without inventing aliases.
@@ -31,7 +35,16 @@ impl Engine {
         targets: &[String],
         writer: &str,
     ) -> anyhow::Result<()> {
-        anyhow::ensure!(!targets.is_empty(), "Target scope unavailable");
+        self.check_control_scope(targets, writer, None)
+    }
+
+    pub(super) fn check_control_scope(
+        &self,
+        targets: &[String],
+        writer: &str,
+        reviewed: Option<&super::mix_copy::ReviewedLocks>,
+    ) -> anyhow::Result<()> {
+        anyhow::ensure!(!targets.is_empty(), "Control unavailable.");
         let drv = self.active_drv();
         let topology = drv.topology();
         let policy = self.policy_of(writer);
@@ -72,9 +85,12 @@ impl Engine {
                 }
                 for (ch, _) in strips {
                     policy.allow_strip(StripId(ch))?;
+                    if let Some(locks) = reviewed {
+                        locks.check(self, writer, StripId(ch), target)?;
+                    }
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        "Target scope locked"
+                        "Strip locked."
                     );
                 }
             } else {
@@ -82,9 +98,12 @@ impl Engine {
                 // Legacy locks have no non-input identity on this topology.
                 // Protect the shared bank conservatively rather than aliasing IDs.
                 for ch in 0..drv.strip_count() as u16 {
+                    if let Some(locks) = reviewed {
+                        locks.check(self, writer, StripId(ch), target)?;
+                    }
                     anyhow::ensure!(
                         self.lock_holder(ch).is_none_or(|h| h == writer),
-                        "Target shared scope locked"
+                        "Shared control locked."
                     );
                 }
             }
@@ -139,6 +158,9 @@ impl Engine {
         let drv = self.active_drv();
         let driver = self.active_driver();
         let epoch = self.connection_gen.load(Ordering::Acquire);
+        let policy_revision = self
+            .client_policy_revision(writer)
+            .ok_or_else(|| anyhow::anyhow!("Solo client disconnected."))?;
         let mut rows: Vec<_> = drv
             .destination_controls()
             .into_iter()
@@ -177,6 +199,7 @@ impl Engine {
                         && rows
                             .iter()
                             .all(|r| self.check_solo_scope(&r.members, writer).is_ok())
+                        && self.client_policy_revision(writer) == Some(policy_revision)
                 };
                 // A failed write/readback may have landed. Invalidate legacy
                 // input cache before attempting; never replay a stale ON/OFF.
@@ -236,13 +259,14 @@ impl Engine {
             );
             anyhow::ensure!(
                 driver == self.active_driver()
-                    && epoch == self.connection_gen.load(Ordering::Acquire),
-                "Solo connection changed"
+                    && epoch == self.connection_gen.load(Ordering::Acquire)
+                    && self.client_policy_revision(writer) == Some(policy_revision),
+                "Solo connection or access changed"
             );
             Ok(())
         }
         .await;
-        out.extend(self.destination_controls_message());
+        self.request_destination_refresh();
         if let Err(e) = result {
             anyhow::bail!("Clear solo partial/uncertain after {written} verified writes: {e}");
         }

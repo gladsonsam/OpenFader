@@ -68,13 +68,20 @@ fn main() {
         } else {
             None
         };
-        if let Some(session) = request.get("manual_session").and_then(Value::as_str) {
-            let marker =
-                std::fs::read_to_string(std::path::Path::new(root).join("manual-routing-pending"))?;
-            if session.is_empty() || marker != session {
-                return Err(io::Error::other("manual routing session expired"));
+        let session: Option<String> = serde_json::from_value(request["manual_session"].clone())?;
+        let check_session = || -> io::Result<()> {
+            let marker = std::path::Path::new(root).join("manual-routing-pending");
+            match session.as_deref() {
+                Some(id) if id.is_empty() || std::fs::read_to_string(&marker)? != id => {
+                    Err(io::Error::other("manual routing session expired"))
+                }
+                None if playback && marker.try_exists()? => {
+                    Err(io::Error::other("manual routing session required"))
+                }
+                _ => Ok(()),
             }
-        }
+        };
+        check_session()?;
         if !playback {
             send(with_seq(
                 json!({"state":"PROGRESS","generation":generation,"stage":"initializing_recorder_storage"}),
@@ -86,13 +93,19 @@ fn main() {
         service.select_discovered_device(device)?;
         if playback {
             service.set_playback_mask(mask)?;
-            if let Some(mapping) = request.get("output_mapping").filter(|v| !v.is_null()) {
-                service.set_playback_mapping(serde_json::from_value(mapping.clone())?)?;
-            }
             let id = request["take_id"]
                 .as_str()
                 .ok_or_else(|| io::Error::other("missing take_id"))?;
-            service.load_take(id)?;
+            let take = service.load_take(id)?;
+            if let Some(mapping) = request.get("output_mapping").filter(|v| !v.is_null()) {
+                let mapping: Vec<Option<usize>> = serde_json::from_value(mapping.clone())?;
+                if mapping.len() != usize::from(take.channels) {
+                    return Err(io::Error::other("mapping must include every take track"));
+                }
+                service.set_playback_mapping(mapping)?;
+            } else if session.is_some() {
+                return Err(io::Error::other("manual output mapping required"));
+            }
             service.prepare_playback()?;
         } else {
             service.prepare_capture_with(progress(generation, prepare_seq))?;
@@ -110,6 +123,10 @@ fn main() {
             let seq = request["request_seq"].as_u64();
             if request["generation"].as_u64() != Some(generation) {
                 return Err(io::Error::other("generation mismatch"));
+            }
+            // Seek and loop changes can also reopen the output stream.
+            if playback && matches!(request["op"].as_str(), Some("play" | "seek" | "set_loop")) {
+                check_session()?;
             }
             match request["op"].as_str() {
                 Some("commit") if !playback => {

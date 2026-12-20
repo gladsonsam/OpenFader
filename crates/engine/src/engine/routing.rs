@@ -13,6 +13,7 @@ impl Engine {
         source: Option<(&str, u8)>,
         context: &Option<(String, u64, String, Option<Value>)>,
         writer: &str,
+        policy_revision: u64,
     ) -> anyhow::Result<crate::drivers::RoutingPatch> {
         let (driver, generation, _, guard) = context
             .as_ref()
@@ -23,16 +24,21 @@ impl Engine {
                 "routing session changed"
             );
             let policy = self.policy_of(writer);
-            for member in members {
-                policy.allow_strip(*member)?;
+            for member in std::iter::once(StripId(strip)).chain(members.iter().copied()) {
+                policy.allow_strip(member)?;
                 self.ensure_unlocked(member.0, writer)?;
             }
+            anyhow::ensure!(
+                self.client_policy_revision(writer) == Some(policy_revision),
+                "Input routing access changed"
+            );
             Ok(())
         };
         let patch = self
             .active_drv()
             .patch_target_guarded(StripId(strip), target, source, guard.as_ref(), &check)
             .await?;
+        check(&[]).map_err(|e| anyhow::anyhow!("{e}; routing result uncertain"))?;
         self.apply_inbound(strip, "_preamp_routes_dirty", &ParamValue::Bool(true));
         Ok(patch)
     }
@@ -94,7 +100,13 @@ impl Engine {
         &self,
         context: &Option<(String, u64, String, Option<Value>)>,
         current: &Value,
+        writer: &str,
+        policy_revision: u64,
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.client_policy_revision(writer) == Some(policy_revision),
+            "Input routing access changed"
+        );
         if let Some((driver, epoch, expected, _)) = context {
             anyhow::ensure!(
                 *driver == self.active_driver()
@@ -120,9 +132,13 @@ impl Engine {
         strip: u16,
         target: &str,
         source: Option<(&str, u8)>,
-        policy: &Policy,
         writer: &str,
-    ) -> anyhow::Result<()> {
+    ) -> anyhow::Result<u64> {
+        let policy_revision = self
+            .client_policy_revision(writer)
+            .ok_or_else(|| anyhow::anyhow!("Input routing client disconnected"))?;
+        let policy = self.policy_of(writer);
+        policy.allow_strip(StripId(strip))?;
         let drv = self.active_drv();
         let dest = drv
             .routing_planes()
@@ -157,7 +173,7 @@ impl Engine {
             policy.allow_strip(member)?;
             self.ensure_unlocked(member.0, writer)?;
         }
-        Ok(())
+        Ok(policy_revision)
     }
 
     /// True when the FX cache needs no fill: design racks are in-memory

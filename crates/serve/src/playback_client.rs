@@ -113,6 +113,9 @@ impl PlaybackClient {
                     let prepare = json!({"op":"prepare_playback", "device":device, "root":root, "take_id":take_id, "generation":generation, "output_mask":output_mask, "output_mapping":output_mapping, "manual_session":manual_session});
                     let result =
                         exchange(&mut child, &prepare, "READY", generation, deadline, &flag);
+                    if result.is_err() && child.stop(Instant::now()).is_ok() {
+                        worker_terminated.store(true, Ordering::Release);
+                    }
                     let ok = result.is_ok();
                     if ready_tx.send(result).is_err() || !ok {
                         return Ok(());
@@ -129,6 +132,12 @@ impl PlaybackClient {
                         };
                         if flag.load(Ordering::Acquire) {
                             break;
+                        }
+                        // Recheck on the helper thread, after the async route
+                        // readback. A lost grant cannot block STOPPED cleanup.
+                        if request.state == "PLAYED" && cancellation.cancellation_requested() {
+                            let _ = request.reply.send(Err("Playback cancelled".into()));
+                            continue;
                         }
                         let mut result = exchange(
                             &mut child,

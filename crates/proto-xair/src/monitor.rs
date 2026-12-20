@@ -2,13 +2,18 @@
 use super::*;
 
 impl XAirDriver {
-    /// Clear all solos (`/-action/clearsolo`, fire-and-forget int `1` =
-    /// button press). Monitoring-side only — main LR untouched. The desk
-    /// answers queries on this leaf with int `0` (nothing soloed); the
-    /// trigger semantic itself is UNVERIFIED-ON-RIG (no solo was active to
-    /// clear during the single live fire, 2026-10-18).
+    /// Low-level diagnostic trigger. XR18 firmware 1.20 clears the full
+    /// switch bank, leaving key listen separate. Client writes require
+    /// set_manual_solo_checked and independent bank confirmation.
     pub async fn clear_solo(&self) -> anyhow::Result<()> {
-        self.send_one(addrs::CLEAR_SOLO, OscType::Int(1)).await
+        let _solo = self.target_solo_write.lock().await;
+        let guard = self.session().await?;
+        self.retire_exclusive_solo();
+        guard
+            .as_ref()
+            .unwrap()
+            .send(addrs::CLEAR_SOLO, vec![OscType::Int(1)])
+            .await
     }
 
     /// Live solo bank in ONE query (`/-stat/solosw` int args, 1 per
@@ -35,6 +40,10 @@ impl XAirDriver {
                     .load(std::sync::atomic::Ordering::Acquire)
                     == generation,
             "Solo snapshot session changed"
+        );
+        anyhow::ensure!(
+            !self.has_xr18_profile() || super::exclusive_solo::decode_bank(&reply).is_some(),
+            "Invalid solo switch bank"
         );
         (0..54)
             .filter_map(|i| solo_strip(i, self.model).map(|strip| (i, strip)))
@@ -107,13 +116,20 @@ impl XAirDriver {
     /// indices 16..20; XR18 buses and FX sends use indices 39..48. Main and DCA
     /// writes require the verified target-control path.
     pub(super) async fn driver_set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
+        let _solo = self.target_solo_write.lock().await;
         anyhow::ensure!(
             self.model != addrs::XAirModel::Xr18 || !(30..=34).contains(&strip.0),
             "Main/DCA solo requires guarded target solo"
         );
         let ch = self.solo_index(strip)? + 1;
         let addr = format!("{}/{ch:02}", addrs::SOLO_SW);
-        self.send_one(&addr, OscType::Int(i32::from(soloed))).await
+        let guard = self.session().await?;
+        self.retire_exclusive_solo();
+        guard
+            .as_ref()
+            .unwrap()
+            .send(&addr, vec![OscType::Int(i32::from(soloed))])
+            .await
     }
 
     /// Recheck current coupled members immediately before the UDP write.
@@ -123,6 +139,7 @@ impl XAirDriver {
         soloed: bool,
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        let _solo = self.target_solo_write.lock().await;
         let _dispatch = self.bus_dispatch.read().await;
         anyhow::ensure!(
             self.model != addrs::XAirModel::Xr18 || !(30..=34).contains(&strip.0),
@@ -150,7 +167,9 @@ impl XAirDriver {
                 if !members.contains(&strip) {
                     members.push(strip);
                 }
-                check(&members)
+                check(&members)?;
+                self.retire_exclusive_solo();
+                Ok(())
             })
             .await
     }

@@ -89,6 +89,41 @@ impl Engine {
                     anyhow::bail!("unknown scene {name:?} in show {show:?}");
                 }
             }
+            LibraryAction::DeleteEmptyShow(target) => {
+                // Check the candidate inside the serialized revision guard.
+                // A different client may have captured a scene during review.
+                let name = clean_name(&target.show, "show")?;
+                anyhow::ensure!(name == target.show, "invalid show name");
+                let mut matches = shows.iter().enumerate().filter(|(_, s)| s.name == name);
+                let Some((index, show)) = matches.next() else {
+                    anyhow::bail!("unknown show");
+                };
+                anyhow::ensure!(matches.next().is_none(), "ambiguous show");
+                anyhow::ensure!(show.scenes.is_empty(), "show contains scenes");
+                shows.remove(index);
+            }
+            LibraryAction::MoveNamed(movement) => {
+                let scenes = &mut shows
+                    .iter_mut()
+                    .find(|s| s.name == movement.show)
+                    .ok_or_else(|| anyhow::anyhow!("unknown show"))?
+                    .scenes;
+                let position = |n: u16, expected: &str| {
+                    usize::from(n)
+                        .checked_sub(1)
+                        .filter(|&i| scenes.get(i).is_some_and(|s| s.name == expected))
+                        .ok_or_else(|| anyhow::anyhow!("scene order changed, refresh the show"))
+                };
+                let from = position(movement.from, &movement.name)?;
+                let to = position(movement.to, &movement.target)?;
+                if from == to {
+                    anyhow::bail!("choose a different scene position");
+                }
+                // Move the whole scene in the candidate. Preserve provider
+                // data, captures and the independent numbered current marker.
+                let scene = scenes.remove(from);
+                scenes.insert(to, scene);
+            }
             LibraryAction::Reset => {
                 numbered.clear();
                 shows.clear();
@@ -138,9 +173,11 @@ impl Engine {
     /// `Err` with disk AND memory untouched.
     pub(super) async fn library_apply_action(
         &self,
+        writer: &str,
         action: &LibraryAction,
     ) -> anyhow::Result<CommitDisposition> {
         let _guard = self.lib_lock.lock().await;
+        self.policy_of(writer).allow_shared_change()?;
         self.ensure_library_writable(action.is_reset())?;
         // r58 P2(2): capture actions bind to one desk session. The pin is
         // sampled under the `sync_state` barrier; a suspended read lane
@@ -155,6 +192,7 @@ impl Engine {
         let (numbered, shows, current) = self.build_library_candidate(action, pin.clone()).await?;
         self.revalidate_candidate_native(action, &pin, &numbered, &shows)
             .await?;
+        self.policy_of(writer).allow_shared_change()?;
         self.commit_with_capture_guard(pin, numbered, shows, current)
             .map_err(|e| anyhow::anyhow!("{e}"))
     }
@@ -215,6 +253,10 @@ impl Engine {
             ));
             return;
         }
+        if let Err(e) = self.policy_of(writer).allow_shared_change() {
+            reject(e.to_string());
+            return;
+        }
         if let Err(e) = self.ensure_library_writable(action.is_reset()) {
             reject(format!("{e:#}"));
             return;
@@ -246,6 +288,10 @@ impl Engine {
             .await
         {
             reject(format!("{error:#}"));
+            return;
+        }
+        if let Err(e) = self.policy_of(writer).allow_shared_change() {
+            reject(e.to_string());
             return;
         }
         match self.commit_with_capture_guard(pin, numbered, shows, current_slot) {

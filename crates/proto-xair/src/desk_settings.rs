@@ -1,5 +1,5 @@
-//! Shared RTA and Monitor detector, decay and solo preferences, read from
-//! the desk as one verified block per family.
+//! Shared desk preferences (RTA detector and decay), read from the desk as
+//! one verified block per family.
 use super::*;
 use openfader_core::destinations::{
     DestinationChoice, DestinationControl, DestinationRange, DestinationValue,
@@ -10,15 +10,43 @@ use std::{
 };
 
 const TIMEOUT: Duration = Duration::from_millis(350);
+// Firmware parameters.txt: 19 logarithmic positions from 0.25 to 16.
+// X AIR Edit labels the decay scale in seconds. The XR18 returns exact
+// 1/18 wire increments and rounds arbitrary floats to a different setting.
+const DECAY_INTERVALS: u8 = 18;
+
+fn decay_choices() -> Vec<DestinationChoice> {
+    (0..=DECAY_INTERVALS)
+        .map(|step| {
+            let value = f32::from(step) / f32::from(DECAY_INTERVALS);
+            let seconds = format!("{:.2}", 0.25 * 64f32.powf(value));
+            DestinationChoice {
+                value,
+                label: format!("{} s", seconds.trim_end_matches('0').trim_end_matches('.')),
+            }
+        })
+        .collect()
+}
+
+/// A stepped value only at one of its exact wire positions.
+fn on_step(steps: &[DestinationChoice], value: f32) -> Option<f32> {
+    let intervals = steps.len().checked_sub(1)? as f32;
+    let step = value * intervals;
+    ((0.0..=1.0).contains(&value) && (step - step.round()).abs() < 0.0001)
+        .then(|| step.round() / intervals)
+}
 
 /// One family of desk preferences addressed by index.
 pub(super) struct SettingsSpec {
     addrs: &'static [&'static str],
     ids: &'static [&'static str],
     labels: &'static [&'static str],
-    /// Indices carried as normalized `0..1` floats; the rest are enums.
+    /// Indices carried as floats; the rest are enums.
     numeric: fn(usize) -> bool,
     choices: fn(usize) -> &'static [&'static str],
+    /// The exact wire positions of a numeric index, if it is stepped.
+    /// A stepped index is presented as choices and rejects other values.
+    steps: fn(usize) -> Option<Vec<DestinationChoice>>,
     /// Unit shown on numeric rows.
     unit: &'static str,
     /// Names a field in capture errors.
@@ -38,6 +66,7 @@ pub(super) static RTA: SettingsSpec = SettingsSpec {
     labels: &["Detector", "Decay"],
     numeric: |i| i == 1,
     choices: |i| if i == 0 { &["Peak", "RMS"] } else { &[] },
+    steps: |i| (i == 1).then(decay_choices),
     unit: "",
     capture_key: |spec, i| spec.addrs[i],
     noun: "RTA",
@@ -46,76 +75,6 @@ pub(super) static RTA: SettingsSpec = SettingsSpec {
     surface: "output_rta",
     description: "Changes the shared mixer RTA settings.",
     capture_poll: Duration::from_millis(2),
-};
-
-pub(super) static MONITOR: SettingsSpec = SettingsSpec {
-    addrs: &[
-        "/config/solo/level",
-        "/config/solo/source",
-        "/config/solo/sourcetrim",
-        "/config/solo/chmode",
-        "/config/solo/busmode",
-        "/config/solo/dim",
-        "/config/solo/mono",
-        "/config/solo/mute",
-        "/config/solo/dimpfl",
-        "/config/solo/dimatt",
-    ],
-    ids: &[
-        "level",
-        "source",
-        "trim",
-        "channel_mode",
-        "bus_mode",
-        "dim",
-        "mono",
-        "mute",
-        "dim_pfl",
-        "dim_gain",
-    ],
-    labels: &[
-        "Monitor level",
-        "Monitor source",
-        "Source trim",
-        "Channel solo",
-        "Bus solo",
-        "Dim",
-        "Mono",
-        "Mute",
-        "Dim on PFL",
-        "Dim gain",
-    ],
-    numeric: |i| matches!(i, 0 | 2 | 9),
-    choices: |i| match i {
-        1 => &[
-            "Off",
-            "LR",
-            "LR PFL",
-            "LR AFL",
-            "Aux",
-            "USB 17/18",
-            "Bus 1",
-            "Bus 2",
-            "Bus 3",
-            "Bus 4",
-            "Bus 5",
-            "Bus 6",
-            "Bus 1/2",
-            "Bus 3/4",
-            "Bus 5/6",
-        ],
-        3 | 4 => &["PFL", "AFL"],
-        5..=8 => &["Off", "On"],
-        _ => &[],
-    },
-    unit: "normalized",
-    capture_key: |spec, i| spec.ids[i],
-    noun: "Monitor",
-    target: "monitor",
-    target_label: "Monitor",
-    surface: "output_monitor",
-    description: "Changes the shared mixer Monitor settings.",
-    capture_poll: Duration::from_millis(10),
 };
 
 pub(super) struct Cache {
@@ -160,7 +119,12 @@ fn decode(spec: &SettingsSpec, index: usize, msg: &OscMessage) -> Option<f32> {
         [OscType::Int(i)] if !numeric && *i >= 0 && (*i as usize) < (spec.choices)(index).len() => {
             Some(*i as f32)
         }
-        [OscType::Float(v)] if numeric && v.is_finite() && (0.0..=1.0).contains(v) => Some(*v),
+        [OscType::Float(v)] if numeric && v.is_finite() && (0.0..=1.0).contains(v) => {
+            match (spec.steps)(index) {
+                Some(steps) => on_step(&steps, *v),
+                None => Some(*v),
+            }
+        }
         _ => None,
     }
 }
@@ -187,15 +151,17 @@ fn controls_from_cache(
             label: spec.labels[i].into(),
             tap_tempo: false,
             gesture: None,
-            choices: (spec.choices)(i)
-                .iter()
-                .enumerate()
-                .map(|(v, label)| DestinationChoice {
-                    value: v as f32,
-                    label: (*label).into(),
-                })
-                .collect(),
-            range: (spec.numeric)(i).then(|| DestinationRange {
+            choices: (spec.steps)(i).unwrap_or_else(|| {
+                (spec.choices)(i)
+                    .iter()
+                    .enumerate()
+                    .map(|(v, label)| DestinationChoice {
+                        value: v as f32,
+                        label: (*label).into(),
+                    })
+                    .collect()
+            }),
+            range: ((spec.numeric)(i) && (spec.steps)(i).is_none()).then(|| DestinationRange {
                 min: 0.,
                 max: 1.,
                 unit: spec.unit.into(),
@@ -214,17 +180,11 @@ fn controls_from_cache(
         .collect()
 }
 impl XAirDriver {
-    fn settings_cache(&self, spec: &SettingsSpec) -> &std::sync::Arc<std::sync::Mutex<Cache>> {
-        match spec.target {
-            "rta" => &self.rta_settings,
-            _ => &self.monitor_settings,
-        }
+    fn settings_cache(&self, _: &SettingsSpec) -> &std::sync::Arc<std::sync::Mutex<Cache>> {
+        &self.rta_settings
     }
-    fn settings_lane(&self, spec: &SettingsSpec) -> &Mutex<()> {
-        match spec.target {
-            "rta" => &self.rta_settings_write,
-            _ => &self.monitor_settings_write,
-        }
+    fn settings_lane(&self, _: &SettingsSpec) -> &Mutex<()> {
+        &self.rta_settings_write
     }
     pub(super) fn start_settings(
         &self,
@@ -282,7 +242,7 @@ impl XAirDriver {
     }
     pub(super) fn setting_controls(&self, spec: &SettingsSpec) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.connected.load(Ordering::Acquire) {
+        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let state = self.settings_cache(spec).lock().unwrap();
@@ -373,7 +333,10 @@ impl XAirDriver {
         let noun = spec.noun;
         let count = spec.addrs.len();
         let cache = self.settings_cache(spec);
-        anyhow::ensure!(target == spec.target, "Unknown {noun} target");
+        anyhow::ensure!(
+            self.has_xr18_profile() && target == spec.target,
+            "{noun} unavailable"
+        );
         let index = spec
             .ids
             .iter()
@@ -384,6 +347,8 @@ impl XAirDriver {
             value.is_finite()
                 && if numeric {
                     (0.0..=1.0).contains(&value)
+                        && (spec.steps)(index)
+                            .is_none_or(|steps| on_step(&steps, value) == Some(value))
                 } else {
                     value.fract() == 0.0
                         && value >= 0.0
@@ -395,6 +360,7 @@ impl XAirDriver {
         let generation = self.connection_generation.load(Ordering::Acquire);
         anyhow::ensure!(
             check()
+                && snapshot.len() == count
                 && self.setting_controls(spec) == snapshot
                 && snapshot[index]
                     .current

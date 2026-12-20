@@ -82,9 +82,7 @@ pub(super) static CHAM: &[FxParamDef] = &[
     p(13, "ERLeft", "ms", "0", "500"),
     p(14, "ERRight", "ms", "0", "500"),
     p(15, "ERLevelL", "%", "0", "100"),
-    // X32 doc prints "Reflection Gain L" twice; cheat-sheet disambiguates
-    // L/R — assignment inferred (notes).
-    q(16, "ERLevelR", "%", "0", "100"),
+    p(16, "ERLevelR", "%", "0", "100"),
 ];
 
 pub(super) static PLAT: &[FxParamDef] = &[
@@ -128,7 +126,7 @@ pub(super) static VRM: &[FxParamDef] = &[
     p(10, "HiCut", "Hz", "200", "20k"),
     p(11, "ERLeft", "ms", "0", "200"),
     p(12, "ERRight", "ms", "0", "200"),
-    e(13, "Freeze", OFF_ON),
+    live(13, "Freeze", OFF_ON),
 ];
 
 pub(super) static GATE: &[FxParamDef] = &[

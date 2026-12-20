@@ -1,3 +1,7 @@
+mod capture_signal;
+pub use capture_signal::CaptureWarning;
+use capture_signal::{InputSignal, LevelHistory};
+
 use crate::{
     monitor::{MonitorConfig, MonitorRuntime, MonitorStatus},
     read_manifest, recover, ChannelLayout, DeviceInfo, TakeManifest, TakeWriter, MAX_CHANNELS,
@@ -135,6 +139,8 @@ pub struct RecorderStatus {
     pub capture_sample_format: Option<String>,
     #[serde(default)]
     pub recording_clock: Option<crate::annotations::RecordingClock>,
+    #[serde(default)]
+    pub capture_warning: Option<CaptureWarning>,
 }
 /// A recorder queue prepared against the live session but not yet committed.
 struct PreparedRecorder {
@@ -154,6 +160,7 @@ struct Recording {
     frames: Arc<AtomicU64>,
     durable_frames: Arc<AtomicU64>,
     peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
+    signal: Arc<InputSignal>,
     channels: usize,
     sample_format: String,
     worker: JoinHandle<io::Result<TakeManifest>>,
@@ -168,6 +175,7 @@ struct CaptureWriter {
     durable_frames: Arc<AtomicU64>,
     clock: Arc<crate::annotations::SampleClock>,
     worker_peaks: Arc<[AtomicU32; MAX_CHANNELS]>,
+    worker_signal: Arc<InputSignal>,
     input_signal: Arc<StreamSignal>,
     waveform_dir: PathBuf,
     rate: u32,
@@ -185,6 +193,7 @@ impl CaptureWriter {
             worker_frames,
             durable_frames,
             worker_peaks,
+            worker_signal,
             input_signal,
             waveform_dir,
             rate,
@@ -205,11 +214,17 @@ impl CaptureWriter {
         let mut batch = Vec::with_capacity(channels * 1024);
         let mut since_checkpoint = 0u64;
         let mut clock_saved = false;
+        let mut history = LevelHistory::default();
         loop {
             if input_signal.failed.load(Ordering::Acquire) {
                 worker_reason.store(3, Ordering::Release);
                 worker_failed.store(true, Ordering::Release);
             }
+            // Observe shutdown before checking the queue. Otherwise a final
+            // callback can enqueue between an empty pop and the stop flag,
+            // leaving those frames out of the take.
+            let stopping =
+                worker_done.load(Ordering::Acquire) || worker_failed.load(Ordering::Acquire);
             while batch.len() < channels * 1024 {
                 match consumer.pop() {
                     Ok(frame) => batch.extend_from_slice(&frame[..channels]),
@@ -249,6 +264,8 @@ impl CaptureWriter {
                         *max = (*max).max(sample.unsigned_abs());
                     }
                 }
+                let peak = maxima[..channels].iter().copied().max().unwrap_or(0);
+                history.publish(&worker_signal, peak, n, rate);
                 for (slot, value) in worker_peaks.iter().zip(maxima) {
                     slot.store((value as f32 / 8_388_608.0).to_bits(), Ordering::Relaxed);
                 }
@@ -274,7 +291,7 @@ impl CaptureWriter {
                     durable_frames.store(worker_frames.load(Ordering::Acquire), Ordering::Release);
                     since_checkpoint = 0;
                 }
-            } else if worker_done.load(Ordering::Acquire) || worker_failed.load(Ordering::Acquire) {
+            } else if stopping {
                 break;
             } else {
                 thread::sleep(Duration::from_millis(2));
@@ -284,6 +301,13 @@ impl CaptureWriter {
             crate::annotations::record_capture_failure(&waveform_dir,"Capture callback, device or recorder failed; audio continuity beyond saved checkpoint is unknown",durable_frames.load(Ordering::Acquire))?;
             writer.checkpoint()?;
             return Err(error("capture interrupted; recover take"));
+        }
+        if worker_frames.load(Ordering::Acquire) == 0 {
+            drop(waveform);
+            crate::live_waveform::discard(&waveform_dir);
+            return Err(error(
+                "No input frames recorded. Check the interface and try again.",
+            ));
         }
         let result = writer.finish();
         match &result {
@@ -719,6 +743,8 @@ impl RecorderService {
                 _ => "capture writer failed; recover take".into(),
             }
         });
+        let healthy = c.filter(|c| !c.failed.load(Ordering::Relaxed));
+        let capture_warning = healthy.and_then(|c| c.signal.warning());
         RecorderStatus {
             selected_device_id: self.selected.clone(),
             selected_take_id: self.take.clone(),
@@ -746,13 +772,16 @@ impl RecorderService {
                     .as_ref()
                     .map_or(0, |p| p.xruns.load(Ordering::Relaxed)),
             live_peaks: match c {
-                // A take reports the writer's batch peaks, as before.
-                Some(c) => (c.frames.load(Ordering::Relaxed) > 0).then(|| {
-                    c.peaks[..c.channels]
-                        .iter()
-                        .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
-                        .collect()
-                }),
+                // A take reports the writer's batch peaks while input flows.
+                Some(c) => (!c.failed.load(Ordering::Relaxed)
+                    && !matches!(capture_warning, Some(CaptureWarning::NoFrames))
+                    && c.frames.load(Ordering::Relaxed) > 0)
+                    .then(|| {
+                        c.peaks[..c.channels]
+                            .iter()
+                            .map(|v| f32::from_bits(v.load(Ordering::Relaxed)))
+                            .collect()
+                    }),
                 // Otherwise a running, healthy input stream (setup metering,
                 // monitoring, or between takes) reports its held peaks.
                 None => self
@@ -772,6 +801,7 @@ impl RecorderService {
                     )
                     .with_committed_frames(c.durable_frames.load(Ordering::Acquire))
             }),
+            capture_warning,
             error: if self
                 .playback
                 .as_ref()
@@ -1178,6 +1208,7 @@ impl RecorderService {
             },
         )?;
         writer.set_capture_sources(&self.capture_sources)?;
+        let signal = Arc::new(InputSignal::new());
         let done = Arc::new(AtomicBool::new(false));
         let failed = Arc::new(AtomicBool::new(false));
         let reason = Arc::new(AtomicU32::new(0));
@@ -1190,6 +1221,7 @@ impl RecorderService {
         let worker_failed = failed.clone();
         let worker_frames = frames.clone();
         let worker_peaks = peaks.clone();
+        let worker_signal = signal.clone();
         let waveform_dir = self.root.join(id);
         let input_signal = self
             .session
@@ -1211,6 +1243,7 @@ impl RecorderService {
                 worker_reason,
                 worker_frames,
                 worker_peaks,
+                worker_signal,
                 input_signal,
                 waveform_dir,
                 rate,
@@ -1219,6 +1252,8 @@ impl RecorderService {
             .run()
         });
         progress("starting_input_stream");
+        // Start the no-frame grace interval at commit, not device preparation.
+        signal.note_input();
         let session = self
             .session
             .as_mut()
@@ -1235,6 +1270,7 @@ impl RecorderService {
                         failed: failed.clone(),
                         reason: reason.clone(),
                         xruns: xruns.clone(),
+                        input: signal.clone(),
                     },
                 )
                 .inspect_err(|_| {
@@ -1260,6 +1296,7 @@ impl RecorderService {
             frames,
             durable_frames,
             peaks,
+            signal,
             channels,
             sample_format,
             worker,
@@ -1454,10 +1491,7 @@ impl RecorderService {
         if self.transport_busy() {
             return Err(error("transport active"));
         }
-        let m = read_manifest(self.root.join(id))?;
-        if !m.complete {
-            return Err(error("take requires recovery"));
-        }
+        let m = crate::transfer::validate_recording(&self.root.join(id))?;
         self.take = Some(id.to_owned());
         self.position = 0;
         self.loop_range = None;
@@ -1686,10 +1720,9 @@ impl RecorderService {
         }
         let id = self.take.as_ref().ok_or_else(|| error("no take loaded"))?;
         let dir = self.root.join(id);
-        let manifest = read_manifest(&dir)?;
-        if !manifest.complete {
-            return Err(error("take requires recovery"));
-        }
+        // Recheck even on resume. A damaged later segment must fail before
+        // a new stream can emit audio from the earlier segments.
+        let manifest = crate::transfer::validate_take(&dir)?;
         // A stopped/paused helper may already have reaped its ended stream.
         // Use the actual take length so replay also works after that cleanup.
         if manifest.frames > 0 && self.position >= manifest.frames {
@@ -1781,19 +1814,26 @@ impl RecorderService {
             }
             thread::sleep(Duration::from_millis(1));
         }
-        if !ready.load(Ordering::Acquire) {
+        let start = if done.load(Ordering::Acquire) {
+            Err(error("playback device failed"))
+        } else if !ready.load(Ordering::Acquire) {
+            Err(error("playback prefetch timed out"))
+        } else {
+            stream.play().map_err(error)
+        };
+        // A device error callback can run before play() reports success.
+        if start.is_err() || done.load(Ordering::Acquire) {
             done.store(true, Ordering::Release);
             drop(stream);
-            return match worker.join() {
-                Ok(Err(e)) => Err(e),
-                _ => Err(error("playback prefetch timed out")),
-            };
-        }
-        if let Err(e) = stream.play() {
-            done.store(true, Ordering::Release);
-            drop(stream);
-            let _ = worker.join();
-            return Err(error(e));
+            let result = worker
+                .join()
+                .map_err(|_| error("playback worker panicked"))?;
+            let failure = result
+                .err()
+                .or_else(|| start.err())
+                .unwrap_or_else(|| error("playback device failed"));
+            self.last_error = Some(failure.to_string());
+            return Err(failure);
         }
         self.paused = true;
         self.last_error = None;
@@ -1920,6 +1960,7 @@ mod tests {
                 worker_reason: Arc::new(AtomicU32::new(0)),
                 worker_frames: Arc::new(AtomicU64::new(0)),
                 worker_peaks: Arc::new(std::array::from_fn(|_| AtomicU32::new(0))),
+                worker_signal: Arc::new(InputSignal::new()),
                 input_signal: input,
                 waveform_dir: dir.clone(),
                 rate: 48000,

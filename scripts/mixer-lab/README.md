@@ -5,6 +5,14 @@ OpenFader engine receives Flutter commands over WebSocket; independent OSC reads
 verify writes, and external OSC writes verify incoming state. Reports establish
 only their listed emulator checks, not physical mixer compatibility.
 
+## Offline inventory
+
+Use `python3 scripts/mixer-lab/lab.py inventory xair x32 dl32s` to export
+disconnected Rust driver declarations without starting Sidecar or contacting
+a desk. The [XR18 work queue](xr18.md) maps features to engine and Flutter
+checks and explains how to record independent evidence. The X Air emulator
+entry remains blocked.
+
 ## Run
 
 Requires Python 3.10+, Git, stable Rust, OpenFader's native build dependencies and

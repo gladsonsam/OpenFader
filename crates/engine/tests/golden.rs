@@ -119,6 +119,7 @@ fn examples() -> Vec<(String, Value)> {
             Event::Caps {
                 factory_processor_presets: Vec::new(),
                 guarded_processor_targets: None,
+                input_link_preview: false,
                 input_processor_guard: false,
                 channel_processing_guard: false,
                 stereo_pairs: Vec::new(),
@@ -179,6 +180,7 @@ fn examples() -> Vec<(String, Value)> {
                         id: "hall".to_string(),
                         label: "Hall".to_string(),
                         params: vec![openfader_engine::protocol::FxParamCaps {
+                            bank: None,
                             position: None,
                             choices: Vec::new(),
                             id: "mix".to_string(),

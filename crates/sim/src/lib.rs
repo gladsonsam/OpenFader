@@ -1442,6 +1442,14 @@ impl SimDriver {
 }
 
 impl MixerDriver for SimDriver {
+    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
+        // The simulator uses the app's design scale (u4law.dart).
+        const SCALE: openfader_core::FaderScale = openfader_core::FaderScale::from_uniform(&[
+            -90., -50., -30., -20., -10., -5., 0., 5., 10.,
+        ]);
+        Ok(SCALE.inverse(db))
+    }
+
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
         self.global_controls()
             .into_iter()

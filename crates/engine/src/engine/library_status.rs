@@ -31,7 +31,7 @@ impl Engine {
         let h = self.lib_health.read().unwrap().clone();
         let bytes =
             local_library::storage_bytes(self.data_dir.as_deref()).unwrap_or_else(|error| {
-                eprintln!("engine: storage accounting unavailable: {error}");
+                openfader_core::diagnostic!("engine: storage accounting unavailable: {error}");
                 None
             });
         local_library::LibraryStatusView {
@@ -53,6 +53,9 @@ impl Engine {
             revision: v.revision,
             error: v.error,
             bytes: v.bytes,
+            move_named: true,
+            delete_empty_show: true,
+            guarded_recall: true,
         }
     }
 

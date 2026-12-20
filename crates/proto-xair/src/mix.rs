@@ -37,6 +37,7 @@ use rosc::OscType;
 /// Pan bounds in the relay's engineering units (firmware map `-100..100`).
 pub const PAN_MIN: f32 = -100.0;
 pub const PAN_MAX: f32 = 100.0;
+pub(super) const PAN_INTERVALS: u16 = 100;
 
 /// Bus sends per channel (firmware `01..n` with `10` on ch; xair-api
 /// `num_bus = 6` on XR18). `aux1..6` map to wire slots `01..06`.
@@ -108,6 +109,66 @@ pub fn wire_to_pan(v: f32) -> anyhow::Result<f32> {
         anyhow::bail!("pan wire value {v} outside 0..=1");
     }
     Ok(PAN_MIN + (PAN_MAX - PAN_MIN) * v)
+}
+
+/// XR18 1.20 truncates an off-grid request when it reaches the mixer.
+/// Snap interactive edits here, before encoding. Raw writes and scene
+/// recall retain their respective continuous and exact-value contracts.
+pub(super) fn nearest_pan(value: f32) -> anyhow::Result<f32> {
+    pan_to_wire(value)?;
+    let step = (PAN_MAX - PAN_MIN) / f32::from(PAN_INTERVALS);
+    Ok(PAN_MIN + ((value - PAN_MIN) / step).round() * step)
+}
+
+/// Remove single-float wire noise without inventing new positions for
+/// clients of the continuous codec. A guarded read still requires a detent.
+pub(super) fn strip_pan(msg: &rosc::OscMessage) -> anyhow::Result<f32> {
+    let [OscType::Float(wire)] = msg.args.as_slice() else {
+        anyhow::bail!("Invalid strip pan readback");
+    };
+    let value = wire_to_pan(*wire)?;
+    let nearest = nearest_pan(value)?;
+    let exact = pan_to_wire(nearest)?;
+    Ok(
+        if *wire == exact || (exact > 0.0 && wire.to_bits().abs_diff(exact.to_bits()) == 1) {
+            nearest
+        } else {
+            value
+        },
+    )
+}
+
+// XR18 1.20, measured on input, return, bus, FX master, DCA and LR.
+// The desk multiplies *in f32*, then truncates, but reports the detent
+// over the full interval count. This is independent of the dB law.
+pub(crate) const FADER_INTERVALS: u16 = 1023;
+const FADER_WRITE_SCALE: f32 = FADER_INTERVALS as f32 + 0.5;
+
+impl crate::XAirDriver {
+    pub fn fader_quantization(&self) -> Option<(u16, f32)> {
+        self.xr18_v120
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then_some((FADER_INTERVALS, FADER_WRITE_SCALE))
+    }
+
+    pub fn strip_fader_matches(&self, id: &str, read: f32, written: f32) -> Option<bool> {
+        if id != "fader" {
+            return None;
+        }
+        let (intervals, scale) = self.fader_quantization()?;
+        if !(0.0..=1.0).contains(&written) || !(0.0..=1.0).contains(&read) {
+            return Some(false);
+        }
+        let detent = (written * scale).trunc() / f32::from(intervals);
+        Some(read == detent || (detent > 0.0 && read.to_bits().abs_diff(detent.to_bits()) == 1))
+    }
+
+    pub fn strip_pan_matches(&self, id: &str, read: f32, written: f32) -> Option<bool> {
+        if id != "pan" || !self.has_xr18_profile() {
+            return None;
+        }
+        Some(nearest_pan(written).is_ok_and(|pan| pan == read))
+    }
 }
 
 /// X-Air fader law (joints at `-60/-30/-10/0`, floor `-90` = `-inf`).

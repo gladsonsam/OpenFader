@@ -19,6 +19,38 @@
 
 use rosc::OscType;
 
+/// XR18 1.20 truncates *bytes* beyond this boundary, including in UTF-8.
+/// Names may be empty and leading and trailing spaces are significant.
+pub(super) const NAME_BYTES: usize = 16;
+
+pub(super) fn validate_name(name: &str) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        name.len() <= NAME_BYTES && !name.chars().any(char::is_control),
+        "Strip name must fit {NAME_BYTES} UTF-8 bytes without control characters"
+    );
+    Ok(())
+}
+
+pub(super) fn name_from_msg(msg: &rosc::OscMessage) -> anyhow::Result<String> {
+    let [OscType::String(name)] = msg.args.as_slice() else {
+        anyhow::bail!("Invalid strip name readback");
+    };
+    Ok(name.clone())
+}
+
+pub(super) fn color_from_msg(msg: &rosc::OscMessage) -> anyhow::Result<i32> {
+    let [OscType::Int(color @ COLOR_MIN..=COLOR_MAX)] = msg.args.as_slice() else {
+        anyhow::bail!("Invalid strip color readback");
+    };
+    Ok(*color)
+}
+
+impl crate::XAirDriver {
+    pub fn strip_swatch_inverted(&self, field: &str, value: f32) -> bool {
+        self.has_xr18_profile() && field == "color" && (8.0..=15.0).contains(&value)
+    }
+}
+
 /// Desk channel-colour bounds (enum `0..=15`, name-bar colour).
 pub const COLOR_MIN: i32 = 0;
 pub const COLOR_MAX: i32 = 15;

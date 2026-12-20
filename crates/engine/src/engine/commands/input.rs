@@ -1,6 +1,7 @@
 //! Input command arms.
 
 use super::*;
+use openfader_core::access::{parameter_level, send_field};
 
 /// Send leaves that resolve through a provider send destination.
 const SEND_LEAVES: [&str; 6] = ["level", "mute", "on", "tap", "pan", "grpon"];
@@ -20,49 +21,62 @@ fn is_assign_field(field: &str) -> bool {
             .is_some_and(|n| n.parse::<u16>().is_ok())
 }
 
-/// Policy gate for one strip affected by a `field` write.
-fn allow_member_write(
-    policy: &Policy,
-    member: StripId,
-    field: &str,
-    pv: &ParamValue,
-) -> anyhow::Result<()> {
-    match (field, pv) {
-        ("fader", ParamValue::Float(v)) => policy.allow_fader(member, *v),
-        ("mute", _) => policy.allow_mute(member),
-        ("name", _) => policy.allow_rename(member),
-        (field, _) if is_assign_field(field) => policy.allow_assign(member),
-        _ => policy.allow_strip(member),
-    }
-}
-
 impl Engine {
-    async fn checked_bus_strip_write(
+    // The immutable policy is captured after this revision. A grant change
+    // (even revoke/regrant) invalidates that snapshot before a provider send.
+    fn check_input_grant(&self, writer: &str, revision: u64) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.client_policy_revision(writer) == Some(revision),
+            "Strip access changed"
+        );
+        Ok(())
+    }
+
+    fn guarded_input_control(&self, driver: &str, ch: u16, field: &str) -> bool {
+        let drv = self.drv(driver);
+        matches!(field, "fader" | "mute")
+            && drv.linked_control(field).is_some()
+            && drv.stereo_pairs().iter().any(|pair| pair.contains(&ch))
+    }
+
+    async fn checked_strip_write(
         &self,
         driver: &str,
         epoch: u64,
         ch: u16,
         field: &str,
         value: ParamValue,
-        writer: &str,
+        (writer, policy, revision): (&str, &Policy, u64),
     ) -> anyhow::Result<bool> {
-        if !self.drv(driver).guarded_bus_writes()
-            || !strip_is_kind(
-                &self.driver_topology(driver),
-                StripKind::Bus,
-                usize::from(ch),
-            )
+        anyhow::ensure!(
+            self.drv(driver).interactive_send_context(StripId(ch), field)?.is_none(),
+            "Reopen the mix and use a reviewed Send master edit."
+        );
+        let input = self.guarded_input_control(driver, ch, field);
+        if !input
+            && (!self.drv(driver).guarded_bus_writes()
+                || !strip_is_kind(
+                    &self.driver_topology(driver),
+                    StripKind::Bus,
+                    usize::from(ch),
+                ))
         {
+            self.check_input_grant(writer, revision)?;
             return Ok(false);
         }
         let check = |members: &[StripId]| {
             anyhow::ensure!(self.session_live(driver, epoch), "mixer session changed");
-            let policy = self.policy_of(writer);
+            if !input {
+                policy.allow_master()?;
+            }
             for member in members {
+                if input {
+                    policy.allow_direct_edit(*member, || self.driver_topology(driver))?;
+                }
                 match (&value, field) {
                     (ParamValue::Float(v), "fader") => policy.allow_fader(*member, *v)?,
                     (_, "mute") => policy.allow_mute(*member)?,
-                    _ => anyhow::bail!("unsupported bus strip write"),
+                    _ => anyhow::bail!("unsupported strip write"),
                 }
                 anyhow::ensure!(
                     self.lock_holder(member.0)
@@ -71,7 +85,7 @@ impl Engine {
                     member.0
                 );
             }
-            Ok(())
+            self.check_input_grant(writer, revision)
         };
         self.drv(driver)
             .set_param_guarded_checked(StripId(ch), field, value.clone(), &BTreeMap::new(), &check)
@@ -79,35 +93,81 @@ impl Engine {
         Ok(true)
     }
 
-    /// Resolve only canonical send fields through the provider's explicit destination.
-    pub(in crate::engine) async fn send_bus_members(
+    /// Query only the provider's coupled leaves, concurrently with the
+    /// addressed control. An unobserved peer receives no synthetic echo.
+    async fn refresh_input_control(
+        &self,
+        session: (&str, u64),
+        ch: u16,
+        field: &str,
+        written: &Value,
+        writer: &str,
+        out: &mut Vec<Event>,
+    ) -> anyhow::Result<Option<Value>> {
+        let current = || {
+            session.0 == self.active_driver()
+                && session.1 == self.connection_gen.load(Ordering::Acquire)
+        };
+        anyhow::ensure!(current(), "mixer session changed");
+        let peers = self.drv(session.0).linked_readbacks(StripId(ch), field);
+        let (primary, reads) = tokio::join!(
+            self.refresh_param(StripId(ch), field, written),
+            futures::future::join_all(
+                peers
+                    .iter()
+                    .map(|(member, id)| { self.refresh_param(*member, id, written) })
+            )
+        );
+        anyhow::ensure!(current(), "mixer session changed");
+        for ((member, field), value) in peers.into_iter().zip(reads) {
+            if let Some(value) = value {
+                out.push(Event::Param {
+                    ch: member.0,
+                    field,
+                    value,
+                    by: Some(writer.to_owned()),
+                    key: self.active_strip_key(member.0),
+                    authority: Some("verified".into()),
+                });
+            }
+        }
+        Ok(primary)
+    }
+
+    /// Include the provider's destination strip and any linked partner. A
+    /// virtual output without a strip in this topology has no strip lock.
+    pub(in crate::engine) async fn send_master_members(
         &self,
         driver: &str,
         field: &str,
     ) -> anyhow::Result<Vec<StripId>> {
-        let field = self.drv(driver).canonical_send_field(field);
-        let Some((slot, _)) = send_slot(&field).filter(|(_, leaf)| SEND_LEAVES.contains(leaf))
-        else {
-            return Ok(Vec::new());
-        };
         let drv = self.drv(driver);
-        let Some(destination) = drv.send_destination(slot) else {
+        let field = drv.canonical_send_field(field);
+        let Some((family, slot, _)) = send_field(&field) else {
             return Ok(Vec::new());
         };
-        if !destination.key.starts_with("bus/") {
-            return Ok(Vec::new());
-        }
         let topology = self.driver_topology(driver);
-        if !topology
-            .iter()
-            .any(|family| family.kind == openfader_core::StripKind::Bus)
-        {
+        let (key, explicit) = match family {
+            "aux" => (openfader_core::strip_key("bus", slot), false),
+            "fx" => (openfader_core::strip_key("fxsnd", slot), false),
+            _ => {
+                let Some(dest) = drv.send_destination(slot) else {
+                    return Ok(Vec::new());
+                };
+                match drv.send_access_master(&dest) {
+                    Some(master) => (master, true),
+                    None => (dest.key, false),
+                }
+            }
+        };
+        let Some(index) = openfader_core::strip_index_for_key(&topology, &key) else {
+            anyhow::ensure!(!explicit, "missing send master {key}");
             return Ok(Vec::new());
-        }
-        let index = openfader_core::strip_index_for_key(&topology, &destination.key)
-            .ok_or_else(|| anyhow::anyhow!("missing send destination {}", destination.key))?;
-        let index = u16::try_from(index)?;
-        drv.control_members(StripId(index), "fader").await
+        };
+        let master = StripId(u16::try_from(index)?);
+        let members = drv.control_members(master, "fader").await?;
+        anyhow::ensure!(members.contains(&master), "incomplete send master scope");
+        Ok(members)
     }
 
     /// Stable output scope is independent of whether outputs occupy strip slots.
@@ -181,19 +241,22 @@ impl Engine {
         value: ParamValue,
         writer: &str,
         out: &mut Vec<Event>,
-        policy: &Policy,
+        (policy, policy_revision): (&Policy, u64),
     ) -> anyhow::Result<Option<Event>> {
         let (field, level, written) = match value {
             ParamValue::Float(v) => ("fader", v, json!(v)),
             ParamValue::Bool(muted) => ("mute", if muted { 1.0 } else { 0.0 }, json!(muted)),
             _ => anyhow::bail!("unsupported strip master control"),
         };
-        let allow = |strip: StripId| match value {
-            ParamValue::Float(v) => policy.allow_fader(strip, v),
-            _ => policy.allow_mute(strip),
-        };
         let driver = self.active_driver();
         let epoch = self.connection_gen.load(Ordering::Acquire);
+        let allow = |strip: StripId| {
+            policy.allow_direct_edit(strip, || self.driver_topology(&driver))?;
+            match value {
+                ParamValue::Float(v) => policy.allow_fader(strip, v),
+                _ => policy.allow_mute(strip),
+            }
+        };
         let ch = self.resolve_strip(ch, key.as_deref())?;
         let target =
             openfader_core::strip_key_for_index(&self.driver_topology(&driver), usize::from(ch));
@@ -235,7 +298,14 @@ impl Engine {
         };
         if !stable_handled
             && !self
-                .checked_bus_strip_write(&driver, epoch, ch, field, value.clone(), writer)
+                .checked_strip_write(
+                    &driver,
+                    epoch,
+                    ch,
+                    field,
+                    value.clone(),
+                    (writer, policy, policy_revision),
+                )
                 .await?
         {
             match value {
@@ -256,7 +326,10 @@ impl Engine {
         // provenance: `verified` when the desk confirmed it, `accepted` when
         // the write landed without readback proof (DL32S always: no echo,
         // no independent query).
-        let (value, authority) = match self.refresh_param(StripId(ch), field, &written).await {
+        let (value, authority) = match self
+            .refresh_input_control((&driver, epoch), ch, field, &written, writer, out)
+            .await?
+        {
             Some(v) => (v, Some("verified".to_string())),
             None => (written, Some("accepted".to_string())),
         };
@@ -278,21 +351,24 @@ impl Engine {
         writer: &str,
         out: &mut Vec<Event>,
         policy: &Policy,
+        policy_revision: u64,
         expected: Option<BTreeMap<String, ParamValue>>,
     ) -> anyhow::Result<Option<Event>> {
+        let check_grant = || self.check_input_grant(writer, policy_revision);
         match cmd {
             Cmd::InputProcessor {
                 request_id,
                 epoch,
                 ch,
                 key,
+                partner,
                 processor,
                 field,
                 value,
                 guard,
             } => Ok(Some(
                 self.apply_input_processor(
-                    request_id, epoch, ch, key, processor, field, value, guard, writer, out,
+                    request_id, epoch, ch, key, partner, processor, field, value, guard, writer, out,
                 )
                 .await,
             )),
@@ -303,7 +379,15 @@ impl Engine {
                 output_relationship,
             } => {
                 let value = ParamValue::Float(value);
-                self.apply_strip_master(ch, key, output_relationship, value, writer, out, policy)
+                self.apply_strip_master(
+                    ch,
+                    key,
+                    output_relationship,
+                    value,
+                    writer,
+                    out,
+                    (policy, policy_revision),
+                )
                     .await
             }
             Cmd::Mute {
@@ -313,7 +397,15 @@ impl Engine {
                 output_relationship,
             } => {
                 let value = ParamValue::Bool(muted);
-                self.apply_strip_master(ch, key, output_relationship, value, writer, out, policy)
+                self.apply_strip_master(
+                    ch,
+                    key,
+                    output_relationship,
+                    value,
+                    writer,
+                    out,
+                    (policy, policy_revision),
+                )
                     .await
             }
             // LR main fader (all drivers via `get_main_fader`; `None` in
@@ -332,6 +424,7 @@ impl Engine {
                 } else {
                     None
                 };
+                check_grant()?;
                 self.drv_set_main(value).await?;
                 if let Some(from) = from {
                     self.offline_note(u16::MAX, "main_fader", from, json!(value))
@@ -356,6 +449,7 @@ impl Engine {
             // master is a shared mix like the bus masters.
             Cmd::MainMute { muted } => {
                 policy.allow_master_mute()?;
+                check_grant()?;
                 self.active_drv().set_main_mute(muted).await?;
                 self.note_writer_activity(writer);
                 // `main` echo (same display-continuity rationale as above).
@@ -374,6 +468,10 @@ impl Engine {
                 let driver = self.active_driver();
                 let epoch = self.connection_gen.load(Ordering::Acquire);
                 let drv = self.drv(&driver);
+                anyhow::ensure!(
+                    drv.clear_solo_scope() != Some("guarded"),
+                    "Solo requires the current guarded switch"
+                );
                 let ch = self.resolve_strip(ch, key.as_deref())?;
                 policy.allow_strip(StripId(ch))?;
                 if let Some(locked) = self.foreign_lock(ch, writer) {
@@ -389,7 +487,7 @@ impl Engine {
                     anyhow::ensure!(self.session_live(&driver, epoch), "mixer session changed");
                     let policy = self.policy_of(writer);
                     for member in members.iter().copied().chain(std::iter::once(StripId(ch))) {
-                        policy.allow_strip(member)?;
+                        policy.allow_direct_edit(member, || drv.topology())?;
                         anyhow::ensure!(
                             self.lock_holder(member.0)
                                 .is_none_or(|holder| holder == writer),
@@ -397,7 +495,7 @@ impl Engine {
                             member.0
                         );
                     }
-                    Ok(())
+                    check_grant()
                 };
                 drv.set_solo_checked(StripId(ch), soloed, &check).await?;
                 check(&[])?;
@@ -457,6 +555,13 @@ impl Engine {
                         "Canonical send field unavailable"
                     );
                 }
+                if let Some(fields) = expected.as_ref() {
+                    self.drv(&driver).validate_live_param_context(&field, fields)?;
+                }
+                anyhow::ensure!(
+                    !self.drv(&driver).guarded_insert_fields().contains(&field.as_str()),
+                    "Insert changes require the current destination control."
+                );
                 let pv = match &value {
                     Value::Number(n) => ParamValue::Float(n.as_f64().unwrap_or(0.0) as f32),
                     Value::Bool(b) => ParamValue::Bool(*b),
@@ -485,24 +590,79 @@ impl Engine {
                         }
                     }
                 }
-                match (&field as &str, &pv) {
-                    ("fader", ParamValue::Float(v)) => {
-                        policy.allow_fader(StripId(ch), *v)?;
-                    }
-                    ("name", _) => {
-                        policy.allow_rename(StripId(ch))?;
-                    }
-                    (field, _) if is_assign_field(field) => {
-                        policy.allow_assign(StripId(ch))?;
-                    }
-                    _ => {
-                        policy.allow_strip(StripId(ch))?;
+                let send = send_field(&field).is_some();
+                let mode = self.drv(&driver).interactive_send_context(StripId(ch), &field)?;
+                let mut expected = expected;
+                if let Some(mode) = &mode {
+                    let fields = expected.as_mut().ok_or_else(|| {
+                        anyhow::anyhow!("Reopen the mix and use a reviewed Send edit.")
+                    })?;
+                    anyhow::ensure!(
+                        fields.remove("mode") == Some(ParamValue::Text(mode.clone()))
+                            && fields.get("epoch") == Some(&ParamValue::Text(generation.to_string())),
+                        "Send mode or effect changed. Reopen the mix."
+                    );
+                    if !send || self.drv(&driver).extra_param_strips(&field).contains(&StripId(ch)) {
+                        fields.remove("epoch");
+                        anyhow::ensure!(
+                            if send {
+                                fields.len() == 1 && fields.contains_key(&field)
+                            } else {
+                                fields.is_empty()
+                            },
+                            "Reopen this route to review the current control."
+                        );
                     }
                 }
+                let assignment = send && self.drv(&driver).send_assignment(&field, &pv, expected.as_ref());
+                if send && self.drv(&driver).send_edit_fields(&field).is_some() {
+                    if let Some(fields) = expected.as_ref().filter(|fields| {
+                        ["epoch", "members", "linked", "paired"].iter().any(|id| fields.contains_key(*id))
+                    }) {
+                        anyhow::ensure!(
+                            fields.get("epoch") == Some(&ParamValue::Text(generation.to_string()))
+                                && (fields.len() == 2 && fields.contains_key("members")
+                                    || fields.len() == 3 && fields.contains_key("linked") && fields.contains_key("paired")),
+                            "Send context changed. Reopen the control."
+                        );
+                    }
+                }
+                let send_topology = send.then(|| self.driver_topology(&driver));
+                let level =
+                    parameter_level(&field, &pv, |db| self.drv(&driver).send_level_position(db))?;
+                let authorize = |policy: &Policy, member: StripId| {
+                    if !send || member.0 == ch {
+                        policy.allow_direct_edit(member, || self.driver_topology(&driver))?;
+                    } else if send_topology.as_ref().is_some_and(|topology| {
+                        topology.iter().any(|family| {
+                            family.kind == openfader_core::StripKind::Main
+                                && family.contains(usize::from(member.0))
+                        })
+                    }) {
+                        policy.allow_master()?;
+                    }
+                    if let Some(level) = level {
+                        return policy.allow_fader(member, level);
+                    }
+                    if assignment {
+                        return policy.allow_assign(member);
+                    }
+                    match field.as_str() {
+                        "name" => policy.allow_rename(member),
+                        "mute" => policy.allow_mute(member),
+                        id if is_assign_field(id) => policy.allow_assign(member),
+                        _ => policy.allow_strip(member),
+                    }
+                };
+                authorize(policy, StripId(ch))?;
                 if let Some(locked) = self.foreign_lock(ch, writer) {
                     return Ok(Some(locked));
                 }
                 if field == "link" {
+                    anyhow::ensure!(
+                        !self.active_drv().input_link_preview(),
+                        "Review the stereo pair before changing its link"
+                    );
                     let linked = match pv {
                         ParamValue::Bool(value) => value,
                         _ => anyhow::bail!("stereo link requires a boolean"),
@@ -542,13 +702,12 @@ impl Engine {
                                 members == [StripId(pair[0]), StripId(pair[1])],
                                 "stereo link topology changed"
                             );
-                            let current_policy = self.policy_of(writer);
                             for member in members {
-                                current_policy.allow_strip(*member)?;
-                                current_policy.allow_assign(*member)?;
+                                policy.allow_strip(*member)?;
+                                policy.allow_assign(*member)?;
                                 if linked {
-                                    current_policy.allow_rename(*member)?;
-                                    current_policy.allow_fader(*member, 1.0)?;
+                                    policy.allow_rename(*member)?;
+                                    policy.allow_fader(*member, 1.0)?;
                                 }
                                 anyhow::ensure!(
                                     self.lock_holder(member.0)
@@ -557,7 +716,7 @@ impl Engine {
                                     member.0
                                 );
                             }
-                            Ok(())
+                            check_grant()
                         };
                         check(&[StripId(pair[0]), StripId(pair[1])])?;
                         self.drv(&driver)
@@ -579,6 +738,7 @@ impl Engine {
                             })
                             .collect()
                     } else {
+                        check_grant()?;
                         self.active_drv()
                             .set_stereo_link(StripId(ch), linked)
                             .await?
@@ -602,68 +762,128 @@ impl Engine {
                     self.push_state_with_by(writer, out).await;
                     return Ok(None);
                 }
-                for member in self
-                    .active_drv()
-                    .control_members(StripId(ch), &field)
-                    .await?
-                {
-                    allow_member_write(policy, member, &field, &pv)?;
+                let live_preamp = self.drv(&driver).live_preamp_guard(&field);
+                let live_gain = live_preamp.is_some() && field == "gain";
+                let gain_locks = live_gain.then(|| super::mix_copy::ReviewedLocks::capture(self));
+                if let Some(guard) = live_preamp {
+                    anyhow::ensure!(
+                        self.link.read().unwrap().state != "reconnecting",
+                        "Preamp unavailable while reconnecting"
+                    );
+                    anyhow::ensure!(
+                        expected.as_ref().is_some_and(|fields| {
+                            fields.contains_key(guard) && fields.contains_key(&field)
+                        }),
+                        "Reopen the preamp control to capture its current scope and value"
+                    );
+                }
+                let linked_edit = !self.drv(&driver).linked_edit_fields(&field).is_empty();
+                let source_members = if linked_edit {
+                    anyhow::ensure!(
+                        expected.as_ref().is_some_and(|fields| {
+                            (fields.len() == 3
+                                || (fields.len() == 4 && fields.contains_key("coedit")
+                                    && !self.drv(&driver).linked_edit_group(&field).is_empty()))
+                                && fields.get("epoch") == Some(&ParamValue::Text(generation.to_string()))
+                                && fields.contains_key("link")
+                                && fields.contains_key("members")
+                        }),
+                        "Reopen this control to capture the current participants"
+                    );
+                    // The provider checks the actual participants using fresh
+                    // link policy and readback under the dispatch guard.
+                    vec![StripId(ch)]
+                } else {
+                    self.drv(&driver).control_members(StripId(ch), &field).await?
+                };
+                for &member in &source_members {
+                    authorize(policy, member)?;
                     if let Some(locked) = self.foreign_lock(member.0, writer) {
                         return Ok(Some(locked));
                     }
                 }
-                let send_members = self.send_bus_members(&driver, &field).await?;
+                let send_members = self.send_master_members(&driver, &field).await?;
                 self.check_send_output_scope(&driver, &send_scope, writer)?;
                 let stable_send = send_scope.as_ref().is_some_and(|(_, r, _)| r.is_some());
+                let guarded_send = send && self.drv(&driver).guarded_send_writes();
+                anyhow::ensure!(
+                    !guarded_send || !send_members.is_empty() || stable_send,
+                    "send destination unavailable"
+                );
                 anyhow::ensure!(
                     self.session_live(&driver, generation),
                     "mixer session changed"
                 );
                 for member in &send_members {
-                    self.policy_of(writer).allow_strip(*member)?;
+                    authorize(policy, *member)?;
                     if let Some(locked) = self.foreign_lock(member.0, writer) {
                         return Ok(Some(locked));
                     }
                 }
-                let is_guarded_bus = self.drv(&driver).guarded_bus_writes()
-                    && strip_is_kind(
-                        &self.driver_topology(&driver),
-                        StripKind::Bus,
-                        usize::from(ch),
-                    );
+                let is_guarded_strip = mode.is_some()
+                    || self.guarded_input_control(&driver, ch, &field)
+                    || self.drv(&driver).guarded_bus_writes()
+                        && strip_is_kind(
+                            &self.driver_topology(&driver),
+                            StripKind::Bus,
+                            usize::from(ch),
+                        );
                 anyhow::ensure!(
                     !stable_send || self.drv(&driver).guarded_send_writes(),
                     "Guarded output send dispatch unavailable"
                 );
+                let mut gain_receipt = None;
                 let from = self.offline_from(StripId(ch), &field).await;
-                if expected.is_some()
-                    || (self.drv(&driver).guarded_send_writes()
-                        && (!send_members.is_empty() || stable_send))
-                    || is_guarded_bus
-                {
+                if expected.is_some() || send || stable_send || is_guarded_strip {
                     let empty = BTreeMap::new();
                     let expected = expected.as_ref().unwrap_or(&empty);
                     let drv = self.drv(&driver);
+                    let sources = if send { source_members.as_slice() } else { &[] };
                     let check = |members: &[StripId]| -> anyhow::Result<()> {
                         anyhow::ensure!(
-                            self.session_live(&driver, generation),
+                            ((live_preamp.is_none() && !linked_edit && mode.is_none())
+                                || self.link.read().unwrap().state != "reconnecting")
+                                && self.session_live(&driver, generation),
                             "mixer session changed"
                         );
                         self.check_send_output_scope(&driver, &send_scope, writer)?;
-                        let current_policy = self.policy_of(writer);
+                        if mode.is_some() {
+                            anyhow::ensure!(
+                                drv.interactive_send_context(StripId(ch), &field)? == mode,
+                                "Send mode or effect changed. Reopen the mix."
+                            );
+                        }
                         // Always protect the source, including providers whose callback
                         // reports only additional linked members.
-                        for member in members.iter().chain(std::iter::once(&StripId(ch))) {
-                            allow_member_write(&current_policy, *member, &field, &pv)?;
-                            self.ensure_unlocked(member.0, writer)?;
+                        for member in members
+                            .iter()
+                            .chain(sources)
+                            .chain(&send_members)
+                            .chain(std::iter::once(&StripId(ch)))
+                        {
+                            authorize(policy, *member)?;
+                            if let Some(locks) = &gain_locks {
+                                let key = self.active_strip_key(member.0)
+                                    .ok_or_else(|| anyhow::anyhow!("Gain member unavailable"))?;
+                                locks.check(self, writer, *member, &key)?;
+                            } else {
+                                self.ensure_unlocked(member.0, writer)?;
+                            }
                         }
-                        Ok(())
+                        check_grant()
                     };
-                    if (self.drv(&driver).guarded_preamp_writes()
+                    if send {
+                        check(&[StripId(ch)])?;
+                    }
+                    if live_gain {
+                        gain_receipt = drv.write_live_gain(StripId(ch), pv.clone(), expected, &check).await?;
+                        check(&[StripId(ch)])?;
+                    } else if live_preamp.is_some() || linked_edit
+                        || (self.drv(&driver).guarded_preamp_writes()
                         && matches!(field.as_str(), "gain" | "phantom"))
-                        || (self.drv(&driver).guarded_send_writes()
-                            && (!send_members.is_empty() || stable_send))
-                        || is_guarded_bus
+                        || guarded_send
+                        || stable_send
+                        || is_guarded_strip
                     {
                         drv.set_param_guarded_checked(
                             StripId(ch),
@@ -673,11 +893,15 @@ impl Engine {
                             &check,
                         )
                         .await?;
+                    } else if send && expected.is_empty() {
+                        self.drv_set_param(StripId(ch), &field, pv).await?;
                     } else {
+                        check_grant()?;
                         drv.set_param_guarded(StripId(ch), &field, pv, expected)
                             .await?;
                     }
                 } else {
+                    check_grant()?;
                     self.drv_set_param(StripId(ch), &field, pv).await?;
                 }
                 self.note_writer_activity(writer);
@@ -689,7 +913,38 @@ impl Engine {
                 // rides along (`verified` on desk agreement, `accepted`
                 // otherwise); frontends must not count `accepted` as recall
                 // confirmation.
-                let refreshed = self.refresh_param(StripId(ch), &field, &value).await;
+                let refreshed = if let Some((started, observed)) = gain_receipt {
+                    // Do not re-resolve a physical head by channel after releasing
+                    // the provider's guard. A later conflicting desk value wins.
+                    anyhow::ensure!(
+                        observed == json_to_param_value(&value)? && started <= Instant::now(),
+                        "Gain receipt changed. Check the mixer."
+                    );
+                    self.apply_received(ch, &field, &observed, started, None);
+                    let sync = self.sync_state.lock().unwrap();
+                    let current = sync.received.get(&(ch, field.clone()));
+                    let cache = self.param_cache.read().unwrap();
+                    (started >= sync.epoch && current.is_some_and(|(time, _)| *time >= started))
+                        .then(|| param_value_json(&observed))
+                        .filter(|v| cache.get(&ch).and_then(|row| row.get(&field)) == Some(v))
+                } else {
+                    self.refresh_input_control((&driver, generation), ch, &field, &value, writer, out)
+                        .await?
+                };
+                if live_preamp.is_some() {
+                    anyhow::ensure!(
+                        refreshed.is_some()
+                            && self.active_driver() == driver
+                            && self.connection_gen.load(Ordering::Acquire) == generation,
+                        "Preamp sent but the channel readback changed. Check the mixer."
+                    );
+                }
+                if linked_edit {
+                    anyhow::ensure!(
+                        refreshed.is_some(),
+                        "Edit sent but the control readback changed. Check the mixer."
+                    );
+                }
                 let (value, authority) = match refreshed {
                     Some(v) => (v, Some("verified".to_string())),
                     None => (value, Some("accepted".to_string())),
@@ -718,6 +973,10 @@ impl Engine {
             // solosw broadcasts.)
             Cmd::ClearSolo => {
                 let drv = self.active_drv();
+                anyhow::ensure!(
+                    drv.clear_solo_scope() != Some("guarded"),
+                    "Clear all solos requires the reviewed bank"
+                );
                 if drv.clear_solo_scope() == Some("advertised") {
                     return self.clear_advertised_solos(writer, out).await;
                 }
@@ -729,11 +988,12 @@ impl Engine {
                 };
                 // Check the complete affected bank before the bulk provider write.
                 for ch in 0..count as u16 {
-                    policy.allow_strip(StripId(ch))?;
+                    policy.allow_direct_edit(StripId(ch), || drv.topology())?;
                     if let Some(locked) = self.foreign_lock(ch, writer) {
                         return Ok(Some(locked));
                     }
                 }
+                check_grant()?;
                 drv.clear_solo().await?;
                 let cleared: Vec<u16> = {
                     let mut sync = self.sync_state.lock().unwrap();
