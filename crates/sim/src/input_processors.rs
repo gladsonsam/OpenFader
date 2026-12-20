@@ -1,5 +1,5 @@
 use super::*;
-use openfader_core::input_processors::{domain, member, value, writable};
+use openfader_core::input_processors::{member, segmented_domain, value, writable};
 use serde_json::{json, Value};
 impl SimDriver {
     pub(super) fn guarded_input_processor(
@@ -51,7 +51,7 @@ impl SimDriver {
             }
             let rows = ids.iter().map(|id| Ok(json!({"id":id,"value":value(params[i].get(*id).ok_or_else(|| anyhow::anyhow!("Input value unavailable"))?)}))).collect::<anyhow::Result<Vec<_>>>()?;
             Ok(
-                json!({"provider":"sim","generation":self.processor_generation.load(Ordering::Acquire),"ch":i,"processor":processor,"domain":domain(&ids),"revision":self.processor_revision.load(Ordering::Acquire),"rows":rows,"links":links}),
+                json!({"provider":"sim","generation":self.processor_generation.load(Ordering::Acquire),"ch":i,"processor":processor,"domain":segmented_domain(processor, &ids),"revision":self.processor_revision.load(Ordering::Acquire),"rows":rows,"links":links}),
             )
         };
         check()?;

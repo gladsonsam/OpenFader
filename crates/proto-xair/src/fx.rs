@@ -7,6 +7,7 @@ use openfader_core::fx::{FX_PARAM_COUNT, FX_SLOT_MAX, FX_SLOT_MIN};
 use rosc::OscType;
 
 mod catalogue;
+mod defaults;
 mod definitions;
 mod delay_modulation;
 mod display;
@@ -16,7 +17,11 @@ mod reverb;
 mod tap;
 mod wire;
 
-pub use catalogue::{fx_effect_full_name, fx_effect_name, fx_param_count, fx_param_def};
+pub(crate) use catalogue::fx_link_offset;
+pub use catalogue::{
+    fx_editor_bank, fx_effect_full_name, fx_effect_name, fx_param_count, fx_param_def,
+};
+pub use defaults::fx_default_value;
 use definitions::*;
 pub use definitions::{FxParamDef, GEQ_BANDS};
 use delay_modulation::*;

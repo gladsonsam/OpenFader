@@ -364,13 +364,15 @@ mod server_discovery_tests {
             scanner: Some(Arc::new(ServerScanner { fail: false })),
             ..Default::default()
         });
+        // Commands are accepted only from an attached client.
+        let client = engine.attach(None).await;
         let mut out = Vec::new();
         let reply = engine
             .apply(
                 Cmd::DiscoverDevices {
                     request_id: "request-7".into(),
                 },
-                "fixture",
+                &client.id,
                 &mut out,
             )
             .await
@@ -397,13 +399,15 @@ mod server_discovery_tests {
             scanner: Some(Arc::new(ServerScanner { fail: true })),
             ..Default::default()
         });
+        // Commands are accepted only from an attached client.
+        let client = engine.attach(None).await;
         let mut out = Vec::new();
         let reply = engine
             .apply(
                 Cmd::DiscoverDevices {
                     request_id: "failed-server-transport".into(),
                 },
-                "fixture",
+                &client.id,
                 &mut out,
             )
             .await

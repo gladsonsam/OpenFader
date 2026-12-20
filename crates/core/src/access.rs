@@ -18,6 +18,40 @@ use crate::{MixerDriver, MixerInfo, MixerSnapshot, ParamValue, StripId};
 /// +10..−60 dB fader scale (see [`db_to_unity_approx`]).
 pub const MUSICIAN_MAX_FADER: f32 = 0.714;
 
+/// Canonical v2 sends and the v1 aux/FX ids in the shared parameter catalogue.
+pub fn send_field(field: &str) -> Option<(&str, u16, &str)> {
+    let (head, leaf) = field.split_once('_')?;
+    let family = ["send", "aux", "fx"]
+        .into_iter()
+        .find(|&prefix| head.starts_with(prefix))?;
+    let number = head[family.len()..].parse().ok()?;
+    let recognized = match family {
+        "send" => matches!(leaf, "level" | "pan" | "tap" | "grpon" | "on" | "pre"),
+        "aux" | "fx" => matches!(leaf, "level" | "mute" | "pan"),
+        _ => false,
+    };
+    (number != 0 && recognized).then_some((family, number, leaf))
+}
+
+/// A send is in engineering dB. Compare it against the same ceiling as a
+/// normalized strip fader, after the provider's conversion and quantization.
+pub fn parameter_level(
+    field: &str,
+    value: &ParamValue,
+    send_position: impl FnOnce(f32) -> anyhow::Result<f32>,
+) -> anyhow::Result<Option<f32>> {
+    let send = matches!(send_field(field), Some((_, _, "level")));
+    if !send && field != "fader" {
+        return Ok(None);
+    }
+    let ParamValue::Float(level) = *value else {
+        anyhow::bail!("level must be numeric");
+    };
+    anyhow::ensure!(level.is_finite(), "level must be finite");
+    let position = if send { send_position(level)? } else { level };
+    crate::validate_fader(position).map(Some)
+}
+
 /// Approximate dB (−60..+10) to unity-gain 0..1 mapping (linear in dB).
 /// Drivers with exact dB tables refine this; the musician cap uses it.
 pub fn db_to_unity_approx(db: f32) -> f32 {
@@ -105,6 +139,28 @@ impl Policy {
         Ok(())
     }
 
+    /// Being allowed to feed a destination does not grant access to the
+    /// master itself. Resolve direct controls against the live topology,
+    /// including when a master is addressed via an ordinary strip command.
+    pub fn allow_direct_edit(
+        &self,
+        strip: StripId,
+        topology: impl FnOnce() -> Vec<crate::StripFamily>,
+    ) -> anyhow::Result<()> {
+        self.allow_strip(strip)?;
+        if !self.allow_main {
+            let families = topology();
+            let kind = families
+                .iter()
+                .find(|family| family.contains(usize::from(strip.0)))
+                .map(|family| family.kind);
+            if !matches!(kind, Some(crate::StripKind::In | crate::StripKind::Ret)) {
+                self.allow_master()?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn allow_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         self.allow_strip(strip)?;
         self.check_level(value)
@@ -127,6 +183,22 @@ impl Policy {
             anyhow::bail!("role {:?}: main LR is blocked", self.role);
         }
         self.check_level(value)
+    }
+
+    /// Replacing a shared session or mutating its scene library can affect
+    /// every strip, including controls outside a personal mix.
+    pub fn allow_shared_change(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            matches!(self.role, Role::Admin | Role::Engineer)
+                && self.allowed_strips.is_none()
+                && self.allow_main
+                && self.allow_recall
+                && self.allow_rename
+                && self.max_fader == 1.0,
+            "role {:?}: shared mixer and library changes are blocked",
+            self.role
+        );
+        Ok(())
     }
 
     pub fn allow_recall(&self) -> anyhow::Result<()> {
@@ -203,6 +275,33 @@ impl<'a, D: MixerDriver> CheckedDriver<'a, D> {
         }
         Ok(())
     }
+
+    async fn check_edit(
+        &self,
+        strip: StripId,
+        field: &str,
+        value: &ParamValue,
+    ) -> anyhow::Result<()> {
+        let level = parameter_level(field, value, |db| self.inner.send_level_position(db))?;
+        let check = |id| {
+            self.policy
+                .allow_direct_edit(id, || self.inner.topology())?;
+            if let Some(level) = level {
+                self.policy.allow_fader(id, level)?;
+            }
+            match field {
+                "name" => self.policy.allow_rename(id),
+                "lr_assign" | "link" => self.policy.allow_assign(id),
+                id_field if id_field.starts_with("dca") => self.policy.allow_assign(id),
+                _ => Ok(()),
+            }
+        };
+        check(strip)?;
+        for member in self.inner.control_members(strip, field).await? {
+            check(member)?;
+        }
+        Ok(())
+    }
 }
 
 impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
@@ -237,6 +336,9 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
         anyhow::ensure!(allowed(), "Native console edits require full mixer access");
         self.inner.console_control_write(request, &allowed).await
     }
+    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
+        self.inner.send_level_position(db)
+    }
     fn name(&self) -> &'static str {
         self.inner.name()
     }
@@ -258,7 +360,8 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
         expected: Option<&serde_json::Value>,
         check: crate::input_processors::RecallCheck<'_>,
     ) -> anyhow::Result<serde_json::Value> {
-        self.policy.allow_strip(strip)?;
+        self.policy
+            .allow_direct_edit(strip, || self.inner.topology())?;
         for partner in self
             .inner
             .stereo_pairs()
@@ -395,6 +498,14 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
         self.inner.channel_count()
     }
 
+    fn topology(&self) -> Vec<crate::StripFamily> {
+        self.inner.topology()
+    }
+
+    fn strip_count(&self) -> usize {
+        self.inner.strip_count()
+    }
+
     async fn disconnect(&self) -> anyhow::Result<()> {
         self.inner.disconnect().await
     }
@@ -412,7 +523,8 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
     }
 
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        self.policy.allow_fader(strip, value)?;
+        self.check_edit(strip, "fader", &ParamValue::Float(value))
+            .await?;
         self.inner.set_fader(strip, value).await
     }
 
@@ -421,7 +533,8 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
     }
 
     async fn set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        self.policy.allow_mute(strip)?;
+        self.check_edit(strip, "mute", &ParamValue::Bool(muted))
+            .await?;
         self.inner.set_mute(strip, muted).await
     }
 
@@ -430,7 +543,8 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
     }
 
     async fn set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
-        self.policy.allow_rename(strip)?;
+        self.check_edit(strip, "name", &ParamValue::Text(name.to_owned()))
+            .await?;
         self.inner.set_name(strip, name).await
     }
 
@@ -439,8 +553,7 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
     }
 
     async fn set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
-        // Buses are shared mixes, adjustable within the role fader cap.
-        self.policy.check_level(value)?;
+        self.policy.allow_master_fader(value)?;
         self.inner.set_bus_fader(bus, value).await
     }
 
@@ -560,7 +673,8 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
     }
 
     async fn set_solo(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
-        self.policy.allow_strip(strip)?;
+        self.check_edit(strip, "solo", &ParamValue::Bool(soloed))
+            .await?;
         self.inner.set_solo(strip, soloed).await
     }
 
@@ -574,12 +688,7 @@ impl<D: MixerDriver + Sync> MixerDriver for CheckedDriver<'_, D> {
         param: &str,
         value: ParamValue,
     ) -> anyhow::Result<()> {
-        self.policy.allow_strip(strip)?;
-        match (param, &value) {
-            ("fader", ParamValue::Float(v)) => self.policy.allow_fader(strip, *v)?,
-            ("name", _) => self.policy.allow_rename(strip)?,
-            _ => {}
-        }
+        self.check_edit(strip, param, &value).await?;
         self.inner.set_param(strip, param, value).await
     }
 

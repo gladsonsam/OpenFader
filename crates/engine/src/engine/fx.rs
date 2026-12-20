@@ -23,6 +23,7 @@ impl Engine {
                         .params
                         .iter()
                         .map(|p| crate::protocol::FxParamCaps {
+                            bank: None,
                             position: None,
                             choices: Vec::new(),
                             id: p.id.to_string(),
@@ -54,28 +55,35 @@ impl Engine {
     }
 
     pub(super) fn fx_message_cached(&self) -> Event {
-        let levels = self.active_drv().poll_meters().levels;
-        let design = self.active_drv().fx_flavor() == FxFlavor::Design;
+        let epoch = self.connection_gen.load(Ordering::Acquire);
+        let drv = self.active_drv();
+        let mut returns = drv.fx_return_meters();
+        let suspended = self.reads_suspended.load(Ordering::Acquire);
         let slots = self
             .fx_cache
             .read()
             .unwrap()
             .iter()
             .map(|s| {
-                let level = if design {
-                    let idx = 56 + ((s.slot as usize - 1) % 4);
-                    levels.get(idx).copied().filter(|level| level.is_finite())
-                } else {
-                    None
+                let (ret_label, return_meter, level) = match returns.remove(&s.slot) {
+                    Some(meter) => (meter.label, Some(meter.key), meter.level),
+                    None => (String::new(), None, None),
+                };
+                let (fx_type, params, guard) = match drv.fx_edit_view(s.slot, epoch) {
+                    Some(view) => (view.algorithm, view.params, Some(view.guard)),
+                    None => (s.fx_type.clone(), s.params.clone(), None),
                 };
                 FxSlotState {
                     slot: s.slot,
-                    fx_type: s.fx_type.clone(),
+                    guard,
+                    fx_type,
                     on: s.on,
                     bypass: s.bypass,
-                    ret_label: format!("Ret {}/{}", 2 * s.slot - 1, 2 * s.slot),
-                    level,
-                    params: s.params.clone(),
+                    ret_label,
+                    return_meter,
+                    control_target: drv.fx_control_target(s.slot),
+                    level: level.filter(|v| !suspended && (0.0..=1.0).contains(v)),
+                    params,
                 }
             })
             .collect();
@@ -90,6 +98,14 @@ impl Engine {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let drv = self.active_drv();
             for slot in 1..=drv.fx_slot_count() as u8 {
+                if self.connection_gen.load(Ordering::Acquire) != generation {
+                    return;
+                }
+                if self.writes_in_flight.load(Ordering::Relaxed) == 0
+                    && drv.repair_fx_slot(slot).await
+                {
+                    continue;
+                }
                 let started = Instant::now();
                 let Some(effect) = drv.fx_type_index(slot).await else {
                     continue;
@@ -320,6 +336,10 @@ impl Engine {
         let n = self.fx_cursor.fetch_add(1, Ordering::Relaxed) as usize;
         let slot = (n % count) as u8 + 1;
         let drv = self.active_drv();
+        if drv.repair_fx_slot(slot).await || self.connection_gen.load(Ordering::Acquire) != generation
+        {
+            return;
+        }
         let started = Instant::now();
         let Some(effect) = drv.fx_type_index(slot).await else {
             return;
@@ -372,13 +392,7 @@ impl Engine {
         }
     }
 
-    /// Apply saved FX to the pinned provider; a failed row is never success.
-    pub(super) async fn recall_fx(
-        &self,
-        fx: &[StoredFx],
-        drv: &dyn DynDriver,
-        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<()> {
+    pub(super) fn validate_scene_fx(fx: &[StoredFx], drv: &dyn DynDriver) -> anyhow::Result<()> {
         for row in fx {
             if let Some(insert) = &row.insert {
                 if insert.provider == drv.name() {
@@ -395,8 +409,36 @@ impl Engine {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Keep the preflight decision pinned through the rack phase. Never
+    /// fall back to a raw writer if a provider loses its guarded profile.
+    pub(super) async fn recall_fx(
+        &self,
+        fx: &[StoredFx],
+        drv: &dyn DynDriver,
+        review: &crate::drivers::SceneInsertReview,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
         for row in fx {
             check()?;
+            if !review.rack.is_empty() || drv.guarded_scene_fx() {
+                let guard = review
+                    .rack
+                    .get(&row.slot)
+                    .ok_or_else(|| anyhow::anyhow!("FX scene review unavailable"))?;
+                drv.apply_reviewed_scene_fx(row, guard, check)
+                    .await
+                    .map_err(|error| {
+                        anyhow::anyhow!(
+                            "FX {} recall stopped. Mixer may be partly changed. {error}",
+                            row.slot
+                        )
+                    })?;
+                check()?;
+                continue;
+            }
             drv.fx_apply_row(row.slot, &row.fx_type, row.on, row.bypass, &row.params)
                 .await?;
             check()?;

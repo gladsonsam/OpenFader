@@ -488,6 +488,11 @@ pub(super) struct SyncState {
     pub(super) revision: u64,
     pub(super) received: HashMap<(u16, String), (Instant, u64)>,
     pub(super) typed: BTreeMap<String, Event>,
+    pub(super) master_recovery: Option<super::master_recovery::MasterRecovery>,
+    pub(super) destination_controls: Vec<openfader_core::destinations::DestinationControl>,
+    pub(super) destination_sample: Option<Instant>,
+    pub(super) destination_refresh: bool,
+    pub(super) destination_extras: Option<serde_json::Value>,
 }
 impl Default for SyncState {
     fn default() -> Self {
@@ -496,6 +501,11 @@ impl Default for SyncState {
             revision: 0,
             received: HashMap::new(),
             typed: BTreeMap::new(),
+            master_recovery: None,
+            destination_controls: Vec::new(),
+            destination_sample: None,
+            destination_refresh: false,
+            destination_extras: None,
         }
     }
 }
@@ -510,17 +520,14 @@ pub(super) struct FxSlotRt {
     pub(super) params: BTreeMap<String, f32>,
 }
 
-/// R2 offline-editing state: while `active`, param writes land on the
-/// offline (sim) model and every write is recorded as a change; after a
-/// reconnect with pending changes the engine emits `offline_diff` and
-/// waits for `offline_push {confirm:true}` (or `offline_discard`).
+/// The selected model is a label. Only the original editor has these values.
+/// A device review must establish its own identity, baseline and receipts.
 #[derive(Clone, Debug, Default)]
 pub struct OfflineState {
     pub active: bool,
-    pub model: String,
-    pub prev_driver: String,
     pub changes: Vec<OfflineChange>,
-    pub pending_push: bool,
+    pub(super) draft: Option<offline::Draft>,
+    pub(super) review: Option<offline::Review>,
 }
 
 /// R2 link state behind the `link` event.

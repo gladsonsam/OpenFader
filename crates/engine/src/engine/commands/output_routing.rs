@@ -29,6 +29,9 @@ impl Engine {
         if !dest.output {
             return Ok(false);
         }
+        let policy_revision = self
+            .client_policy_revision(writer)
+            .ok_or_else(|| anyhow::anyhow!("Output routing client disconnected"))?;
         self.policy_of(writer).allow_master()?;
         let guard = guard
             .as_ref()
@@ -52,14 +55,16 @@ impl Engine {
         };
         // The provider repeats the exact guard while holding its write lane,
         // preserving revisions against ABA edits and queued local writers.
-        let context =
-            || self.session_live(driver, *epoch) && self.policy_of(writer).allow_master().is_ok();
+        let context = || {
+            self.session_live(driver, *epoch)
+                && self.policy_of(writer).allow_master().is_ok()
+                && self.client_policy_revision(writer) == Some(policy_revision)
+        };
         drv.set_output_route(destination, &label, &state, &context)
             .await?;
         anyhow::ensure!(
-            *driver == self.active_driver()
-                && *epoch == self.connection_gen.load(Ordering::Acquire),
-            "Output session changed; result uncertain"
+            context(),
+            "Output session or access changed; result uncertain"
         );
         self.note_writer_activity(writer);
         out.push(self.routing_message().await);

@@ -147,7 +147,7 @@ impl Dl32sDriver {
             .request_meter_layout(&openfader_transport::mackie::dl32s_return_comp_meter_addresses())
             .await
         {
-            eprintln!("dl32s: output GR/dynamics/RTA meter layout override failed (input meters continue, extended telemetry unavailable): {e:#}");
+            openfader_core::diagnostic!("dl32s: output GR/dynamics/RTA meter layout override failed (input meters continue, extended telemetry unavailable): {e:#}");
         }
         // Re-establish complete values after selecting the 307-word meter
         // layout. Native monolithic sync can contain invalid Bool words;

@@ -48,7 +48,7 @@ pub(super) fn persist_desks(data_dir: Option<&std::path::Path>, addrs: &HashMap<
     match write_desks_atomic(dir, addrs) {
         Ok(DesksWriteOutcome::Committed) => {}
         Ok(DesksWriteOutcome::Uncertain(error)) | Err(error) => {
-            eprintln!("engine: desks persist failed: {error}");
+            openfader_core::diagnostic!("engine: desks persist failed: {error}");
         }
     }
 }

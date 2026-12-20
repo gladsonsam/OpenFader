@@ -217,6 +217,7 @@ impl XAirDriver {
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
         let _dispatch = self.bus_dispatch.read().await;
+        let _group = self.mute_group_write.lock().await;
         anyhow::ensure!(
             mask <= groups::GROUP_MASK as u32,
             "invalid XR18 mute-group mask {mask}"
@@ -230,9 +231,7 @@ impl XAirDriver {
                 &groups::grp_mute(&root),
                 vec![OscType::Int(mask as i32)],
                 &|| {
-                    let members = self
-                        .current_bus_control_members(strip)?
-                        .unwrap_or_else(|| vec![strip]);
+                    let members = self.current_output_control_members(strip, "assign")?;
                     check(&members)
                 },
             )
@@ -245,21 +244,19 @@ impl XAirDriver {
         muted: bool,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        let _dispatch = self.bus_dispatch.read().await;
+        let _group = self.mute_group_write.lock().await;
         let addr = addrs::mute_group(group)?;
         let guard = self.session().await?;
-        check()?;
         guard
             .as_ref()
             .unwrap()
-            .send(&addr, vec![OscType::Int(i32::from(muted))])
+            .send_checked(&addr, vec![OscType::Int(i32::from(muted))], check)
             .await
     }
 
-    /// Mute-group master mute (`/config/mute/N`, int). Polarity is
-    /// INFERRED from the leaf name (`1` = group muted): only `0` has ever
-    /// been observed live and the master has never been toggled on hardware
-    /// (toggling could mute member channels audibly), so the `1` direction
-    /// is UNVERIFIED-ON-RIG. Same-value writes round-trip bit-exact.
+    /// XR18 1.20, overlapping groups 3 and 4. A master value of 1 mutes.
+    /// Soft release changes member mix/on, hard mute leaves it unchanged.
     pub(super) async fn driver_set_mute_group(&self, group: u8, muted: bool) -> anyhow::Result<()> {
         let addr = addrs::mute_group(group)?;
         self.send_one(&addr, OscType::Int(i32::from(muted))).await
@@ -269,9 +266,10 @@ impl XAirDriver {
         let addr = addrs::mute_group(group)?;
         let guard = self.session().await?;
         let reply = guard.as_ref().unwrap().query(&addr).await?;
-        match reply.args.first() {
-            Some(OscType::Int(i)) => Ok(*i != 0),
-            other => anyhow::bail!("{addr}: mute group needs an int arg, got {other:?}"),
+        match reply.args.as_slice() {
+            [value] => groups::master(value)
+                .ok_or_else(|| anyhow::anyhow!("{addr}: invalid mute group master")),
+            _ => anyhow::bail!("{addr}: expected one mute group master"),
         }
     }
 
@@ -300,7 +298,14 @@ impl XAirDriver {
         member: bool,
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        if self.has_xr18_profile() {
+            return self
+                .set_verified_mute_membership(ch, group, member, check)
+                .await
+                .map(|_| ());
+        }
         let _dispatch = self.bus_dispatch.read().await;
+        let _group = self.mute_group_write.lock().await;
         let (_, root) = self.assign_root(ch.0, "mute-group assign")?;
         let guard = self.session().await?;
         let session = guard.as_ref().unwrap();
@@ -309,9 +314,7 @@ impl XAirDriver {
         let next = groups::mask_with(mask, group, member, "mute group")?;
         session
             .send_checked(&groups::grp_mute(&root), vec![OscType::Int(next)], &|| {
-                let members = self
-                    .current_bus_control_members(ch)?
-                    .unwrap_or_else(|| vec![ch]);
+                let members = self.current_output_control_members(ch, "assign")?;
                 check(&members)
             })
             .await
@@ -338,7 +341,7 @@ impl XAirDriver {
 }
 
 /// Global channel-link paths use one switch for each fixed input pair.
-fn channel_link_address(strip: StripId) -> anyhow::Result<(usize, String)> {
+pub(super) fn channel_link_address(strip: StripId) -> anyhow::Result<(usize, String)> {
     anyhow::ensure!(
         strip.0 < 16,
         "xair: stereo linking is only supported for input channels"
@@ -364,20 +367,74 @@ pub(super) fn parse_channel_link(msg: &OscMessage) -> Option<(usize, bool)> {
     Some(((first - 1) / 2, *value == 1))
 }
 
+/// Firmware 1.20 returns all eight input links, in pair order, in a
+/// single OSC reply. A short or malformed reply proves no pair is free.
+pub(super) const CHANNEL_LINKS: &str = "/config/chlink";
+pub(super) fn channel_links(msg: &OscMessage) -> Option<[bool; 8]> {
+    if msg.addr != CHANNEL_LINKS || msg.args.len() != 8 {
+        return None;
+    }
+    let mut flags = [false; 8];
+    for (flag, arg) in flags.iter_mut().zip(&msg.args) {
+        let OscType::Int(value @ 0..=1) = arg else {
+            return None;
+        };
+        *flag = *value == 1;
+    }
+    Some(flags)
+}
+
+/// Only a solicited reply can renew single-channel access. A local write
+/// in flight or a newer event takes precedence over the entire read.
+pub(super) fn admit_input_links(
+    cache: &LinkCache,
+    writes: &LinkWrites,
+    started: std::time::Instant,
+    received: std::time::Instant,
+    links: impl IntoIterator<Item = (usize, bool)>,
+    current: impl FnOnce() -> bool,
+) -> anyhow::Result<()> {
+    let writes = writes.lock().unwrap();
+    let mut cache = cache.lock().unwrap();
+    anyhow::ensure!(current(), "Input link connection changed");
+    for (pair, linked) in links {
+        if cache[pair].is_none_or(|(at, _)| at <= received)
+            && writes[pair].is_none_or(|at| {
+                at < started && at.elapsed() > std::time::Duration::from_millis(500)
+            })
+        {
+            cache[pair] = Some((received, linked));
+        }
+    }
+    Ok(())
+}
+
 impl XAirDriver {
     pub(super) async fn read_stereo_link(&self, strip: StripId) -> anyhow::Result<bool> {
         let (pair, addr) = channel_link_address(strip)?;
         let started = std::time::Instant::now();
+        let generation = self
+            .connection_generation
+            .load(std::sync::atomic::Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
-        let msg = session.query(&addr).await?;
+        let (received, msg) = session
+            .query_received_timeout(&addr, openfader_transport::session::DEFAULT_QUERY_TIMEOUT)
+            .await?;
         let (_, linked) = parse_channel_link(&msg)
             .ok_or_else(|| anyhow::anyhow!("{addr}: invalid link reply"))?;
-        let writes = self.link_writes.lock().unwrap();
-        if writes[pair]
-            .is_none_or(|at| at < started && at.elapsed() > std::time::Duration::from_millis(500))
-        {
-            self.link_cache.lock().unwrap()[pair] = Some((std::time::Instant::now(), linked));
-        }
+        admit_input_links(
+            &self.link_cache,
+            &self.link_writes,
+            started,
+            received,
+            [(pair, linked)],
+            || {
+                generation
+                    == self
+                        .connection_generation
+                        .load(std::sync::atomic::Ordering::Acquire)
+            },
+        )?;
         Ok(linked)
     }
 
@@ -425,6 +482,7 @@ impl XAirDriver {
         let generation = self
             .connection_generation
             .load(std::sync::atomic::Ordering::Acquire);
+        let _dispatch = self.bus_dispatch.write().await;
         let _lane = self.preamp_write.lock().await;
         let authorize = || {
             anyhow::ensure!(
@@ -451,6 +509,7 @@ impl XAirDriver {
         session
             .send_checked(&addr, vec![OscType::Int(i32::from(linked))], &authorize)
             .await?;
+        self.preamp_routes_changed();
         authorize()?;
         drop(guard);
         Ok(vec![
@@ -475,6 +534,37 @@ pub(super) fn parse_bus_link(msg: &OscMessage) -> Option<(usize, bool)> {
     Some((index, *value == 1))
 }
 
+/// A single solicited bank read keeps the admission evidence current between
+/// gestures. Unsolicited link notifications still only update the display
+/// and invalidate stale decisions. Never renew across a write or reconnect.
+pub(super) async fn renew_bus_links(
+    session: &OscSession,
+    cache: &BusLinkCache,
+    current: impl Fn(usize) -> bool,
+) {
+    let revisions = cache.lock().unwrap().map(|entry| entry.0);
+    let Ok((received, reply)) = session
+        .query_received_timeout("/config/buslink", std::time::Duration::from_millis(100))
+        .await
+    else {
+        return;
+    };
+    let [OscType::Int(a @ 0..=1), OscType::Int(b @ 0..=1), OscType::Int(c @ 0..=1)] =
+        reply.args.as_slice()
+    else {
+        return;
+    };
+    let mut cache = cache.lock().unwrap();
+    for (pair, linked) in [a, b, c].into_iter().enumerate() {
+        let cell = &mut cache[pair];
+        if current(pair) && cell.0 == revisions[pair] && cell.1.is_none_or(|(at, _)| at <= received)
+        {
+            cell.0 = cell.0.wrapping_add(1);
+            cell.1 = Some((received, *linked == 1));
+        }
+    }
+}
+
 impl XAirDriver {
     pub(super) async fn bus_control_members(
         &self,
@@ -489,7 +579,9 @@ impl XAirDriver {
                 cache[pair].0,
                 cache[pair]
                     .1
-                    .is_some_and(|(at, _)| at.elapsed() <= std::time::Duration::from_secs(5)),
+                    // Leave room for the guarded preflight and readback.
+                    // The five-second limit at dispatch is unchanged.
+                    .is_some_and(|(at, _)| at.elapsed() <= std::time::Duration::from_secs(3)),
             )
         };
         if !fresh {
@@ -500,7 +592,13 @@ impl XAirDriver {
             if let Ok(guard) = self.session().await {
                 let session = guard.as_ref().unwrap().clone();
                 drop(guard);
-                if let Ok(msg) = session.query(&addr).await {
+                if let Ok((received, msg)) = session
+                    .query_received_timeout(
+                        &addr,
+                        openfader_transport::session::DEFAULT_QUERY_TIMEOUT,
+                    )
+                    .await
+                {
                     if let Some((reply_pair, linked)) = parse_bus_link(&msg) {
                         let mut cache = self.bus_link_cache.lock().unwrap();
                         if reply_pair == pair
@@ -516,7 +614,7 @@ impl XAirDriver {
                                     .load(std::sync::atomic::Ordering::Acquire)
                         {
                             cache[pair].0 = cache[pair].0.wrapping_add(1);
-                            cache[pair].1 = Some((std::time::Instant::now(), linked));
+                            cache[pair].1 = Some((received, linked));
                         }
                     }
                 }
@@ -530,6 +628,12 @@ impl XAirDriver {
         strip: StripId,
         param: &str,
     ) -> anyhow::Result<Vec<StripId>> {
+        if let Some(members) = self.reviewed_insert_members(strip, param)? {
+            return Ok(members);
+        }
+        if let Some(members) = self.geq_members(strip, param)? {
+            return Ok(members);
+        }
         match self.current_bus_control_members(strip)? {
             Some(members) => Ok(members),
             None => self.stereo_control_members(strip, param),
@@ -574,7 +678,7 @@ impl XAirDriver {
         Ok(Some(if unlinked { vec![strip] } else { members }))
     }
 
-    fn bus_pair(&self, strip: StripId) -> anyhow::Result<Option<(usize, u16)>> {
+    pub(super) fn bus_pair(&self, strip: StripId) -> anyhow::Result<Option<(usize, u16)>> {
         let topology = self.topology();
         let Some(bus) = (1..=6u16).find(|n| {
             openfader_core::strip_index_for_key(&topology, &openfader_core::strip_key("bus", *n))

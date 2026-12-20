@@ -2,8 +2,36 @@
 use super::*;
 use openfader_core::native_library::{receipt, Check};
 use serde_json::{json, Value};
-use std::sync::atomic::Ordering;
+use std::hash::{BuildHasher, RandomState};
+use std::sync::{atomic::Ordering, Arc, Mutex};
 use std::time::Duration;
+
+mod save;
+
+// Mixing Station may use the last slot's name as a plaintext password and
+// its scope for bus access. Never enumerate it, echo its name, or copy that
+// name to the shared working snapshot. See https://mixingstation.app/ms-docs/mixers/behringer/xair/
+const RESERVED_SLOT: usize = 64;
+const WRITE_WARNING: &str = "This slot may hold Mixing Station bus passwords. Edits can remove protection.";
+
+// Keep only a per-review change detector, never the protected name or
+// scope. This is a freshness check, not an authentication mechanism.
+struct SlotReview {
+    state: RandomState,
+    fingerprint: u64,
+}
+
+impl SlotReview {
+    fn new(name: &str, scope: &str) -> Self {
+        let state = RandomState::new();
+        let fingerprint = state.hash_one((name, scope));
+        Self { state, fingerprint }
+    }
+
+    fn matches(&self, name: &str, scope: &str) -> bool {
+        self.state.hash_one((name, scope)) == self.fingerprint
+    }
+}
 
 #[derive(Default)]
 pub(super) struct Inventory {
@@ -12,6 +40,27 @@ pub(super) struct Inventory {
     names: Option<Vec<String>>,
     scopes: Option<Vec<String>>,
     last_slot: Option<usize>,
+    review: Option<SlotReview>,
+    changes: Option<Arc<Mutex<save::Changes>>>,
+    observed: u64,
+}
+
+impl Inventory {
+    pub(super) fn observe(&mut self, session: &OscSession) -> anyhow::Result<()> {
+        let changes = Arc::<Mutex<save::Changes>>::default();
+        let active = changes.clone();
+        session.set_update_observer(move |msg| save::Changes::observe(&active, msg))?;
+        self.changes = Some(changes);
+        Ok(())
+    }
+
+    fn invalidate(&mut self) {
+        self.revision += 1;
+        self.names = None;
+        self.scopes = None;
+        self.last_slot = None;
+        self.review = None;
+    }
 }
 
 fn scope_fields() -> Vec<Value> {
@@ -69,12 +118,30 @@ impl XAirDriver {
             .flat_map(|names| names.iter().enumerate())
             .map(|(i, name)| json!({"slot":i + 1,"name":name,"scope":cache.scopes.as_ref().and_then(|s| s.get(i))}))
             .collect();
-        json!({"authority":"mixer", "provider":"xair", "label":"XR18 native snapshots", "connected":connected,
-            "generation":generation, "revision":cache.revision, "capacity":64, "last_slot":if names.is_some() {cache.last_slot} else {None},
-            "complete":names.is_some(), "slots":slots, "scope_fields":scope_fields(),
-            "operations":if names.is_some() {vec!["inspect", "refresh", "recall", "replace", "rename", "delete", "set_scope"]} else {vec!["inspect", "refresh"]},
-            "limitations":"Names are read from the mixer; an empty name does not prove a slot is empty. Native recall scope is stored on the mixer. Saves and recalls are sent once and their audio or full contents are not independently verified. Refresh after changes."
-        })
+        let restricted_slots = if names.is_some() {
+            vec![json!({
+                "slot": RESERVED_SLOT,
+                "write_warning": WRITE_WARNING,
+                "review_warning": "Mixing Station may store bus access here. Review the scope with the name hidden.",
+                "require_replacement_name": true,
+            })]
+        } else {
+            vec![]
+        };
+        let mut inventory = json!({"authority":"mixer", "provider":"xair", "label":"XR18 snapshots", "connected":connected,
+            "generation":generation, "revision":cache.revision, "capacity":RESERVED_SLOT, "last_slot":if names.is_some() {cache.last_slot} else {None},
+            "complete":false, "slots":slots, "restricted_slots":restricted_slots, "scope_fields":scope_fields(), "name_max_bytes":31,
+            "operations":if names.is_some() {vec!["inspect", "refresh", "review_slot", "recall", "replace", "rename", "delete", "set_scope"]} else {vec!["inspect", "refresh"]},
+            "read_only_refresh":true, "save_unnamed_as":true,
+            "unnamed_warning":"This slot may already contain a snapshot.",
+            "refresh_description":"Read names and recall scopes for slots 1–63. Slot 64 is skipped because Mixing Station may use it for bus password protection.",
+            "limitations":"An empty name does not prove a slot is empty. Slot 64 requires a separate review. Saves and recalls are sent once and their audio or full contents are not independently verified. Refresh after changes."
+        });
+        if names.is_some() && cache.last_slot == Some(RESERVED_SLOT) {
+            inventory["operations"].as_array_mut().unwrap().retain(|op| op != "replace");
+            inventory["replace_unavailable"] = json!(save::BLOCKED);
+        }
+        inventory
     }
 
     pub(super) async fn native_action(
@@ -85,21 +152,38 @@ impl XAirDriver {
     ) -> anyhow::Result<Value> {
         let session = self.session().await?.as_ref().unwrap().clone();
         let generation = self.connection_generation.load(Ordering::Acquire);
-        let valid = || check() && self.connection_generation.load(Ordering::Acquire) == generation;
+        let valid = || {
+            check()
+                && self.has_xr18_profile()
+                && self.connection_generation.load(Ordering::Acquire) == generation
+        };
         anyhow::ensure!(
             valid() && self.native_inventory() == *expected,
             "Native session or inventory changed"
         );
-        let op = action["op"].as_str().unwrap_or("");
-        if op == "refresh" {
-            let mut names = Vec::with_capacity(64);
-            let mut scopes = Vec::with_capacity(64);
-            let last_slot = read_index(&session).await?;
-            for slot in 1..=64 {
-                anyhow::ensure!(valid(), "Native session changed during refresh");
-                names.push(read_name(&session, slot).await?);
-                scopes.push(read_scope(&session, slot).await?);
+        // A stale row must not be reissued by an inspect after a failed
+        // refresh or failed preflight. Do not invalidate a newer session.
+        let invalidate = || {
+            let mut cache = self.native.lock().unwrap();
+            if cache.generation == generation && expected["revision"] == cache.revision {
+                cache.invalidate();
             }
+        };
+        let op = action["op"].as_str().unwrap_or("");
+        let (changes, observed) = {
+            let cache = self.native.lock().unwrap();
+            let changes = cache
+                .changes
+                .clone()
+                .ok_or_else(|| anyhow::anyhow!("Snapshot observer unavailable"))?;
+            (changes, cache.observed)
+        };
+        if op == "refresh" {
+            let revision = changes.lock().unwrap().revision;
+            let (names, scopes, last_slot) =
+                read_visible_slots(&session, &valid, changes, revision)
+                    .await
+                    .inspect_err(|_| invalidate())?;
             anyhow::ensure!(
                 valid() && self.native_inventory() == *expected,
                 "Native session or inventory changed during refresh"
@@ -107,49 +191,165 @@ impl XAirDriver {
             let mut cache = self.native.lock().unwrap();
             cache.generation = generation;
             cache.revision += 1;
+            cache.observed = revision;
             cache.names = Some(names);
             cache.scopes = Some(scopes);
             cache.last_slot = Some(last_slot);
+            cache.review = None;
             drop(cache);
             return Ok(receipt(
                 "confirmed",
-                "Snapshot names, scopes and last loaded or saved slot read from the mixer.",
+                "Read names and scopes for slots 1–63 and the last loaded or saved slot number. Skipped slot 64.",
                 self.native_inventory(),
             ));
         }
         let slot = action["slot"]
             .as_u64()
-            .filter(|s| (1..=64).contains(s))
+            .filter(|s| (1..=RESERVED_SLOT as u64).contains(s))
             .ok_or_else(|| anyhow::anyhow!("Snapshot slot must be 1–64"))?
             as usize;
-        let previous = expected["slots"]
-            .as_array()
-            .and_then(|slots| slots.get(slot - 1))
-            .and_then(|s| s["name"].as_str())
-            .ok_or_else(|| anyhow::anyhow!("Refresh snapshot slots first"))?;
         anyhow::ensure!(
-            read_name(&session, slot).await? == previous,
-            "Slot name changed; refresh first"
+            matches!(op, "recall" | "replace" | "rename" | "delete" | "set_scope")
+                || (op == "review_slot" && slot == RESERVED_SLOT),
+            "Unsupported snapshot operation"
         );
-        if op == "set_scope" {
-            let prior = expected["slots"][slot - 1]["scope"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("Refresh snapshot scopes first"))?;
-            let next = action["scope"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("Missing snapshot scope"))?;
-            anyhow::ensure!(valid_scope(next), "Invalid snapshot scope");
+        // Capture and check recall context only after any in-flight local
+        // FX proof settles. The desk exposes no preview of stored paths.
+        let _route = if op == "recall" {
+            let lane = self.fx_route_write.lock().await;
+            let held = self.session().await?;
             anyhow::ensure!(
-                read_scope(&session, slot).await? == prior,
-                "Snapshot scope changed; refresh first"
+                valid() && held.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &session)),
+                "Native session changed"
             );
-            let last = expected["last_slot"]
-                .as_u64()
-                .ok_or_else(|| anyhow::anyhow!("Snapshot index unavailable"))?;
+            Some(lane)
+        } else {
+            None
+        };
+        let restricted = slot == RESERVED_SLOT;
+        let last = expected["last_slot"]
+            .as_u64()
+            .filter(|n| (1..=RESERVED_SLOT as u64).contains(n))
+            .ok_or_else(|| anyhow::anyhow!("Snapshot index unavailable"))? as usize;
+        anyhow::ensure!(op != "replace" || last < RESERVED_SLOT, save::BLOCKED);
+        let watch = save::Watch::new(changes, observed, last);
+        watch.check().inspect_err(|_| invalidate())?;
+        let mut save_review = None;
+        let previous = if restricted {
             anyhow::ensure!(
-                read_index(&session).await? as u64 == last,
-                "Last snapshot changed; refresh first"
+                expected["restricted_slots"][0]["slot"] == slot,
+                "Refresh snapshot slots first"
             );
+            anyhow::ensure!(
+                action["acknowledge_warning"]
+                    == json!({
+                        "op": op, "slot": slot, "generation": generation, "revision": expected["revision"]
+                    }),
+                "{WRITE_WARNING} Explicit confirmation is required."
+            );
+            if op != "review_slot" {
+                anyhow::ensure!(
+                    self.native.lock().unwrap().review.is_some(),
+                    "Review slot 64 first"
+                );
+            }
+            // A failed replacement review must not leave an older approval
+            // usable. Discard the cache on a partial or inconsistent read.
+            let (name, scope) = watch
+                .read_slot(&session, slot, &valid)
+                .await
+                .inspect_err(|_| invalidate())?;
+            anyhow::ensure!(
+                valid() && self.native_inventory() == *expected,
+                "Snapshot selection changed. Refresh before reviewing this slot."
+            );
+            let mut cache = self.native.lock().unwrap();
+            if op == "review_slot" {
+                cache.review = Some(SlotReview::new(&name, &scope));
+                cache.revision += 1;
+                drop(cache);
+                let mut result = receipt(
+                    "confirmed",
+                    "Slot reviewed. Its name remains hidden. Refresh to close the review.",
+                    self.native_inventory(),
+                );
+                // Only this explicit reply gets the scope. It must never be
+                // part of a subsequent inspect, ordinary refresh or guard.
+                result["slot_review"] = json!({"slot":slot, "scope":scope});
+                return Ok(result);
+            }
+            let review = cache
+                .review
+                .take()
+                .filter(|review| review.matches(&name, &scope))
+                .ok_or_else(|| anyhow::anyhow!("Slot changed. Review it again before continuing."))?;
+            if op == "replace" {
+                save_review = Some(review);
+            }
+            if op == "set_scope" {
+                name
+            } else {
+                String::new()
+            }
+        } else {
+            // Scope can be changed by a second controller without a
+            // rename. Revalidate it for recall and every destructive action.
+            let row = &expected["slots"][slot - 1];
+            let previous = row["name"]
+                .as_str()
+                .filter(|_| row["slot"] == slot)
+                .ok_or_else(|| anyhow::anyhow!("Refresh snapshot slots first"))?;
+            let unchanged = async {
+                let (name, scope) = watch.read_slot(&session, slot, &valid).await?;
+                anyhow::ensure!(
+                    name == previous && row["scope"] == scope,
+                    "Snapshot list changed. Refresh and review the slot again."
+                );
+                Ok::<_, anyhow::Error>(())
+            };
+            unchanged.await.inspect_err(|_| invalidate())?;
+            previous.to_owned()
+        };
+        let name = if op == "rename"
+            || (op == "replace" && (restricted || action.get("name").is_some()))
+        {
+            anyhow::ensure!(
+                op == "rename" || restricted || previous.trim().is_empty(),
+                "Use Rename to change an existing snapshot name"
+            );
+            let name = action["name"]
+                .as_str()
+                .ok_or_else(|| anyhow::anyhow!("Missing snapshot name"))?;
+            openfader_core::native_library::validate_name(name)?;
+            anyhow::ensure!(
+                name.len() <= 31,
+                "XR18 snapshot names are limited to 31 bytes"
+            );
+            Some(name)
+        } else {
+            None
+        };
+        let rename = op == "rename" && !restricted;
+        if op == "set_scope" || rename {
+            // Metadata can be checked independently. Never infer anything
+            // about stored audio or the presence of a snapshot from it.
+            let (field, next_name, next_scope) = if rename {
+                let requested = name.ok_or_else(|| anyhow::anyhow!("Missing snapshot name"))?;
+                anyhow::ensure!(requested != previous, "Snapshot name is unchanged");
+                let scope = expected["slots"][slot - 1]["scope"]
+                    .as_str()
+                    .filter(|s| valid_scope(s))
+                    .ok_or_else(|| anyhow::anyhow!("Refresh snapshot scopes first"))?;
+                ("name", requested, scope)
+            } else {
+                let scope = action["scope"]
+                    .as_str()
+                    .filter(|s| valid_scope(s))
+                    .ok_or_else(|| anyhow::anyhow!("Invalid snapshot scope"))?;
+                ("scope", previous.as_str(), scope)
+            };
+            let next = if rename { next_name } else { next_scope };
+            let address = format!("/-snap/{slot:02}/{field}");
             anyhow::ensure!(
                 valid() && self.native_inventory() == *expected,
                 "Native session or inventory changed"
@@ -164,48 +364,35 @@ impl XAirDriver {
             );
             let sent = session
                 .send_checked(
-                    &format!("/-snap/{slot:02}/scope"),
+                    &address,
                     vec![OscType::String(next.to_owned())],
                     &|| {
                         anyhow::ensure!(
                             valid() && self.native_inventory() == *expected,
                             "Native session or inventory changed"
                         );
-                        Ok(())
+                        watch.allow_echo(&address, next)
                     },
                 )
                 .await;
             drop(held_session);
             if sent.is_err() || !valid() {
-                let mut cache = self.native.lock().unwrap();
-                cache.names = None;
-                cache.scopes = None;
-                cache.last_slot = None;
-                cache.revision += 1;
-                drop(cache);
+                invalidate();
                 return Ok(receipt(
                     "uncertain",
-                    "Scope command delivery uncertain; refresh before retrying.",
+                    "Snapshot edit unconfirmed. Refresh before retrying.",
                     self.native_inventory(),
                 ));
             }
-            let actual = read_scope(&session, slot).await;
-            let actual_name = read_name(&session, slot).await;
-            let actual_index = read_index(&session).await;
-            if !valid()
-                || actual.as_deref().ok() != Some(next)
-                || actual_name.as_deref().ok() != Some(previous)
-                || actual_index.ok() != Some(last as usize)
-            {
-                let mut cache = self.native.lock().unwrap();
-                cache.names = None;
-                cache.scopes = None;
-                cache.last_slot = None;
-                cache.revision += 1;
-                drop(cache);
+            let confirmed = watch
+                .read_slot(&session, slot, &valid)
+                .await
+                .is_ok_and(|(name, scope)| name == next_name && scope == next_scope);
+            if !confirmed {
+                invalidate();
                 return Ok(receipt(
                     "uncertain",
-                    "Scope readback or snapshot context changed; refresh before retrying.",
+                    "Snapshot readback or selection changed. Refresh before retrying.",
                     self.native_inventory(),
                 ));
             }
@@ -213,10 +400,7 @@ impl XAirDriver {
             if cache.generation != generation
                 || cache.revision != expected["revision"].as_u64().unwrap_or(u64::MAX)
             {
-                cache.names = None;
-                cache.scopes = None;
-                cache.last_slot = None;
-                cache.revision += 1;
+                // A different session or a more recent refresh owns this cache.
                 drop(cache);
                 return Ok(receipt(
                     "uncertain",
@@ -224,46 +408,58 @@ impl XAirDriver {
                     self.native_inventory(),
                 ));
             }
-            cache.scopes.as_mut().unwrap()[slot - 1] = next.to_owned();
+            if rename {
+                cache.names.as_mut().unwrap()[slot - 1] = next_name.to_owned();
+            } else if !restricted {
+                cache.scopes.as_mut().unwrap()[slot - 1] = next_scope.to_owned();
+            }
+            cache.review = None;
             cache.revision += 1;
             drop(cache);
             return Ok(receipt(
                 "confirmed",
-                "Snapshot scope read back from the mixer.",
+                if rename {
+                    "Snapshot name verified."
+                } else {
+                    "Snapshot scope read back from the mixer."
+                },
                 self.native_inventory(),
             ));
         }
-        let name = if op == "rename" {
-            let name = action["name"]
-                .as_str()
-                .ok_or_else(|| anyhow::anyhow!("Missing snapshot name"))?;
-            openfader_core::native_library::validate_name(name)?;
-            anyhow::ensure!(
-                name.len() <= 31,
-                "XR18 snapshot names are limited to 31 bytes"
-            );
-            Some(name)
-        } else {
-            None
-        };
-        anyhow::ensure!(
-            matches!(op, "recall" | "replace" | "rename" | "delete"),
-            "Unsupported snapshot operation"
-        );
         anyhow::ensure!(
             valid() && self.native_inventory() == *expected,
             "Native session or inventory changed"
         );
-        if op == "replace" {
-            let sent = session
-                .send("/-snap/name", vec![OscType::String(previous.to_string())])
-                .await;
-            if sent.is_err() || !valid() {
-                let mut cache = self.native.lock().unwrap();
-                cache.names = None;
-                cache.revision += 1;
-                drop(cache);
-                return Ok(receipt("uncertain", "Snapshot name setup may have been sent; save was not dispatched. Refresh first.", self.native_inventory()));
+        let stage = if op == "replace" {
+            let save_name = match name {
+                Some(name) => name,
+                None if !restricted => &previous,
+                None => anyhow::bail!("Provide a replacement name"),
+            };
+            Some(save::Stage::new(last, save_name, save_review.as_ref())?)
+        } else {
+            None
+        };
+        let check_dispatch = || {
+            anyhow::ensure!(
+                valid() && self.native_inventory() == *expected,
+                "Native session or inventory changed"
+            );
+            watch.check()
+        };
+        if let Some(stage) = &stage {
+            stage.selected(&session, &check_dispatch).await.inspect_err(|_| invalidate())?;
+            if stage
+                .prepare(&session, slot, expected, &watch, &check_dispatch)
+                .await
+                .is_err()
+            {
+                // Setup may already have changed the shared working name.
+                // Never try to undo it, repeat setup, or replay a save.
+                invalidate();
+                return Ok(receipt("uncertain",
+                    "Save withheld. The working name may have changed. Refresh first.",
+                    self.native_inventory()));
             }
         }
         let (path, args) = match op {
@@ -276,12 +472,8 @@ impl XAirDriver {
             ),
         };
         // Once dispatch is attempted UDP cannot establish whether the desk applied it.
-        let sent = session.send(&path, args).await;
-        {
-            let mut cache = self.native.lock().unwrap();
-            cache.names = None;
-            cache.revision += 1;
-        }
+        let sent = session.send_checked(&path, args, &check_dispatch).await;
+        invalidate();
         let message = match sent {
             Ok(()) => {
                 "Command sent; the mixer result is unconfirmed. Refresh before another operation."
@@ -295,15 +487,43 @@ impl XAirDriver {
     }
 }
 
+async fn read_visible_slots(
+    session: &OscSession,
+    valid: Check<'_>,
+    changes: Arc<Mutex<save::Changes>>,
+    revision: u64,
+) -> anyhow::Result<(Vec<String>, Vec<String>, usize)> {
+    let mut names = Vec::with_capacity(RESERVED_SLOT - 1);
+    let mut scopes = Vec::with_capacity(RESERVED_SLOT - 1);
+    let last_slot = read_index(session).await?;
+    let watch = save::Watch::new(changes, revision, last_slot);
+    watch.select();
+    for slot in 1..RESERVED_SLOT {
+        watch.check()?;
+        anyhow::ensure!(valid(), "Native session changed during refresh");
+        names.push(read_name(session, slot).await?);
+        anyhow::ensure!(valid(), "Native session changed during refresh");
+        scopes.push(read_scope(session, slot).await?);
+    }
+    anyhow::ensure!(
+        valid() && read_index(session).await? == last_slot,
+        "Snapshot selection changed during refresh. Refresh again."
+    );
+    watch.check()?;
+    Ok((names, scopes, last_slot))
+}
+
 async fn read_name(session: &OscSession, slot: usize) -> anyhow::Result<String> {
+    let address = format!("/-snap/{slot:02}/name");
     let msg = session
-        .query_timeout(
-            &format!("/-snap/{slot:02}/name"),
-            Duration::from_millis(500),
-        )
+        .query_timeout(&address, Duration::from_millis(500))
         .await?;
     match msg.args.as_slice() {
-        [OscType::String(name)] => Ok(name.clone()),
+        [OscType::String(name)]
+            if msg.addr == address && name.len() <= 31 && !name.chars().any(char::is_control) =>
+        {
+            Ok(name.clone())
+        }
         _ => anyhow::bail!("XR18 snapshot slot {slot} returned an invalid name"),
     }
 }
@@ -312,14 +532,12 @@ fn valid_scope(scope: &str) -> bool {
     scope.len() == 59 && scope.bytes().all(|b| matches!(b, b'+' | b'-'))
 }
 async fn read_scope(session: &OscSession, slot: usize) -> anyhow::Result<String> {
+    let address = format!("/-snap/{slot:02}/scope");
     let msg = session
-        .query_timeout(
-            &format!("/-snap/{slot:02}/scope"),
-            Duration::from_millis(500),
-        )
+        .query_timeout(&address, Duration::from_millis(500))
         .await?;
     match msg.args.as_slice() {
-        [OscType::String(s)] if valid_scope(s) => Ok(s.clone()),
+        [OscType::String(s)] if msg.addr == address && valid_scope(s) => Ok(s.clone()),
         _ => anyhow::bail!("Snapshot slot {slot} scope invalid"),
     }
 }
@@ -328,7 +546,7 @@ async fn read_index(session: &OscSession) -> anyhow::Result<usize> {
         .query_timeout("/-snap/index", Duration::from_millis(500))
         .await?;
     match msg.args.as_slice() {
-        [OscType::Int(i @ 1..=64)] => Ok(*i as usize),
+        [OscType::Int(i @ 1..=64)] if msg.addr == "/-snap/index" => Ok(*i as usize),
         _ => anyhow::bail!("Snapshot index unavailable"),
     }
 }

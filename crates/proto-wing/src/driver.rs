@@ -107,6 +107,9 @@ impl MixerDriver for WingDriver {
     ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
         self.write_console_control(request, check).await
     }
+    fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
+        crate::mapping::fader_unit(db)
+    }
     fn name(&self) -> &'static str {
         "wing"
     }

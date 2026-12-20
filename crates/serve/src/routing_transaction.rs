@@ -18,6 +18,11 @@ pub trait RoutingProvider: Send {
     fn check_cancelled(&self) -> anyhow::Result<()> {
         Ok(())
     }
+    /// Require a fresh selector sweep on engagement. Ordinary telemetry
+    /// checks use observations already received by the provider.
+    async fn check_playback(&mut self, _fresh: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
     /// Non-portable identity of the pinned live session.
     async fn identity(&mut self) -> anyhow::Result<String>;
     /// Keys comprising the comprehensive routing snapshot.
@@ -195,7 +200,9 @@ impl RoutingTransaction {
                 anyhow::bail!("routing write not confirmed: {}", change.key);
             }
         }
-        Ok(())
+        // A live consumer may have moved while the input banks were being
+        // switched. Keep the journal until output is safe or routing restored.
+        provider.check_playback(true).await
     }
     /// Idempotent recovery after a complete or interrupted transition. A value
     /// modified by another client is never silently overwritten.

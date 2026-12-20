@@ -326,7 +326,7 @@ impl Dl32sDriver {
     /// a later slice.
     pub(super) fn telemetry_poll_spectrum(&self) -> Vec<AudioSpectrum> {
         let current = self.generation.load(Ordering::Acquire);
-        let Some((selector, epoch, bins_db)) = self
+        let Some((selector, epoch, received_at, bins_db)) = self
             .spectrum
             .lock()
             .ok()
@@ -338,7 +338,7 @@ impl Dl32sDriver {
                         .is_some_and(|t| t.elapsed() <= METER_STALE_AFTER)
                     && s.bins_db.len() == RTA_BIN_COUNT
             })
-            .map(|s| (s.selector, s.epoch, s.bins_db.clone()))
+            .and_then(|s| Some((s.selector, s.epoch, s.updated_at?, s.bins_db.clone())))
         else {
             return Vec::new();
         };
@@ -352,6 +352,9 @@ impl Dl32sDriver {
         };
         vec![AudioSpectrum {
             strip,
+            priority_base: None,
+            selector_epoch: None,
+            received_at,
             bins_db,
             band_edges_hz: rta_band_edges_hz(),
             source,

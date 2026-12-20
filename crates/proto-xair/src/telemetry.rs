@@ -3,14 +3,33 @@ use super::*;
 
 const AUTOMIX_METER_STREAM: &str = "/meters/7";
 const INPUT_METER_STREAM: &str = "/meters/2";
+const FX_METER_STREAM: &str = "/meters/3";
 const DCA_METER_STREAM: &str = "/meters/8";
 const OUTPUT_METER_STREAM: &str = "/meters/5";
 
+type FxReturnPairs = [[f32; 2]; fx::SLOT_MAX as usize];
+
+/// Only a complete 40-level /meters/1 packet carries a return bank.
+/// An abbreviated legacy frame can feed input strips but cannot establish
+/// the identity of an FX return. Preserve the stereo pair for the rack.
+fn fx_return_pairs(levels: &[f32]) -> Option<FxReturnPairs> {
+    if levels.len() != meter_banks::PRIMARY_COUNT {
+        return None;
+    }
+    let pairs = std::array::from_fn(|i| [levels[18 + i * 2], levels[19 + i * 2]]);
+    pairs
+        .iter()
+        .flatten()
+        .all(|v| v.is_finite())
+        .then_some(pairs)
+}
+
 impl XAirDriver {
-    // The two anchored slots are 1 and 14; the other positions follow the
-    // documented contiguous bank, but have not been individually correlated.
+    // XR18 1.20: assigning each muted input changed its slot from 0 to -1
+    // (raw). Linked 7–8, 11–12 and 15–16 changed as pairs, so this check
+    // cannot distinguish the two sides. Two tones confirmed dB gain on 3/14.
     pub(super) fn decode_automix_gain(msg: &OscMessage) -> Option<[f32; 16]> {
-        if msg.addr != AUTOMIX_METER_STREAM {
+        if meter_banks::address(msg) != "meters/7" {
             return None;
         }
         let [OscType::Blob(blob)] = msg.args.as_slice() else {
@@ -55,14 +74,13 @@ impl XAirDriver {
     ) -> anyhow::Result<broadcast::Receiver<openfader_core::MeterFrame>> {
         let guard = self.session().await?;
         let session = guard.as_ref().unwrap();
-        session.enable_xair_secondary_meters();
         let rx = session.subscribe_meters();
         drop(guard);
         self.spawn_meter_renewal(interval).await?;
         // Keep the receiver/drain and watchdog installed even after an
         // initial send failure; its same-session retry can then recover.
         if let Err(error) = self.subscribe_meters_once().await {
-            eprintln!("xair: initial stream subscribe failed: {error}; watchdog will retry");
+            openfader_core::diagnostic!("xair: initial stream subscribe failed: {error}; watchdog will retry");
         }
         Ok(rx)
     }
@@ -131,6 +149,15 @@ impl XAirDriver {
             )
             .await
             .map_err(|e| anyhow::anyhow!("input meter subscribe: {e}"))?;
+        if self.has_xr18_fx_strips() {
+            session
+                .send(
+                    addrs::METER_REQUEST,
+                    vec![OscType::String(FX_METER_STREAM.to_string())],
+                )
+                .await
+                .map_err(|e| anyhow::anyhow!("FX meter subscribe: {e}"))?;
+        }
         session
             .send(
                 addrs::METER_REQUEST,
@@ -178,26 +205,73 @@ impl XAirDriver {
             addrs::METER_REQUEST,
             vec![OscType::String(INPUT_METER_STREAM.to_string())],
         )?;
+        let sub_fx = self
+            .has_xr18_fx_strips()
+            .then(|| {
+                osc::encode_message(
+                    addrs::METER_REQUEST,
+                    vec![OscType::String(FX_METER_STREAM.to_string())],
+                )
+            })
+            .transpose()?;
         let sub_automix = osc::encode_message(
             addrs::METER_REQUEST,
             vec![OscType::String(AUTOMIX_METER_STREAM.to_string())],
         )?;
+        let link_cache = self.link_cache.clone();
+        let link_writes = self.link_writes.clone();
+        let bus_links = self.bus_link_cache.clone();
+        let bus_pending = self.bus_link_pending.clone();
+        let renew_links = self.has_xr18_profile();
         let link_queries = ["1-2", "3-4", "5-6"]
-            .map(|pair| osc::query_message(&format!("/config/buslink/{pair}")))
             .into_iter()
+            .filter(|_| !renew_links)
+            .map(|pair| osc::query_message(&format!("/config/buslink/{pair}")))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let policy_queries = super::link_policy::IDS
             .map(|id| osc::query_message(&format!("/config/linkcfg/{id}")))
             .into_iter()
             .collect::<anyhow::Result<Vec<_>>>()?;
+        // Link changes can copy the entire EQ without leaf notifications.
+        let eq_queries = super::output_geq::addresses()
+            .filter(|_| self.has_xr18_profile())
+            .map(|address| osc::query_message(&address))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let mut eq_half = 0;
+        let group_bank = renew_links
+            .then(|| osc::query_message(super::mute_group::BANK))
+            .transpose()?;
+        let group_masks = super::mute_group::mask_addresses()
+            .filter(|_| renew_links)
+            .map(|path| osc::query_message(&path?))
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let mut mask_phase = 0;
         let clock_query = osc::query_message("/-prefs/clockrate")?;
         let mute_queries = [
             osc::query_message("/-prefs/hardmute")?,
             osc::query_message("/-prefs/dcamute")?,
         ];
         let safe_query = osc::query_message("/-prefs/ponmute")?;
+        let fx_queries = (fx::SLOT_MIN..=fx::SLOT_MAX)
+            .filter(|_| self.has_xr18_fx_strips())
+            .flat_map(|slot| [fx::fx_type(slot), fx::fx_insert(slot)])
+            .map(|address| osc::query_message(&address?))
+            .collect::<anyhow::Result<Vec<_>>>()?;
         let usb_query = osc::query_message("/-prefs/usbifcmode")?;
         let solo_query = osc::query_message(addrs::SOLO_SW)?;
+        let automix_queries = super::automix_settings::PARENTS
+            .into_iter()
+            .filter(|_| self.has_xr18_profile())
+            .map(osc::query_message)
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        let monitor_query = self
+            .has_xr18_profile()
+            .then(|| osc::query_message(super::monitor_settings::PARENT))
+            .transpose()?;
+        let key_listen_query = self
+            .has_xr18_profile()
+            .then(|| osc::query_message(super::key_listen::ADDRESS))
+            .transpose()?;
         let midi_query = osc::query_message("/-prefs/midiconfig")?;
         let is_xr18 = self.model == addrs::XAirModel::Xr18;
         let task = tokio::spawn(async move {
@@ -205,6 +279,9 @@ impl XAirDriver {
                 interval.min(std::time::Duration::from_secs(1)),
             );
             if is_xr18 {
+                for query in &fx_queries {
+                    let _ = sock.send(query).await;
+                }
                 let _ = sock.send(&usb_query).await;
                 let _ = sock.send(&safe_query).await;
                 for query in &mute_queries {
@@ -213,6 +290,9 @@ impl XAirDriver {
                 let _ = sock.send(&clock_query).await;
                 let _ = sock.send(&midi_query).await;
                 let _ = sock.send(&solo_query).await;
+            }
+            if let Some(query) = &group_bank {
+                let _ = sock.send(query).await;
             }
             let mut renewed = std::time::Instant::now();
             let mut links_renewed = std::time::Instant::now();
@@ -224,9 +304,26 @@ impl XAirDriver {
                 if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
                     break;
                 }
+                // Rotate complete output pairs across successive ticks so
+                // every bank is refreshed within two seconds without a burst.
+                for pair in eq_queries.chunks(4).skip(eq_half).step_by(2) {
+                    for query in pair {
+                        let _ = sock.send(query).await;
+                    }
+                }
+                eq_half ^= 1;
+                // Keep the complete membership set fresh on idle clients
+                // without adding a full bank burst to each renewal.
+                for query in group_masks.iter().skip(mask_phase).step_by(3) {
+                    let _ = sock.send(query).await;
+                }
+                mask_phase = (mask_phase + 1) % 3;
                 if links_renewed.elapsed() >= std::time::Duration::from_secs(2) {
                     links_renewed = std::time::Instant::now();
                     if is_xr18 {
+                        for query in &fx_queries {
+                            let _ = sock.send(query).await;
+                        }
                         let _ = sock.send(&usb_query).await;
                         let _ = sock.send(&safe_query).await;
                         for query in &mute_queries {
@@ -235,10 +332,55 @@ impl XAirDriver {
                         let _ = sock.send(&clock_query).await;
                         let _ = sock.send(&midi_query).await;
                         let _ = sock.send(&solo_query).await;
+                        if let Some(query) = &group_bank {
+                            let _ = sock.send(query).await;
+                        }
+                        for query in &automix_queries {
+                            let _ = sock.send(query).await;
+                        }
+                        if let Some(query) = &monitor_query {
+                            let _ = sock.send(query).await;
+                        }
+                        if let Some(query) = &key_listen_query {
+                            let _ = sock.send(query).await;
+                        }
                     }
                     for query in link_queries.iter().chain(policy_queries.iter()) {
                         if let Err(error) = sock.send(query).await {
-                            eprintln!("xair: bus link read failed: {error}");
+                            openfader_core::diagnostic!("xair: bus link read failed: {error}");
+                        }
+                    }
+                    // Keep both banks fresh off the fader path. On loss,
+                    // the five-second expiry still protects both strips.
+                    if renew_links {
+                        assignments::renew_bus_links(&session, &bus_links, |pair| {
+                            generation.load(std::sync::atomic::Ordering::Acquire) == connection
+                                && bus_pending.load(std::sync::atomic::Ordering::Acquire)
+                                    & (1 << pair)
+                                    == 0
+                        })
+                        .await;
+                        let started = std::time::Instant::now();
+                        if let Ok((at, msg)) = session
+                            .query_received_timeout(
+                                assignments::CHANNEL_LINKS,
+                                std::time::Duration::from_millis(100),
+                            )
+                            .await
+                        {
+                            if let Some(flags) = assignments::channel_links(&msg) {
+                                let _ = assignments::admit_input_links(
+                                    &link_cache,
+                                    &link_writes,
+                                    started,
+                                    at,
+                                    flags.into_iter().enumerate(),
+                                    || {
+                                        generation.load(std::sync::atomic::Ordering::Acquire)
+                                            == connection
+                                    },
+                                );
+                            }
                         }
                     }
                 }
@@ -262,9 +404,12 @@ impl XAirDriver {
                     &sub_outputs,
                     &sub_inputs,
                     &sub_automix,
-                ] {
+                ]
+                .into_iter()
+                .chain(sub_fx.iter())
+                {
                     if let Err(error) = sock.send(bytes).await {
-                        eprintln!("xair: subscription renewal failed: {error}");
+                        openfader_core::diagnostic!("xair: subscription renewal failed: {error}");
                     }
                 }
             }
@@ -277,15 +422,11 @@ impl XAirDriver {
     /// (shared by [`Self::ingest_dyn_message`] and the per-connection
     /// ingest task in `connect`).
     pub(super) fn decode_dyn_message(msg: &OscMessage) -> anyhow::Result<dyn_gr::DynMeters> {
-        if msg.addr != addrs::METER_DYN_SUBSCRIBE {
+        if meter_banks::address(msg) != "meters/6" {
             anyhow::bail!("ingest_dyn_message: unsupported meter {}", msg.addr);
         }
-        let blob = msg.args.iter().find_map(|a| match a {
-            OscType::Blob(b) => Some(b.as_slice()),
-            _ => None,
-        });
-        let Some(blob) = blob else {
-            anyhow::bail!("ingest_dyn_message: /meters/6 without blob payload");
+        let [OscType::Blob(blob)] = msg.args.as_slice() else {
+            anyhow::bail!("ingest_dyn_message: /meters/6 requires one blob");
         };
         dyn_gr::parse_dyn_blob(blob)
     }
@@ -350,96 +491,80 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_refresh_streams(&self) -> anyhow::Result<()> {
+        let generation = self
+            .connection_generation
+            .load(std::sync::atomic::Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
         // Drain pre-suspend socket traffic through a lightweight reply
         // barrier, then require new samples. No cached replay becomes fresh.
-        let _ = session
+        let info = session
             .query_timeout(
                 addrs::INFO,
                 openfader_transport::session::CONNECT_BURST_TIMEOUT,
             )
             .await;
+        anyhow::ensure!(
+            self.connection_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == generation,
+            "Meter session changed"
+        );
         *self.receive_since.lock().unwrap() = std::time::Instant::now();
+        if self.has_xr18_profile() {
+            // Do not carry an earlier firmware's port proof across suspension.
+            let mut banks = self.meter_banks.lock().unwrap();
+            if banks.generation == generation {
+                banks.layout = info.as_ref().ok().and_then(meter_banks::Layout::from_info);
+            }
+            drop(banks);
+            // A peer's rename may have been missed while suspended.
+            self.mixer_name_changes.send_modify(|hint| hint.name = None);
+        }
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;
         *self.automix_gain_cache.lock().await = None;
         session.send(addrs::XREMOTE, Vec::new()).await?;
         self.subscribe_meters_once().await?;
-        let generation = self
-            .connection_generation
-            .load(std::sync::atomic::Ordering::Acquire);
-        self.refresh_blocks(
-            &super::output_geq::SPEC,
-            &self.output_geq,
-            session.clone(),
-            generation,
-        );
-        self.refresh_blocks(
-            &super::automix_settings::SPEC,
-            &self.automix_settings,
-            session.clone(),
-            generation,
-        );
-        self.refresh_blocks(
-            &super::output_misc::SPEC,
-            &self.output_misc,
-            session.clone(),
-            generation,
-        );
+        super::fx_insert::invalidate(&self.fx_insert, generation);
+        self.return_reviews.lock().unwrap().invalidate(generation);
+        super::key_listen::invalidate(&self.key_listen, generation);
+        super::exclusive_solo::invalidate(&self.exclusive_solo, generation);
+        super::mute_group::invalidate(&self.mute_group, generation);
+        self.refresh_output_geq(session.clone(), generation);
+        self.refresh_automix_settings(session.clone(), generation);
+        self.refresh_output_misc(session.clone(), generation);
         self.refresh_bus_links(session.clone(), generation);
-        self.refresh_output_routing(session, generation);
+        self.refresh_output_routing(generation);
         Ok(())
     }
 
     /// Strip-ordered meter levels (one entry per strip, [`XAIR_STRIPS`]).
-    /// The `/meters/1` blob (the only level stream subscribed) decodes in
-    /// transport to 40 linear levels: the input bank `0..16` feeds ch 1..16
-    /// (pre-mute taps — live-verified pattern 2026-10-20: hot while the
-    /// channels sit muted, ch15-anchored at idx 14, aux pre pair at 16/17),
-    /// slots 16/17 are the aux pre-fader pair, 18..26 are the four stereo
-    /// FX returns, 26..32 are buses, and 32..36 are FX sends. Stereo pairs
-    /// feed the single strip meter using the louder side; 36/37 are the
-    /// main post-fader pair. The bank layout follows the X AIR OSC protocol;
-    /// bus 1 and aux were cross-checked against `/meters/0` on XR18 FW 1.20.
-    /// Four DCA levels from `/meters/8` append to the cache only while fresh;
-    /// slots 31..35 are silent without a recent DCA frame. Missing or stale
-    /// primary data returns an empty frame.
+    /// /meters/1 has inputs 0..16, Aux 16/17, returns 18..26, buses
+    /// 26..32 and sends 32..36 pre-fader. Main 36/37 is post-fader.
+    /// The final monitor pair is not a strip. DCAs use their own timestamp.
     pub(super) fn driver_poll_meters(&self) -> openfader_core::MeterFrame {
+        let since = *self.receive_since.lock().unwrap();
         let sample = self.meter_latest.lock().unwrap();
         let Some((_, latest)) = sample
             .as_ref()
-            .filter(|(at, _)| at.elapsed() <= std::time::Duration::from_millis(500))
+            .filter(|(at, _)| *at >= since && at.elapsed() <= meter_banks::FRESH)
         else {
             return openfader_core::MeterFrame { levels: Vec::new() };
         };
         let mut levels = vec![0.0f32; XAIR_STRIPS];
-        for (i, v) in latest.iter().take(16).enumerate() {
-            levels[i] = *v;
-        }
-        if let (Some(left), Some(right)) = (latest.get(16), latest.get(17)) {
-            levels[35] = left.max(*right);
-        }
-        for i in 0..4 {
-            if let (Some(left), Some(right)) = (latest.get(18 + i * 2), latest.get(19 + i * 2)) {
-                levels[16 + i] = left.max(*right);
+        let inputs = latest.len().min(meter_banks::INPUT_COUNT);
+        levels[..inputs].copy_from_slice(&latest[..inputs]);
+        if self.has_xr18_profile() && latest.len() == meter_banks::PRIMARY_COUNT {
+            levels[35] = latest[16].max(latest[17]);
+            if let Some(returns) = fx_return_pairs(latest) {
+                for (i, [left, right]) in returns.into_iter().enumerate() {
+                    levels[16 + i] = left.max(right);
+                }
             }
-        }
-        for i in 0..6 {
-            if let Some(level) = latest.get(26 + i) {
-                levels[20 + i] = *level;
-            }
-        }
-        for i in 0..4 {
-            if let Some(level) = latest.get(32 + i) {
-                levels[26 + i] = *level;
-            }
-        }
-        if let (Some(left), Some(right)) = (latest.get(36), latest.get(37)) {
-            levels[30] = left.max(*right);
-        }
-        for i in 0..4 {
-            if let Some(level) = latest.get(40 + i) {
-                levels[31 + i] = *level;
+            levels[20..30].copy_from_slice(&latest[26..36]);
+            levels[30] = latest[36].max(latest[37]);
+            if let Some((_, dca)) = self.meter_banks.lock().unwrap().fresh_dca(since) {
+                levels[31..35].copy_from_slice(&dca);
             }
         }
         openfader_core::MeterFrame { levels }
@@ -453,23 +578,49 @@ impl XAirDriver {
             .map_or_else(Vec::new, |rta| rta.poll())
     }
 
-    /// Physical sockets, not bus strip identities: routing can assign any source.
-    pub(super) fn physical_output_targets() -> Vec<String> {
-        (1..=6)
-            .map(|n| format!("physical/aux/{n:02}"))
-            .chain(["physical/main".to_string()])
-            .chain((1..=16).map(|n| format!("physical/p16/{n:02}")))
-            .chain((1..=18).map(|n| format!("physical/usb/{n:02}")))
-            .chain(["physical/phones".to_string()])
-            .collect()
+    /// One stable /rtn/N strip per FX slot. The separate aux return has no slot.
+    pub fn fx_return_targets(&self) -> impl Iterator<Item = (u8, String)> {
+        let supported = self.has_xr18_fx_strips();
+        (fx::SLOT_MIN..=fx::SLOT_MAX)
+            .filter(move |_| supported)
+            .map(|slot| (slot, openfader_core::strip_key("fxret", slot.into())))
     }
 
-    pub(super) fn physical_input_targets() -> Vec<String> {
-        (1..=16)
-            .map(|n| format!("input/mic/{n:02}"))
-            .chain((1..=2).map(|n| format!("input/aux/{n:02}")))
-            .chain((1..=18).map(|n| format!("input/usb/{n:02}")))
-            .collect()
+    /// /meters/3 on XR18 1.20 carries 14 values per slot. Slots 1–3
+    /// were isolated in send mode and slot 4 via a stereo insert. Only
+    /// the first and last pairs are levels common to these algorithms.
+    /// The middle fields are algorithm-specific, not more audio taps.
+    pub(super) fn fx_processor_taps(&self) -> impl Iterator<Item = (String, usize)> + '_ {
+        (fx::SLOT_MIN..=fx::SLOT_MAX)
+            .filter_map(|slot| self.fx_slot_target(slot))
+            .enumerate()
+            .flat_map(|(index, key)| {
+                let start = index * meter_banks::FX_WIDTH;
+                [
+                    (format!("{key}/input"), start),
+                    (format!("{key}/output"), start + meter_banks::FX_WIDTH - 2),
+                ]
+            })
+    }
+
+    /// Age of the actual primary sample and its stereo returns in slot order.
+    pub fn fx_return_sample(&self) -> Option<(u64, FxReturnPairs)> {
+        if !self.has_xr18_fx_strips() || !self.connected.load(std::sync::atomic::Ordering::Acquire)
+        {
+            return None;
+        }
+        let since = *self.receive_since.lock().unwrap();
+        let sample = self.meter_latest.lock().unwrap();
+        let (at, levels) = sample.as_ref()?;
+        let age = at.elapsed();
+        if *at < since || age > std::time::Duration::from_millis(500) {
+            return None;
+        }
+        Some((age.as_millis() as u64, fx_return_pairs(levels)?))
+    }
+
+    pub(super) fn dca_meter_targets() -> impl Iterator<Item = String> {
+        (1..=4).map(|n| openfader_core::strip_key("dca", n))
     }
 
     pub(super) fn driver_poll_output_meters(&self) -> openfader_core::OutputMeterSnapshot {
@@ -480,56 +631,56 @@ impl XAirDriver {
             age_ms: 0,
             frames: Vec::new(),
         };
-        if !self.connected.load(Ordering::Acquire) {
+        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
             return snapshot;
         }
-        let since = *self.receive_since.lock().unwrap();
-        let cache = self.output_latest.lock().unwrap();
-        if let Some((at, values)) = cache.as_ref().filter(|(at, values)| {
-            *at >= since
-                && at.elapsed() <= std::time::Duration::from_millis(500)
-                && values.len() == 44
-        }) {
-            snapshot.age_ms = at.elapsed().as_millis() as u64;
-            let offsets = (0..6)
-                .map(|i| (i, 1))
-                .chain([(6, 2)])
-                .chain((8..24).map(|i| (i, 1)))
-                .chain((24..42).map(|i| (i, 1)))
-                .chain([(42, 2)]);
-            snapshot.frames.extend(
-                Self::physical_output_targets()
-                    .into_iter()
-                    .zip(offsets)
-                    .map(
-                        |(target, (index, width))| openfader_core::OutputMeterFrame {
-                            target,
-                            levels: values[index..index + width].to_vec(),
-                            inferred: true,
-                            compressor_gr: None,
-                        },
-                    ),
-            );
+        if let Some((age, returns)) = self.fx_return_sample() {
+            snapshot.age_ms = age;
+            for ((_, target), pair) in self.fx_return_targets().zip(returns) {
+                snapshot.frames.push(openfader_core::OutputMeterFrame {
+                    target,
+                    levels: pair.to_vec(),
+                    // Send isolation and independent USB L/R markers on 1.20.
+                    inferred: false,
+                    compressor_gr: None,
+                });
+            }
         }
-        drop(cache);
-        let inputs = self.input_latest.lock().unwrap();
-        if let Some((at, values)) = inputs.as_ref().filter(|(at, values)| {
+        let since = *self.receive_since.lock().unwrap();
+        let banks = self.meter_banks.lock().unwrap();
+        if banks.generation != generation {
+            return snapshot;
+        }
+        if let Some((at, values)) = banks.fx.as_ref().filter(|(at, values)| {
             *at >= since
-                && at.elapsed() <= std::time::Duration::from_millis(500)
-                && values.len() == 36
+                && at.elapsed() <= meter_banks::FRESH
+                && values.len() == meter_banks::FX_COUNT
         }) {
             snapshot.age_ms = snapshot.age_ms.max(at.elapsed().as_millis() as u64);
             snapshot
                 .frames
-                .extend(Self::physical_input_targets().into_iter().zip(values).map(
-                    |(target, level)| openfader_core::OutputMeterFrame {
+                .extend(self.fx_processor_taps().map(|(target, offset)| {
+                    openfader_core::OutputMeterFrame {
                         target,
-                        levels: vec![*level],
-                        inferred: true,
+                        levels: values[offset..offset + 2].to_vec(),
+                        inferred: false,
                         compressor_gr: None,
-                    },
-                ));
+                    }
+                }));
         }
+        if let Some((at, values)) = banks.fresh_dca(since) {
+            snapshot.age_ms = snapshot.age_ms.max(at.elapsed().as_millis() as u64);
+            for (target, level) in Self::dca_meter_targets().zip(values) {
+                snapshot.frames.push(openfader_core::OutputMeterFrame {
+                    target,
+                    levels: vec![level],
+                    inferred: true,
+                    compressor_gr: None,
+                });
+            }
+        }
+        meter_banks::OUTPUTS.append(&banks.output, banks.layout, since, &mut snapshot);
+        meter_banks::INPUTS.append(&banks.input, banks.layout, since, &mut snapshot);
         snapshot
     }
 
@@ -541,6 +692,8 @@ impl XAirDriver {
         let stream = self.rta.lock().unwrap().clone();
         if let Some(stream) = stream {
             stream.target(owner, strip, false).await?;
+        } else if strip.is_some() {
+            anyhow::bail!("xair: RTA unavailable for this connection");
         }
         Ok(())
     }
@@ -570,66 +723,10 @@ impl XAirDriver {
                             *guard = session
                                 .latest_meter_sample()
                                 .filter(|(at, _)| *at >= *receive_since.lock().unwrap())
-                                .map(|(at, frame)| {
-                                    let mut levels = frame.levels;
-                                    // Only the complete XR18 primary bank can be combined.
-                                    if levels.len() == 40 {
-                                        if let Some((_, dca)) = session
-                                            .latest_xair_dca_sample()
-                                            .filter(|(dca_at, _)| {
-                                                *dca_at >= *receive_since.lock().unwrap()
-                                                    && dca_at.elapsed()
-                                                        <= std::time::Duration::from_millis(500)
-                                            })
-                                        {
-                                            levels.extend(dca);
-                                        }
-                                    }
-                                    (at, levels)
-                                });
+                                .map(|(at, frame)| (at, frame.levels));
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => continue,
-                    Err(broadcast::error::RecvError::Closed) => break,
-                }
-            }
-        });
-        self.tasks.lock().unwrap().push(task);
-        // Output bank freshness is independent of primary strip meter delivery.
-        let session = self.session().await?.as_ref().unwrap().clone();
-        let mut output_rx = session.subscribe_received_updates();
-        let output_cache = self.output_latest.clone();
-        let input_cache = self.input_latest.clone();
-        let receive_since = self.receive_since.clone();
-        let generation = self.connection_generation.clone();
-        let connection = generation.load(std::sync::atomic::Ordering::Acquire);
-        let task = tokio::spawn(async move {
-            loop {
-                match output_rx.recv().await {
-                    Ok((_, msg)) if matches!(msg.addr.as_str(), "/meters/5" | "meters/5") => {
-                        if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
-                            break;
-                        }
-                        *output_cache.lock().unwrap() = session
-                            .latest_xair_output_sample()
-                            .filter(|(at, _)| *at >= *receive_since.lock().unwrap());
-                    }
-                    Ok((at, msg)) if matches!(msg.addr.as_str(), "/meters/2" | "meters/2") => {
-                        if generation.load(std::sync::atomic::Ordering::Acquire) != connection {
-                            break;
-                        }
-                        if at >= *receive_since.lock().unwrap() {
-                            if let [OscType::Blob(blob)] = msg.args.as_slice() {
-                                if let Some(values) =
-                                    openfader_transport::meters::parse_xair_meter_blob(blob)
-                                        .filter(|v| v.len() == 36)
-                                {
-                                    *input_cache.lock().unwrap() = Some((at, values));
-                                }
-                            }
-                        }
-                    }
-                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
             }

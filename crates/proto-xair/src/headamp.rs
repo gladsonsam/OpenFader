@@ -10,20 +10,20 @@
 //! - `xair_api/util.py`: `lin_get(min,max,v) = min+(max-min)*v`,
 //!   `lin_set(min,max,val) = (val-min)/(max-min)` — the wire float `0..1`
 //!   is linear in dB over `-12..=60`.
-//! - `xair_api/xair.py` + `kinds.py`: one headamp per input strip
-//!   (`range(kind.num_strip)`; XR18/XR16 = 16, XR12 = 12), so strip `i`
-//!   (0-based) drives headamp `i + 1` — the same 1:1 mapping as `/ch/NN`.
+//!
+//! Addresses are physical. Channel routing can select another headamp,
+//! share a headamp with another channel, or bypass it for a USB return.
 //!
 //! Owner-rig verified 2026-10-18 ~01:00 AWST (XR18 FW 1.20): gain + phantom
 //! reads reply (/headamp/01/gain=0.17, /headamp/01/phantom=int 0,
 //! /headamp/16/gain=0.17); same-value gain write ACKed (readback 0.1667,
 //! i.e. write path + wire quantization confirmed).
 //!
-//! Open hardware questions (re-verify on the rig before trusting readbacks):
-//! headamp gain wire quantization is uncharacterized (faders quantize to
-//! ~10-bit steps, baseline T8 — headamps may quantize to 0.5 dB or similar),
-//! and `/headamp/NN/phantom` has no documented readback shape beyond the
-//! int the python setter writes.
+//! XR18 FW 1.20: measured mic gain positions 24/144 and 23/144.
+//! The physical gain pair followed linkcfg/preamp even with USB active.
+
+/// Half-dB steps (144 intervals on mic inputs, 64 on Aux line inputs).
+pub const GAIN_STEP_DB: f32 = 0.5;
 
 /// Lowest headamp gain in dB (xair-api-python `HeadAmp.gain` lower bound).
 pub const GAIN_MIN_DB: f32 = -12.0;

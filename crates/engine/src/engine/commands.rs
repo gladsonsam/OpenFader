@@ -7,15 +7,38 @@ mod console_controls;
 pub(crate) use console_controls::ConsoleRequests;
 mod connection;
 mod destination;
+mod mute_group;
+mod feedback_eq;
+pub(crate) use feedback_eq::FeedbackEq;
 mod input;
 mod input_processor;
+pub(crate) use input_processor::ProcessorGroups;
+mod layer_action;
+pub(crate) use layer_action::LayerActions;
 mod library;
+mod local_recall;
+mod local_group;
+pub(crate) use local_group::LocalGroups;
+mod mix_draft;
+pub(crate) use mix_draft::MixDrafts;
+mod gain_compensation;
+pub(crate) use gain_compensation::GainReviews;
+mod input_link;
+pub(crate) use input_link::InputLinks;
+mod mix_copy;
+pub(crate) use mix_copy::MixCopies;
+mod monitor_group;
+pub(crate) use monitor_group::MonitorGroups;
 mod native_library;
 mod solo;
 pub(crate) use native_library::NativeRequests;
+mod mixer_name;
 mod offline;
 mod output_routing;
 mod processing;
+pub(crate) use processing::FxPresetStops;
+mod route_map;
+mod scene_file;
 
 fn is_routing_mutation(cmd: &Cmd) -> bool {
     let routing_field = |field: &str| {
@@ -31,7 +54,9 @@ fn is_routing_mutation(cmd: &Cmd) -> bool {
         )
     };
     match cmd {
-        Cmd::RoutePatch { .. }
+        Cmd::InputLink(request) => request.operation == "apply",
+        Cmd::RouteStep(_)
+        | Cmd::RoutePatch { .. }
         | Cmd::PatchSet { .. }
         | Cmd::PatchClear { .. }
         | Cmd::RecallScene { .. }
@@ -61,8 +86,8 @@ impl Engine {
         if !self.has_client(writer) {
             return;
         }
-        match crate::protocol::parse_cmd(text) {
-            Ok(cmd) => self.apply_cmd(writer, cmd).await,
+        match crate::protocol::parse_session_cmd(text) {
+            Ok((cmd, epoch)) => self.apply_cmd(writer, cmd, epoch).await,
             Err(message) => {
                 if !self.has_client(writer) {
                     return;
@@ -82,15 +107,18 @@ impl Engine {
     /// Shared command dispatch for [`ClientHandle::send`] and
     /// [`handle_json`](Engine::handle_json): run [`apply`](Engine::apply),
     /// unicast the direct reply (or error), then broadcast.
-    pub(super) async fn apply_cmd(&self, writer: &str, cmd: Cmd) {
-        self.apply_cmd_in_session(writer, cmd, None).await;
+    pub(super) async fn apply_cmd(&self, writer: &str, cmd: Cmd, epoch: Option<u64>) {
+        self.apply_cmd_in_session(writer, cmd, epoch, None).await;
     }
 
     /// Local automation entry. Check the snapshot epoch after acquiring the
     /// command/session boundary, so a queued request cannot target a new desk.
     pub async fn handle_json_in_session(&self, writer: &str, text: &str, epoch: u64) {
         match crate::protocol::parse_cmd(text) {
-            Ok(cmd) => self.apply_cmd_in_session(writer, cmd, Some(epoch)).await,
+            Ok(cmd) => {
+                self.apply_cmd_in_session(writer, cmd, Some(epoch), Some(epoch))
+                    .await
+            }
             Err(message) => self.unicast(
                 writer,
                 Event::Error {
@@ -117,8 +145,20 @@ impl Engine {
         true
     }
 
-    async fn apply_cmd_in_session(&self, writer: &str, cmd: Cmd, epoch: Option<u64>) {
+    /// `epoch` guards live edits; `session` additionally pins every other
+    /// command to the epoch it was issued against.
+    async fn apply_cmd_in_session(
+        &self,
+        writer: &str,
+        cmd: Cmd,
+        epoch: Option<u64>,
+        session: Option<u64>,
+    ) {
         if !self.has_client(writer) {
+            return;
+        }
+        if cmd.live_edit() {
+            self.dispatch_live_edit(writer, cmd, epoch).await;
             return;
         }
         let connecting = matches!(
@@ -130,37 +170,14 @@ impl Engine {
                 | Cmd::Offline { .. }
         );
         if connecting {
-            let suspension = AtomicU8::new(0);
             let completed = self
-                .connection_lifecycle
-                .run(
-                    async {
-                        let _session = self.command_session.write().await;
-                        if !self.check_command_epoch(writer, epoch) {
-                            return;
-                        }
-                        // Capture only after acquiring the intent lane: a queued
-                        // selection must not inherit the older attempt's suspension.
-                        suspension.store(
-                            1 + u8::from(self.reads_suspended.load(Ordering::Acquire)),
-                            Ordering::Release,
-                        );
-                        self.dispatch_cmd(writer, cmd, true).await;
-                    },
-                    || {
-                        let before = suspension.load(Ordering::Acquire);
-                        if before == 0 {
-                            return;
-                        } // Cancelled before work was polled.
-                          // Restore a cancelled pre-readiness attempt's retained read
-                          // lane before a newer probe can fail without changing epoch.
-                        self.hydrating.store(0, Ordering::Release);
-                        if self.reads_suspended.load(Ordering::Acquire) {
-                            self.reads_suspended.store(before == 2, Ordering::Release);
-                        }
-                        self.repair_dirty.store(true, Ordering::Release);
-                    },
-                )
+                .run_connection_intent(async {
+                    let _session = self.command_session.write().await;
+                    if !self.check_command_epoch(writer, session) {
+                        return;
+                    }
+                    self.dispatch_cmd(writer, cmd, true).await;
+                })
                 .await;
             if completed.is_none() {
                 self.unicast(writer, Event::Error { message: "Connection command superseded by a newer intent; inspect current connection".into(), locked_by: None, ch: None });
@@ -173,7 +190,7 @@ impl Engine {
             } else {
                 Some(self.command_session.read().await)
             };
-            if !self.check_command_epoch(writer, epoch) {
+            if !self.check_command_epoch(writer, session) {
                 return;
             }
             self.dispatch_cmd(writer, cmd, false).await;
@@ -184,7 +201,7 @@ impl Engine {
     /// an old handshake cannot publish frames after a newer command's epoch.
     pub(super) async fn dispatch_cmd(&self, writer: &str, cmd: Cmd, connecting: bool) {
         // Connection commands may have waited in the intent lane after detach.
-        if !self.has_client(writer) {
+        if connecting && !self.has_client(writer) {
             return;
         }
         let started = Instant::now();
@@ -209,12 +226,19 @@ impl Engine {
                 },
             ),
         }
-        let sync = self.sync_state.lock().unwrap();
+        let mut sync = self.sync_state.lock().unwrap();
         if !connecting && generation != self.connection_gen.load(Ordering::Acquire) {
             return;
         }
         for event in out {
-            self.broadcast(self.reconcile_event(event, &sync, started));
+            self.broadcast_reconciled(event, &sync, started);
+        }
+        if std::mem::take(&mut sync.destination_refresh) {
+            self.publish_destination_controls(
+                &mut sync,
+                self.active_drv().destination_controls(),
+                None,
+            );
         }
     }
 
@@ -234,12 +258,25 @@ impl Engine {
         writer: &str,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Option<Event>> {
+        let policy_revision = self.client_policy_revision(writer);
+        let recall_generation = self.connection_gen.load(Ordering::Acquire);
         // This outer boundary owns the guard; scene and routing helpers never lock it.
         let _routing_guard = if is_routing_mutation(&cmd) {
             Some(self.routing_mutation_guard().await)
         } else {
             None
         };
+        let policy_revision = policy_revision
+            .ok_or_else(|| anyhow::anyhow!("Mixer client disconnected"))?;
+        if matches!(
+            cmd,
+            Cmd::RoutePatch { .. } | Cmd::PatchSet { .. } | Cmd::PatchClear { .. }
+        ) {
+            anyhow::ensure!(
+                self.client_policy_revision(writer) == Some(policy_revision),
+                "Routing access changed while waiting"
+            );
+        }
         // Discovery and recent-host checks use independent, read-only sockets.
         // They can run for seconds and must not hold up a newly connected
         // mixer's initial control reads. Mutating commands still preempt polls.
@@ -248,8 +285,10 @@ impl Engine {
             Cmd::Scan
                 | Cmd::DiscoverDevices { .. }
                 | Cmd::RefreshDevices { .. }
+                | Cmd::MixDraft(_)
                 | Cmd::Diagnostics { .. }
                 | Cmd::ConsoleControls { .. }
+                | Cmd::SceneFile { .. }
         ))
         .then(|| WriteGuard::new(&self.writes_in_flight));
         // Opportunistic expiry: release stale holds before any check so a
@@ -332,8 +371,57 @@ impl Engine {
                     data,
                 }))
             }
+            cmd @ Cmd::MixerName { .. } => Ok(Some(self.apply_mixer_name(cmd, writer, out).await)),
             cmd @ (Cmd::LanRead { .. } | Cmd::LanWrite { .. }) => {
                 Ok(Some(self.apply_lan(cmd, writer).await))
+            }
+            Cmd::SceneFile { request_id, action } => {
+                Ok(Some(self.scene_file_result(request_id, action, writer).await))
+            }
+            // Guarded recalls try the routing, native and library lanes
+            // together. Never queue a live recall behind a soundcheck.
+            Cmd::LocalLibraryRecall(request) => Ok(Some(
+                self.apply_local_recall(request, writer, policy_revision, out)
+                    .await,
+            )),
+            Cmd::ProcessorGroup(request) => Ok(Some(
+                self.apply_processor_group(request, writer, policy_revision).await,
+            )),
+            Cmd::LocalGroup(request) => Ok(Some(
+                self.apply_local_group(request, writer, policy_revision).await,
+            )),
+            Cmd::MixDraft(request) => {
+                if matches!(request.operation.as_str(), "apply" | "cancel") {
+                    let _guard = (request.operation == "apply")
+                        .then(|| WriteGuard::new(&self.writes_in_flight));
+                    self.apply_mix_draft(request, writer, policy_revision).await;
+                    return Ok(None);
+                }
+                self.inspect_mix_draft(request, writer, policy_revision).await;
+                Ok(None)
+            }
+            Cmd::GainCompensation(request) => Ok(Some(
+                self.apply_gain_compensation(request, writer, policy_revision).await,
+            )),
+            Cmd::InputLink(request) => Ok(Some(
+                self.apply_input_link(request, writer, policy_revision, out).await,
+            )),
+            Cmd::MixCopy(request) => Ok(Some(self.apply_mix_copy(request, writer, out).await)),
+            Cmd::SendTapBatch(request) => {
+                Ok(Some(self.apply_send_tap_batch(request, writer).await))
+            }
+            Cmd::MonitorGroup(request) if request.operation == "main_capture" || request.tick.is_some() => {
+                self.apply_main_level(request, writer, policy_revision).await;
+                Ok(None)
+            }
+            Cmd::MonitorGroup(request) => {
+                Ok(Some(self.apply_monitor_group(request, writer).await))
+            }
+            Cmd::LayerAction(request) => {
+                Ok(Some(self.apply_layer_action(request, writer, out).await))
+            }
+            Cmd::FeedbackEq(request) => {
+                Ok(Some(self.apply_feedback_eq(request, writer, out).await))
             }
             cmd @ Cmd::NativeLibrary { .. } => {
                 Ok(Some(self.apply_native_library(cmd, writer).await))
@@ -341,10 +429,17 @@ impl Engine {
             cmd @ (Cmd::ConsoleControls { .. } | Cmd::ConsoleControlSet { .. }) => {
                 Ok(Some(self.apply_console_controls(cmd, writer).await))
             }
+            Cmd::FxPresetCancel(key) => {
+                self.stop_fx_preset(writer, key);
+                Ok(None)
+            }
             Cmd::NativeLibraryCancel { request_id } => {
                 self.cancel_native_library(writer, request_id);
                 Ok(None)
             }
+            Cmd::RouteStep(request) => Ok(Some(
+                self.apply_route_step(request, writer, policy_revision, out).await,
+            )),
             Cmd::RoutePatch { .. } => anyhow::bail!("routing command was not normalized"),
             cmd @ (Cmd::Connect { .. }
             | Cmd::RefreshDevices { .. }
@@ -363,7 +458,10 @@ impl Engine {
             | Cmd::Param { .. }
             | Cmd::InputProcessor { .. }
             | Cmd::ParamGuarded { .. }
-            | Cmd::ClearSolo) => self.apply_input(cmd, writer, out, &policy, expected).await,
+            | Cmd::ClearSolo) => {
+                self.apply_input(cmd, writer, out, &policy, policy_revision, expected)
+                    .await
+            }
             cmd @ (Cmd::SpectrumTarget { .. }
             | Cmd::Focus { .. }
             | Cmd::Lock { .. }
@@ -380,10 +478,20 @@ impl Engine {
             | Cmd::SceneClear
             | Cmd::LocalLibraryStatus
             | Cmd::LocalLibraryMutate { .. }) => {
-                self.apply_library(cmd, writer, out, &policy).await
+                self.apply_library(
+                    cmd,
+                    writer,
+                    out,
+                    &policy,
+                    policy_revision,
+                    recall_generation,
+                )
+                .await
             }
             cmd @ (Cmd::FxSetType { .. }
+            | Cmd::FxSetTypeGuarded(_)
             | Cmd::FxParam { .. }
+            | Cmd::FxParamGuarded(_)
             | Cmd::FxBypass { .. }
             | Cmd::FxOn { .. }
             | Cmd::PatchSet { .. }

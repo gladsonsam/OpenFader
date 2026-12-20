@@ -14,7 +14,7 @@ pub(super) struct CapturedLinks {
 }
 
 pub(super) struct PreparedLinks {
-    wanted: StereoLinkSettings,
+    pub(super) wanted: StereoLinkSettings,
     before: StereoLinkSettings,
     native_generation: u64,
 }

@@ -99,9 +99,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         check(&members)?;
         self.set_guarded(strip, param, value, expected).await
     }
-    async fn set_mute_group_assign_checked(&self, ch: StripId, group: u8, member: bool, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+    async fn set_mute_group_assign_checked(&self, ch: StripId, group: u8, member: bool, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<Option<Vec<ParamUpdate>>> {
         check(&[ch])?;
-        MixerDriver::set_mute_group_assign(self, ch, group, member).await
+        MixerDriver::set_mute_group_assign(self, ch, group, member).await?;
+        Ok(None)
     }
     fn group_assign_caps(&self) -> (bool, bool) { (true, false) }
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
@@ -110,7 +111,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         // destinations on distinct canonical ids so one global slot
         // identity never means bus and matrix at once.
         let (key, label) = openfader_proto_x32::sends::send_destination(slot)?;
-        Some(SendDestination { key, label, stereo: false, allow_self: false })
+        Some(SendDestination { key, master_key: None, label, stereo: false, allow_self: false })
     }
     fn preamp_invalidation_fields(&self, source: bool) -> &'static [&'static str] {
         if source {
@@ -332,6 +333,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                         .collect();
                     let is_enum = info.kind == xfx::catalogue::FxParamKind::Enum;
                     params.push(crate::protocol::FxParamCaps {
+                        bank: None,
                         choices,
                         position: None,
                         id: format!("par{par:02}"),

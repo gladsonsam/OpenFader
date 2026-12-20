@@ -60,6 +60,7 @@ pub(super) struct RecorderSignal {
     pub reason: Arc<AtomicU32>,
     pub xruns: Arc<AtomicU64>,
     pub clock: Arc<crate::annotations::SampleClock>,
+    pub input: Arc<super::InputSignal>,
 }
 
 /// Stream-wide failure signalling (layout change or native device error).
@@ -196,6 +197,11 @@ impl CaptureCallback {
             self.signal.reason.store(1, Ordering::Release);
             self.signal.failed.store(true, Ordering::Release);
             return;
+        }
+        if !data.is_empty() {
+            if let Some((_, signal)) = &self.recorder {
+                signal.input.note_input();
+            }
         }
         let mut block = [0u32; MAX_CHANNELS];
         for chunk in data.chunks_exact(self.channels) {
@@ -466,6 +472,7 @@ mod tests {
             failed: Arc::new(AtomicBool::new(false)),
             reason: Arc::new(AtomicU32::new(0)),
             xruns: Arc::new(AtomicU64::new(0)),
+            input: Arc::new(crate::service::InputSignal::new()),
         }
     }
 

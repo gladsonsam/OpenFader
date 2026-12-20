@@ -110,6 +110,7 @@ pub fn resolve_peer(addr: &str, default_port: u16) -> anyhow::Result<SocketAddr>
 enum ReplyPredicate {
     Shape(fn(&OscMessage) -> bool),
     Matching(Box<dyn Fn(&OscMessage) -> bool + Send + Sync>),
+    Readback(Box<dyn Fn(&OscMessage) -> bool + Send + Sync>),
 }
 
 impl ReplyPredicate {
@@ -117,6 +118,8 @@ impl ReplyPredicate {
         match self {
             Self::Shape(accepts) => accepts(message),
             Self::Matching(accepts) => accepts(message),
+            // A contradictory readback must reach the writer too.
+            Self::Readback(_) => true,
         }
     }
 }
@@ -126,39 +129,23 @@ struct PendingQuery {
     accepts: ReplyPredicate,
 }
 
-/// X-Air secondary meter banks routed apart from primary levels.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum XairBank {
-    Input,
-    Outputs,
-    Automix,
-    Dca,
+type UpdateObserver = Box<dyn Fn(&OscMessage) + Send + Sync>;
+type MeterDecoder = fn(&OscMessage) -> Option<MeterFrame>;
+
+/// Socket-ordered notifications and the replies selected by a driver.
+#[derive(Clone)]
+pub struct ControlUpdate {
+    pub received_at: std::time::Instant,
+    pub message: OscMessage,
+    pub matched: bool,
+    /// The guarded writer owns refresh on this exact readback.
+    pub expected_write: bool,
 }
 
-impl XairBank {
-    /// Bank for `/meters/N` or the no-slash `meters/N` form.
-    fn of(addr: &str) -> Option<Self> {
-        match addr.strip_prefix('/').unwrap_or(addr) {
-            "meters/2" => Some(Self::Input),
-            "meters/5" => Some(Self::Outputs),
-            "meters/7" => Some(Self::Automix),
-            "meters/8" => Some(Self::Dca),
-            _ => None,
-        }
-    }
-
-    /// Level count of a valid blob (automix blobs are not parsed here).
-    fn levels(self) -> usize {
-        match self {
-            Self::Dca => 4,
-            Self::Input => 36,
-            Self::Outputs | Self::Automix => 44,
-        }
-    }
+struct UpdateSubscription {
+    reply_prefix: &'static str,
+    tx: broadcast::Sender<ControlUpdate>,
 }
-
-/// Timestamped X-Air secondary meter snapshot shared with the ingest task.
-type XairMeterSnapshot = Arc<std::sync::Mutex<Option<(std::time::Instant, Vec<f32>)>>>;
 
 /// Shared UDP session. Cloneable via Arc internals through &self methods.
 pub struct OscSession {
@@ -179,12 +166,12 @@ pub struct OscSession {
     /// late replies). Drivers subscribe here to learn desk-side changes
     /// without polling. Bounded (256); slow readers lag, never block.
     update_tx: broadcast::Sender<OscMessage>,
+    update_observer: Arc<std::sync::OnceLock<UpdateObserver>>,
+    updates_with_replies: Arc<std::sync::OnceLock<UpdateSubscription>>,
     received_tx: broadcast::Sender<(std::time::Instant, OscMessage)>,
     latest_meter: Arc<std::sync::Mutex<Option<(std::time::Instant, MeterFrame)>>>,
-    xair_secondary_meters_enabled: Arc<std::sync::atomic::AtomicBool>,
+    meter_decoder: Arc<std::sync::OnceLock<MeterDecoder>>,
     received_address_forwarding: Arc<std::sync::OnceLock<HashSet<String>>>,
-    latest_xair_dca: XairMeterSnapshot,
-    latest_xair_outputs: XairMeterSnapshot,
     _recv: JoinHandle<()>,
     _keepalive: Option<JoinHandle<()>>,
 }
@@ -208,32 +195,32 @@ impl OscSession {
         let pending: Arc<Mutex<HashMap<String, PendingQuery>>> =
             Arc::new(Mutex::new(HashMap::new()));
         let (meter_tx, _) = broadcast::channel::<MeterFrame>(64);
+        let update_observer = Arc::new(std::sync::OnceLock::<UpdateObserver>::new());
         let (update_tx, _) = broadcast::channel::<OscMessage>(256);
         let (received_tx, _) = broadcast::channel(2048);
+        let updates_with_replies = Arc::new(std::sync::OnceLock::<UpdateSubscription>::new());
         let latest_meter = Arc::new(std::sync::Mutex::new(None));
-        let xair_secondary_meters_enabled = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let meter_decoder = Arc::new(std::sync::OnceLock::<MeterDecoder>::new());
         let received_address_forwarding = Arc::new(std::sync::OnceLock::<HashSet<String>>::new());
-        let latest_xair_dca = Arc::new(std::sync::Mutex::new(None));
-        let latest_xair_outputs = Arc::new(std::sync::Mutex::new(None));
 
         let recv = {
             let socket = socket.clone();
             let pending = pending.clone();
             let meter_tx = meter_tx.clone();
             let update_tx = update_tx.clone();
+            let update_observer = update_observer.clone();
+            let updates_with_replies = updates_with_replies.clone();
             let received_tx = received_tx.clone();
             let latest_meter = latest_meter.clone();
-            let xair_secondary_meters_enabled = xair_secondary_meters_enabled.clone();
+            let meter_decoder = meter_decoder.clone();
             let received_address_forwarding = received_address_forwarding.clone();
-            let latest_xair_dca = latest_xair_dca.clone();
-            let latest_xair_outputs = latest_xair_outputs.clone();
             tokio::spawn(async move {
                 let mut buf = vec![0u8; RECV_BUF];
                 loop {
                     let n = match socket.recv(&mut buf).await {
                         Ok(n) => n,
                         Err(error) => {
-                            eprintln!(
+                            openfader_core::diagnostic!(
                                 "OSC receive error: {error}; retrying same connected peer in 250ms"
                             );
                             tokio::time::sleep(Duration::from_millis(250)).await;
@@ -255,42 +242,21 @@ impl OscSession {
                             let _ = received_tx.send((received, msg.clone()));
                             continue;
                         }
-                        // X-Air's DCA bank is a separate four-value stream.
-                        // Opt-in keeps other OSC providers' meter semantics intact.
-                        let bank = xair_secondary_meters_enabled
-                            .load(std::sync::atomic::Ordering::Acquire)
-                            .then(|| XairBank::of(&msg.addr))
-                            .flatten();
-                        if let Some(bank) = bank {
-                            let levels = match msg.args.as_slice() {
-                                [OscType::Blob(blob)]
-                                    if bank != XairBank::Automix
-                                        && blob.len() == 4 + bank.levels() * 2 =>
-                                {
-                                    crate::meters::parse_xair_meter_blob(blob)
-                                        .filter(|levels| levels.len() == bank.levels())
-                                }
-                                _ => None,
+                        let level = if let Some(decode) = meter_decoder
+                            .get()
+                            .filter(|_| crate::meters::is_meter_addr(&msg.addr))
+                        {
+                            let Some(frame) = decode(&msg) else {
+                                // A provider-owned bank never enters the
+                                // primary cache or the generic level parser.
+                                let _ = received_tx.send((received, msg));
+                                continue;
                             };
-                            // Malformed secondary banks must not poison the main level cache.
-                            match (bank, levels) {
-                                // Automix is signed gain telemetry, not a level
-                                // frame. Let the provider validate its own bank.
-                                (XairBank::Automix, _) | (XairBank::Input, Some(_)) => {
-                                    let _ = received_tx.send((received, msg));
-                                }
-                                (XairBank::Dca, Some(levels)) => {
-                                    *latest_xair_dca.lock().unwrap() = Some((received, levels));
-                                }
-                                (XairBank::Outputs, Some(levels)) => {
-                                    *latest_xair_outputs.lock().unwrap() = Some((received, levels));
-                                    let _ = received_tx.send((received, msg));
-                                }
-                                _ => {}
-                            }
-                            continue;
-                        }
-                        if let Some(frame) = parse_meter_message(&msg) {
+                            Some(frame)
+                        } else {
+                            parse_meter_message(&msg)
+                        };
+                        if let Some(frame) = level {
                             *latest_meter.lock().unwrap() = Some((received, frame.clone()));
                             let _ = meter_tx.send(frame);
                             continue;
@@ -299,18 +265,39 @@ impl OscSession {
                         // late query caller must not hide a newer desk change.
                         let _ = received_tx.send((received, msg.clone()));
                         let mut guard = pending.lock().await;
-                        if guard
-                            .get(&msg.addr)
-                            .is_some_and(|q| q.accepts.accepts(&msg))
+                        let query = guard.get(&msg.addr);
+                        let matched = query.is_some_and(|q| q.accepts.accepts(&msg));
+                        if let Some(subscription) = updates_with_replies
+                            .get()
+                            .filter(|s| !matched || msg.addr.starts_with(s.reply_prefix))
                         {
+                            let _ = subscription.tx.send(ControlUpdate {
+                                received_at: received,
+                                message: msg.clone(),
+                                matched,
+                                expected_write: query.is_some_and(|q| {
+                                    !q.tx.is_closed()
+                                        && matches!(&q.accepts, ReplyPredicate::Readback(exact) if exact(&msg))
+                                }),
+                            });
+                        }
+                        if matched {
                             let query = guard.remove(&msg.addr).expect("matched pending query");
-                            let _ = query.tx.send((received, msg));
+                            if let Err((_, unclaimed)) = query.tx.send((received, msg)) {
+                                // A cancelled query must not swallow a desk change.
+                                if let Some(observe) = update_observer.get() {
+                                    observe(&unclaimed);
+                                }
+                            }
                         } else {
                             // No outstanding query: desk-originated traffic.
                             // Forward a clone to update subscribers (drivers
                             // ingest these into live param caches); drops
                             // when nobody listens, lags slow readers.
                             drop(guard);
+                            if let Some(observe) = update_observer.get() {
+                                observe(&msg);
+                            }
                             let _ = update_tx.send(msg);
                         }
                     }
@@ -336,12 +323,12 @@ impl OscSession {
             query_shards: (0..QUERY_SHARDS).map(|_| Mutex::new(())).collect(),
             meter_tx,
             update_tx,
+            update_observer,
+            updates_with_replies,
             received_tx,
             latest_meter,
-            xair_secondary_meters_enabled,
+            meter_decoder,
             received_address_forwarding,
-            latest_xair_dca,
-            latest_xair_outputs,
             _recv: recv,
             _keepalive: keep,
         }
@@ -414,6 +401,24 @@ impl OscSession {
         .map(|(_, message)| message)
     }
 
+    /// Mark the intended transition on an immediate, guarded post-write read.
+    /// The writer must refresh on failure or cancellation. A different value
+    /// remains an ordinary observation and also reaches the writer.
+    pub async fn query_write_readback(
+        &self,
+        addr: &str,
+        exact: impl Fn(&OscMessage) -> bool + Send + Sync + 'static,
+    ) -> anyhow::Result<OscMessage> {
+        self.query_received_filtered_timeout(
+            addr,
+            vec![],
+            DEFAULT_QUERY_TIMEOUT,
+            ReplyPredicate::Readback(Box::new(exact)),
+        )
+        .await
+        .map(|(_, message)| message)
+    }
+
     /// Query reply with the same socket receipt timestamp published on the
     /// ordered receive plane. Consumers can wait for their cache actor to
     /// reach this reply without assigning fresh times to older observations.
@@ -476,11 +481,37 @@ impl OscSession {
         self.meter_tx.subscribe()
     }
 
+    /// Observe unsolicited controls in socket order, before any bounded
+    /// subscriber queues. Keep this callback short, synchronous and free
+    /// of I/O. Claimed replies and meter streams are deliberately excluded.
+    pub fn set_update_observer(
+        &self,
+        observe: impl Fn(&OscMessage) + Send + Sync + 'static,
+    ) -> anyhow::Result<()> {
+        self.update_observer
+            .set(Box::new(observe))
+            .map_err(|_| anyhow::anyhow!("update observer already configured"))
+    }
+
     /// Desk-originated message receiver (fed by the recv loop): every
     /// non-meter message that matches no outstanding query. Drivers use
     /// this to ingest desk-side change broadcasts without polling.
     pub fn subscribe_updates(&self) -> broadcast::Receiver<OscMessage> {
         self.update_tx.subscribe()
+    }
+
+    /// Like `subscribe_updates`, including matched replies for one provider
+    /// prefix. One cursor preserves their order even when a reply and its
+    /// echo arrive together. Other subscribers retain the original contract.
+    pub fn subscribe_updates_with_replies(
+        &self,
+        reply_prefix: &'static str,
+    ) -> anyhow::Result<broadcast::Receiver<ControlUpdate>> {
+        let (tx, rx) = broadcast::channel(256);
+        self.updates_with_replies
+            .set(UpdateSubscription { reply_prefix, tx })
+            .map_err(|_| anyhow::anyhow!("update subscription already configured"))?;
+        Ok(rx)
     }
 
     /// Ordered control receives, timestamped at the socket, including replies.
@@ -495,20 +526,12 @@ impl OscSession {
         self.latest_meter.lock().unwrap().clone()
     }
 
-    /// Route X-Air secondary banks separately from primary levels.
-    pub fn enable_xair_secondary_meters(&self) {
-        self.xair_secondary_meters_enabled
-            .store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    /// Most recent valid four-DCA sample, timestamped at the socket.
-    pub fn latest_xair_dca_sample(&self) -> Option<(std::time::Instant, Vec<f32>)> {
-        self.latest_xair_dca.lock().unwrap().clone()
-    }
-
-    /// Most recent valid X-Air physical-output bank, timestamped at the socket.
-    pub fn latest_xair_output_sample(&self) -> Option<(std::time::Instant, Vec<f32>)> {
-        self.latest_xair_outputs.lock().unwrap().clone()
+    /// Opt into an exact primary stream. Other meter messages go only to
+    /// ordered receive subscribers for provider-owned bank decoding.
+    pub fn set_meter_decoder(&self, decoder: MeterDecoder) -> anyhow::Result<()> {
+        self.meter_decoder
+            .set(decoder)
+            .map_err(|_| anyhow::anyhow!("meter decoder already configured"))
     }
 
     /// Per-param push subscribe (VERIFIED live 2026-10-19, XR18

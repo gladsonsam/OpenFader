@@ -110,6 +110,8 @@ impl Engine {
     /// Detach a client by id (adapter path: the inbound or sender task owns
     /// no [`ClientHandle`]). Idempotent, like [`ClientHandle::detach`].
     pub async fn detach_client(&self, id: &str) {
+        let mut lease = self.key_listen.lock().await;
+        self.finish_key_listen(&mut lease, Some(id)).await;
         self.remove_client(id);
     }
 }

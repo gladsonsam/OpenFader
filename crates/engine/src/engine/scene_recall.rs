@@ -1,6 +1,24 @@
 //! Scene recall operations.
 
 use super::*;
+mod inserts;
+mod surface;
+
+// The request enters before either routing or library serialization.
+// Revoking and regranting a role cannot resume an in-flight recall.
+pub(super) struct SceneRecallAccess<'a> {
+    pub(super) writer: &'a str,
+    pub(super) policy_revision: u64,
+    pub(super) generation: u64,
+    pub(super) driver: String,
+}
+
+/// Checked by the same guard that protects each stage of the scene plan,
+/// including waits between level changes and provider-owned writes.
+pub(super) struct RecallProgress<'a> {
+    pub(super) active: &'a (dyn Fn() -> bool + Send + Sync),
+    pub(super) dispatch: AtomicBool,
+}
 
 impl Engine {
     /// Sim reads prove the applied model value. Hardware recalls remain write-ACK
@@ -13,17 +31,17 @@ impl Engine {
         }
     }
 
-    fn check_scene_recall(
-        &self,
-        driver: &str,
-        generation: u64,
-        writer: &str,
-    ) -> anyhow::Result<()> {
+    pub(super) fn check_scene_recall(&self, access: &SceneRecallAccess<'_>) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.session_live(driver, generation),
+            self.session_live(&access.driver, access.generation),
             "snapshot recall interrupted: desk session changed; mixer may be partly changed"
         );
-        self.policy_of(writer).allow_recall()
+        anyhow::ensure!(
+            self.policy_of(access.writer).allow_shared_change().is_ok()
+                && self.client_policy_revision(access.writer) == Some(access.policy_revision),
+            "snapshot recall interrupted: access changed; mixer may be partly changed"
+        );
+        Ok(())
     }
 
     fn ensure_capture_session(&self, generation: u64) -> anyhow::Result<()> {
@@ -56,10 +74,33 @@ impl Engine {
         let topo = self.driver_topology(&driver);
         let caps = self.driver_capabilities(&driver);
         let reg = self.registry(&driver);
+        let drv = self.drv(&driver);
         let mut strips = Vec::new();
+        let mut routed_values = Vec::new();
         for fam in &topo {
             for s in fam.first..fam.first + fam.count {
                 let strip = StripId(s as u16);
+                let mut params = HashMap::new();
+                let mut captured_context = std::collections::BTreeSet::new();
+                // Pin provider-required identities before sampling this strip.
+                // The ordinary context re-read below verifies them even if
+                // no writable control was applicable to the observed source.
+                for &context in drv.scene_strip_context(fam.kind) {
+                    anyhow::ensure!(
+                        caps.contains(&context) && drv.param_read_only(context),
+                        "snapshot capture incomplete: invalid strip context {context}"
+                    );
+                    let value = self
+                        .read_param(&driver, strip, context)
+                        .await
+                        .map_err(|e| {
+                            anyhow::anyhow!(
+                                "snapshot capture incomplete: strip {s} {context} unavailable: {e}"
+                            )
+                        })?;
+                    params.insert(context.to_string(), param_value_json(&value));
+                    captured_context.insert(context);
+                }
                 // Capture reads (see `capture_read_param`): verified proof
                 // first, honest display continuity for fader/mute/name right
                 // after local moves. An unreadable advertised value rejects
@@ -73,14 +114,8 @@ impl Engine {
                         && matches!(name_v, Some(ParamValue::Text(_))),
                     "snapshot capture incomplete: strip {s} level, mute or name unavailable"
                 );
-                let mut params = HashMap::new();
-                let mut captured_context = std::collections::BTreeSet::new();
                 for id in &caps {
-                    if *id == "fader"
-                        || *id == "mute"
-                        || *id == "name"
-                        || self.drv(&driver).param_read_only(id)
-                    {
+                    if *id == "fader" || *id == "mute" || *id == "name" || drv.param_read_only(id) {
                         continue;
                     }
                     if native_processors.as_ref().is_some_and(|snapshot| {
@@ -92,12 +127,11 @@ impl Engine {
                     }
                     let scoped = reg
                         .find(id)
-                        .map(|def| params::supports_kind(def, fam.kind))
+                        .map(|def| drv.param_applies_at(def, fam, strip))
                         .unwrap_or(true);
                     if !scoped {
                         continue;
                     }
-                    let drv = self.drv(&driver);
                     // Inapplicable fields must not trigger source-context reads.
                     if !drv.capture_param_applicable(strip, id).await? {
                         continue;
@@ -111,7 +145,18 @@ impl Engine {
                             params.insert(context.to_string(), param_value_json(&value));
                         }
                     }
-                    let captured = match self.drv(&driver).capture_param_override(strip, id).await {
+                    // Pin the source and the value together. Keep this
+                    // transient identity out of the saved library document.
+                    if drv.route_guarded_params().contains(id) {
+                        let context = drv.scene_route_param_context(strip, id, &[], None).await?;
+                        let value = context.get(*id).ok_or_else(|| {
+                            anyhow::anyhow!("snapshot capture incomplete: strip {s} {id} unavailable")
+                        })?;
+                        params.insert(id.to_string(), param_value_json(value));
+                        routed_values.push((strip, *id, context));
+                        continue;
+                    }
+                    let captured = match drv.capture_param_override(strip, id).await {
                         Some(result) => Some(result.map_err(|error| {
                             anyhow::anyhow!("snapshot capture incomplete: strip {s} {id}: {error}")
                         })?),
@@ -168,7 +213,6 @@ impl Engine {
             }
         }
         // Capture from the pinned provider, never the asynchronous display cache.
-        let drv = self.drv(&driver);
         let fx = match drv.fx_flavor() {
             FxFlavor::Design => drv
                 .fx_snapshot()
@@ -260,7 +304,18 @@ impl Engine {
             provider: driver.clone(),
             values,
         });
-        drv.scene_input_routes(&routing, &strips, &topo)?;
+        let input_routes = drv.scene_input_routes(&routing, &strips, &topo)?;
+        // The captured routing must require no change to the physical
+        // source that supplied each value, including its revision.
+        for (strip, id, before) in routed_values {
+            let changes = input_routes.as_ref()
+                .and_then(|routes| routes.get(&strip.0))
+                .map_or(&[][..], Vec::as_slice);
+            anyhow::ensure!(
+                drv.scene_route_param_context(strip, id, changes, None).await? == before,
+                "snapshot capture incomplete: strip {} {id} or source changed", strip.0
+            );
+        }
         let mute_groups = if drv.mute_group_snapshot_supported() {
             let mut masters = Vec::new();
             for group in 0..drv.mute_group_count() {
@@ -363,6 +418,27 @@ impl Engine {
         })
     }
 
+    #[cfg(test)]
+    pub(super) async fn recall_full(
+        &self,
+        scene: &StoredScene,
+        fade_ms: u64,
+        scope: Option<&RecallScope>,
+        writer: &str,
+        out: &mut Vec<Event>,
+    ) -> anyhow::Result<Vec<u16>> {
+        let access = SceneRecallAccess {
+            writer,
+            policy_revision: self
+                .client_policy_revision(writer)
+                .ok_or_else(|| anyhow::anyhow!("Mixer client disconnected"))?,
+            generation: self.connection_gen.load(Ordering::Acquire),
+            driver: self.active_driver(),
+        };
+        self.recall_authorized(scene, fade_ms, scope, &access, out)
+            .await
+    }
+
     /// Recall a full-plane scene: faders ride the shared fade
     /// ([`openfader_core::show::fade_strips`], same as named shows), every
     /// other param goes through `set_param` in [`safe_order_key`] order, then
@@ -375,17 +451,35 @@ impl Engine {
     /// only when included; a mute-only recall applies mutes directly, and
     /// excluded mutes are suppressed in the fade adapter. Other excluded
     /// params are skipped; FX/routing/main apply only under their global.
-    pub(super) async fn recall_full(
+    pub(super) async fn recall_authorized(
         &self,
         scene: &StoredScene,
         fade_ms: u64,
         scope: Option<&RecallScope>,
-        writer: &str,
+        access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Vec<u16>> {
-        let driver = self.active_driver();
-        let generation = self.connection_gen.load(Ordering::Acquire);
-        let check = || self.check_scene_recall(&driver, generation, writer);
+        self.recall_transaction(scene, fade_ms, scope, access, out, None)
+            .await
+    }
+
+    pub(super) async fn recall_transaction(
+        &self,
+        scene: &StoredScene,
+        fade_ms: u64,
+        scope: Option<&RecallScope>,
+        access: &SceneRecallAccess<'_>,
+        out: &mut Vec<Event>,
+        progress: Option<&RecallProgress<'_>>,
+    ) -> anyhow::Result<Vec<u16>> {
+        let writer = access.writer;
+        let driver = access.driver.clone();
+        let generation = access.generation;
+        let check = || {
+            self.check_scene_recall(access)?;
+            anyhow::ensure!(progress.is_none_or(|p| (p.active)()), "Recall stopped");
+            Ok::<_, anyhow::Error>(())
+        };
         check()?;
         let drv = self.drv(&driver);
         let topo = self.driver_topology(&driver);
@@ -395,7 +489,7 @@ impl Engine {
         let link_settings = self
             .prepare_scene_link_settings(scene.link_settings.as_ref(), scope, &driver, &check)
             .await?;
-        let output_eq = self
+        let mut output_eq = self
             .prepare_scene_output_eq(scene.output_eq.as_ref(), scope, &driver, &check)
             .await?;
         let rta = scene
@@ -480,9 +574,110 @@ impl Engine {
         } else {
             Vec::new()
         };
+        let membership_fields = drv.scene_membership_fields();
+        let mut assignments = BTreeMap::new();
+        let mut mute_masks = BTreeMap::new();
+        if let Some(fields) = membership_fields {
+            for (saved, index) in &strips {
+                for &id in fields {
+                    if scope.is_some_and(|s| !s.allows_param_for(drv.as_ref(), id)) {
+                        continue;
+                    }
+                    if let Some(value) = saved.params.get(id) {
+                        let member = value.as_bool().ok_or_else(|| anyhow::anyhow!("Invalid saved {id}"))?;
+                        anyhow::ensure!(
+                            assignments.insert((*index, id.to_owned()), member).is_none(),
+                            "Duplicate saved assignment"
+                        );
+                    }
+                }
+            }
+            if let Some(groups) = scene.mute_groups.as_ref().filter(|g| g.provider == driver) {
+                for (index, member) in selected_mute_members(groups, scope, &topo)? {
+                    mute_masks.insert(index, member.mask);
+                }
+            }
+        }
+        let pairs: Vec<_> = input_links.iter().map(|l| (l.pair, l.wanted)).collect();
+        let memberships = if membership_fields.is_none()
+            || (assignments.is_empty() && mute_masks.is_empty() && link_settings.is_none())
+        {
+            None
+        } else {
+            check()?;
+            let plan = drv.review_scene_memberships(
+                &assignments, &mute_masks, link_settings.as_ref().map(|s| s.wanted), &pairs,
+            ).await?;
+            check()?;
+            Some(plan)
+        };
         // Resolve bus companions before any recall writes, including scoped
         // recalls whose linked partner lies outside the selected scope.
         let mut affected_bus = std::collections::BTreeSet::new();
+        let insert_fields = drv.guarded_insert_fields();
+        let mut insert_values = BTreeMap::new();
+        for (saved, index) in &strips {
+            for &id in insert_fields {
+                if scope.is_some_and(|s| !s.allows_param_for(drv.as_ref(), id)) {
+                    continue;
+                }
+                if let Some(value) = saved.params.get(id) {
+                    anyhow::ensure!(
+                        insert_values.insert((*index, id.to_owned()), json_to_param_value(value)?).is_none(),
+                        "Duplicate insert assignment"
+                    );
+                }
+            }
+        }
+        let fx_rows = if scope.is_none_or(|sc| sc.allows_global("fx")) {
+            scene.fx.as_slice()
+        } else {
+            &[]
+        };
+        Self::validate_scene_fx(fx_rows, drv.as_ref())?;
+        let guarded_fx = if drv.guarded_scene_fx() { fx_rows } else { &[] };
+        let inserts = if insert_values.is_empty() && guarded_fx.is_empty() {
+            crate::drivers::SceneInsertReview::default()
+        } else {
+            check()?;
+            let review = drv
+                .review_scene_inserts(
+                    &insert_values,
+                    link_settings.as_ref().map(|s| s.wanted),
+                    &pairs,
+                    guarded_fx,
+                )
+                .await?;
+            check()?;
+            for (row, _) in &review.strips {
+                affected_bus.extend(self.check_insert_members(row, writer)?);
+            }
+            review
+        };
+        let mut fx_members = std::collections::BTreeSet::new();
+        for saved in guarded_fx {
+            let guard = inserts
+                .rack
+                .get(&saved.slot)
+                .ok_or_else(|| anyhow::anyhow!("FX scene review incomplete"))?;
+            anyhow::ensure!(
+                drv.fx_control_target(saved.slot).as_ref() == Some(&guard.target)
+                    && !guard.members.is_empty(),
+                "Invalid FX scene scope"
+            );
+            fx_members.insert(guard.target.clone());
+            fx_members.extend(guard.members.iter().cloned());
+        }
+        let fx_members: Vec<_> = fx_members.into_iter().collect();
+        let check_fx = || {
+            check()?;
+            if !fx_members.is_empty() {
+                self.policy_of(writer).allow_master()?;
+                self.check_solo_scope(&fx_members, writer)?;
+            }
+            Ok::<_, anyhow::Error>(())
+        };
+        check_fx()?;
         for (scene_strip, strip) in &strips {
             let is_bus = strip_is_kind(&topo, StripKind::Bus, usize::from(*strip));
             let writes = scope.is_none_or(|sc| sc.allows_param("fader") || sc.allows_param("mute"))
@@ -504,7 +699,7 @@ impl Engine {
             for id in scene_strip.params.keys() {
                 if scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id)) {
                     affected_bus.extend(
-                        self.send_bus_members(&driver, id)
+                        self.send_master_members(&driver, id)
                             .await?
                             .into_iter()
                             .map(|m| m.0),
@@ -523,6 +718,30 @@ impl Engine {
                     self.check_send_output_scope(&driver, &witness, writer)?;
                     send_witnesses.insert(id.clone(), witness);
                 }
+            }
+        }
+        // Pin the value and physical source before any write. Scoped recalls
+        // without routing must retain the current selector, not the saved one.
+        let mut route_contexts = BTreeMap::<_, BTreeMap<_, _>>::new();
+        for (saved, strip) in &strips {
+            for &id in drv.route_guarded_params() {
+                let Some(desired) = saved.params.get(id) else { continue };
+                if scope.is_some_and(|sc| !sc.allows_param_for(drv.as_ref(), id)) {
+                    continue;
+                }
+                let changes = input_routes.as_ref()
+                    .filter(|_| scope.is_none_or(|sc| sc.allows_global("routing")))
+                    .and_then(|routes| routes.get(strip))
+                    .map_or(&[][..], Vec::as_slice);
+                check()?;
+                let context = drv
+                    .scene_route_param_context(StripId(*strip), id, changes, Some(desired))
+                    .await?;
+                check()?;
+                anyhow::ensure!(
+                    !context.is_empty() && route_contexts.entry(*strip).or_default().insert(id, context).is_none(),
+                    "Missing or duplicate source context"
+                );
             }
         }
         // Confirm route endpoint availability before any coupling mutation.
@@ -557,6 +776,12 @@ impl Engine {
         // are reported for the complete preamp target.
         let mut affected_preamp = std::collections::BTreeSet::new();
         let late_affected_preamp = std::sync::Mutex::new(std::collections::BTreeSet::new());
+        check_fx()?;
+        // The first provider call that may write follows. A later failure
+        // cannot prove that the mixer stayed unchanged, even with no echo.
+        if let Some(progress) = progress {
+            progress.dispatch.store(true, Ordering::Release);
+        }
         self.restore_scene_link_settings(
             link_settings.as_ref(),
             &driver,
@@ -564,18 +789,29 @@ impl Engine {
             &late_affected_preamp,
         )
         .await?;
+        check()?;
+        self.bind_scene_output_eq(&mut output_eq, &driver, link_settings.is_some())?;
         self.restore_scene_input_links(
             (&driver, writer),
             &input_links,
             &check,
-            &late_affected_preamp,
             &topo,
             out,
         )
         .await?;
+        self.restore_scene_inserts(&driver, writer, &inserts.strips, &check)
+            .await?;
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
             if let Some(routes) = &input_routes {
+                let handled = drv.restore_coupled_inputs(routes, &|members| {
+                    check()?;
+                    late_affected_preamp.lock().unwrap().extend(members.iter().map(|m| m.0));
+                    Ok(())
+                }).await?;
                 for (strip, wanted) in routes {
+                    if handled.contains(strip) {
+                        continue;
+                    }
                     for change in wanted {
                         let target = change.target;
                         let desired = change.desired;
@@ -626,11 +862,14 @@ impl Engine {
                 }
             }
         }
-        // Faders ride the single shared fade (legacy order: pre-unmute
-        // targets, ramp, snap, target mutes); params/FX/routing/main follow.
+        // Keep the shared ramp. Guarded surfaces close first, then defer
+        // opening a source until all other settings have succeeded.
         let want_fader = scope.is_none_or(|sc| sc.allows_param("fader"));
         let want_mute = scope.is_none_or(|sc| sc.allows_param("mute"));
-        let fade = ScopedSceneFade {
+        let mut fade = ScopedSceneFade {
+            engine: self,
+            positions: BTreeMap::new(),
+            input_links: None,
             recall_mutes: want_mute,
             driver: drv.clone(),
             check: &check,
@@ -644,25 +883,30 @@ impl Engine {
                 .collect(),
             affected: &late_affected_preamp,
         };
+        fade.prepare(&strips, want_fader, want_mute, scope, &topo)
+            .await
+            .map_err(surface::incomplete)?;
+        fade.switches(true).await.map_err(surface::incomplete)?;
         if want_fader && !strips.is_empty() {
             let targets: Vec<_> = strips
                 .iter()
                 .map(|(s, r)| (StripId(*r), s.fader, s.mute))
                 .collect();
-            openfader_core::show::fade_strips(&fade, &targets, fade_ms).await?;
-        } else if want_mute {
+            openfader_core::show::fade_strips(&fade, &targets, fade_ms)
+                .await
+                .map_err(surface::incomplete)?;
+            fade.after_levels().await.map_err(surface::incomplete)?;
+        } else if fade.recall_mutes {
             for (s, r) in &strips {
                 check()?;
                 fade.write(StripId(*r), "mute", ParamValue::Bool(s.mute))
                     .await?;
             }
         }
+        // Preserve ordinary scene event order. Guarded unmute echoes must
+        // wait for the corresponding physical release and final readback.
+        let mut release_echoes = Vec::new();
         for (s, r) in &strips {
-            if want_mute && s.mute {
-                check()?;
-                fade.write(StripId(*r), "mute", ParamValue::Bool(true))
-                    .await?;
-            }
             let key = openfader_core::strip_key_for_index(&topo, *r as usize);
             if want_fader {
                 check()?;
@@ -675,8 +919,8 @@ impl Engine {
                     .await;
             }
             if want_fader {
-                // No per-param readback on the recall path (best-effort fan
-                // out on hardware): provenance per the `proven` flag above.
+                // Keep the normal scene provenance. Only a subset of the
+                // hardware surface has the stronger final readback check.
                 out.push(Event::Param {
                     ch: *r,
                     field: "fader".to_string(),
@@ -687,21 +931,57 @@ impl Engine {
                 });
             }
             if want_mute {
-                out.push(Event::Param {
+                let event = Event::Param {
                     ch: *r,
                     field: "mute".to_string(),
                     value: json!(s.mute),
                     by: Some(writer.to_string()),
-                    key: key.clone(),
+                    key,
                     authority: authority(),
-                });
+                };
+                if !s.mute && !fade.positions.is_empty() {
+                    release_echoes.push(event);
+                } else {
+                    out.push(event);
+                }
             }
         }
         if let Some(snapshot) = &native_processors {
             self.restore_scene_native_processors(snapshot, &driver, generation, writer, &topo)
                 .await?;
         }
-        let mut failed = Vec::new();
+        if let Some(plan) = memberships.as_deref() {
+            let updates = plan.restore_memberships(false, &|members| {
+                check()?;
+                late_affected_preamp.lock().unwrap().extend(members.iter().map(|m| m.0));
+                Ok(())
+            }).await?;
+            check()?;
+            for update in updates {
+                if assignments.contains_key(&(update.strip.0, update.param.clone())) {
+                    out.push(Event::Param {
+                        ch: update.strip.0,
+                        field: update.param,
+                        value: param_value_json(&update.value),
+                        by: Some(writer.to_string()),
+                        key: self.active_strip_key(update.strip.0),
+                        authority: Some("verified".into()),
+                    });
+                }
+            }
+        }
+        // A later setting can expose a strip whose earlier restore failed.
+        // Keep the already accepted echoes, but never advance past a refusal.
+        let setting_error = |index: u16, field: &str, error: anyhow::Error| {
+            if proven {
+                return error;
+            }
+            let key = openfader_core::strip_key_for_index(&topo, usize::from(index))
+                .unwrap_or_else(|| index.to_string());
+            anyhow::anyhow!(
+                "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
+            )
+        };
         // Remaining params in safe order (names ride along unless the
         // scope excludes them).
         for (s, r) in &strips {
@@ -711,7 +991,9 @@ impl Engine {
                 if native_processors.as_ref().is_some_and(|snapshot| {
                     openfader_core::strip_key_for_index(&topo, *r as usize)
                         .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
-                }) {
+                }) || insert_fields.contains(&id.as_str())
+                    || membership_fields.is_some_and(|ids| ids.contains(&id.as_str()))
+                {
                     continue;
                 }
                 if drv.guarded_link_writes()
@@ -740,12 +1022,10 @@ impl Engine {
                 }
                 let id = drv.canonical_send_field(id).into_owned();
                 let pv = json_to_param_value(value)?;
-                // Best-effort per param on hardware (a desk that went
-                // silent mid-recall must not abort the rest); strict on
-                // the model.
                 check()?;
-                let strict = !drv.is_hardware();
-                let expected: BTreeMap<_, _> = drv
+                let route_context = route_contexts.get_mut(r).and_then(|row| row.remove(id.as_str()));
+                let routed = route_context.is_some();
+                let expected: BTreeMap<_, _> = route_context.unwrap_or_else(|| drv
                     .param_write_context(&id)
                     .iter()
                     .filter_map(|field| {
@@ -754,8 +1034,8 @@ impl Engine {
                             .and_then(|v| json_to_param_value(v).ok())
                             .map(|v| ((*field).to_string(), v))
                     })
-                    .collect();
-                let send_members = self.send_bus_members(&driver, &id).await?;
+                    .collect());
+                let send_members = self.send_master_members(&driver, &id).await?;
                 check()?;
                 self.check_send_output_scope(&driver, &send_witness, writer)?;
                 let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
@@ -763,13 +1043,13 @@ impl Engine {
                     !stable_send || drv.guarded_send_writes(),
                     "Guarded scene send dispatch unavailable"
                 );
-                let bus_send = !send_members.is_empty() || stable_send;
+                let has_send_master = !send_members.is_empty() || stable_send;
                 let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
                 affected_bus.extend(send_members.into_iter().map(|m| m.0));
-                let rr = if (drv.guarded_preamp_writes()
+                let rr = if routed || (drv.guarded_preamp_writes()
                     && matches!(id.as_str(), "gain" | "phantom")
                     && !expected.is_empty())
-                    || (drv.guarded_send_writes() && bus_send)
+                    || (drv.guarded_send_writes() && has_send_master)
                     || (drv.guarded_bus_writes() && bus_param)
                 {
                     drv.set_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
@@ -801,15 +1081,7 @@ impl Engine {
                 } else {
                     drv.set_param_guarded(StripId(*r), &id, pv, &expected).await
                 };
-                if let Err(error) = rr {
-                    if strict {
-                        return Err(error);
-                    }
-                    let key = openfader_core::strip_key_for_index(&topo, *r as usize)
-                        .unwrap_or_else(|| r.to_string());
-                    failed.push(format!("{key} {id}: {error}"));
-                    continue;
-                }
+                rr.map_err(|error| setting_error(*r, &id, error))?;
                 check()?;
                 self.reconcile_scene_write(StripId(*r), &id, value).await;
                 // Recall-path echo: provenance per the `proven` flag above
@@ -830,27 +1102,20 @@ impl Engine {
                 continue;
             }
             check()?;
-            let rr = drv
-                .set_param(StripId(*r), "name", ParamValue::Text(s.name.clone()))
+            drv.set_param(StripId(*r), "name", ParamValue::Text(s.name.clone()))
+                .await
+                .map_err(|error| setting_error(*r, "name", error))?;
+            check()?;
+            self.reconcile_scene_write(StripId(*r), "name", &json!(s.name))
                 .await;
-            if let Err(error) = rr {
-                if !self.active_drv().is_hardware() {
-                    return Err(error);
-                }
-                failed.push(format!("strip {r} name: {error}"));
-            } else {
-                check()?;
-                self.reconcile_scene_write(StripId(*r), "name", &json!(s.name))
-                    .await;
-                out.push(Event::Param {
-                    ch: *r,
-                    field: "name".to_string(),
-                    value: json!(s.name),
-                    by: Some(writer.to_string()),
-                    key: self.active_strip_key(*r),
-                    authority: authority(),
-                });
-            }
+            out.push(Event::Param {
+                ch: *r,
+                field: "name".to_string(),
+                value: json!(s.name),
+                by: Some(writer.to_string()),
+                key: self.active_strip_key(*r),
+                authority: authority(),
+            });
         }
         if let Some(automix) = scene.automix.as_ref().filter(|a| a.provider == driver) {
             if scope.is_none_or(|sc| sc.allows_global("automix") || sc.allows_group("config")) {
@@ -900,8 +1165,9 @@ impl Engine {
         }
         // FX + routing snapshots report write failures on every provider,
         // gated on their globals; Main LR on its own global.
-        if scope.is_none_or(|sc| sc.allows_global("fx")) {
-            self.recall_fx(&scene.fx, drv.as_ref(), &check).await?;
+        if !fx_rows.is_empty() {
+            self.recall_fx(fx_rows, drv.as_ref(), &inserts, &check_fx)
+                .await?;
         }
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
             check()?;
@@ -1019,7 +1285,7 @@ impl Engine {
                 groups,
                 scope,
                 &topo,
-                drv.as_ref(),
+                (drv.as_ref(), memberships.as_deref()),
                 &|members| {
                     check()?;
                     late_affected_preamp
@@ -1051,6 +1317,8 @@ impl Engine {
             .await?;
         self.verify_scene_link_settings(link_settings.as_ref(), &driver, &check)
             .await?;
+        fade.finish().await.map_err(surface::incomplete)?;
+        out.extend(release_echoes);
         self.refresh_fx_cache().await;
         check()?;
         out.push(self.fx_message_cached());
@@ -1071,18 +1339,6 @@ impl Engine {
             }
         }
         overrode.sort_unstable();
-        if !failed.is_empty() {
-            anyhow::bail!(
-                "Snapshot recall incomplete: {} setting(s) failed: {}",
-                failed.len(),
-                failed
-                    .iter()
-                    .take(4)
-                    .cloned()
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            );
-        }
         Ok(overrode)
     }
 
@@ -1091,7 +1347,7 @@ impl Engine {
         groups: &StoredMuteGroups,
         scope: Option<&RecallScope>,
         topo: &[openfader_core::StripFamily],
-        drv: &dyn DynDriver,
+        (drv, plan): (&dyn DynDriver, Option<&dyn crate::drivers::SceneMemberships>),
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
         out: &mut Vec<Event>,
     ) -> anyhow::Result<()> {
@@ -1101,21 +1357,16 @@ impl Engine {
         // Validation covers the count, masks, keys and per-family support.
         validate_mute_group_snapshot(groups, topo, drv)?;
         let count = usize::from(drv.mute_group_count());
-        let mut members = Vec::new();
-        for member in &groups.memberships {
-            let index = resolve_mute_group_strip(topo, &member.key).ok_or_else(|| {
-                anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
-            })?;
-            if scope.is_none_or(|sc| {
-                let exact_key = sc
-                    .strip_keys
-                    .as_ref()
-                    .is_some_and(|keys| keys.contains(&member.key));
-                (exact_key || sc.matches_strip(index as u16, topo)) && sc.allows_group("config")
-            }) {
-                members.push((index as u16, member));
+        let members = if let Some(plan) = plan {
+            for update in plan.restore_memberships(true, check).await? {
+                if let Some(event) = self.group_update_event(update.strip.0, &update.param, &update.value) {
+                    out.push(event);
+                }
             }
-        }
+            Vec::new()
+        } else {
+            selected_mute_members(groups, scope, topo)?
+        };
         for (index, member) in members {
             check(&[])?;
             let started = Instant::now();
@@ -1124,11 +1375,7 @@ impl Engine {
                 .map_err(|error| anyhow::anyhow!("snapshot recall incomplete: mute-group membership for {}: {error}; mixer may be partly changed", member.key))?;
             check(&[])?;
             for group in 0..count {
-                self.evict_param_unless_fresh(
-                    StripId(index),
-                    &format!("_mg{}", group + 1),
-                    started,
-                );
+                self.retire_group_observation(index, &format!("_mg{}", group + 1), started);
                 out.push(Event::MuteGroupAssign {
                     ch: index,
                     group: group as u8,
@@ -1145,7 +1392,7 @@ impl Engine {
                     anyhow::anyhow!("snapshot recall incomplete: mute group {}: {error}; mixer may be partly changed", group + 1)
                 })?;
                 check(&[])?;
-                self.evict_param_unless_fresh(StripId(group as u16), "_mute_group", started);
+                self.retire_group_observation(group as u16, "_mute_group", started);
                 out.push(Event::MuteGroup {
                     group: group as u8,
                     muted,
@@ -1439,6 +1686,31 @@ fn validate_scene_output_taps(
     Ok(())
 }
 
+// The snapshot validator already enforces supported strip families, mask
+// widths and unique targets. Scope the same rows for review and restore.
+fn selected_mute_members<'a>(
+    groups: &'a StoredMuteGroups,
+    scope: Option<&RecallScope>,
+    topo: &[openfader_core::StripFamily],
+) -> anyhow::Result<Vec<(u16, &'a StoredMuteGroupMembership)>> {
+    let mut members = Vec::new();
+    if scope.is_some_and(|sc| !sc.allows_group("config")) {
+        return Ok(members);
+    }
+    for member in &groups.memberships {
+        let index = resolve_mute_group_strip(topo, &member.key).ok_or_else(|| {
+            anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
+        })?;
+        if scope.is_none_or(|sc| {
+            sc.strip_keys.as_ref().is_some_and(|keys| keys.contains(&member.key))
+                || sc.matches_strip(index as u16, topo)
+        }) {
+            members.push((index as u16, member));
+        }
+    }
+    Ok(members)
+}
+
 fn validate_mute_group_snapshot(
     groups: &StoredMuteGroups,
     topo: &[openfader_core::StripFamily],
@@ -1517,6 +1789,9 @@ impl openfader_core::show::FadeDriver for Engine {
 /// Keep the shared fader law while suppressing excluded mute writes entirely.
 /// Rewriting a sampled mute could race a console-side edit during a fade.
 struct ScopedSceneFade<'a> {
+    engine: &'a Engine,
+    positions: BTreeMap<u16, surface::Position>,
+    input_links: Option<surface::InputLinks>,
     recall_mutes: bool,
     driver: Arc<dyn DynDriver>,
     check: &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync),
@@ -1526,11 +1801,21 @@ struct ScopedSceneFade<'a> {
 impl ScopedSceneFade<'_> {
     async fn write(&self, strip: StripId, field: &str, value: ParamValue) -> anyhow::Result<()> {
         (self.check)()?;
-        if self.checked_buses.contains(&strip.0) {
+        let position = self.positions.get(&strip.0);
+        if position.is_some() || self.checked_buses.contains(&strip.0) {
             return self
                 .driver
                 .set_param_guarded_checked(strip, field, value, &BTreeMap::new(), &|members| {
                     (self.check)()?;
+                    if let Some(row) = position {
+                        row.check(self.driver.as_ref(), strip, field, members)?;
+                        // A later failure can prevent final reconciliation.
+                        // Never publish the pre-write value as current proof.
+                        let started = Instant::now();
+                        for &member in members {
+                            self.engine.evict_param_unless_fresh(member, field, started);
+                        }
+                    }
                     self.affected
                         .lock()
                         .unwrap()
@@ -1557,10 +1842,16 @@ impl openfader_core::show::FadeDriver for ScopedSceneFade<'_> {
     }
     async fn fade_get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
         (self.check)()?;
+        if let Some(row) = self.positions.get(&strip.0) {
+            return Ok(row.start);
+        }
         self.driver.get_fader(strip).await
     }
     async fn fade_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         (self.check)()?;
+        if self.skip_level_write(strip) {
+            return Ok(());
+        }
         self.write(strip, "fader", ParamValue::Float(value)).await
     }
 }

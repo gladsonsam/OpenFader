@@ -1,0 +1,424 @@
+//! Routed preamp ownership on XR18. Keep physical addresses separate from
+//! the channels currently listening to them, including a USB-selected pair.
+use super::*;
+use crate::input_routing::InputRoute;
+use std::collections::BTreeSet;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(crate) struct Cache {
+    sample: tokio::sync::Mutex<Option<(Instant, Bank)>>,
+    pub(crate) changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    pub(crate) gain_revisions:
+        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::XR18_CHANNELS as usize]>,
+    // A preset can patch several independent rows from a single review.
+    // Revoke only the rows whose own selectors changed, even on reversal.
+    pub(crate) routes:
+        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::XR18_CHANNELS as usize]>,
+}
+
+struct Bank {
+    generation: u64,
+    revision: u64,
+    routes: Vec<InputRoute>,
+    links: [bool; 8],
+    preamp_link: bool,
+}
+
+#[derive(PartialEq)]
+pub(super) struct Scope {
+    pub source: ActiveSource,
+    pub members: Vec<StripId>,
+    pub state: serde_json::Value,
+    pub heads: Vec<u16>,
+    routes: Vec<(u16, InputRoute)>,
+    pub gain: bool,
+    pub gain_independent: bool,
+    pub phantom: bool,
+    generation: u64,
+    revision: u64,
+}
+
+/// One fully observed physical source. Keep the ownership rules identical
+/// to Gain on Faders, including every dormant selector and coupled pair.
+pub(crate) struct Independent(Scope);
+
+impl Independent {
+    pub(crate) fn reviewed(
+        driver: &XAirDriver,
+        strip: StripId,
+        sample: &input_link::sample::Sample,
+        generation: u64,
+        revision: u64,
+    ) -> anyhow::Result<Self> {
+        let mut links = [false; 8];
+        for (i, link) in links.iter_mut().enumerate() {
+            let path = assignments::channel_link_address(StripId((i * 2) as u16))?.1;
+            *link = sample.int(&path)? == 1;
+        }
+        let routes = (1..=addrs::XR18_CHANNELS)
+            .map(|n| {
+                let root = format!("/ch/{n:02}");
+                let analog = sample.int(&format!("{root}/config/insrc"))?;
+                let usb = sample.int(&format!("{root}/config/rtnsrc"))?;
+                let bank = sample.int(&format!("{root}/preamp/rtnsw"))?;
+                anyhow::ensure!(
+                    (0..=18).contains(&analog)
+                        && (input::RTNSRC_MIN..=input::RTNSRC_MAX).contains(&usb)
+                        && (0..=1).contains(&bank),
+                    "Unknown input route"
+                );
+                Ok(InputRoute { analog, usb, bank })
+            })
+            .collect::<anyhow::Result<_>>()?;
+        let scope = Bank {
+            generation,
+            revision,
+            routes,
+            links,
+            preamp_link: sample.int("/config/linkcfg/preamp")? == 1,
+        }
+        .scope(strip)?;
+        anyhow::ensure!(
+            scope.gain_independent && scope.phantom && scope.heads.len() == 1,
+            "Independent mic/line input required"
+        );
+        anyhow::ensure!(scope.current(driver), "Input routes changed");
+        Ok(Self(scope))
+    }
+
+    pub(crate) fn head(&self) -> u16 {
+        self.0.heads[0]
+    }
+
+    pub(crate) fn current(&self, driver: &XAirDriver) -> bool {
+        self.0.current(driver)
+    }
+
+    pub(crate) fn dispatched<'a>(&'a self, driver: &'a XAirDriver) -> PhysicalDispatch<'a> {
+        PhysicalDispatch(RefreshAfterWrite {
+            driver,
+            scope: &self.0,
+            skip: None,
+        })
+    }
+}
+
+/// Invalidate an interrupted physical write even when its future is dropped.
+pub(crate) struct PhysicalDispatch<'a>(RefreshAfterWrite<'a>);
+
+impl PhysicalDispatch<'_> {
+    pub(crate) fn confirmed(mut self, strip: StripId) {
+        self.0.skip = Some(strip);
+    }
+}
+
+impl Bank {
+    // XR18 1.20 couples the headamps selected by linked channel pairs,
+    // including dormant analog selectors. A headamp shared between pairs
+    // joins their gain controls transitively. USB trim stays strip-local.
+    fn gain_component(&self, source: i32) -> (BTreeSet<i32>, bool) {
+        let mut heads = BTreeSet::from([source]);
+        let mut available = true;
+        if !self.preamp_link {
+            return (heads, available);
+        }
+        loop {
+            let size = heads.len();
+            for (i, [a, b]) in self.routes.as_chunks::<2>().0.iter().enumerate() {
+                if !self.links[i] || !(heads.contains(&a.analog) || heads.contains(&b.analog)) {
+                    continue;
+                }
+                if !(0..16).contains(&a.analog) || !(0..16).contains(&b.analog) {
+                    // Coupling to Aux or Off has not been characterized.
+                    available = false;
+                    continue;
+                }
+                heads.extend([a.analog, b.analog]);
+            }
+            if size == heads.len() {
+                break;
+            }
+        }
+        (heads, available)
+    }
+
+    fn scope(&self, strip: StripId) -> anyhow::Result<Scope> {
+        let source = self
+            .routes
+            .get(usize::from(strip.0))
+            .ok_or_else(|| anyhow::anyhow!("xair: invalid preamp channel"))?
+            .active_source();
+        let target = source.preamp()?;
+        let (heads, gain) = self.gain_component(source.index);
+        let mut members = Vec::new();
+        let mut consumers = Vec::new();
+        let mut links = Vec::new();
+        let mut routes = Vec::new();
+        let mut linked_head = target.phantom && self.links[usize::from((target.headamp - 1) / 2)];
+        for (i, route) in self.routes.iter().enumerate() {
+            let ch = i as u16;
+            let peer = self.routes[i ^ 1];
+            let linked = self.links[i / 2]
+                && (heads.contains(&route.analog) || heads.contains(&peer.analog));
+            linked_head |= linked;
+            let consumes = route.bank == 0 && heads.contains(&route.analog);
+            if consumes {
+                consumers.push(ch);
+            }
+            // With preamp linking off a stereo partner needs access only
+            // when it independently uses this same physical source.
+            if !consumes && !(linked && self.preamp_link) {
+                continue;
+            }
+            members.push(StripId(ch));
+            routes.push((ch, *route));
+            if linked {
+                links.push((ch, peer.active_label()));
+            }
+        }
+        if !target.phantom {
+            // Aux L/R can also feed the stereo return.
+            members.push(StripId(35));
+        }
+        // Linked 48 V propagation has not been established on this hardware.
+        let phantom = target.phantom && !linked_head;
+        let partners: Vec<_> = heads
+            .iter()
+            .filter(|&&h| h != source.index)
+            .map(|&h| input::source_label(0, h))
+            .collect();
+        // A quick gain edit must affect exactly this input. An active-only
+        // consumer list misses the stereo Aux return and parked selectors.
+        // Keep ordinary shared and linked edits in the preamp inspector.
+        let gain_independent = gain
+            && heads.len() == 1
+            && members.as_slice() == [strip]
+            && consumers.as_slice() == [strip.0]
+            && links.is_empty()
+            && self
+                .routes
+                .iter()
+                .enumerate()
+                .all(|(i, route)| i == usize::from(strip.0) || route.analog != source.index);
+        let state = serde_json::json!({
+            "source": source.label(), "channel": strip.0, "generation": self.generation,
+            "revision": self.revision,
+            "gain_independent": gain_independent,
+            "gain_available": gain, "gain_min": headamp::GAIN_MIN_DB, "gain_max": target.max_db,
+            "phantom_present": target.phantom, "phantom_available": phantom,
+            "members": members.iter().map(|ch| ch.0).collect::<Vec<_>>(),
+            "consumers": consumers,
+            "gain_pair": (!partners.is_empty()).then(|| partners.join(" + ")),
+            "preamp_link": (!links.is_empty()).then_some(self.preamp_link),
+            "linked_inputs": links,
+            "routes": routes.iter().map(|(ch, r)| (*ch, r.bank, r.analog, r.usb)).collect::<Vec<_>>(),
+            "guard_value": true,
+        });
+        // Keep the complete ownership proof on the provider. Only the
+        // affected routes belong in the client-visible guard above.
+        if gain_independent {
+            routes = self
+                .routes
+                .iter()
+                .copied()
+                .enumerate()
+                .map(|(i, route)| (i as u16, route))
+                .collect();
+        }
+        Ok(Scope {
+            source,
+            members,
+            routes,
+            state,
+            heads: heads.into_iter().map(|h| h as u16 + 1).collect(),
+            gain,
+            gain_independent,
+            phantom,
+            generation: self.generation,
+            revision: self.revision,
+        })
+    }
+}
+
+impl InputRoute {
+    // One extra selector per channel, in parallel with the active one.
+    // Keep the bank checks on either side of the two stored selections.
+    async fn for_preamp(session: &OscSession, channel: u16) -> anyhow::Result<Self> {
+        let bank_path = format!("/ch/{channel:02}/preamp/rtnsw");
+        let analog_path = format!("/ch/{channel:02}/config/insrc");
+        let usb_path = input::config_rtnsrc(channel);
+        let bank = input::source_selector(&session.query(&bank_path).await?, 1)?;
+        let (analog, usb) =
+            tokio::try_join!(session.query(&analog_path), session.query(&usb_path))?;
+        anyhow::ensure!(
+            input::source_selector(&session.query(&bank_path).await?, 1)? == bank,
+            "xair: preamp bank changed while reading"
+        );
+        Ok(Self {
+            bank,
+            analog: input::source_selector(&analog, 18)?,
+            usb: input::source_selector(&usb, 17)?,
+        })
+    }
+
+    // An interactive edit names both selectors. Confirm their aggregate
+    // against the separate leaves before dispatch and at the final receipt.
+    pub(super) async fn confirm_config(
+        self,
+        session: &OscSession,
+        strip: u16,
+    ) -> anyhow::Result<()> {
+        let msg = session
+            .query(&format!("/ch/{:02}/config", strip + 1))
+            .await?;
+        anyhow::ensure!(
+            matches!(msg.args.as_slice(),
+                [OscType::String(_), OscType::Int(_), OscType::Int(a), OscType::Int(u)]
+                if *a == self.analog && *u == self.usb),
+            "xair: stored preamp selectors disagree"
+        );
+        Ok(())
+    }
+
+    fn active_source(self) -> ActiveSource {
+        ActiveSource {
+            mode: self.bank,
+            index: if self.bank == 0 {
+                self.analog
+            } else {
+                self.usb
+            },
+        }
+    }
+}
+
+impl Scope {
+    pub(super) async fn confirm_configs(
+        &self,
+        session: &OscSession,
+        param: &str,
+    ) -> anyhow::Result<()> {
+        if self.gain_independent && param == "gain" {
+            // A stale selector on a different input could conceal a second
+            // owner. Cross-check both stored selectors on every input.
+            let (pairs, extra) = self.routes.as_chunks::<2>();
+            anyhow::ensure!(extra.is_empty(), "xair: incomplete preamp bank");
+            for &[(a, left), (b, right)] in pairs {
+                tokio::try_join!(
+                    left.confirm_config(session, a),
+                    right.confirm_config(session, b)
+                )?;
+            }
+        } else {
+            for &(strip, route) in &self.routes {
+                if self.members.contains(&StripId(strip)) {
+                    route.confirm_config(session, strip).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn current(&self, driver: &XAirDriver) -> bool {
+        driver.has_xr18_profile()
+            && driver.connected.load(Ordering::Acquire)
+            && driver.connection_generation.load(Ordering::Acquire) == self.generation
+            && driver.preamp_scope.changes.load(Ordering::Acquire) == self.revision
+    }
+}
+
+impl XAirDriver {
+    /// An interruption can hide a route change and its reversal. Reject
+    /// every pre-interruption control even when the same values return.
+    pub fn expire_preamp_guards(&self) {
+        self.preamp_scope.changes.fetch_add(1, Ordering::AcqRel);
+        for revision in self.preamp_scope.routes.iter() {
+            revision.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// The sender need not receive its own OSC push. Invalidate membership
+    /// after dispatch, including when a later verification read times out.
+    pub(crate) fn preamp_routes_changed(&self) {
+        if !self.has_xr18_profile() {
+            return;
+        }
+        self.preamp_scope.changes.fetch_add(1, Ordering::AcqRel);
+        let _ = self.update_tx.send(openfader_core::ParamUpdate {
+            received_at: Instant::now(),
+            strip: StripId(u16::MAX),
+            param: "_preamp_routes_dirty".into(),
+            value: ParamValue::Bool(true),
+        });
+    }
+
+    async fn read_preamp_bank(&self) -> anyhow::Result<Bank> {
+        let generation = self.connection_generation.load(Ordering::Acquire);
+        let revision = self.preamp_scope.changes.load(Ordering::Acquire);
+        let session = self.session().await?.as_ref().unwrap().clone();
+        let mut routes = Vec::with_capacity(16);
+        let mut links = [false; 8];
+        for (i, linked) in links.iter_mut().enumerate() {
+            let left = 2 * i as u16;
+            let (a, b, pair) = tokio::try_join!(
+                InputRoute::for_preamp(&session, left + 1),
+                InputRoute::for_preamp(&session, left + 2),
+                self.read_stereo_link(StripId(left)),
+            )?;
+            routes.extend([a, b]);
+            *linked = pair;
+        }
+        let preamp_link = if links.contains(&true) {
+            let msg = session.query("/config/linkcfg/preamp").await?;
+            input::source_selector(&msg, 1)? == 1
+        } else {
+            false
+        };
+        anyhow::ensure!(
+            self.has_xr18_profile()
+                && generation == self.connection_generation.load(Ordering::Acquire)
+                && revision == self.preamp_scope.changes.load(Ordering::Acquire),
+            "xair: preamp routes changed while reading"
+        );
+        Ok(Bank {
+            generation,
+            revision,
+            routes,
+            links,
+            preamp_link,
+        })
+    }
+
+    /// Only display reads may reuse a recent sweep. The write path always
+    /// checks uncached membership before dispatch and again after the write.
+    pub(super) async fn display_preamp_scope(
+        &self,
+        strip: StripId,
+        source: &ActiveSource,
+    ) -> anyhow::Result<Scope> {
+        let mut cache = self.preamp_scope.sample.lock().await;
+        if let Some((at, bank)) = cache.as_ref() {
+            if at.elapsed() < Duration::from_secs(1)
+                && bank
+                    .routes
+                    .get(usize::from(strip.0))
+                    .is_some_and(|r| r.active_source() == *source)
+                && bank.generation == self.connection_generation.load(Ordering::Acquire)
+                && bank.revision == self.preamp_scope.changes.load(Ordering::Acquire)
+            {
+                return bank.scope(strip);
+            }
+        }
+        let bank = self.read_preamp_bank().await?;
+        let scope = bank.scope(strip)?;
+        anyhow::ensure!(scope.source == *source, "xair: input changed while reading");
+        *cache = Some((Instant::now(), bank));
+        Ok(scope)
+    }
+
+    pub(super) async fn fresh_preamp_scope(&self, strip: StripId) -> anyhow::Result<Scope> {
+        self.read_preamp_bank().await?.scope(strip)
+    }
+}

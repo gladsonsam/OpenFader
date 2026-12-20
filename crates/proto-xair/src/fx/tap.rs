@@ -1,4 +1,4 @@
-//! Delay tap-tempo targets and conversions.
+//! Tap-tempo targets and conversions.
 use super::*;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TapSubdiv {
@@ -10,14 +10,9 @@ pub enum TapSubdiv {
 /// delay time, its display range in ms, and whether the effect offers a
 /// documented note-division enum (Factor/Pattern) alongside it.
 ///
-/// Only delay-type effects whose Time row is documented (non-`inferred`)
-/// in the notes are wired: DLY (10, par 2), 3TAP (11), 4TAP (12),
-/// D/RV (21), D/CR (24), D/FL (25) and MODD (26) — all par 1, all
-/// `1..=3000` ms. Every one of these also carries a documented
-/// Factor/Pattern division enum, so `subdiv` is always true here and the
-/// UI offers quarter + dotted-eighth. All other effects — including PIT
-/// (60) / PIT2 (59), whose Delay rows are range-inferred — return `None`
-/// and get no TAP button (no guessing).
+/// Seven algorithms register a Time control in whole milliseconds and
+/// a Factor or Pattern selector. A pitch shifter's Delay and a reverb's
+/// PreDelay are separate controls with no confirmed tap binding.
 ///
 /// ```
 /// # use openfader_proto_xair::fx::{fx_tap_target, TapSubdiv, tap_delay_ms};
@@ -25,7 +20,7 @@ pub enum TapSubdiv {
 /// assert_eq!((t.par, t.min_ms, t.max_ms), (2, 1.0, 3000.0));
 /// assert!(t.subdiv);
 /// assert!(fx_tap_target(0).is_none()); // HALL: reverb, no tap
-/// assert!(fx_tap_target(60).is_none()); // PIT Delay row is inferred
+/// assert!(fx_tap_target(60).is_none()); // PIT has no confirmed tap binding
 /// assert!((tap_delay_ms(120.0, TapSubdiv::Quarter) - 500.0).abs() < 1e-9);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -37,21 +32,41 @@ pub struct FxTapTarget {
 }
 
 pub fn fx_tap_target(index: u8) -> Option<FxTapTarget> {
-    match index {
-        10 => Some(FxTapTarget {
-            par: 2,
-            min_ms: 1.0,
-            max_ms: 3000.0,
+    let par = match index {
+        10 => 2,
+        11 | 12 | 21 | 24 | 25 | 26 => 1,
+        _ => return None,
+    };
+    let time = fx_position_def(index, par)?;
+    (time.registered_label == Some("Time")
+        && time.unit == Some("ms")
+        && !time.logarithmic
+        && time.max - time.min == time.steps as f32)
+        .then_some(FxTapTarget {
+            par,
+            min_ms: time.min.into(),
+            max_ms: time.max.into(),
             subdiv: true,
-        }),
-        11 | 12 | 21 | 24 | 25 | 26 => Some(FxTapTarget {
-            par: 1,
-            min_ms: 1.0,
-            max_ms: 3000.0,
-            subdiv: true,
-        }),
-        _ => None,
-    }
+        })
+}
+
+/// Tap sets a rate for these modulation effects, not a delay. FILT is
+/// left out because its parameter is a percentage.
+pub fn fx_tap_speed(index: u8) -> Option<u8> {
+    let (label, min, max) = match index {
+        13..=15 | 19 => ("Speed", 0.05, 5.0),
+        18 => ("LoSpeed", 0.1, 4.0),
+        22 | 23 => ("Speed", 0.05, 4.0),
+        _ => return None,
+    };
+    let rate = fx_position_def(index, 1)?;
+    (rate.registered_label == Some(label)
+        && rate.unit == Some("Hz")
+        && rate.logarithmic
+        && rate.steps == 100
+        && rate.min == min
+        && rate.max == max)
+        .then_some(1)
 }
 
 /// BPM from tap intervals: needs 3+ intervals (4+ taps); `None` when too
@@ -89,15 +104,13 @@ pub fn tap_delay_ms(bpm: f64, subdiv: TapSubdiv) -> f64 {
     }
 }
 
-/// Linear map of an ms delay time onto the `0..1` wire value over the
-/// par's display range, clamped. The notes pin no fader law for FX time
-/// pars, so this is explicitly assumed-linear (same standing as the UI's
-/// assumed discrete enum steps) — documented, never asserted on hardware.
+/// Each registered delay Time position is one millisecond. Normalize
+/// the nearest position, including both ends of the display range.
 pub fn tap_ms_to_normalized(ms: f64, min_ms: f64, max_ms: f64) -> f32 {
     if !ms.is_finite() || !min_ms.is_finite() || !max_ms.is_finite() || max_ms <= min_ms {
         return 0.0;
     }
-    ((ms - min_ms) / (max_ms - min_ms)).clamp(0.0, 1.0) as f32
+    ((ms - min_ms).round() / (max_ms - min_ms)).clamp(0.0, 1.0) as f32
 }
 
 /// Assert the module stays in lockstep with the core shape (4 slots × 64).

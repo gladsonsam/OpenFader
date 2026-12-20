@@ -2,32 +2,105 @@
 use super::*;
 
 impl XAirDriver {
-    pub async fn set_bus_master_checked(
+    // The published socket generation changes under the session lock. The
+    // lifecycle counter advances earlier, as soon as replacement starts.
+    // Require both at the actual send, after any lane or socket wait.
+    fn surface_generation(&self) -> u64 {
+        self.health_session.lock().unwrap().0
+    }
+
+    fn check_surface_generation(&self, generation: u64) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.surface_generation() == generation
+                && self
+                    .connection_generation
+                    .load(std::sync::atomic::Ordering::Acquire)
+                    == generation,
+            "Mixer connection changed"
+        );
+        Ok(())
+    }
+
+    async fn send_surface(
+        &self,
+        generation: u64,
+        address: &str,
+        value: OscType,
+    ) -> anyhow::Result<()> {
+        let guard = self.session().await?;
+        guard
+            .as_ref()
+            .unwrap()
+            .send_checked(address, vec![value], &|| {
+                self.check_surface_generation(generation)
+            })
+            .await
+    }
+
+    pub async fn set_surface_checked(
         &self,
         strip: StripId,
         param: &str,
         value: ParamValue,
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let _dispatch = self.bus_dispatch.read().await;
+        let generation = self.surface_generation();
         let (kind, root) = strip_root(strip.0)?;
-        anyhow::ensure!(kind == openfader_core::StripKind::Bus, "not a bus master");
+        let input = kind == openfader_core::StripKind::In && self.linked_control(param).is_some();
+        let shared = if input {
+            self.input_link_window.share(
+                strip,
+                self.connection_generation
+                    .load(std::sync::atomic::Ordering::Acquire),
+            )
+        } else {
+            None
+        };
+        let _dispatch = if shared.is_some() {
+            None
+        } else {
+            Some(self.bus_dispatch.read().await)
+        };
+        let master = self.fx_master_slot(strip);
+        anyhow::ensure!(
+            input || kind == openfader_core::StripKind::Bus || master.is_some(),
+            "unsupported strip"
+        );
         let (address, argument) = match (param, value) {
             ("fader", ParamValue::Float(value)) => (
                 strip_mix_fader(&root),
                 osc::fader_arg(openfader_core::validate_fader(value)?),
             ),
             ("mute", ParamValue::Bool(muted)) => (strip_mix_on(&root), osc::on_arg(muted)),
-            _ => anyhow::bail!("unsupported checked bus master control"),
+            _ => anyhow::bail!("unsupported checked strip control"),
         };
+        let current_members = || {
+            if let Some(slot) = master {
+                self.fx_send_revision(slot)?;
+                Ok(vec![strip])
+            } else if input {
+                anyhow::ensure!(self.has_xr18_profile(), "input profile changed");
+                self.direct_control_members(strip, param)
+            } else {
+                self.current_bus_control_members(strip)?
+                    .ok_or_else(|| anyhow::anyhow!("bus topology changed"))
+            }
+        };
+        let members = current_members()?;
+        check(&members)?;
+        let mut lanes = Vec::new();
+        if input {
+            for member in &members {
+                lanes.push(self.input_mix_lanes[usize::from(member.0)].ordinary().await);
+            }
+        }
         let session = self.session().await?;
         session
             .as_ref()
             .unwrap()
             .send_checked(&address, vec![argument], &|| {
-                let members = self
-                    .current_bus_control_members(strip)?
-                    .ok_or_else(|| anyhow::anyhow!("bus topology changed"))?;
+                self.check_surface_generation(generation)?;
+                anyhow::ensure!(members == current_members()?, "strip links changed");
                 check(&members)
             })
             .await
@@ -44,8 +117,8 @@ impl XAirDriver {
     }
 
     pub async fn set_aux_fader(&self, value: f32) -> anyhow::Result<()> {
-        self.send_one(addrs::RTN_AUX_FADER, osc::fader_arg(value))
-            .await
+        let strip = strip_of_root("/rtn/aux").ok_or_else(|| anyhow::anyhow!("Aux unavailable"))?;
+        self.driver_set_fader(StripId(strip), value).await
     }
 
     pub async fn get_aux_mute(&self) -> anyhow::Result<bool> {
@@ -55,7 +128,8 @@ impl XAirDriver {
     }
 
     pub async fn set_aux_mute(&self, muted: bool) -> anyhow::Result<()> {
-        self.send_one(addrs::RTN_AUX_ON, osc::on_arg(muted)).await
+        let strip = strip_of_root("/rtn/aux").ok_or_else(|| anyhow::anyhow!("Aux unavailable"))?;
+        self.driver_set_mute(StripId(strip), muted).await
     }
 
     pub async fn get_aux_name(&self) -> anyhow::Result<String> {
@@ -73,13 +147,10 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
-        let (_, root) = strip_root(strip.0)?;
-        let guard = self.session().await?;
-        let addr = strip_mix_fader(&root);
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![osc::fader_arg(value)])
+        let generation = self.surface_generation();
+        let (kind, root) = strip_root(strip.0)?;
+        let _input_lane = self.input_mix_lane(strip, kind).await?;
+        self.send_surface(generation, &strip_mix_fader(&root), osc::fader_arg(value))
             .await
     }
 
@@ -92,18 +163,15 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
-        let (_, root) = strip_root(strip.0)?;
+        let generation = self.surface_generation();
+        let (kind, root) = strip_root(strip.0)?;
+        let _input_lane = self.input_mix_lane(strip, kind).await?;
         let _main_lane = if root == "/lr" {
             Some(self.main_mute_write.lock().await)
         } else {
             None
         };
-        let guard = self.session().await?;
-        let addr = strip_mix_on(&root);
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![osc::on_arg(muted)])
+        self.send_surface(generation, &strip_mix_on(&root), osc::on_arg(muted))
             .await
     }
 
@@ -116,14 +184,17 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
+        let generation = self.surface_generation();
+        if self.has_xr18_profile() {
+            look::validate_name(name)?;
+        }
         let (_, root) = strip_root(strip.0)?;
-        let guard = self.session().await?;
-        let addr = strip_config_name(&root);
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![OscType::String(name.to_string())])
-            .await
+        self.send_surface(
+            generation,
+            &strip_config_name(&root),
+            OscType::String(name.to_string()),
+        )
+        .await
     }
 
     pub(super) async fn driver_get_name(&self, strip: StripId) -> anyhow::Result<String> {
@@ -131,20 +202,13 @@ impl XAirDriver {
         let guard = self.session().await?;
         let addr = strip_config_name(&root);
         let reply = guard.as_ref().unwrap().query(&addr).await?;
-        Ok(osc::string_args(&reply)
-            .first()
-            .cloned()
-            .unwrap_or_default())
+        look::name_from_msg(&reply)
     }
 
     pub(super) async fn driver_set_bus_fader(&self, bus: u8, value: f32) -> anyhow::Result<()> {
+        let generation = self.surface_generation();
         let wire = addrs::bus(bus)?;
-        let guard = self.session().await?;
-        let addr = addrs::bus_fader(wire);
-        guard
-            .as_ref()
-            .unwrap()
-            .send(&addr, vec![osc::fader_arg(value)])
+        self.send_surface(generation, &addrs::bus_fader(wire), osc::fader_arg(value))
             .await
     }
 
@@ -171,8 +235,31 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_main_fader(&self, value: f32) -> anyhow::Result<()> {
-        self.send_one(addrs::MAIN_FADER, osc::fader_arg(value))
+        let generation = self.surface_generation();
+        self.send_surface(generation, addrs::MAIN_FADER, osc::fader_arg(value))
             .await
+    }
+
+    /// Probe the actual control socket without queuing behind unrelated
+    /// control timeouts or blocking a guarded release on the session lock.
+    pub async fn check_control_health(&self) -> anyhow::Result<()> {
+        use std::sync::atomic::Ordering;
+        let (generation, weak) = self.health_session.lock().unwrap().clone();
+        let current = || {
+            self.connected.load(Ordering::Acquire)
+                && generation == self.connection_generation.load(Ordering::Acquire)
+        };
+        let session = weak
+            .upgrade()
+            .filter(|_| current())
+            .ok_or_else(|| anyhow::anyhow!("Control session changed"))?;
+        // A health sample is disposable. Leave room for independent checks
+        // on successive ticks without changing the ordinary read deadline.
+        let reply = session
+            .query_timeout(addrs::MAIN_FADER, std::time::Duration::from_secs(1))
+            .await?;
+        anyhow::ensure!(current(), "Control session changed");
+        osc::fader_value(&reply).map(|_| ())
     }
 
     pub(super) async fn driver_get_main_fader(&self) -> anyhow::Result<f32> {
@@ -185,8 +272,10 @@ impl XAirDriver {
     /// same polarity as channel `/mix/on`). The leaf answers queries
     /// (rig-verified XR18 FW 1.20, 2026-10-18: reads `1`).
     pub(super) async fn driver_set_main_mute(&self, muted: bool) -> anyhow::Result<()> {
+        let generation = self.surface_generation();
         let _main_lane = self.main_mute_write.lock().await;
-        self.send_one(addrs::MAIN_ON, osc::on_arg(muted)).await
+        self.send_surface(generation, addrs::MAIN_ON, osc::on_arg(muted))
+            .await
     }
 
     pub(super) async fn driver_get_main_mute(&self) -> anyhow::Result<bool> {

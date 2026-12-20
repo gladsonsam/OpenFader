@@ -10,21 +10,103 @@ impl Engine {
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Option<Event>> {
         match cmd {
-            Cmd::SpectrumTarget { ch } => {
-                if ch.is_some() && self.reads_suspended.load(Ordering::Acquire) {
-                    anyhow::bail!("RTA unavailable while disconnected");
-                }
-                if let Some(ch) = ch {
-                    self.policy_of(writer).allow_master()?;
+            Cmd::SpectrumTarget {
+                ch,
+                request_id,
+                epoch,
+                spectrum_epoch,
+                position,
+                resume,
+                solo_priority,
+            } => {
+                use openfader_core::rta::SpectrumAction;
+                let driver = self.active_driver();
+                let generation = self.connection_gen.load(Ordering::Acquire);
+                let revision = self.client_policy_revision(writer);
+                let recovery = self.control_recoveries.load(Ordering::Acquire);
+                let current = || {
+                    revision.is_some()
+                        && self.client_policy_revision(writer) == revision
+                        && self.active_driver() == driver
+                        && self.connection_gen.load(Ordering::Acquire) == generation
+                        && (ch.is_none() || (!self.reads_suspended.load(Ordering::Acquire)
+                            && self.link.read().unwrap().state != "reconnecting"
+                            && self.control_recoveries.load(Ordering::Acquire) == recovery))
+                };
+                let result = async {
                     anyhow::ensure!(
-                        (ch as usize) < self.active_drv().strip_count(),
-                        "RTA strip out of range"
+                        current()
+                            && (epoch == Some(generation)
+                                || (request_id.is_none() && epoch.is_none())),
+                        "RTA session changed"
                     );
+                    let drv = self.drv(&driver);
+                    if let Some(ch) = ch {
+                        anyhow::ensure!(
+                            usize::from(ch) < drv.strip_count(),
+                            "RTA strip out of range"
+                        );
+                    }
+                    let explicit = request_id.is_some() && ch.is_some() && epoch.is_some();
+                    let action = match (solo_priority, resume, spectrum_epoch, position) {
+                        (solo_priority, false, Some(epoch), None) if explicit => {
+                            self.policy_of(writer).allow_master()?;
+                            SpectrumAction::Retarget { epoch, solo_priority }
+                        }
+                        (true, resume, None, None) if explicit => {
+                            self.policy_of(writer).allow_master()?;
+                            SpectrumAction::SoloPriority { resume }
+                        }
+                        (false, false, None, None) => SpectrumAction::Follow,
+                        (false, true, None, None) if explicit => {
+                            self.policy_of(writer).allow_master()?;
+                            SpectrumAction::Resume
+                        }
+                        (false, false, Some(expected), Some(label)) if explicit => {
+                            self.policy_of(writer).allow_master()?;
+                            SpectrumAction::Position(expected, label)
+                        }
+                        _ => anyhow::bail!("Invalid RTA request"),
+                    };
+                    let grants = Arc::downgrade(&self.policy_revisions);
+                    let id = writer.to_owned();
+                    let connection = self.connection_gen.clone();
+                    let suspended = self.reads_suspended.clone();
+                    let link = self.link.clone();
+                    let recoveries = self.control_recoveries.clone();
+                    // A driver may follow a solo change long after this command
+                    // returned. Keep checking session health and ownership.
+                    let authorize = Box::new(move || {
+                        ch.is_none() || (connection.load(Ordering::Acquire) == generation
+                            && !suspended.load(Ordering::Acquire)
+                            && link.read().unwrap().state != "reconnecting"
+                            && recoveries.load(Ordering::Acquire) == recovery
+                            && grants.upgrade().is_some_and(|table| {
+                                table.read().unwrap().get(&id).copied() == revision
+                            }))
+                    });
+                    let selection = drv
+                        .select_spectrum(writer, ch.map(StripId), action, authorize)
+                        .await?;
+                    anyhow::ensure!(current(), "RTA session changed");
+                    Ok(selection.filter(|_| self.policy_of(writer).allow_master().is_ok()))
                 }
-                self.active_drv()
-                    .set_spectrum_target(writer, ch.map(StripId))
-                    .await?;
-                Ok(None)
+                .await;
+                let Some(request_id) = request_id else {
+                    result?;
+                    return Ok(None);
+                };
+                let (selection, message) = match result {
+                    Ok(selection) => (selection, None),
+                    Err(error) => (None, Some(error.to_string())),
+                };
+                Ok(Some(Event::SpectrumTargetResult {
+                    request_id,
+                    epoch: generation,
+                    ch,
+                    selection,
+                    message,
+                }))
             }
             Cmd::Focus { ch, chs } => {
                 // Poll-priority hint: either `{"cmd":"focus","ch":N}` or
@@ -66,20 +148,40 @@ impl Engine {
                 }
             }
             Cmd::Lock { ch, key } => {
+                let _sync = self.sync_state.lock().unwrap();
+                anyhow::ensure!(
+                    !self.reads_suspended.load(Ordering::Acquire),
+                    "Wait for the mixer before locking strips"
+                );
                 let ch = self.resolve_strip(ch, key.as_deref())?;
-                if let Some(holder) = self.lock_holder(ch) {
-                    if holder != writer {
-                        return Ok(Some(Self::locked_error(ch, &holder)));
-                    }
-                    // Already ours: refresh expiry below.
-                }
                 {
+                    // Keep authorization and insertion indivisible with
+                    // replacement and detach, including a lock refresh.
+                    let clients = self.clients.read().unwrap();
+                    let client = clients
+                        .get(writer)
+                        .ok_or_else(|| anyhow::anyhow!("Client detached"))?;
+                    client
+                        .policy
+                        .allow_direct_edit(StripId(ch), || self.active_drv().topology())?;
                     let mut locks = self.locks.write().unwrap();
+                    let now = Instant::now();
+                    if let Some(lock) = locks.get(&ch).filter(|lock| lock.expires_at > now) {
+                        if lock.holder != writer {
+                            return Ok(Some(Self::locked_error(ch, &lock.holder)));
+                        }
+                    } else {
+                        self.feedback_eq.lock().unwrap().ownership_changed(ch);
+                        self.layer_actions.lock().unwrap().ownership_changed(ch);
+                        let mut acquisitions = self.lock_acquisitions.write().unwrap();
+                        let revision = acquisitions.entry(ch).or_default();
+                        *revision = revision.wrapping_add(1);
+                    }
                     locks.insert(
                         ch,
                         StripLock {
                             holder: writer.to_string(),
-                            expires_at: Instant::now() + self.lock_ttl,
+                            expires_at: now + self.lock_ttl,
                         },
                     );
                 }
@@ -88,19 +190,25 @@ impl Engine {
                 Ok(None)
             }
             Cmd::Unlock { ch, key } => {
+                let _sync = self.sync_state.lock().unwrap();
                 let ch = self.resolve_strip(ch, key.as_deref())?;
-                if let Some(holder) = self.lock_holder(ch) {
-                    if holder != writer {
-                        return Ok(Some(Self::locked_error(ch, &holder)));
+                {
+                    let mut locks = self.locks.write().unwrap();
+                    let Some(lock) = locks
+                        .get(&ch)
+                        .filter(|lock| lock.expires_at > Instant::now())
+                    else {
+                        return Ok(None);
+                    };
+                    if lock.holder != writer {
+                        return Ok(Some(Self::locked_error(ch, &lock.holder)));
                     }
-                    {
-                        let mut locks = self.locks.write().unwrap();
-                        locks.remove(&ch);
-                    }
-                    self.note_writer_activity(writer);
-                    out.push(self.locks_message());
+                    locks.remove(&ch);
+                    self.feedback_eq.lock().unwrap().ownership_changed(ch);
+                    self.layer_actions.lock().unwrap().ownership_changed(ch);
                 }
-                // Unlocking an unlocked/expired strip is a no-op success.
+                self.note_writer_activity(writer);
+                out.push(self.locks_message());
                 Ok(None)
             }
             // MR1 realtime negotiation: store the per-client binary-meter
@@ -140,6 +248,7 @@ impl Engine {
                         entry.caps_full = true;
                     }
                 }
+                self.publish_client_policy(writer);
                 Ok(Some(Event::Hello {
                     binary_meters: self.client_binary_meters(writer),
                     taps: self.client_taps(writer),

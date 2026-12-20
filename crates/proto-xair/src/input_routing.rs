@@ -1,6 +1,7 @@
-//! XR18 input selectors. These primitives remain unadvertised until the engine
-//! has a guarded routing transaction and snapshot integration.
+//! XR18 stored input selectors, active banks and guarded routing.
 use super::*;
+mod review;
+pub use review::InputReview;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputRoute {
@@ -148,6 +149,7 @@ impl XAirDriver {
             "xair: connection changed; reopen the control"
         );
         session.send(&addr, vec![OscType::Int(value)]).await?;
+        self.preamp_routes_changed();
         anyhow::ensure!(
             self.input_route(strip).await? == desired,
             "xair: input route sent but not confirmed; mixer may have changed"
@@ -175,6 +177,29 @@ impl XAirDriver {
             expected[0].bank == expected[1].bank,
             "xair: unequal pair banks"
         );
+        if self.has_xr18_profile() {
+            let review = self.input_review(left).await?;
+            let guard = review.guard("bank");
+            anyhow::ensure!(
+                review.route == expected[0]
+                    && guard["peer"]["analog"] == expected[1].analog
+                    && guard["peer"]["usb"] == expected[1].usb
+                    && guard["peer"]["bank"] == expected[1].bank,
+                "Input pair or preamp link changed"
+            );
+            return self
+                .write_input_review(
+                    left,
+                    "bank",
+                    InputRoute {
+                        bank,
+                        ..expected[0]
+                    },
+                    &guard,
+                    check,
+                )
+                .await;
+        }
         let members = [left, StripId(left.0 + 1)];
         let _lane = self.preamp_write.lock().await;
         let generation = self
@@ -211,6 +236,7 @@ impl XAirDriver {
                     vec![OscType::Int(bank)],
                 )
                 .await?;
+            self.preamp_routes_changed();
         }
         anyhow::ensure!(
             self.read_stereo_link(left).await?,

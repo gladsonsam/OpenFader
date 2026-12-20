@@ -17,7 +17,9 @@ impl Engine {
         param: &str,
         error: &anyhow::Error,
     ) {
-        if !is_unsupported_error(error) {
+        let transient_preamp = self.drv(driver).preamp_invalidation_fields(true).contains(&param)
+            && (is_timeout_error(error) || error.to_string().contains("changed"));
+        if !transient_preamp && !is_unsupported_error(error) {
             return;
         }
         let mut failures = self.read_failures.write().unwrap();
@@ -25,9 +27,17 @@ impl Engine {
             .entry((driver.to_string(), ch, param.to_string()))
             .or_insert((0, Instant::now()));
         *strikes = strikes.saturating_add(1);
+        if transient_preamp && *strikes < POLL_TIMEOUT_STRIKES {
+            drop(failures);
+            let mut queue = self.focus_queue.write().unwrap();
+            if !queue.iter().any(|(d, c, id, _)| d == driver && *c == ch && id == param) {
+                queue.push_front((driver.into(), ch, param.into(), String::new()));
+            }
+            return;
+        }
         if !is_timeout_error(error) || *strikes >= POLL_TIMEOUT_STRIKES {
             *retry = Instant::now() + Duration::from_secs(15);
-            eprintln!(
+            openfader_core::diagnostic!(
                 "engine: {driver} strip {ch} {param}: {error}; retry in 15s (capability retained)"
             );
         }
@@ -53,6 +63,21 @@ impl Engine {
             anyhow::bail!("read in scoped retry cooldown");
         }
         let drv = self.drv(driver);
+        if group_updates::master_field(param).is_some() {
+            let index = u8::try_from(ch.0)?;
+            return tokio::time::timeout(drv.initial_read_timeout(), async {
+                match param {
+                    "_main_fader" => drv.get_main_fader().await.map(ParamValue::Float),
+                    "_main_mute" => drv.get_main_mute().await.map(ParamValue::Bool),
+                    "_bus_fader" => drv.get_bus_fader(index).await.map(ParamValue::Float),
+                    "_bus_mute" => drv.get_bus_mute(index).await.map(ParamValue::Bool),
+                    "_subgroup_fader" => drv.get_subgroup_fader(index).await.map(ParamValue::Float),
+                    "_subgroup_mute" => drv.get_subgroup_mute(index).await.map(ParamValue::Bool),
+                    _ => anyhow::bail!("unknown master"),
+                }
+            })
+            .await?;
+        }
         if param == "_mute_group" {
             return drv
                 .get_mute_group_verified(ch.0 as u8)

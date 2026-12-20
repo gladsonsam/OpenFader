@@ -3,18 +3,43 @@
 use super::*;
 
 impl Engine {
-    /// Point the link at a connected desk (R2): canonical device name when
-    /// the ip matches a discovered device, else the desk identity / driver.
-    pub(super) async fn set_link_connected(&self, device_id: Option<&str>, ip: &str) {
+    /// Keep explicit device labels. A generated model label from discovery
+    /// is only a fallback once the console can report its actual name.
+    pub(super) async fn resolve_link(&self, device_id: Option<&str>, ip: &str) -> LinkState {
+        let drv = self.active_drv();
         let entry = self
             .devices
             .read()
             .unwrap()
             .iter()
-            .find(|d| device_id.is_some_and(|id| d.id == id) || d.ip == ip)
+            .find(|d| {
+                d.ip == ip
+                    && device_id.map_or_else(
+                        || !drv.is_hardware() || drv.claims_device(&d.id, &d.model),
+                        |id| d.id == id,
+                    )
+            })
             .cloned();
         let (name, device) = match entry {
-            Some(d) => (d.name.clone(), Some(d.id.clone())),
+            Some(d) => {
+                let mut name = d.name;
+                if d.kind == "console"
+                    && drv.is_hardware()
+                    && (name.is_empty() || name == drv.display_name(&d.model))
+                {
+                    if let Ok(Ok(info)) = tokio::time::timeout(
+                        std::time::Duration::from_millis(400),
+                        drv.query_info(),
+                    )
+                    .await
+                    {
+                        if !info.name.trim().is_empty() && info.model == d.model {
+                            name = info.name;
+                        }
+                    }
+                }
+                (name, Some(d.id))
+            }
             None => {
                 // Manual add-by-IP with no prior scan: resolve the steady-state
                 // name from the desk `/info` reply (index 1 = console name,
@@ -25,16 +50,13 @@ impl Engine {
                 // this reuses the single supported `query_info` codec.
                 let driver = self.active_driver();
                 match self.drv(&driver).query_info().await {
-                    Ok(info) if !info.name.is_empty() => {
-                        eprintln!("engine: link name from console name {:?}", info.name);
-                        (info.name, None)
-                    }
+                    Ok(info) if !info.name.is_empty() => (info.name, None),
                     Ok(info) if !info.model.is_empty() => {
-                        eprintln!("engine: link name from model fallback {:?}", info.model);
+                        openfader_core::diagnostic!("engine: link name from model fallback {:?}", info.model);
                         (info.model, None)
                     }
                     _ => {
-                        eprintln!(
+                        openfader_core::diagnostic!(
                             "engine: link name from driver key {driver:?} (/info unanswered)"
                         );
                         (driver, None)
@@ -42,17 +64,149 @@ impl Engine {
                 }
             }
         };
-        // A (re)connect is a fresh control path: clear any accumulated
-        // health strikes so the new session starts `connected` (see
-        // `measure_latency`).
-        self.health_strikes.store(0, Ordering::Release);
-        let sample_rate = self.active_drv().reported_sample_rate().await.unwrap_or(0);
+        let sample_rate = drv.reported_sample_rate().await.unwrap_or(0);
+        // Some drivers serve query_info from their handshake cache. Prove the
+        // control socket independently before advertising a connected desk.
+        let started = Instant::now();
+        let verified = !drv.is_hardware() || drv.control_health().await.is_ok();
+        LinkState {
+            state: if verified {
+                "connected"
+            } else {
+                "reconnecting"
+            }
+            .into(),
+            name,
+            ip: ip.to_owned(),
+            fs: sample_rate,
+            latency_ms: if verified && drv.is_hardware() {
+                started.elapsed().as_secs_f32() * 1000.0
+            } else {
+                0.0
+            },
+            device_id: device.or_else(|| device_id.map(str::to_string)),
+        }
+    }
+
+    /// Under the session barrier, refresh just the active link and its live
+    /// discovery row. A saved alias, another console at a reused address and
+    /// an intervening change to a different name are never overwritten.
+    pub(super) fn accept_mixer_name(
+        &self,
+        captured: &LinkState,
+        driver: &str,
+        model: &str,
+        name: &str,
+        out: &mut Vec<Event>,
+    ) -> bool {
         let mut link = self.link.write().unwrap();
-        link.state = "connected".to_string();
-        link.name = name;
-        link.ip = ip.to_string();
-        link.fs = sample_rate;
-        link.device_id = device.or_else(|| device_id.map(str::to_string));
+        if link.state != "connected"
+            || link.ip != captured.ip
+            || link.device_id != captured.device_id
+            || (link.name != captured.name && link.name != name)
+        {
+            return false;
+        }
+        if name.is_empty() || link.name == name {
+            return true;
+        }
+        name.clone_into(&mut link.name);
+        let id = link
+            .device_id
+            .clone()
+            .unwrap_or_else(|| format!("{driver}-{}", link.ip));
+        let mut changed = false;
+        if let Some(row) = self.devices.write().unwrap().iter_mut().find(|row| {
+            row.kind == "console"
+                && row.id == id
+                && row.ip == link.ip
+                && row.model.eq_ignore_ascii_case(model)
+        }) {
+            name.clone_into(&mut row.name);
+            changed = true;
+        }
+        drop(link);
+        out.push(self.link_message_cached());
+        if changed {
+            out.push(self.devices_message());
+        }
+        true
+    }
+
+    /// Coalesce unsolicited changes off the control ingest path. No queries
+    /// run between notifications. Reuse the same verified provider read as
+    /// the editor without taking the lane for unrelated native operations.
+    pub(super) fn watch_mixer_name(self: &Arc<Self>, driver: &str) {
+        use openfader_core::mixer_name::{Action, Receipt};
+        let Some(mut rx) = self.drv(driver).mixer_name_changes() else {
+            return;
+        };
+        let weak = Arc::downgrade(self);
+        let driver = driver.to_owned();
+        tokio::spawn(async move {
+            while rx.changed().await.is_ok() {
+                let Some(engine) = weak.upgrade() else {
+                    break;
+                };
+                let hint = rx.borrow_and_update().clone();
+                let epoch = engine.connection_gen.load(Ordering::Acquire);
+                let captured = engine.link.read().unwrap().clone();
+                let drv = engine.drv(&driver);
+                if captured.ip.is_empty()
+                    || (hint.endpoint != captured.ip
+                        && hint.endpoint != drv.dial_addr(&captured.ip))
+                {
+                    continue;
+                }
+                let current = || {
+                    !rx.has_changed().unwrap_or(true)
+                        && epoch == engine.connection_gen.load(Ordering::Acquire)
+                        && !engine.reads_suspended.load(Ordering::Acquire)
+                        && engine.active_driver() == driver
+                        && engine.link.read().unwrap().state == "connected"
+                };
+                // Discovery may briefly lag the preference. Retry only reads
+                // and abandon this hint as soon as a newer event arrives.
+                let mut delays = [40, 120, 300].into_iter().peekable();
+                while let Some(delay) = delays.next() {
+                    tokio::time::sleep(Duration::from_millis(delay)).await;
+                    if !current() {
+                        break;
+                    }
+                    let Receipt::Verified {
+                        snapshot, model, ..
+                    } = drv.mixer_name(&Action::Read, &current).await
+                    else {
+                        continue;
+                    };
+                    // A newer UDP notification can be lost. When all readbacks
+                    // still agree on a different name, prefer them to the hint.
+                    if delays.peek().is_some()
+                        && hint
+                            .name
+                            .as_ref()
+                            .is_some_and(|name| name != &snapshot.name)
+                    {
+                        continue;
+                    }
+                    let _sync = engine.sync_state.lock().unwrap();
+                    if current() {
+                        let mut out = Vec::new();
+                        engine.accept_mixer_name(
+                            &captured,
+                            &driver,
+                            model,
+                            &snapshot.name,
+                            &mut out,
+                        );
+                        for event in out {
+                            engine.broadcast(event);
+                        }
+                    }
+                    break;
+                }
+            }
+        });
     }
 
     /// Pre-write value for the offline change list (`None` unless offline
@@ -74,7 +228,11 @@ impl Engine {
     pub(super) fn link_message_cached(&self) -> Event {
         let link = self.link.read().unwrap();
         Event::Link {
-            state: link.state.clone(),
+            state: if link.state == "connected" && self.reads_suspended.load(Ordering::Acquire) {
+                "reconnecting".into()
+            } else {
+                link.state.clone()
+            },
             name: link.name.clone(),
             ip: link.ip.clone(),
             fs: link.fs,
@@ -83,13 +241,82 @@ impl Engine {
     }
 
     /// Fresh `link` event with a new round-trip measurement stored.
-    pub(super) async fn link_message(&self) -> Event {
+    pub(super) async fn publish_link(&self) {
+        let epoch = self.connection_gen.load(Ordering::Acquire);
         let latency_ms = self.measure_latency().await;
+        let mut sync = self.sync_state.lock().unwrap();
+        if self.connection_gen.load(Ordering::Acquire) != epoch {
+            return;
+        }
+        let recovered = !self.reads_suspended.load(Ordering::Acquire)
+            && self.health_strikes.load(Ordering::Acquire) == 0
+            && self.link.read().unwrap().state == "reconnecting";
+        if recovered {
+            self.refill_recovered_controls(&mut sync, epoch);
+        }
         {
             let mut link = self.link.write().unwrap();
             link.latency_ms = latency_ms;
+            if recovered {
+                link.state = "connected".into();
+                openfader_core::diagnostic!("engine: control health recovered; link connected");
+            }
         }
-        self.link_message_cached()
+        self.broadcast(self.link_message_cached());
+        if recovered {
+            self.kick_fill();
+        }
+    }
+
+    /// Clients discard verified controls on loss of control health. A
+    /// same-session recovery must republish even unchanged values, only
+    /// after new provider reads. Reuse the ordinary bounded fill worker.
+    fn refill_recovered_controls(&self, sync: &mut SyncState, epoch: u64) {
+        self.control_recoveries.fetch_add(1, Ordering::AcqRel);
+        let driver = self.active_driver();
+        let provider = self.active_drv();
+        provider.expire_preamp_guards();
+        provider.expire_fx_guards();
+        self.hydrating.store(epoch, Ordering::Release);
+        let mut fields = BTreeMap::<u16, Vec<String>>::new();
+        let catalogue = self.static_poll_list(&driver);
+        let barrier = Instant::now();
+        let masters = master_recovery::MasterRecovery::new(self.active_drv().as_ref(), barrier);
+        sync.typed.retain(|_, event| {
+            !matches!(
+                event,
+                Event::Master { .. } | Event::Main { .. } | Event::Bus { .. } | Event::Subgroup { .. }
+            )
+        });
+        {
+            let mut cache = self.param_cache.write().unwrap();
+            for (ch, id) in catalogue
+                .into_iter()
+                .filter(|(_, id)| !id.starts_with('_'))
+                .chain(masters.fields())
+                .collect::<std::collections::BTreeSet<_>>()
+            {
+                // Exclude pending reads from before recovery as well as
+                // old cache entries, including keys never seen this session.
+                sync.revision += 1;
+                sync.received
+                    .insert((ch, id.into()), (barrier, sync.revision));
+                if let Some(row) = cache.get_mut(&ch) {
+                    row.remove(id);
+                }
+                if !id.starts_with('_') {
+                    fields.entry(ch).or_default().push(id.into());
+                }
+            }
+        }
+        sync.master_recovery = Some(masters);
+        self.read_failures
+            .write()
+            .unwrap()
+            .retain(|(d, _, _), _| d != &driver);
+        for (ch, fields) in fields {
+            self.broadcast(Event::ParamInvalidated { ch, fields });
+        }
     }
 
     /// Read-only control-health round trip through the provider hook. The
@@ -118,6 +345,7 @@ impl Engine {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let t0 = Instant::now();
             let target = self.active_drv().control_health().await;
+            let _sync = self.sync_state.lock().unwrap();
             if generation != self.connection_gen.load(Ordering::Acquire)
                 || self.reads_suspended.load(Ordering::Acquire)
             {
@@ -126,11 +354,6 @@ impl Engine {
             match target {
                 Ok(_) => {
                     self.health_strikes.store(0, Ordering::Release);
-                    let mut link = self.link.write().unwrap();
-                    if link.state == "reconnecting" {
-                        link.state = "connected".into();
-                        eprintln!("engine: control health recovered; link connected");
-                    }
                     t0.elapsed().as_secs_f32() * 1000.0
                 }
                 Err(error) => {
@@ -144,10 +367,12 @@ impl Engine {
                         let mut link = self.link.write().unwrap();
                         if !self.reads_suspended.load(Ordering::Acquire) {
                             link.state = "reconnecting".into();
+                            self.mix_drafts.interrupt();
+                            self.live_edits.interrupt();
                         }
-                        eprintln!("engine: control health query failed ({strikes} in a row): {error}; link reconnecting, bounded repair armed");
+                        openfader_core::diagnostic!("engine: control health query failed ({strikes} in a row): {error}; link reconnecting, bounded repair armed");
                     } else {
-                        eprintln!("engine: control health query failed ({strikes} in a row, tolerating up to {}): {error}; link holds connected, bounded repair armed", POLL_TIMEOUT_STRIKES);
+                        openfader_core::diagnostic!("engine: control health query failed ({strikes} in a row, tolerating up to {}): {error}; link holds connected, bounded repair armed", POLL_TIMEOUT_STRIKES);
                     }
                     last
                 }

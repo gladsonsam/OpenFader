@@ -37,6 +37,45 @@ pub fn domain(ids: &[&str]) -> Value {
     ).collect::<Vec<_>>())
 }
 
+/// Explicit opt-in for a provider whose guarded channel block can be
+/// selected in parts. The provider supplies its actual strip-specific IDs.
+/// Every setting, including each bypass switch, belongs to exactly one
+/// selectable segment. Other processors retain their original domains.
+pub fn segmented_domain(processor: &str, ids: &[&str]) -> Value {
+    let mut result = domain(ids);
+    if processor == "channel_processing" {
+        for row in result.as_array_mut().expect("domain is an array") {
+            let Some(id) = row["id"].as_str() else {
+                continue;
+            };
+            let segment = if id.starts_with("hpf_") {
+                "hpf"
+            } else if let Some(block) = ["eq", "gate", "compressor"]
+                .into_iter()
+                .find(|block| member(block, id))
+            {
+                block
+            } else {
+                // Never guess an unclassified setting or omit its witness.
+                continue;
+            };
+            row["segment"] = json!(segment);
+        }
+    }
+    result
+}
+
 /// Re-evaluate engine access, locks, descriptor and epoch under the provider's
 /// serialized write lane, immediately before dispatch and after readback.
 pub type RecallCheck<'a> = &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync);
+
+/// A single native bell-gain move derived from a guarded provider capture.
+/// Only the engine retains the writable field, exact values and full guard.
+#[derive(Clone, Debug)]
+pub struct FeedbackGain {
+    pub field: String,
+    pub band: u8,
+    pub frequency_hz: f32,
+    pub before_db: f32,
+    pub after_db: f32,
+}
