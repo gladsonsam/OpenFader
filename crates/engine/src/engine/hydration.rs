@@ -29,16 +29,17 @@ impl Engine {
     /// (state + info refresh on timeout, full FX params, routing, masters)
     /// lands via the fill worker ([`Engine::deferred_fill`]), one broadcast
     /// per frame as it arrives. When an offline change list is pending, the
-    /// `offline_diff` frame rides along and the push gate opens (nothing is
-    /// pushed without `offline_push`). `entering_offline` keeps the
-    /// just-armed offline session intact (otherwise a fresh connect resolves
-    /// any pending diff).
+    /// `offline_diff` is informational. Only reconnecting directly to the
+    /// same in-process editor can offer local confirmation.
     pub(super) async fn post_switch(
         &self,
         writer: &str,
         out: &mut Vec<Event>,
         entering_offline: bool,
     ) -> anyhow::Result<()> {
+        // End local recording before the first asynchronous read of the
+        // new selection. Only offer its diff once the switch has settled.
+        let editing = !entering_offline && std::mem::take(&mut self.offline.write().unwrap().active);
         self.param_cache.write().unwrap().clear();
         let driver = self.active_driver();
         self.param_dropped
@@ -88,21 +89,13 @@ impl Engine {
         // always rides along (fresh status on every switch, never the
         // last desk's slots).
         out.push(self.native_snapshots_message());
-        out.extend(self.destination_controls_message());
+        self.request_destination_refresh();
         self.record_native_view();
         if entering_offline {
             self.kick_fill();
             return Ok(());
         }
-        // A fresh connect ends any offline session: pending changes raise
-        // offline_diff and wait for offline_push (or offline_discard).
-        let pending = {
-            let mut off = self.offline.write().unwrap();
-            off.active = false;
-            off.pending_push = !off.changes.is_empty();
-            off.pending_push
-        };
-        if pending {
+        if self.offer_offline_draft(writer, editing) {
             out.push(self.offline_diff_message());
         }
         self.kick_fill();
@@ -145,7 +138,7 @@ impl Engine {
         }
         {
             let sync = self.sync_state.lock().unwrap();
-            self.broadcast(self.reconcile_event(state, &sync, sampled));
+            self.broadcast_reconciled(state, &sync, sampled);
         }
         if let Ok(info) = self.info_message().await {
             self.broadcast(info);
@@ -162,7 +155,7 @@ impl Engine {
         }
         let sync = self.sync_state.lock().unwrap();
         for frame in masters {
-            self.broadcast(self.reconcile_event(frame, &sync, sampled));
+            self.broadcast_reconciled(frame, &sync, sampled);
         }
     }
 
@@ -171,9 +164,19 @@ impl Engine {
         // Epoch publication and snapshot delivery share the same barrier.
         let mut sync = self.sync_state.lock().unwrap();
         let generation = self.connection_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        if self.active_drv().is_hardware() {
+            self.live_edits.expire_legacy();
+        }
+        self.mix_drafts.interrupt();
         *sync = SyncState::default();
+        self.expire_personal_grants();
         self.read_failures.write().unwrap().clear();
         self.broadcast(Event::SyncEpoch { epoch: generation });
+        // Clients reset their lock table at the epoch barrier. Preserve
+        // still-live ownership through a failed or same-desk reconnect.
+        if !self.locks.read().unwrap().is_empty() {
+            self.publish_locks(None);
+        }
         drop(sync);
         self.connection_changed.notify_waiters();
         self.hydrating.store(0, Ordering::Release);
@@ -190,7 +193,11 @@ impl Engine {
         {
             return false;
         }
-        self.broadcast(self.reconcile_event(event, &sync, sampled));
+        // An old fill may already have taken its params snapshot when a
+        // health recovery invalidated the cache. Do not replay that frame.
+        if !sync.master_recovery.as_ref().is_some_and(|m| sampled < m.since) {
+            self.broadcast_reconciled(event, &sync, sampled);
+        }
         true
     }
 
@@ -243,6 +250,26 @@ impl Engine {
         generation: u64,
         deadline: Instant,
     ) {
+        let recovery = self.sync_state.lock().unwrap().master_recovery.as_ref()
+            .map(master_recovery::MasterRecovery::reads);
+        if let Some(reads) = recovery {
+            for (index, id) in reads {
+                let started = Instant::now();
+                if self.connection_gen.load(Ordering::Acquire) != generation
+                    || self.reads_suspended.load(Ordering::Acquire)
+                    || started >= deadline
+                {
+                    return;
+                }
+                if let Ok(Ok(value)) = tokio::time::timeout(
+                    deadline.saturating_duration_since(started),
+                    self.read_param(driver, StripId(index), &id),
+                ).await {
+                    self.apply_received(index, &id, &value, Instant::now(), Some(started));
+                }
+            }
+            return;
+        }
         let drv = self.drv(driver);
         let sampled = Instant::now();
         if let Ok((fader, muted)) = tokio::time::timeout(
@@ -266,7 +293,7 @@ impl Engine {
             self.publish_initial(generation, Event::Main { fader, muted }, sampled);
         }
         if sampled.elapsed() >= Duration::from_millis(300) {
-            eprintln!(
+            openfader_core::diagnostic!(
                 "engine: {driver} slow initial main: {:?}",
                 sampled.elapsed()
             );
@@ -287,7 +314,7 @@ impl Engine {
                 return;
             }
             if sampled.elapsed() >= Duration::from_millis(300) {
-                eprintln!(
+                openfader_core::diagnostic!(
                     "engine: {driver} slow initial bus {bus}: {:?}",
                     sampled.elapsed()
                 );
@@ -357,8 +384,14 @@ impl Engine {
         let deadline = start + Duration::from_secs(5);
         let inflight = self.max_inflight(&driver).max(1);
         let mut list = self.static_poll_list(&driver);
+        let inputs = self.drv(&driver).preamp_invalidation_fields(true);
+        // Routed input controls need a source and its guard before the
+        // deeper processing sweep. Keep the initial fader bursts first.
+        let priority = |id: &str| {
+            if inputs.contains(&id) { 3 } else { initial_load_priority(id) }
+        };
         // Stable sorting preserves provider order within each channel/phase.
-        list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
+        list.sort_by_key(|(ch, id)| (priority(id), *ch));
         let mut reads = 0usize;
         let mut skipped = 0usize;
         'fill: for phase in 0..=5 {
@@ -380,7 +413,7 @@ impl Engine {
             // Fetch solo through the regular bank lane, after DSP.
             let mut phase_items: Vec<(u16, &'static str)> = list
                 .iter()
-                .filter(|(_, id)| initial_load_priority(id) == phase)
+                .filter(|(_, id)| priority(id) == phase)
                 .filter(|(ch, id)| *id != "solo" && !self.fill_settled(&driver, *ch, id))
                 .map(|(ch, id)| (*ch, *id))
                 .collect();
@@ -390,7 +423,7 @@ impl Engine {
             // duplicate never costs a query.
             phase_items.sort();
             phase_items.dedup();
-            eprintln!(
+            openfader_core::diagnostic!(
                 "engine: {driver} fill phase {phase}: {} items at {:?}",
                 phase_items.len(),
                 start.elapsed()
@@ -445,7 +478,7 @@ impl Engine {
                         }
                     };
                     if started.elapsed() >= Duration::from_millis(300) {
-                        eprintln!(
+                        openfader_core::diagnostic!(
                             "engine: {driver} slow initial read {ch}/{id}: {:?}",
                             started.elapsed()
                         );
@@ -486,13 +519,13 @@ impl Engine {
                 }
             }
             if phase == 0 {
-                eprintln!(
+                openfader_core::diagnostic!(
                     "engine: {driver} initial channel levels ready in {:?}",
                     start.elapsed()
                 );
                 self.hydrate_master_levels(&driver, generation, deadline)
                     .await;
-                eprintln!(
+                openfader_core::diagnostic!(
                     "engine: {driver} initial levels ready in {:?}",
                     start.elapsed()
                 );
@@ -525,7 +558,7 @@ impl Engine {
         drop(dropped);
         drop(cache);
         drop(sync);
-        eprintln!(
+        openfader_core::diagnostic!(
             "engine: {driver} initial fill {:?} ({reads} reads, {skipped} pushed-skipped); remainder streams via poller",
             start.elapsed()
         );

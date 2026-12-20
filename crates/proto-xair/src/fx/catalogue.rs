@@ -27,11 +27,12 @@ fn geq_def(par: u8, bank: Option<&'static str>) -> Option<FxParamDef> {
         Some(FxParamDef {
             par,
             label: GEQ_BANDS[(par - 1) as usize],
-            unit: "Hz",
+            unit: "dB",
             min: "-15",
             max: "+15",
             options: None,
             inferred: false,
+            preset: true,
             bank,
         })
     } else if par == 32 {
@@ -43,6 +44,7 @@ fn geq_def(par: u8, bank: Option<&'static str>) -> Option<FxParamDef> {
             max: "+15",
             options: None,
             inferred: false,
+            preset: true,
             bank,
         })
     } else {
@@ -81,9 +83,8 @@ pub fn fx_effect_name(index: u8) -> Option<&'static str> {
 /// Full display name for an effect-type index (`None` = undocumented
 /// index, same bounds as [`fx_effect_name`]).
 ///
-/// Names follow the published X-Air firmware type enumeration, corroborated
-/// by the live XR18 FW 1.20 type-26 MODD parameter signature. Some parameter
-/// labels and ranges remain inferred as indicated by their definitions.
+/// Names follow X AIR Edit's wire-to-display lookup. On the XR18 FW 1.20
+/// the type-26 MODD parameter signature also matches that lookup.
 ///
 /// ```
 /// # use openfader_proto_xair::fx::fx_effect_full_name;
@@ -115,7 +116,6 @@ fn fx_effect_meta(index: u8) -> Option<(&'static str, &'static str, u8)> {
         2 => Some(("RPLT", "Rich Plate Reverb", 16)),
         3 => Some(("ROOM", "Room Reverb", 16)),
         4 => Some(("CHAM", "Chamber Reverb", 16)),
-        // Inferred: no "Plate Reverb" in the captured rack-select strings.
         5 => Some(("PLAT", "Plate Reverb", 12)),
         6 => Some(("VREV", "Vintage Reverb", 10)),
         7 => Some(("VRM", "Vintage Room", 13)),
@@ -153,7 +153,7 @@ fn fx_effect_meta(index: u8) -> Option<(&'static str, &'static str, u8)> {
         39 => Some(("CMB", "Stereo Combinator", 29)),
         40 => Some(("CMB2", "Dual Combinator", 58)),
         41 => Some(("FAC", "Stereo Fair Compressor", 7)),
-        42 => Some(("FAC1M", "M/S Fair Compressor", 14)),
+        42 => Some(("FAC1M", "M/S Fair Compressor", 13)),
         43 => Some(("FAC2", "Dual Fair Compressor", 14)),
         44 => Some(("LEC", "Stereo Leisure Compressor", 5)),
         45 => Some(("LEC2", "Dual Leisure Compressor", 10)),
@@ -191,10 +191,7 @@ pub fn fx_param_def(index: u8, par: u8) -> Option<FxParamDef> {
     if par == 0 || par > PARAM_COUNT as u8 {
         return None;
     }
-    // NOTE: indices 47–60 follow the wire-order grid (doubly-sourced),
-    // NOT the research file's section order — e.g. 47 is ULC2 (not ULC),
-    // 48 is ENH2, 50 is EXC2, 59 is PIT2 and 60 is PIT. The meta table
-    // above is the check.
+    // Indices follow wire order. The editor stores display records separately.
     match index {
         0 => HALL.get((par - 1) as usize).copied(),
         1 => AMBI.get((par - 1) as usize).copied(),
@@ -238,21 +235,19 @@ pub fn fx_param_def(index: u8, par: u8) -> Option<FxParamDef> {
         39 => CMB.get((par - 1) as usize).copied(),
         40 => dual(CMB, par),
         41 => FAC.get((par - 1) as usize).copied(),
-        // FAC1M header is inferred from block position (notes); same layout
-        // as FAC2 but every row low-confidence.
-        42 => dual(FAC, par).map(|d| FxParamDef {
-            inferred: true,
-            ..d
+        42 => FAC1M.get((par - 1) as usize).copied(),
+        // Only the dual variant explicitly labels input gain in dB.
+        43 => dual(FAC, par).map(|mut def| {
+            if matches!(par, 2 | 9) {
+                def.unit = "dB";
+            }
+            def
         }),
-        43 => dual(FAC, par),
         44 => LEC.get((par - 1) as usize).copied(),
         45 => dual(LEC, par),
         46 => ULC.get((par - 1) as usize).copied(),
-        47 => dual(ULC, par).map(|d| FxParamDef {
-            inferred: true,
-            ..d
-        }),
-        48 => ENH2.get((par - 1) as usize).copied(),
+        47 => dual(ULC, par),
+        48 => dual(ENH2, par),
         49 => ENH.get((par - 1) as usize).copied(),
         50 => dual(EXC, par),
         51 => EXC.get((par - 1) as usize).copied(),
@@ -267,4 +262,68 @@ pub fn fx_param_def(index: u8, par: u8) -> Option<FxParamDef> {
         60 => PIT.get((par - 1) as usize).copied(),
         _ => None,
     }
+}
+
+/// Editor banks follow the registered control names. Membership describes
+/// display grouping only, never propagation or hardware insert ownership.
+/// A common switch (FAC1M) or the shared Mix and HiCut (PIT2) stays visible.
+pub fn fx_editor_bank(index: u8, par: u8) -> Option<&'static str> {
+    let def = fx_param_def(index, par)?;
+    match (index, par) {
+        (31, 1 | 2 | 5) | (37, 1..=3) => Some("A"),
+        (31, 3 | 4 | 6) | (37, 4..=6) => Some("B"),
+        (42, 2..=7) => Some("Mid"),
+        (42, 8..=13) => Some("Side"),
+        (59, 1..=5) => Some("1"),
+        (59, 7..=11) => Some("2"),
+        _ => def.bank,
+    }
+}
+
+/// Edit 1.8.0's dual flag (0x10067b818, +13, in display order) and
+/// ChannelEffect::copyFxParam (+/- half the registered parameter count).
+/// A split view alone is insufficient. DES2, FAC1M and PIT2 are not dual.
+pub(crate) fn fx_link_offset(index: u8) -> Option<u8> {
+    if !matches!(
+        index,
+        20 | 27 | 29 | 34 | 36 | 37 | 40 | 43 | 45 | 47 | 48 | 50 | 54 | 55 | 57
+    ) {
+        return None;
+    }
+    let count = fx_param_count(index)?;
+    let half = count / 2;
+    if half == 0 || count != half * 2 {
+        return None;
+    }
+    for a in 1..=half {
+        let b = a + half;
+        let left = fx_param_def(index, a)?;
+        let right = fx_param_def(index, b)?;
+        if fx_editor_bank(index, a)? != "A"
+            || fx_editor_bank(index, b)? != "B"
+            || left.options != right.options
+        {
+            return None;
+        }
+        match (fx_position_def(index, a), fx_position_def(index, b)) {
+            (Some(x), Some(y))
+                if x.min == y.min
+                    && x.max == y.max
+                    && x.steps == y.steps
+                    && x.logarithmic == y.logarithmic
+                    && x.unit.unwrap_or(left.unit) == y.unit.unwrap_or(right.unit)
+                    && x.precision == y.precision
+                    && x.format == y.format =>
+            {
+                let l = x.registered_label.unwrap_or(left.label);
+                let r = y.registered_label.unwrap_or(right.label);
+                if l != r && l.strip_suffix('A')? != r.strip_suffix('B')? {
+                    return None;
+                }
+            }
+            (None, None) if left.options.is_some() && left.label == right.label => {}
+            _ => return None,
+        }
+    }
+    Some(half)
 }

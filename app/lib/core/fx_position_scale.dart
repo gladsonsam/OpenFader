@@ -9,7 +9,15 @@ abstract interface class FxPositionScale {
   int position(double normalized);
   double display(int position);
   double entry(double value);
+  String entryText(int position);
   String text(int position);
+  FxTapSequence? startTapping();
+}
+
+/// One provider's tap history for one advertised control. A null result
+/// records a beat without requesting a parameter write.
+abstract interface class FxTapSequence {
+  double? tap(int elapsedMilliseconds);
 }
 
 FxPositionScale? fxPositionScale(String driver, Map? metadata) =>

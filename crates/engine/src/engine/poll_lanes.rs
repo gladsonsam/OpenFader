@@ -75,14 +75,11 @@ impl Engine {
         let topo = self.driver_topology(driver);
         let caps = self.driver_capabilities(driver);
         let reg = self.registry(driver);
-        let kind_of = |ch: u16| {
-            topo.iter()
-                .find(|f| (f.first..f.first + f.count).contains(&(ch as usize)))
-                .map(|f| f.kind)
-        };
+        let provider = self.drv(driver);
+        let family_of = |ch: u16| topo.iter().find(|family| family.contains(usize::from(ch)));
         let mut out = Vec::new();
         for &ch in vis {
-            let Some(kind) = kind_of(ch) else {
+            let Some(fam) = family_of(ch) else {
                 continue;
             };
             for id in &caps {
@@ -91,7 +88,7 @@ impl Engine {
                 }
                 let scoped = reg
                     .find(id)
-                    .map(|def| params::supports_kind(def, kind))
+                    .map(|def| provider.param_applies_at(def, fam, StripId(ch)))
                     .unwrap_or(true);
                 if !scoped {
                     continue;
@@ -109,8 +106,8 @@ impl Engine {
     /// [`Engine::static_poll_list`]). ~150 pairs on a full-size desk (vs ~2.2k
     /// background): the always-fresh lane for the values every bank
     /// renders, so a reconnected app is desk-fresh in seconds without
-    /// waiting out the background sweep. Built once per driver (topology ×
-    /// caps × scopes never change at runtime); drop-class errors only SKIP
+    /// waiting out the background sweep. Built once per connection.
+    /// Drop-class errors only SKIP
     /// entries at drain time.
     pub(super) fn core_poll_list(&self, driver: &str) -> Vec<(u16, &'static str)> {
         {
@@ -122,6 +119,7 @@ impl Engine {
         let topo = self.driver_topology(driver);
         let caps = self.driver_capabilities(driver);
         let reg = self.registry(driver);
+        let provider = self.drv(driver);
         let mut out = Vec::new();
         for fam in &topo {
             for s in fam.first..fam.first + fam.count {
@@ -131,7 +129,7 @@ impl Engine {
                     }
                     let scoped = reg
                         .find(id)
-                        .map(|def| params::supports_kind(def, fam.kind))
+                        .map(|def| provider.param_applies_at(def, fam, StripId(s as u16)))
                         .unwrap_or(true);
                     if !scoped {
                         continue;

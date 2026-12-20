@@ -68,9 +68,16 @@ fn check_group(group: u8, what: &str) -> anyhow::Result<()> {
 }
 
 pub fn mask_from_msg(msg: &rosc::OscMessage) -> anyhow::Result<i32> {
-    match msg.args.first() {
-        Some(rosc::OscType::Int(i)) => Ok(*i),
-        other => anyhow::bail!("{}: grp mask needs an int arg, got {other:?}", msg.addr),
+    match msg.args.as_slice() {
+        [rosc::OscType::Int(i @ 0..=GROUP_MASK)] => Ok(*i),
+        _ => anyhow::bail!("{}: invalid group mask", msg.addr),
+    }
+}
+
+pub(super) fn master(value: &rosc::OscType) -> Option<bool> {
+    match value {
+        rosc::OscType::Int(v @ 0..=1) => Some(*v == 1),
+        _ => None,
     }
 }
 

@@ -1,13 +1,44 @@
 //! Fresh soundcheck preflight. `XAirDriver::soundcheck_readback()` returns JSON
 //! with model, firmware, sends (source/tap), inputs (analog/usb/bank),
-//! aux_usb_pair, aux_bank, and input_links (eight booleans for zero-based even pairs). It fails for incomplete, unstable or unverified
+//! aux_usb_pair, aux_bank, stereo returns, and input_links (eight booleans for
+//! zero-based even pairs). It fails for incomplete, unstable or unverified
 //! readback. OSC does not provide an atomic snapshot; two matching passes
 //! bound the observation but cannot detect changes that revert between reads.
 use super::*;
 use std::sync::atomic::Ordering;
 
+/// The verified raw capture patch uses a single fixed source and tap on
+/// each USB send. Reject a changed, malformed or aggregate observation,
+/// even if a later packet restores the original patch before Stop.
+pub(super) fn capture_route_unverified(msg: &OscMessage) -> bool {
+    let Some(rest) = msg.addr.strip_prefix("/routing/usb/") else {
+        return msg.addr == "/routing/usb";
+    };
+    let Some((n, leaf)) = rest.split_once('/') else {
+        return true;
+    };
+    let Ok(n @ 1..=18) = n.parse::<i32>() else {
+        return true;
+    };
+    let expected = match leaf {
+        "src" => n - 1,
+        "pos" => 0,
+        _ => return true,
+    };
+    !matches!(msg.args.as_slice(), [OscType::Int(value)] if *value == expected)
+}
+
 impl XAirDriver {
     pub async fn soundcheck_readback(&self) -> anyhow::Result<serde_json::Value> {
+        self.capture_routes(true).await
+    }
+
+    /// Unrelated playback destinations must not prevent capture labels.
+    pub async fn recorder_readback(&self) -> anyhow::Result<serde_json::Value> {
+        self.capture_routes(false).await
+    }
+
+    async fn capture_routes(&self, playback: bool) -> anyhow::Result<serde_json::Value> {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
         let read = || async {
@@ -52,6 +83,21 @@ impl XAirDriver {
             for left in (0..16).step_by(2) {
                 input_links.push(self.read_stereo_link(StripId(left)).await?);
             }
+            // A paired switch is one journal entry. With preamp linking off
+            // it would change just one side and leave an untracked partial edit.
+            if self.has_xr18_profile()
+                && input_links.iter().enumerate().any(|(pair, linked)| {
+                    *linked
+                        && inputs[pair * 2..pair * 2 + 2]
+                            .iter()
+                            .any(|input| input.bank == 0)
+                })
+            {
+                anyhow::ensure!(
+                    self.input_bank_link_enabled().await?,
+                    "Automatic input switching requires linked preamps on stereo pairs"
+                );
+            }
             let aux_usb_pair =
                 input::source_selector(&session.query("/rtn/aux/config/rtnsrc").await?, 8)?;
             let aux_bank =
@@ -62,9 +108,32 @@ impl XAirDriver {
             let inputs: [soundcheck_profile::MonoInput; 16] = inputs
                 .try_into()
                 .map_err(|_| anyhow::anyhow!("incomplete inputs"))?;
-            Ok::<_, anyhow::Error>(
-                serde_json::json!({"model":info[2],"firmware":info[3],"sends":sends.iter().map(|s| serde_json::json!({"source":s.source,"tap":s.tap})).collect::<Vec<_>>(),"inputs":inputs.iter().map(|i| serde_json::json!({"analog":i.analog,"usb":i.usb,"bank":i.bank})).collect::<Vec<_>>(),"aux_usb_pair":aux_usb_pair,"aux_bank":aux_bank,"input_links":input_links}),
-            )
+            let mut snapshot = serde_json::json!({
+                "model":info[2], "firmware":info[3],
+                "sends":sends.iter().map(|s| serde_json::json!({
+                    "source":s.source, "tap":s.tap,
+                })).collect::<Vec<_>>(),
+                "inputs":inputs.iter().enumerate().map(|(ch, i)| serde_json::json!({
+                    "analog":i.analog, "usb":i.usb, "bank":i.bank,
+                    "revision":self.preamp_scope.routes[ch].load(Ordering::Acquire),
+                })).collect::<Vec<_>>(),
+                "aux_usb_pair":aux_usb_pair, "aux_bank":aux_bank, "input_links":input_links,
+            });
+            if !playback {
+                // Preserve the distinction between a stable raw recording
+                // and two matching end points with an intervening change.
+                snapshot["capture_revision"] = serde_json::json!([
+                    self.capture_revision.load(Ordering::Acquire),
+                    self.preamp_scope.changes.load(Ordering::Acquire),
+                ]);
+            }
+            if playback {
+                snapshot["generation"] = generation.into();
+                snapshot["returns"] = self.soundcheck_returns().await?;
+                snapshot["route_revision"] =
+                    self.preamp_scope.changes.load(Ordering::Acquire).into();
+            }
+            Ok::<_, anyhow::Error>(snapshot)
         };
         let first = read().await?;
         let second = read().await?;

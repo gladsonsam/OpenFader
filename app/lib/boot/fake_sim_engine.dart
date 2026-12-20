@@ -294,7 +294,7 @@ class FakeSimEngine implements EngineApi {
                 {'destination': _sendDestination(id)},
               ],
             },
-            if (RegExp(r'^send\d+_pan$').hasMatch(id)) ...{
+            if (id == 'pan' || RegExp(r'^send\d+_pan$').hasMatch(id)) ...{
               'min': -100,
               'max': 100,
               'unit': '%',
@@ -362,6 +362,15 @@ class FakeSimEngine implements EngineApi {
   @override
   Future<void> cmd(String clientId, String json) async {
     final c = jsonDecode(json) as Map<String, dynamic>;
+    if (Cmds.isLiveEdit(c['cmd']) &&
+        c.containsKey('epoch') &&
+        c['epoch'] != _processorEpoch) {
+      _mailbox.add(jsonEncode({
+        'type': 'error',
+        'message': 'Mixer changed. Reopen the control.',
+      }));
+      return;
+    }
     final ch = (c['ch'] as num?)?.toInt();
     if (ch != null &&
         (ch < 0 || ch >= _strips.length) &&
@@ -394,6 +403,123 @@ class FakeSimEngine implements EngineApi {
           'message': 'The offline simulator has no native console controls.',
         });
         return;
+      case 'hello':
+        _publishPolicy();
+        _mailbox.add(jsonEncode({
+          'type': 'hello',
+          'binary_meters': c['binary_meters'] == true,
+          'taps': c['taps'] == true,
+        }));
+        return;
+      case 'processor_group':
+        _mailbox.add(jsonEncode({
+          'type': 'processor_group_result',
+          for (final key in ['request_id', 'driver', 'epoch', 'operation'])
+            key: c[key],
+          'result': {
+            'status': 'unsupported',
+            'message': 'No grouped input settings available',
+          },
+        }));
+        return;
+      case 'layer_action':
+        _mailbox.add(jsonEncode({
+          'type': 'layer_action_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': c['operation'],
+          'result': {
+            'status': 'unsupported',
+            'message': 'Layer actions unavailable on this mixer.',
+          },
+        }));
+        return;
+      case 'gain_compensation':
+        _mailbox.add(jsonEncode({
+          'type': 'gain_compensation_result',
+          for (final key in const [
+            'request_id', 'driver', 'epoch', 'key', 'operation',
+          ])
+            key: c[key],
+          'result': {
+            'status': 'unavailable',
+            'targets': [],
+            'message': 'Gain compensation unavailable',
+          },
+        }));
+        return;
+      case 'feedback_eq':
+        _mailbox.add(jsonEncode({
+          'type': 'feedback_eq_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': c['operation'],
+          'result': {
+            'status': 'rejected',
+            'message': 'Feedback EQ requires a live analyzer.',
+          },
+        }));
+        return;
+      case 'send_tap_batch':
+        _mailbox.add(jsonEncode({
+          'type': 'send_tap_batch_result',
+          for (final key in const ['request_id', 'driver', 'epoch', 'operation'])
+            key: c[key],
+          'result': {'status': 'unsupported'},
+        }));
+        return;
+      case 'monitor_group':
+        _mailbox.add(jsonEncode({
+          'type': 'monitor_group_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': c['operation'],
+          'result': {
+            'status': 'unsupported',
+            'message': 'Monitor groups require a supported mixer.',
+          },
+        }));
+        return;
+      case 'input_link':
+        _mailbox.add(jsonEncode({
+          'type': 'input_link_result',
+          for (final key in const [
+            'request_id', 'driver', 'epoch', 'key', 'linked', 'operation',
+          ])
+            key: c[key],
+          'members': [],
+          'changes': [],
+          'status': 'refused',
+          'message': 'Pair review unavailable.',
+        }));
+        return;
+      case 'route_step':
+        _mailbox.add(jsonEncode({
+          'type': 'route_step_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'destination': c['destination'],
+          'status': 'refused',
+          'message': 'Route mapping requires a supported mixer.',
+        }));
+        return;
+      case 'mix_copy':
+        _mailbox.add(jsonEncode({
+          'type': 'mix_copy_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': c['operation'],
+          'result': {
+            'status': 'unsupported',
+            'message': 'Mix copy requires a supported mixer.',
+          },
+        }));
+        return;
       case 'diagnostics':
         _emit({
           'type': 'diagnostics',
@@ -407,6 +533,37 @@ class FakeSimEngine implements EngineApi {
             'reason': 'The offline fallback has no received hardware data.',
           },
         });
+        return;
+      case 'scene_file':
+        _mailbox.add(jsonEncode({
+          'type': 'scene_file_result',
+          'request_id': c['request_id'],
+          'result': {
+            'ok': false,
+            'message': 'Scene files require the local Rust engine.',
+          },
+        }));
+        return;
+      case 'mixer_name':
+        _mailbox.add(jsonEncode({
+          'type': 'mixer_name_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': (c['action'] as Map?)?['op'],
+          'result': {'status': 'unsupported'},
+        }));
+        return;
+      case 'lan_read':
+      case 'lan_write':
+        _mailbox.add(jsonEncode({
+          'type': 'lan_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'operation': c['cmd'] == 'lan_write' ? 'write' : 'read',
+          'result': {'status': 'unsupported'},
+        }));
         return;
       case 'native_library':
         _emit({
@@ -422,6 +579,7 @@ class FakeSimEngine implements EngineApi {
           },
         });
         return;
+      case 'fx_preset_cancel':
       case 'native_library_cancel':
         return;
       case 'local_library_status':
@@ -430,8 +588,23 @@ class FakeSimEngine implements EngineApi {
           'mode': 'memory',
           'status': 'error',
           'revision': 0,
-          'error': 'Local scenes/shows are unsupported in the offline fallback. No durable library is available.',
+          'guarded_recall': false,
+          'error':
+              'Local scenes/shows are unsupported in the offline fallback. No durable library is available.',
         });
+        return;
+      case 'local_library_recall':
+        _mailbox.add(jsonEncode({
+          'type': 'local_library_recall_result',
+          'request_id': c['request_id'],
+          'driver': c['driver'],
+          'epoch': c['epoch'],
+          'scene': c['scene'],
+          'revision': 0,
+          'status': 'refused',
+          'overrode_locks': [],
+          'message': 'Local recall unavailable in the fallback engine.',
+        }));
         return;
       case 'local_library_mutate':
         final action = c['action'];
@@ -935,6 +1108,23 @@ class FakeSimEngine implements EngineApi {
     return out;
   }
 
+  void _publishPolicy() {
+    _mailbox.add(jsonEncode({
+      'type': 'client_policy',
+      'id': 'client-1',
+      'role': 'admin',
+      'allowed_strips': null,
+      'allow_main': true,
+      'allow_rename': true,
+      'allow_recall': true,
+      'allow_files': true,
+      'max_fader': 1.0,
+    }));
+  }
+
   @override
-  Future<void> resync(String clientId) async => _snapshot();
+  Future<void> resync(String clientId) async {
+    _snapshot();
+    _publishPolicy();
+  }
 }

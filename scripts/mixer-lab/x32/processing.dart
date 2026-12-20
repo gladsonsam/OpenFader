@@ -35,7 +35,10 @@ extension X32Processing on X32Probe {
         final start = errors.length;
         final watch = Stopwatch()..start();
         for (final muted in [true, false, true, false, true, false])
-          socket.add(Cmds.mute(ch, muted));
+          socket.add(Cmds.bindLiveEdit(
+            Cmds.mute(ch, muted),
+            latest['sync_epoch']?['epoch'] as int?,
+          ));
         await barrier();
         require(
           watch.elapsedMilliseconds < 5000,

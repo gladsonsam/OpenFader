@@ -9,13 +9,29 @@
 //! tokio I/O. All methods past the core four have default bodies returning
 //! "unsupported", so stub drivers keep compiling while they grow.
 
+/// Best-effort stderr output for mixer tasks. A launcher can detach its
+/// console while the engine is still filling controls or handling a link.
+#[macro_export]
+macro_rules! diagnostic {
+    ($($arg:tt)*) => {{
+        use ::std::io::Write as _;
+        let _ = ::std::writeln!(::std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 pub mod access;
 pub mod console_controls;
 pub mod destinations;
 pub mod fx;
+pub mod gain_compensation;
+pub mod local_group;
 pub mod global_controls;
 pub mod lan;
+pub mod layer_action;
 pub mod link_settings;
+pub mod mix_copy;
+pub mod send_tap_batch;
+pub mod monitor_group;
 pub mod output_meters;
 pub mod output_relationships;
 pub mod params;
@@ -23,6 +39,7 @@ pub mod routing;
 pub mod solo;
 pub use output_meters::{OutputMeterFrame, OutputMeterSnapshot};
 pub mod input_processors;
+pub mod mixer_name;
 pub mod native_library;
 pub mod native_processor;
 pub mod presets;
@@ -46,6 +63,14 @@ pub struct StripId(pub u16);
 #[derive(Clone, Debug)]
 pub struct AudioSpectrum {
     pub strip: Option<StripId>,
+    /// Requested strip during solo priority. The measured strip above
+    /// always identifies the actual audio, even if the two differ.
+    pub priority_base: Option<StripId>,
+    /// Stable acquisition receipt across source changes within one lease.
+    pub selector_epoch: Option<u64>,
+    /// Receipt of the underlying measurement. Cache reads preserve this
+    /// instant so a poll cannot turn one measurement into a history trace.
+    pub received_at: std::time::Instant,
     pub bins_db: Vec<f32>,
     pub band_edges_hz: Vec<f32>,
     pub source: String,
@@ -568,6 +593,11 @@ pub trait MixerDriver: Send + Sync {
     }
 
     // ---- channel strips ----
+    /// Convert canonical send dB to the provider's normalized access-policy
+    /// scale. An unregistered law must never grant a capped send write.
+    fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {
+        anyhow::bail!("send level conversion unavailable")
+    }
     async fn set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()>;
     async fn get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
         let _ = strip;
@@ -1032,6 +1062,18 @@ pub trait MixerDriver: Send + Sync {
         None
     }
     fn native_library(&self) -> Option<serde_json::Value> {
+        None
+    }
+    /// Read or change the connected console's native name, with pinned readback.
+    async fn mixer_name(
+        &self,
+        _action: &mixer_name::Action,
+        _authorize: &(dyn Fn() -> bool + Send + Sync),
+    ) -> mixer_name::Receipt {
+        mixer_name::Receipt::Unsupported
+    }
+    /// Only advertise a profile positively identified on this connection.
+    fn lan_capabilities(&self) -> Option<lan::LanCapabilities> {
         None
     }
     async fn read_lan(&self) -> anyhow::Result<lan::LanSnapshot> {

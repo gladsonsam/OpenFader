@@ -17,6 +17,35 @@ use std::time::{Duration, Instant};
 
 use crate::MeterFrame;
 
+/// Private response to a successful acquisition of a shared analyzer.
+/// The epoch and position match the measured AudioSpectrum, independently
+/// of the engine connection epoch. Other listeners receive only the audio.
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SpectrumSelection {
+    pub epoch: u64,
+    pub position: String,
+    pub choices: Vec<String>,
+    /// Provider-addressable analyzer sources, in provider display order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<u16>,
+    /// None if this provider does not support solo priority.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub solo_priority: Option<bool>,
+}
+
+/// Only an explicit operator action may resume following after a desk takeover.
+/// A position edit must be tied to an existing measurement.
+pub enum SpectrumAction {
+    Follow,
+    Resume,
+    Position(u64, String),
+    SoloPriority { resume: bool },
+    Retarget { epoch: u64, solo_priority: bool },
+}
+
+/// The selector can wait in a driver's queue across a permission change.
+pub type SpectrumAuthorization = Box<dyn Fn() -> bool + Send + Sync>;
+
 /// Trailing history window (100 ms ≈ 2 frames at the 50 ms meter tick).
 pub const RTA_WINDOW: Duration = Duration::from_millis(100);
 

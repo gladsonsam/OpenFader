@@ -1,0 +1,230 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../core/remote_access.dart';
+import '../ui/console.dart';
+
+/// Desktop owner controls. The editor returns a review; the host adapter
+/// checks it against current session metadata and confirms the readback.
+class RemoteClientAccess extends StatelessWidget {
+  const RemoteClientAccess({
+    super.key,
+    required this.view,
+    required this.busy,
+    required this.onApply,
+    required this.onRevoke,
+  });
+
+  final RemoteAccessView view;
+  final bool busy;
+  final Future<void> Function(RemoteAccessEdit) onApply;
+  final ValueChanged<String> onRevoke;
+
+  Future<void> _default(BuildContext context, RemoteRole role) async {
+    if (role == view.defaultRole) return;
+    final full = role == RemoteRole.full;
+    final confirmed = await showConsoleConfirmation(
+      context,
+      title: full
+          ? 'Give new clients full access?'
+          : 'Start new clients read-only?',
+      message: full
+          ? 'Anyone signing in again can get full access. Current sessions keep their roles.'
+          : 'Current sessions keep their roles. New sign-ins need your approval to edit.',
+      confirmLabel: full ? 'Allow full access' : 'Set read only',
+      danger: full,
+    );
+    if (!confirmed || !context.mounted) return;
+    await onApply(RemoteAccessEdit(view, role));
+  }
+
+  Future<void> _client(BuildContext context, RemoteClientGrant client) async {
+    final reviewed = await showDialog<RemoteAccessEdit>(
+      context: context,
+      animationStyle: AnimationStyle.noAnimation,
+      builder: (context) => _RoleEditor(view: view, client: client),
+    );
+    if (reviewed == null || !context.mounted) return;
+    if (reviewed.protectNew || reviewed.role == RemoteRole.full) {
+      final full = reviewed.role == RemoteRole.full;
+      final confirmed = await showConsoleConfirmation(
+        context,
+        title: full
+            ? 'Give ${remoteClientCode(client.id)} full access?'
+            : 'Restrict this client?',
+        message: full
+            ? 'This client can edit the full mixer, scenes and recorder.'
+            : 'New sign-ins will start read-only. Other signed-in clients keep their roles.',
+        confirmLabel: full ? 'Grant full access' : 'Apply',
+        danger: full,
+      );
+      if (!confirmed || !context.mounted) return;
+    }
+    await onApply(reviewed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final note = TextStyle(color: p.mutedText);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                view.persistent ? 'New clients' : 'New clients · this session',
+                style: note,
+              ),
+            ),
+            ConsoleSelect<RemoteRole>(
+              label: 'New client access',
+              value: view.defaultRole,
+              options: [
+                for (final role in [RemoteRole.readOnly, RemoteRole.full])
+                  (role, role.label),
+              ],
+              onChanged: busy ? null : (role) => _default(context, role),
+            ),
+          ],
+        ),
+        if (view.clients.isEmpty) Text('No authorized clients', style: note),
+        for (final client in view.clients)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            enabled: !busy,
+            title: Text(remoteClientCode(client.id)),
+            subtitle: Text(
+              client.stale
+                  ? 'Read only · mixer changed'
+                  : [
+                      client.role.label,
+                      if (client.connections == 0) 'Offline',
+                      if (client.connections > 1)
+                        '${client.connections} connections',
+                    ].join(' · '),
+            ),
+            onTap: busy ? null : () => _client(context, client),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextButton(
+                  onPressed: busy ? null : () => onRevoke(client.id),
+                  child: const Text('Revoke'),
+                ),
+                Icon(Icons.chevron_right, color: p.mutedText),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _RoleEditor extends StatefulWidget {
+  const _RoleEditor({required this.view, required this.client});
+  final RemoteAccessView view;
+  final RemoteClientGrant client;
+
+  @override
+  State<_RoleEditor> createState() => _RoleEditorState();
+}
+
+class _RoleEditorState extends State<_RoleEditor> {
+  late RemoteRole role = widget.client.role;
+  late final selected = {...widget.client.stripKeys};
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final view = widget.view;
+    final client = widget.client;
+    final musician = role == RemoteRole.musician;
+    final changed =
+        role != client.role ||
+        client.stale ||
+        musician &&
+            (selected.length != client.stripKeys.length ||
+                !selected.containsAll(client.stripKeys));
+    final valid =
+        !musician ||
+        view.targets.any((t) => t.source && selected.contains(t.key));
+    return ConsoleDialog(
+      title: 'Client ${remoteClientCode(client.id)}',
+      content: SizedBox(
+        width: AppDesign.dialogMaxWidth,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final choice in RemoteRole.values)
+                  ConsoleButton(
+                    label: choice.label,
+                    selected: choice == role,
+                    onPressed: () => setState(() => role = choice),
+                  ),
+              ],
+            ),
+            if (musician) ...[
+              const SizedBox(height: 12),
+              Text(
+                view.targets.any((t) => t.source)
+                    ? 'Allows edits to input levels, processing and selected sends. Masters stay locked.'
+                    : 'No inputs available for this mixer.',
+                style: TextStyle(color: p.mutedText),
+              ),
+              for (final source in [true, false])
+                if (view.targets.any((t) => t.source == source)) ...[
+                  const SizedBox(height: 14),
+                  Text(
+                    source ? 'Inputs & returns' : 'Sends',
+                    style: TextStyle(color: p.text),
+                  ),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final target in view.targets.where(
+                        (t) => t.source == source,
+                      ))
+                        ConsoleButton(
+                          label: target.label,
+                          selected: selected.contains(target.key),
+                          onPressed: () => setState(() {
+                            if (!selected.remove(target.key)) {
+                              selected.add(target.key);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        ConsoleButton(label: 'Cancel', onPressed: () => Navigator.pop(context)),
+        ConsoleButton(
+          label: 'Apply',
+          variant: ConsoleButtonVariant.primary,
+          onPressed: !valid || !changed
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  RemoteAccessEdit(
+                    view,
+                    role,
+                    client: client,
+                    strips: musician ? Set.unmodifiable(selected) : const {},
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
+}

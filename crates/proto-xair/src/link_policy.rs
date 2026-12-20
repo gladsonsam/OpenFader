@@ -2,6 +2,8 @@ use super::*;
 use openfader_core::destinations::{DestinationChoice, DestinationControl, DestinationValue};
 use std::sync::atomic::Ordering;
 
+mod preamp_rejoin;
+
 pub(super) const IDS: [&str; 4] = ["preamp", "eq", "dyn", "fdrmute"];
 pub(super) type Cache =
     std::sync::Arc<std::sync::Mutex<[(u64, Option<(std::time::Instant, bool)>); 4]>>;
@@ -165,6 +167,9 @@ impl Drop for PolicyPending<'_> {
             .fetch_and(!(1 << self.index), Ordering::AcqRel);
         drop(cache);
         self.driver.invalidate_policy_admission();
+        if IDS[self.index] == "preamp" {
+            self.driver.preamp_routes_changed();
+        }
     }
 }
 
@@ -230,10 +235,25 @@ impl XAirDriver {
                 "Link policies changed; reopen the control"
             );
         }
+        let xr18_preamp = self.has_xr18_profile() && id == "preamp";
+        let preamp = if xr18_preamp && expected == 0.0 && value == 1.0 {
+            Some(preamp_rejoin::Review::prepare(self, &session).await?)
+        } else {
+            None
+        };
+        let rejoin = if self.has_xr18_profile() && id == "fdrmute" && expected == 0.0 && value == 1.0 {
+            Some(mute_group::Rejoin::review(&session).await?)
+        } else {
+            None
+        };
         anyhow::ensure!(
-            self.link_policy_controls() == snapshot,
+            check() && self.link_policy_controls() == snapshot,
             "Link policies changed; reopen the control"
         );
+        if xr18_preamp && value == expected {
+            // A verified no-op must never reassert a potentially copying switch.
+            return Ok(snapshot[index].clone());
+        }
         {
             let mut cache = self.link_policy_cache.lock().unwrap();
             anyhow::ensure!(
@@ -273,6 +293,12 @@ impl XAirDriver {
         );
         session
             .send_checked(&address, vec![OscType::Int(value as i32)], &|| {
+                if let Some(review) = &preamp {
+                    review.before_send(self)?;
+                }
+                if let Some(review) = &rejoin {
+                    review.check(false)?;
+                }
                 anyhow::ensure!(
                     check()
                         && self.connected.load(Ordering::Acquire)
@@ -300,6 +326,27 @@ impl XAirDriver {
                 .and_then(parse)
                 .is_some_and(|v| v.len() == 1 && v[0] == (index, value == 1.0))
             {
+                if let Some(review) = &preamp {
+                    review
+                        .verify(&session, true)
+                        .await
+                        .map_err(|error| anyhow::anyhow!("Preamp result uncertain. {error}"))?;
+                    anyhow::ensure!(
+                        check()
+                            && self.connected.load(Ordering::Acquire)
+                            && self.connection_generation.load(Ordering::Acquire) == generation,
+                        "Preamp result uncertain. Access or session changed."
+                    );
+                }
+                if let Some(review) = &rejoin {
+                    review.verify(&session, true).await.map_err(|error| {
+                        anyhow::anyhow!("Fader/Mute result uncertain. {error}")
+                    })?;
+                    anyhow::ensure!(
+                        check() && self.connected.load(Ordering::Acquire),
+                        "Fader/Mute result uncertain. Access or session changed."
+                    );
+                }
                 let mut cache = self.link_policy_cache.lock().unwrap();
                 anyhow::ensure!(
                     self.connection_generation.load(Ordering::Acquire) == generation,

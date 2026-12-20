@@ -230,6 +230,41 @@ impl Engine {
         Ok(prepared)
     }
 
+    /// A scene may intentionally restore link preferences before processing.
+    /// Resolve that topology once, then require the same members at dispatch.
+    /// Two selected outputs cannot recall different values to a shared EQ.
+    pub(super) fn bind_scene_output_eq(
+        &self,
+        prepared: &mut [PreparedOutputEq],
+        driver: &str,
+        links_restored: bool,
+    ) -> anyhow::Result<()> {
+        let drv = self.drv(driver);
+        for target in prepared.iter_mut() {
+            if let Some(members) = drv.current_control_members(target.strip, "eq_mode")? {
+                anyhow::ensure!(
+                    members.contains(&target.strip) && (links_restored || target.members == members),
+                    "snapshot output EQ members changed"
+                );
+                target.members = members;
+            }
+        }
+        for target in prepared.iter() {
+            for peer in prepared.iter().filter(|p| {
+                p.strip != target.strip && target.members.contains(&p.strip)
+            }) {
+                anyhow::ensure!(
+                    target.saved.mode == peer.saved.mode
+                        && target.saved.gains_db == peer.saved.gains_db,
+                    "conflicting EQ settings for linked outputs {} and {}",
+                    target.saved.target,
+                    peer.saved.target
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) async fn recall_scene_output_eq(
         &self,
         prepared: &[PreparedOutputEq],
@@ -280,7 +315,8 @@ impl Engine {
                             .current_control_members(target.strip, &id)?
                             .unwrap_or_else(|| target.members.clone());
                         anyhow::ensure!(
-                            members.contains(&target.strip)
+                            members == target.members
+                                && members.contains(&target.strip)
                                 && members.iter().all(|m| openfader_core::strip_key_for_index(
                                     &topology,
                                     usize::from(m.0)

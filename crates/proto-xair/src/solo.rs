@@ -16,8 +16,8 @@
 //! Monitoring-side only — safe to drive + restore. These are GLOBAL driver
 //! methods (modelled on [`crate::XAirDriver::get_fx_type`]), not strip
 //! params: the catalogue rows are nominally main-scoped and out of strip
-//! caps, so the poller never queries them. No engineering-unit mapping is
-//! verified for `level`, so the driver carries the wire float verbatim.
+//! caps). Raw methods keep the wire float. The guarded monitor catalogue
+//! supplies the XR18's 161 native level positions and their display labels.
 
 use rosc::OscType;
 
@@ -35,7 +35,7 @@ pub const SOLO_SOURCE: &str = "/config/solo/source";
 pub const SOLO_SOURCE_MIN: u8 = 0;
 pub const SOLO_SOURCE_MAX: u8 = 14;
 
-/// Solo level bounds (normalized wire float, unitless — no verified curve).
+/// Solo level bounds in normalized OSC coordinates.
 pub const SOLO_LEVEL_MIN: f32 = 0.0;
 pub const SOLO_LEVEL_MAX: f32 = 1.0;
 
@@ -57,7 +57,7 @@ pub fn source_from_msg(msg: &rosc::OscMessage) -> anyhow::Result<u8> {
     Ok(i as u8)
 }
 
-/// Identity over `0..1` (no verified engineering curve).
+/// Identity over `0..1` for direct OSC access.
 pub fn level_to_wire(v: f32) -> anyhow::Result<f32> {
     crate::codec::lin_to_wire(v, SOLO_LEVEL_MIN, SOLO_LEVEL_MAX, "solo", "level")
 }

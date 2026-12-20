@@ -674,7 +674,7 @@ async fn meter_renewal_task(session: Arc<OscSession>, tele: Arc<Telemetry>, gen:
         }
         for args in subscribe_requests() {
             if let Err(error) = session.send(METER_REQUEST, args).await {
-                eprintln!("x32: meter resubscribe failed: {error}");
+                openfader_core::diagnostic!("x32: meter resubscribe failed: {error}");
             }
         }
     }

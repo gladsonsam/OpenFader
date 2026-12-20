@@ -2,6 +2,8 @@
 
 use super::*;
 
+pub(super) mod feedback;
+
 impl Engine {
     pub(super) fn ensure_tasks(self: &Arc<Self>) {
         if self.tasks_started.swap(true, Ordering::SeqCst) {
@@ -13,6 +15,7 @@ impl Engine {
         // live as `params` diffs, no poll-sweep wait. While another driver
         // is active, a driver's updates never touch the cache.
         for name in self.driver_order.clone() {
+            self.watch_mixer_name(&name);
             let Some(mut rx) = self.drv(&name).subscribe_updates() else {
                 continue;
             };
@@ -23,7 +26,7 @@ impl Engine {
                         Ok(u) => u,
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
                             if let Some(engine) = weak.upgrade() {
-                                eprintln!(
+                                openfader_core::diagnostic!(
                                     "engine: {name} control update lagged {n}; repair queued"
                                 );
                                 engine.repair_dirty.store(true, Ordering::Release);
@@ -81,6 +84,12 @@ impl Engine {
                     match weak.upgrade() {
                         Some(engine) => {
                             engine.prune_closed();
+                            engine.processor_groups.expire(engine.connection_gen.load(Ordering::Acquire));
+                            engine.local_groups.expire(engine.connection_gen.load(Ordering::Acquire));
+                            engine.monitor_groups.lock().unwrap().expire(engine.connection_gen.load(Ordering::Acquire));
+                            engine.mix_drafts.expire();
+                            engine.gain_reviews.expire(engine.connection_gen.load(Ordering::Acquire));
+                            engine.input_links.expire(engine.connection_gen.load(Ordering::Acquire));
                             if engine.prune_expired_locks() {
                                 engine.broadcast(engine.locks_message_inner());
                             }
@@ -104,13 +113,16 @@ impl Engine {
                 let mut had_audio_spectrum = false;
                 let mut audio_spectrum_generation = 0;
                 let mut last_audio_spectrum_epoch = 0;
+                let mut spectrum_receipts = std::collections::HashMap::new();
+                let mut feedback = feedback::Tracker::default();
                 let mut meters_live = false;
                 let mut live_taps = std::collections::HashSet::new();
                 let mut dynamics_live = false;
+                let mut automix_live = HashSet::new();
                 let mut outputs_live = false;
                 let mut output_source_generation = 0;
                 let mut parameter_labels_last = None;
-                let mut destination_controls_last = None;
+                let mut group_mutes_last = None;
                 let mut output_routes_last = None;
                 let mut last_level_sample = None;
                 let mut last_gr_sample = None;
@@ -224,53 +236,105 @@ impl Engine {
                         audio_spectrum_generation = spectrum_generation;
                         had_audio_spectrum = false;
                         last_audio_spectrum_epoch = 0;
+                        automix_live.clear();
+                        spectrum_receipts.clear();
+                        feedback.reset();
+                        engine.feedback_eq.lock().unwrap().clear_signal();
                     }
                     let mut supplied = std::collections::HashSet::new();
-                    let frames = if engine.reads_suspended.load(Ordering::Acquire) {
+                    let mut frames = if engine.reads_suspended.load(Ordering::Acquire) {
                         Vec::new()
                     } else {
                         drv.poll_spectrum()
                     };
+                    if engine.connection_gen.load(Ordering::Acquire) != spectrum_generation
+                        || engine.reads_suspended.load(Ordering::Acquire)
+                    {
+                        frames.clear();
+                    }
+                    let single_source = frames.len() == 1;
+                    frames.retain(|frame| {
+                        let n = frame.bins_db.len();
+                        (1..=1024).contains(&n)
+                            && frame.band_edges_hz.len() == n + 1
+                            && frame
+                                .strip
+                                .is_none_or(|s| usize::from(s.0) < drv.strip_count())
+                            && frame.bins_db.iter().all(|v| v.is_finite())
+                            && frame
+                                .band_edges_hz
+                                .iter()
+                                .all(|v| v.is_finite() && *v > 0.0)
+                            && frame.band_edges_hz.windows(2).all(|w| w[0] < w[1])
+                    });
+                    if !single_source || frames.is_empty() {
+                        feedback.reset();
+                        if had_audio_spectrum {
+                            engine.feedback_eq.lock().unwrap().clear_signal();
+                        }
+                    }
                     if frames.is_empty() && had_audio_spectrum {
+                        spectrum_receipts.clear();
                         engine.broadcast(Event::AudioSpectrum {
                             ch: None,
+                            priority_base: None,
+                            selector_epoch: None,
                             bins_db: Vec::new(),
                             band_edges_hz: Vec::new(),
+                            feedback_candidate_bin: None,
+                            feedback_candidate_id: None,
                             source: "unavailable".into(),
                             position: String::new(),
                             epoch: last_audio_spectrum_epoch,
                         });
                     }
                     had_audio_spectrum = !frames.is_empty();
-                    for frame in frames {
-                        let n = frame.bins_db.len();
-                        if n == 0
-                            || n > 1024
-                            || frame.band_edges_hz.len() != n + 1
-                            || frame
-                                .strip
-                                .is_some_and(|s| usize::from(s.0) >= drv.strip_count())
-                            || frame.bins_db.iter().any(|v| !v.is_finite())
-                            || frame
-                                .band_edges_hz
-                                .iter()
-                                .any(|v| !v.is_finite() || *v <= 0.0)
-                            || frame.band_edges_hz.windows(2).any(|w| w[0] >= w[1])
-                        {
-                            continue;
+                    {
+                        for frame in frames {
+                            if let Some(strip) = frame.strip {
+                                supplied.insert(usize::from(strip.0));
+                            }
+                            // A provider can return its latest valid cache many
+                            // times. Only a new measurement advances history.
+                            let receipt = (
+                                frame.epoch,
+                                frame.received_at,
+                                frame.source.clone(),
+                                frame.position.clone(),
+                            );
+                            if spectrum_receipts.get(&frame.strip) == Some(&receipt) {
+                                continue;
+                            }
+                            spectrum_receipts.insert(frame.strip, receipt);
+                            last_audio_spectrum_epoch = frame.epoch;
+                            let eligible = single_source
+                                && frame.priority_base.is_none()
+                                && drv.feedback_spectrum_eligible(&frame);
+                            let candidate = if eligible {
+                                feedback.observe(&frame, Instant::now())
+                            } else {
+                                feedback.reset();
+                                None
+                            };
+                            let reviewable = candidate.filter(|_| drv.feedback_eq_available());
+                            let feedback_candidate_id = engine.feedback_eq.lock().unwrap().observe(
+                                spectrum_generation,
+                                &frame,
+                                reviewable,
+                            );
+                            engine.broadcast(Event::AudioSpectrum {
+                                ch: frame.strip.map(|s| s.0),
+                                priority_base: frame.priority_base.map(|s| s.0),
+                                selector_epoch: frame.selector_epoch,
+                                bins_db: frame.bins_db,
+                                band_edges_hz: frame.band_edges_hz,
+                                feedback_candidate_bin: candidate.map(|peak| peak.bin),
+                                feedback_candidate_id,
+                                source: frame.source,
+                                position: frame.position,
+                                epoch: frame.epoch,
+                            });
                         }
-                        if let Some(strip) = frame.strip {
-                            supplied.insert(usize::from(strip.0));
-                        }
-                        last_audio_spectrum_epoch = frame.epoch;
-                        engine.broadcast(Event::AudioSpectrum {
-                            ch: frame.strip.map(|s| s.0),
-                            bins_db: frame.bins_db,
-                            band_edges_hz: frame.band_edges_hz,
-                            source: frame.source,
-                            position: frame.position,
-                            epoch: frame.epoch,
-                        });
                     }
                     // Demo spectra come from the simulator's stable frequency
                     // profile, never an FFT of control-rate meter envelopes.
@@ -367,6 +431,13 @@ impl Engine {
                             {
                                 break;
                             }
+                            // An unavailable lane needs one clear after its last
+                            // live sample, including when a subscription lapses.
+                            if db.is_some() {
+                                automix_live.insert(ch);
+                            } else if !automix_live.remove(&ch) {
+                                continue;
+                            }
                             engine.broadcast(Event::AutomixGain {
                                 epoch: generation,
                                 ch: ch as u16,
@@ -393,12 +464,12 @@ impl Engine {
                         let driver = engine.active_driver();
                         let view = engine.drv(&driver).native_snapshots();
                         let labels = engine.drv(&driver).param_label_overrides();
+                        let sampled = Instant::now();
                         let destination_controls = engine.drv(&driver).destination_controls();
-                        let output_relationships = engine.drv(&driver).output_relationships();
                         let output_routes = engine.output_routing_fingerprint(&driver);
                         // Held to the end of the block: the barrier shared
                         // with `invalidate_connection`.
-                        let _sync = engine.sync_state.lock().unwrap();
+                        let mut sync = engine.sync_state.lock().unwrap();
                         if engine.connection_gen.load(Ordering::Acquire) == generation
                             && !engine.reads_suspended.load(Ordering::Acquire)
                         {
@@ -407,26 +478,28 @@ impl Engine {
                                 engine.routing_dirty.store(true, Ordering::Release);
                                 output_routes_last = Some(output_key);
                             }
-                            let destination_key =
-                                (generation, destination_controls, output_relationships);
-                            if destination_controls_last.as_ref() != Some(&destination_key) {
-                                let emit = !destination_key.1.is_empty()
-                                    || !destination_key.2.is_empty()
-                                    || destination_controls_last.as_ref().is_some_and(|last| {
-                                        !last.1.is_empty() || !last.2.is_empty()
-                                    });
-                                if emit {
-                                    engine.broadcast(Event::DestinationControls {
-                                        output_relationships: destination_key.2.clone(),
-                                        fx_reset_targets: engine.active_drv().fx_reset_targets(),
-                                        factory_fx_presets: engine
-                                            .active_drv()
-                                            .factory_fx_presets(),
+                            let group_key = (generation, engine.group_mute_sources());
+                            if group_mutes_last.as_ref() != Some(&group_key) {
+                                if !group_key.1.is_empty()
+                                    || group_mutes_last.as_ref().is_some_and(|last| {
+                                        last.0 == generation && !last.1.is_empty()
+                                    })
+                                {
+                                    engine.broadcast(Event::GroupMutes {
                                         epoch: generation,
-                                        controls: Self::destination_rows(&destination_key.1),
+                                        rows: group_key.1.clone(),
                                     });
                                 }
-                                destination_controls_last = Some(destination_key);
+                                group_mutes_last = Some(group_key);
+                            }
+                            // A direct edit or client replay may have published
+                            // a newer view while this sample waited on the barrier.
+                            if sync.destination_sample.is_none_or(|at| at < sampled) {
+                                engine.publish_destination_controls(
+                                    &mut sync,
+                                    destination_controls,
+                                    None,
+                                );
                             }
                             // Existing metadata frames carry dynamic provider
                             // names; no separate UI timer or parameter writes.
@@ -460,6 +533,9 @@ impl Engine {
             let weak: Weak<Self> = Arc::downgrade(self);
             tokio::spawn(async move {
                 let mut tick = tokio::time::interval(LINK_INTERVAL);
+                // A delayed health probe represents one observation. Do not
+                // replay missed probes in a burst when the socket recovers.
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
                 // Skip the immediate first tick (connect paths emit link).
                 tick.tick().await;
                 loop {
@@ -467,8 +543,7 @@ impl Engine {
                     let Some(engine) = weak.upgrade() else {
                         break;
                     };
-                    let event = engine.link_message().await;
-                    engine.broadcast(event);
+                    engine.publish_link().await;
                 }
             });
         }

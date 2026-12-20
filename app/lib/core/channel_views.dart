@@ -4,6 +4,7 @@
 // lib/core/store.
 
 import 'dart:math' as math;
+import 'dart:typed_data' show Float32List;
 import 'destination_controls.dart';
 
 /// Finite engineering-unit limits advertised by the active driver.
@@ -21,6 +22,190 @@ List<double>? parameterRange(Map<String, dynamic>? metadata) {
 }
 
 typedef ParameterChoice = ({double value, String label});
+
+/// Resolve a nonuniform native grid. Each successive run begins where the
+/// preceding run ended. Require the whole descriptor to cover the range.
+double? parameterDetent(Map<String, dynamic>? metadata, double value) {
+  if (!value.isFinite) return null;
+  if (metadata == null || !metadata.containsKey('detents')) return value;
+  final runs = metadata['detents'];
+  final range = parameterRange(metadata);
+  if (range == null || runs is! List || runs.isEmpty ||
+      value < range.first || value > range.last) {
+    return null;
+  }
+  var start = range.first;
+  double? result;
+  for (final run in runs) {
+    if (run is! Map) return null;
+    final end = run['end'], count = run['intervals'];
+    if (end is! num || !end.isFinite || end <= start || end > range.last ||
+        count is! int || count <= 0 || count > 65535) {
+      return null;
+    }
+    final step = (end - start) / count;
+    if (!step.isFinite || step <= 0) return null;
+    if (result == null && value <= end) {
+      final index = ((value - start) / step).round();
+      result = index == count ? end.toDouble() : start + index * step;
+    }
+    start = end.toDouble();
+  }
+  return start == range.last ? result : null;
+}
+
+/// Move to the neighbouring native detent, including across a run boundary.
+/// A missing or incomplete grid never supplies a made-up increment.
+double? adjacentParameterDetent(
+    Map<String, dynamic>? metadata, double value, bool increase) {
+  final runs = metadata?['detents'];
+  final current = parameterDetent(metadata, value);
+  if (runs is! List || current == null) return null;
+  var start = parameterRange(metadata)!.first;
+  for (final run in runs) {
+    final end = (run['end'] as num).toDouble();
+    if (increase ? current < end : current <= end) {
+      final count = run['intervals'] as int;
+      final step = (end - start) / count;
+      final index = ((current - start) / step).round() + (increase ? 1 : -1);
+      if (index <= 0) return start;
+      return index >= count ? end : start + index * step;
+    }
+    start = end;
+  }
+  return current;
+}
+
+/// Native control positions in ascending engineering units. The driver
+/// owns the interval count and the encoding on the wire.
+class ParameterGrid {
+  final double min, max;
+  final int intervals;
+  final bool logarithmic;
+  const ParameterGrid._(this.min, this.max, this.intervals, this.logarithmic);
+
+  static ParameterGrid? fromMetadata(Map<String, dynamic>? metadata) {
+    final grid = metadata?['grid'];
+    final range = parameterRange(metadata);
+    if (grid is! Map || range == null) return null;
+    final intervals = grid['intervals'];
+    final log = grid['log'];
+    if (intervals is! int ||
+        intervals <= 0 ||
+        log is! bool ||
+        (log && range.first <= 0)) {
+      return null;
+    }
+    return ParameterGrid._(range.first, range.last, intervals, log);
+  }
+
+  double position(double value) {
+    final v = value.clamp(min, max);
+    return logarithmic
+        ? math.log(v / min) / math.log(max / min)
+        : (v - min) / (max - min);
+  }
+
+  double at(double fraction) {
+    if (fraction <= 0) return min;
+    if (fraction >= 1) return max;
+    return logarithmic
+        ? min * math.exp(math.log(max / min) * fraction)
+        : min + (max - min) * fraction;
+  }
+
+  double snap(double value) =>
+      at((position(value) * intervals).round() / intervals);
+
+  bool includes(double value) =>
+      value.isFinite &&
+      (snap(value) - value).abs() <= .000002 * math.max(1, value.abs());
+}
+
+/// One normalized fader step on the attached provider. Both rounding
+/// operations use the wire precision, including at a detent boundary.
+class FaderQuantization {
+  final int intervals;
+  final double _scale;
+  const FaderQuantization._(this.intervals, this._scale);
+
+  static FaderQuantization? fromMetadata(Map<String, dynamic>? metadata) {
+    final rows = metadata?['presentations'];
+    if (rows is! List) return null;
+    final rule = rows.whereType<Map>()
+        .where((row) => row.containsKey('fader_quantization'))
+        .singleOrNull?['fader_quantization'];
+    return fromRule(rule);
+  }
+
+  /// Preserve the actual provider descriptor for detached mix editing.
+  int get truncateScaleBits =>
+      (Float32List(1)..[0] = _scale).buffer.asUint32List().single;
+
+  static FaderQuantization? fromRule(Object? rule) {
+    if (rule is! Map) return null;
+    final count = rule['intervals'];
+    final scale = rule['truncate_scale'];
+    if (count is! int || count <= 0 || count > 65535 ||
+        scale is! num || !scale.isFinite || scale < count || scale >= count + 1) {
+      return null;
+    }
+    return FaderQuantization._(count, scale.toDouble());
+  }
+
+  double readback(double position) {
+    final wire = Float32List(1)..[0] = position;
+    wire[0] *= _scale;
+    return wire[0].truncate().clamp(0, intervals) / intervals;
+  }
+}
+
+/// A uniform increment in native units, measured from the provider minimum.
+typedef ParameterStep = ({double min, double max, double size});
+
+ParameterStep? parameterStep(Map<String, dynamic>? metadata) {
+  final size = metadata?['step'];
+  final range = parameterRange(metadata);
+  if (range == null || size is! num || !size.isFinite || size <= 0) return null;
+  final count = (range.last - range.first) / size;
+  if (!count.isFinite || count < 1 || (count - count.round()).abs() > .0001) {
+    return null;
+  }
+  // A step can come from an f32 fraction such as 1/48. Reconstruct the
+  // exact interval so the last step lands on the advertised endpoint.
+  return (
+    min: range.first,
+    max: range.last,
+    size: (range.last - range.first) / count.round(),
+  );
+}
+
+extension ParameterStepValues on ParameterStep {
+  int get decimals =>
+      size.toStringAsFixed(6).split('.').last.replaceFirst(RegExp(r'0+$'), '').length;
+
+  double snap(double value) =>
+      (min + ((value - min) / size).round() * size).clamp(min, max);
+
+  double? resolve(double value) {
+    if (!value.isFinite || value < min || value > max) return null;
+    final native = snap(value);
+    return (native - value).abs() < size * .000001 ? native : null;
+  }
+}
+
+/// Native steps travel as f32. A decimal such as 1.1 may arrive as
+/// 1.100000023841858. Match that representation without snapping to neighbors.
+int parameterStepIndex(List<ParameterChoice> steps, double? value) {
+  if (steps.isEmpty || value == null || !value.isFinite) return -1;
+  final exact = steps.indexWhere((step) => step.value == value);
+  if (exact >= 0) return exact;
+  final pair = Float32List(2)..[0] = value;
+  return steps.indexWhere((step) {
+    pair[1] = step.value;
+    return pair[0].isFinite && pair[0] == pair[1];
+  });
+}
 
 /// Provider-declared linear presentation; commands remain in native units.
 class ParameterNumericDisplay {
@@ -70,6 +255,31 @@ List<ParameterChoice> parameterChoices(Map<String, dynamic>? metadata) {
           label: row['label'] as String
         ),
   ];
+}
+
+enum AutomixGainState { unavailable, off, disabled, metering }
+
+/// An incomplete option table cannot safely identify a live assignment.
+List<ParameterChoice> automixGroupChoices(Map<String, dynamic>? metadata) {
+  final range = parameterRange(metadata);
+  final rows = metadata?['choices'];
+  if (range == null ||
+      rows is! List ||
+      metadata?['available'] == false ||
+      metadata?['hidden'] == true) {
+    return const [];
+  }
+  final choices = parameterChoices(metadata);
+  final values = <double>{};
+  if (choices.length != rows.length ||
+      choices.any((option) =>
+          option.label.trim().isEmpty ||
+          option.value < range.first ||
+          option.value > range.last ||
+          !values.add(option.value))) {
+    return const [];
+  }
+  return choices;
 }
 
 /// Special numeric labels do not turn a continuous field into an enum.
@@ -162,6 +372,15 @@ Map<String, dynamic>? parameterPresentation(
     if (row.containsKey('text')) result['text'] = row['text'];
     if (row.containsKey('destination')) {
       result['destination'] = row['destination'];
+    }
+    if (row.containsKey('step')) result['step'] = row['step'];
+    if (row.containsKey('grid')) result['grid'] = row['grid'];
+    if (row.containsKey('detents')) {
+      result['detents'] = row['detents'];
+      final min = result['min'];
+      if (min is! num || parameterDetent(result, min.toDouble()) == null) {
+        result['available'] = false;
+      }
     }
     for (final field in ['choices', 'value_labels', 'limiter_value', 'curve']) {
       if (row.containsKey(field)) result[field] = row[field];
@@ -360,6 +579,14 @@ class EqBandVm {
       );
 }
 
+/// A gesture owns one band until release or cancellation. Its local preview
+/// is deliberately separate from confirmed mixer samples.
+abstract interface class EqGesture {
+  bool get active;
+  EqBandVm? move({double? f, double? g, double? q});
+  void finish({bool cancel = false});
+}
+
 class ChannelEqVm {
   final bool on;
   final double hpfF; // Hz
@@ -382,6 +609,30 @@ class ChannelEqVm {
     this.bands = const [],
     this.selectedBand = 1,
   });
+
+  ChannelEqVm previewHpf(double frequency) => ChannelEqVm(
+        on: on,
+        hpfF: frequency,
+        hpfOn: hpfOn,
+        hpfRange: hpfRange,
+        hpfSlope: hpfSlope,
+        hpfInResponse: hpfInResponse,
+        responseNote: responseNote,
+        bands: bands,
+        selectedBand: selectedBand,
+      );
+
+  ChannelEqVm previewBand(EqBandVm preview) => ChannelEqVm(
+        on: on,
+        hpfF: hpfF,
+        hpfOn: hpfOn,
+        hpfRange: hpfRange,
+        hpfSlope: hpfSlope,
+        hpfInResponse: hpfInResponse,
+        responseNote: responseNote,
+        bands: [for (final b in bands) b.band == preview.band ? preview : b],
+        selectedBand: selectedBand,
+      );
 }
 
 typedef EqPreviewBand = ({int band, List<double> response});
@@ -582,6 +833,23 @@ List<double> eqResponseDb(ChannelEqVm eq) {
 
 enum DynKind { gate, comp }
 
+/// A mode change can replace a control without changing its field name.
+/// A key-filter edit belongs to the source and filter selected at touch-down.
+Object? dynamicsEditContext(String leaf, double? Function(String) number,
+    bool? Function(String) flag) {
+  if (!leaf.startsWith('gate_') && !leaf.startsWith('comp_')) return null;
+  final prefix = leaf.substring(0, 4);
+  final prop = leaf.substring(5);
+  return (
+    mode: prop == 'mode' ? null : number('${prefix}_mode'),
+    automatic: const {'att', 'hold', 'rel'}.contains(prop)
+        ? flag('${prefix}_auto')
+        : null,
+    key: prop.startsWith('filter_') ? number('${prefix}_key_src') : null,
+    filter: prop == 'filter_freq' ? number('${prefix}_filter_type') : null,
+  );
+}
+
 /// Independent measured processor input/output and positive reduction dB.
 class ChannelDynamicsMetersVm {
   final double? gateIn, gateReduction, gateOut, compIn, compReduction, compOut;
@@ -603,18 +871,17 @@ class ChannelDynVm {
   final double thr; // dB
   final double range; // gate only, dB
   final double att; // ms
-  final double hold; // gate only, ms
+  final double hold; // ms
   final double rel; // ms
   final bool ratioIsLimit;
   final double ratio; // comp only
-  final double knee; // comp only, dB
+  final double knee; // comp only, in native units
   final double makeup; // comp only, dB
   final int? mode;
   final int? detector;
   final int? envelope;
   final double? mix;
   final bool? auto;
-  final bool? softKnee; // Driver-specific enum interpretation.
 
   const ChannelDynVm({
     required this.kind,
@@ -635,17 +902,57 @@ class ChannelDynVm {
     this.envelope,
     this.mix,
     this.auto,
-    this.softKnee,
   });
 
   double get lo => kind == DynKind.gate ? -80 : -60;
+
+  // Only a provider's transfer model can give a mode these semantics.
+  // The numeric mode itself has different meanings on different mixers.
+  int? get expansionRatio => switch (responseCurve) {
+        'expansion_2_1' => 2,
+        'expansion_3_1' => 3,
+        'expansion_4_1' => 4,
+        _ => null,
+      };
+  bool get steppedGate =>
+      responseCurve == 'gate_attenuation' || responseCurve == 'duck_attenuation';
+  bool get hasGateCurve => steppedGate || expansionRatio != null;
+
+  /// A graph gesture previews one native value without replacing live data.
+  ChannelDynVm previewHandle(String prop, double value, num? limiter) =>
+      ChannelDynVm(
+        kind: kind,
+        responseCurve: responseCurve,
+        ranges: ranges,
+        on: on,
+        thr: prop == 'thr' ? value : thr,
+        range: prop == 'range' ? value : range,
+        ratio: prop == 'ratio' ? value : ratio,
+        ratioIsLimit: prop == 'ratio' ? value == limiter : ratioIsLimit,
+        makeup: prop == 'makeup' ? value : makeup,
+        knee: knee,
+        att: att,
+        hold: hold,
+        rel: rel,
+        mode: mode,
+        detector: detector,
+        envelope: envelope,
+        mix: mix,
+        auto: auto,
+      );
 }
 
 /// Configured Gate output for input [x] dB. Providers may advertise a
 /// verified attenuation response; otherwise retain the legacy expander preview.
 double gateOut(ChannelDynVm p, double x) {
+  if (p.responseCurve == 'duck_attenuation') {
+    return x >= p.thr ? x - p.range : x;
+  }
   if (x >= p.thr) return x;
   if (p.responseCurve == 'gate_attenuation') return x - p.range;
+  if (p.expansionRatio case final ratio?) {
+    return math.max(x - p.range, p.thr + (x - p.thr) * ratio);
+  }
   final floor = (p.thr - p.range).clamp(p.lo, 0.0);
   final t = ((x - p.lo) / (p.thr - p.lo)).clamp(0.0, 1.0);
   return (floor + (p.thr - floor) * t * t).clamp(p.lo, x);
@@ -674,6 +981,26 @@ double dynOut(ChannelDynVm p, double x) =>
 /// other responses use the existing 81-sample curve.
 List<(double, double)> dynCurve(ChannelDynVm p) {
   final lo = p.lo;
+  if (p.kind == DynKind.gate && p.responseCurve == 'duck_attenuation') {
+    return [
+      (lo, lo),
+      (p.thr, p.thr),
+      (p.thr, math.max(lo, p.thr - p.range)),
+      if (p.thr - p.range < lo) (math.min(0.0, lo + p.range), lo),
+      (0, -p.range),
+    ];
+  }
+  if (p.kind == DynKind.gate && p.expansionRatio != null) {
+    final ratio = p.expansionRatio!;
+    final start = math.min(lo + p.range, p.thr + (lo - p.thr) / ratio);
+    final knee = p.thr - p.range / (ratio - 1);
+    return [
+      (start, lo),
+      if (knee > start) (knee, knee - p.range),
+      (p.thr, p.thr),
+      (0, 0),
+    ];
+  }
   if (p.kind == DynKind.gate && p.responseCurve == 'gate_attenuation') {
     final start = lo + p.range;
     return [
@@ -699,34 +1026,30 @@ class ChannelSendVm {
   final List<DestinationControlVm> destinationControls;
   final int slot; // Provider-defined 1-based send slot
   final String destName;
+  // The provider's current destination mode, if it disables this send.
+  final String? inactiveMode;
   final double level; // 0..1 fader pos
   final bool muted;
   final bool canMute;
   final double? pan; // -1..1; null unless a stereo destination is known.
-  final int? tap; // desk tap enum 0..5, null = unknown
-  final List<int> tapOptions;
+  final bool? grpon; // null = unsupported leaf
+  final int? tap; // Provider tap code, null while unknown.
+  final List<ParameterChoice> tapOptions;
 
   const ChannelSendVm({
     this.destinationControls = const [],
     required this.slot,
     required this.destName,
+    this.inactiveMode,
     this.level = 0.75,
     this.muted = false,
     this.canMute = false,
     this.pan,
+    this.grpon,
     this.tap,
     this.tapOptions = const [],
   });
 }
-
-const tapLabels = <int, String>{
-  0: 'IN',
-  1: 'PRE-EQ',
-  2: 'POST-EQ',
-  3: 'PRE',
-  4: 'POST',
-  5: 'GRP',
-};
 
 typedef ChannelModeChoice = ({int value, String label});
 
@@ -744,34 +1067,25 @@ class ChannelInputSourceChoice {
 /// Provider-described input patch, captured with the current readback guard.
 class ChannelInputSourceVm {
   final Object context;
+  final String destinationId;
+  final String title;
   final String label;
   final String? bankLabel;
   final List<ChannelInputSourceChoice> choices;
   final bool editable;
+  final bool? active;
+  final bool paired;
   final String? unavailableReason;
   const ChannelInputSourceVm(
       {required this.context,
+      required this.destinationId,
+      required this.title,
       required this.label,
       this.bankLabel,
       required this.choices,
       required this.editable,
-      this.unavailableReason});
-}
-
-/// A provider insert surface presented as one Off-or-source choice.
-class ChannelInsertVm {
-  final Object context;
-  final String label;
-  final List<DestinationChoiceVm> choices;
-  final double value;
-  final bool editable;
-  final String? unavailableReason;
-  const ChannelInsertVm(
-      {required this.context,
-      required this.label,
-      required this.choices,
-      required this.value,
-      required this.editable,
+      this.active,
+      this.paired = false,
       this.unavailableReason});
 }
 
@@ -813,6 +1127,37 @@ class ChannelDelayVm {
       required this.max,
       required this.on,
       required this.editable});
+}
+
+typedef PreampGainVm = ({String source, double gain});
+
+/// The driver authorizes the complete set of affected strips. Only active
+/// consumers appear in the UI, independently of hidden linked endpoints.
+class ChannelPreampScopeVm {
+  final Object context;
+  final String source;
+  final String? gainPair;
+  final List<PreampGainVm> gainMatch;
+  /// The provider verified a dedicated physical gain, including hidden
+  /// paths. Access and current gesture identity must still be checked.
+  final bool gainIndependent;
+  final List<String> consumers;
+  final bool linked;
+  final bool editable;
+  final double? gain;
+  final bool? phantom;
+
+  const ChannelPreampScopeVm(
+      {required this.context,
+      required this.source,
+      required this.gainPair,
+      this.gainMatch = const [],
+      this.gainIndependent = false,
+      required this.consumers,
+      required this.linked,
+      required this.editable,
+      required this.gain,
+      required this.phantom});
 }
 
 class ChannelPreampVm {

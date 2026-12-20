@@ -43,6 +43,13 @@ pub(super) fn authorized_token<'a>(
     app: &AppState,
     headers: &'a axum::http::HeaderMap,
 ) -> Option<&'a str> {
+    authorized_client(app, headers).map(|(token, _)| token)
+}
+
+fn authorized_client<'a>(
+    app: &AppState,
+    headers: &'a axum::http::HeaderMap,
+) -> Option<(&'a str, String)> {
     let token = token(headers)?;
     let id = app.remote.access.authenticate(token)?;
     app.remote
@@ -50,7 +57,7 @@ pub(super) fn authorized_token<'a>(
         .lock()
         .unwrap()
         .contains(&id)
-        .then_some(token)
+        .then_some((token, id))
 }
 fn same_origin(headers: &axum::http::HeaderMap) -> bool {
     let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
@@ -85,10 +92,37 @@ async fn origin_guard(
         )
         .into_response();
     }
-    if request.uri().path().starts_with("/api/")
-        && authorized_token(&app, request.headers()).is_none()
+    // Tabs share the HttpOnly cookie. A second sign-in may replace it
+    // after the first tab opened. Match the public sign-in ID *after*
+    // cookie authorization, including the WebSocket upgrade and logout.
+    // Older clients omit the ID and keep the existing cookie contract.
+    let path = request.uri().path();
+    let expected = if path == "/ws" {
+        let Ok(Query(mut params)) =
+            Query::<std::collections::HashMap<String, String>>::try_from_uri(request.uri())
+        else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        params.remove("client_id")
+    } else if path.starts_with("/api/") || path == "/web/disconnect" {
+        request
+            .headers()
+            .get("x-openfader-client")
+            .map(|id| id.to_str().unwrap_or_default().to_owned())
+    } else {
+        None
+    };
+    if (path.starts_with("/api/") || expected.is_some())
+        && !authorized_client(&app, request.headers())
+            .is_some_and(|(_, id)| expected.as_ref().is_none_or(|expected| *expected == id))
     {
-        return error_reply(StatusCode::UNAUTHORIZED, "Browser login required").into_response();
+        let mut response =
+            error_reply(StatusCode::UNAUTHORIZED, "Browser login required").into_response();
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-store"),
+        );
+        return response;
     }
     let sensitive =
         request.uri().path().starts_with("/api/") || request.uri().path().starts_with("/web/");

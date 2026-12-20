@@ -484,8 +484,13 @@ impl CoordinatorBackend {
                 _ => anyhow::bail!("manual routing recovery required"),
             }
             .map_err(anyhow::Error::msg)?;
-            if value.get("status").is_some() {
-                self.telemetry = Some(value["status"].clone());
+            if let Some(status) = value.get("status") {
+                // A seek or loop change can close the stream at EOF. A Stop
+                // before the next telemetry poll must not pause it again.
+                if valid_playback_status(status) && status["transport"] == "stopped" {
+                    self.manual_transport = "stopped".into();
+                }
+                self.telemetry = Some(status.clone());
             }
             return Ok(());
         }
@@ -613,6 +618,10 @@ impl CoordinatorBackend {
                 let _guard = openfader_audio::playback_guard(&self.config.root)?;
                 openfader_audio::save_playback_sources(&self.config.root.join(&take), &recorded)?;
             }
+            anyhow::ensure!(
+                !self.config.journal.try_exists()?,
+                "routing recovery is required"
+            );
             anyhow::ensure!(
                 device.output_channels >= profile.output_channels,
                 "insufficient playback outputs"
@@ -742,6 +751,30 @@ impl Drop for CoordinatorBackend {
     }
 }
 impl SoundcheckBackend for CoordinatorBackend {
+    fn active_playback_guard(&self) -> Option<CancellationHandle> {
+        let coordinator = self.coordinator.as_ref()?;
+        if coordinator.mode() != InputMode::Soundcheck || !coordinator.output_may_be_active() {
+            return None;
+        }
+        self.cancellation
+            .lock()
+            .expect("soundcheck cancellation lock poisoned")
+            .handle
+            .clone()
+    }
+    fn poll_playback_guard(
+        &mut self,
+    ) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>> {
+        Box::pin(async move {
+            if let Some(coordinator) = self.coordinator.as_mut() {
+                coordinator
+                    .monitor_playback()
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        })
+    }
     fn cancellation_handle(&self) -> CancellationHandle {
         let mut slot = self
             .cancellation

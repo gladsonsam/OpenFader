@@ -127,7 +127,7 @@ pub async fn cmd(client_id: String, json: String) {
 /// Frames set aside by [`poll_binary`] (non-meter events seen while the
 /// Dart side drained the binary meter path) come first, in order, the
 /// JSON poll is the lossless fallback for everything binary does not
-/// carry. JSON-only output meters use one latest-only slot after control
+/// carry. JSON-only output and automix meters use latest-only slots after control
 /// frames, so delaying this poll cannot accumulate realtime telemetry.
 #[flutter_rust_bridge::frb]
 pub async fn poll(client_id: String, cap: u32) -> Vec<String> {
@@ -140,6 +140,12 @@ pub async fn poll(client_id: String, cap: u32) -> Vec<String> {
     let mut out: Vec<String> = client.pending_json.drain(..stashed).collect();
     if out.len() < cap {
         out.extend(client.pending_output_json.take());
+    }
+    while out.len() < cap {
+        let Some((_, json)) = client.pending_automix_json.pop_first() else {
+            break;
+        };
+        out.push(json);
     }
     while out.len() < cap {
         let Ok(frame) = client.handle.events.try_recv() else {
@@ -389,7 +395,7 @@ pub fn stats(client_id: String) -> String {
 /// aside as JSON text in the client's pending queue and come back first
 /// from the next [`poll`], the hot meter path never loses control
 /// frames. Unknown clients get `[]`.
-/// JSON-only output meters instead replace the client's pending output slot.
+/// JSON-only output and automix meters replace their pending stream slots.
 #[flutter_rust_bridge::frb]
 pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
     let cap = drain_cap(cap);
@@ -409,11 +415,25 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
         if let Some(bytes) = frame.event.to_binary(client.bin_seq, t_ms) {
             client.bin_seq = client.bin_seq.wrapping_add(1);
             frames.push(bytes);
-        } else if matches!(&*frame.event, openfader_engine::Event::OutputMeters { .. }) {
-            client.pending_output_json = Some(frame.json.to_string());
-        } else {
-            client.pending_json.push_back(frame.json.to_string());
+            continue;
+        }
+        match &*frame.event {
+            openfader_engine::Event::OutputMeters { .. } => {
+                client.pending_output_json = Some(frame.json.to_string());
+            }
+            openfader_engine::Event::AutomixGain { ch, .. } => {
+                client
+                    .pending_automix_json
+                    .insert(*ch, frame.json.to_string());
+            }
+            _ => client.pending_json.push_back(frame.json.to_string()),
         }
     }
     encode_binary_batch(&frames)
+}
+
+/// Device-local MIDI. Does not boot or connect a mixer engine.
+#[flutter_rust_bridge::frb]
+pub async fn surface_midi(request: String) -> String {
+    crate::local_midi::request(request).await
 }

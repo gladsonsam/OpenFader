@@ -1,4 +1,4 @@
-//! Reviewed mixer control software 1.8.1 display registrations and parameter bindings.
+//! X AIR Edit 1.8.0 arm64 FX display registrations and parameter bindings.
 //! Records: 0x10067b818; unit table: 0x10067b678.
 //! These describe display positions, not physical DSP behavior.
 
@@ -9,6 +9,8 @@ pub struct FxPositionDef {
     pub steps: u32,
     pub logarithmic: bool,
     pub precision: u8,
+    /// Registered numeric style. Entry and wire values keep their base units.
+    pub format: Option<&'static str>,
     /// None preserves the existing catalogue unit.
     pub unit: Option<&'static str>,
     pub registered_label: Option<&'static str>,
@@ -21,7 +23,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (0, 1) => (0.0, 2e+02, 100, false, 0, Some("ms"), Some("PreDelay")),
             (0, 2) => (0.2, 5.0, 50, true, 2, Some("s"), Some("Decay")),
             (0, 3) => (2.0, 1e+02, 49, false, 0, Some(""), Some("Size")),
-            (0, 4) => (1e+03, 2e+04, 24, true, 0, Some("Hz"), Some("Damping")),
+            (0, 4) => (1e+03, 2e+04, 24, true, 1, Some("Hz"), Some("Damping")),
             (0, 5) => (1.0, 3e+01, 29, false, 0, Some(""), Some("Diffusion")),
             (0, 6) => (-12.0, 12.0, 48, false, 1, Some("dB"), Some("Level")),
             (0, 7) => (1e+01, 5e+02, 50, true, 0, Some("Hz"), Some("LoCut")),
@@ -33,7 +35,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (1, 1) => (0.0, 2e+02, 100, false, 0, Some("ms"), Some("PreDelay")),
             (1, 2) => (0.2, 7.3, 50, true, 2, Some("s"), Some("Decay")),
             (1, 3) => (2.0, 1e+02, 49, false, 0, Some(""), Some("Size")),
-            (1, 4) => (1e+03, 2e+04, 24, true, 0, Some("Hz"), Some("Damping")),
+            (1, 4) => (1e+03, 2e+04, 24, true, 1, Some("Hz"), Some("Damping")),
             (1, 5) => (1.0, 3e+01, 29, false, 0, Some(""), Some("Diffusion")),
             (1, 6) => (-12.0, 12.0, 48, false, 1, Some("dB"), Some("Level")),
             (1, 7) => (1e+01, 5e+02, 50, true, 0, Some("Hz"), Some("LoCut")),
@@ -43,7 +45,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (2, 1) => (0.0, 2e+02, 100, false, 0, Some("ms"), Some("PreDelay")),
             (2, 2) => (0.3, 29.0, 50, true, 2, Some("s"), Some("Decay")),
             (2, 3) => (4.0, 39.0, 35, false, 0, Some("m"), Some("Size")),
-            (2, 4) => (1e+03, 2e+04, 24, true, 0, Some("Hz"), Some("Damping")),
+            (2, 4) => (1e+03, 2e+04, 24, true, 1, Some("Hz"), Some("Damping")),
             (2, 5) => (0.0, 1e+02, 25, false, 0, Some("%"), Some("Diffusion")),
             (2, 6) => (-12.0, 12.0, 48, false, 1, Some("dB"), Some("Level")),
             (2, 7) => (1e+01, 5e+02, 50, true, 0, Some("Hz"), Some("LoCut")),
@@ -59,7 +61,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (3, 1) => (0.0, 2e+02, 100, false, 0, Some("ms"), Some("PreDelay")),
             (3, 2) => (0.3, 29.0, 50, true, 2, Some("s"), Some("Decay")),
             (3, 3) => (4.0, 76.0, 36, false, 0, Some("m"), Some("Size")),
-            (3, 4) => (1e+03, 2e+04, 24, true, 0, Some("Hz"), Some("Damping")),
+            (3, 4) => (1e+03, 2e+04, 24, true, 1, Some("Hz"), Some("Damping")),
             (3, 5) => (0.0, 1e+02, 25, false, 0, Some("%"), Some("Diffusion")),
             (3, 6) => (-12.0, 12.0, 48, false, 1, Some("dB"), Some("Level")),
             (3, 7) => (1e+01, 5e+02, 50, true, 0, Some("Hz"), Some("LoCut")),
@@ -75,7 +77,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (4, 1) => (0.0, 2e+02, 100, false, 0, Some("ms"), Some("PreDelay")),
             (4, 2) => (0.3, 29.0, 50, true, 2, Some("s"), Some("Decay")),
             (4, 3) => (4.0, 76.0, 36, false, 0, Some("m"), Some("Size")),
-            (4, 4) => (1e+03, 2e+04, 24, true, 0, Some("Hz"), Some("Damping")),
+            (4, 4) => (1e+03, 2e+04, 24, true, 1, Some("Hz"), Some("Damping")),
             (4, 5) => (0.0, 1e+02, 25, false, 0, Some("%"), Some("Diffusion")),
             (4, 6) => (-12.0, 12.0, 48, false, 1, Some("dB"), Some("Level")),
             (4, 7) => (1e+01, 5e+02, 50, true, 0, Some("Hz"), Some("LoCut")),
@@ -91,7 +93,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (5, 1) => (0.0, 2e+02, 100, false, 0, Some("ms"), Some("PreDelay")),
             (5, 2) => (0.5, 1e+01, 50, true, 2, Some("s"), Some("Decay")),
             (5, 3) => (2.0, 1e+02, 49, false, 0, Some(""), Some("Size")),
-            (5, 4) => (1e+03, 2e+04, 24, true, 0, Some("Hz"), Some("Damping")),
+            (5, 4) => (1e+03, 2e+04, 24, true, 1, Some("Hz"), Some("Damping")),
             (5, 5) => (1.0, 3e+01, 29, false, 0, Some(""), Some("Diffusion")),
             (5, 6) => (-12.0, 12.0, 48, false, 1, Some("dB"), Some("Level")),
             (5, 7) => (1e+01, 5e+02, 50, true, 0, Some("Hz"), Some("LoCut")),
@@ -205,7 +207,7 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (17, 1) => (0.05, 2e+01, 150, true, 2, Some("Hz"), Some("Speed")),
             (17, 2) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("Depth")),
             (17, 3) => (0.0, 1e+02, 20, false, 0, Some("%"), Some("Reso")),
-            (17, 4) => (2e+01, 1.5e+04, 100, true, 0, Some("Hz"), Some("Base")),
+            (17, 4) => (2e+01, 1.5e+04, 100, true, 1, Some("Hz"), Some("Base")),
             (17, 6) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("Mix")),
             (17, 8) => (0.0, 1.8e+02, 36, false, 0, Some(""), Some("Phase")),
             (17, 9) => (-1e+02, 1e+02, 100, false, 0, Some("%"), Some("EnvMod")),
@@ -551,14 +553,19 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (39, 13) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain")),
             (39, 14) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr1")),
             (39, 15) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain1")),
+            (39, 16) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock1")),
             (39, 17) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr2")),
             (39, 18) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain2")),
+            (39, 19) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock2")),
             (39, 20) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr3")),
             (39, 21) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain3")),
+            (39, 22) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock3")),
             (39, 23) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr4")),
             (39, 24) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain4")),
+            (39, 25) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock4")),
             (39, 26) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr5")),
             (39, 27) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain5")),
+            (39, 28) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock5")),
             (40, 3) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("MixA")),
             (40, 4) => (0.0, 19.0, 19, false, 0, Some(""), Some("AttackA")),
             (40, 5) => (2e+01, 3e+03, 50, true, 0, Some("ms"), Some("ReleaseA")),
@@ -568,14 +575,19 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (40, 13) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("GainA")),
             (40, 14) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr1A")),
             (40, 15) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain1A")),
+            (40, 16) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock1A")),
             (40, 17) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr2A")),
             (40, 18) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain2A")),
+            (40, 19) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock2A")),
             (40, 20) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr3A")),
             (40, 21) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain3A")),
+            (40, 22) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock3A")),
             (40, 23) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr4A")),
             (40, 24) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain4A")),
+            (40, 25) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock4A")),
             (40, 26) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr5A")),
             (40, 27) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain5A")),
+            (40, 28) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock5A")),
             (40, 32) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("MixB")),
             (40, 33) => (0.0, 19.0, 19, false, 0, Some(""), Some("AttackB")),
             (40, 34) => (2e+01, 3e+03, 50, true, 0, Some("ms"), Some("ReleaseB")),
@@ -585,20 +597,38 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (40, 42) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("GainB")),
             (40, 43) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr1B")),
             (40, 44) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain1B")),
+            (40, 45) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock1B")),
             (40, 46) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr2B")),
             (40, 47) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain2B")),
+            (40, 48) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock2B")),
             (40, 49) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr3B")),
             (40, 50) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain3B")),
+            (40, 51) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock3B")),
             (40, 52) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr4B")),
             (40, 53) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain4B")),
+            (40, 54) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock4B")),
             (40, 55) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Thr5B")),
             (40, 56) => (-1e+01, 1e+01, 40, false, 1, Some("dB"), Some("Gain5B")),
+            (40, 57) => (0.0, 1.0, 1, false, 0, Some(""), Some("Lock5B")),
             (41, 2) => (-2e+01, 0.0, 40, false, 1, Some(""), Some("InGain")),
             (41, 3) => (0.0, 1e+01, 100, false, 1, Some(""), Some("Thresh")),
             (41, 4) => (1.0, 6.0, 5, false, 0, Some(""), Some("Time")),
             (41, 5) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("DCBias")),
             (41, 6) => (-18.0, 6.0, 48, false, 1, Some("dB"), Some("OutGain")),
             (41, 7) => (-1e+02, 1e+02, 40, false, 0, Some("%"), Some("Balance")),
+            // X AIR Edit 1.8.0 arm64, wire type 42 -> FAC1M record 49.
+            (42, 2) => (-2e+01, 0.0, 40, false, 1, Some(""), Some("InGainM")),
+            (42, 3) => (0.0, 1e+01, 100, false, 1, Some(""), Some("ThreshM")),
+            (42, 4) => (1.0, 6.0, 5, false, 0, Some(""), Some("TimeM")),
+            (42, 5) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("DCBiasM")),
+            (42, 6) => (-18.0, 6.0, 48, false, 1, Some("dB"), Some("OutGainM")),
+            (42, 7) => (-1e+02, 1e+02, 40, false, 0, Some("%"), Some("BalanceM")),
+            (42, 8) => (-2e+01, 0.0, 40, false, 1, Some(""), Some("InGainS")),
+            (42, 9) => (0.0, 1e+01, 100, false, 1, Some(""), Some("ThreshS")),
+            (42, 10) => (1.0, 6.0, 5, false, 0, Some(""), Some("TimeS")),
+            (42, 11) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("DCBiasS")),
+            (42, 12) => (-18.0, 6.0, 48, false, 1, Some("dB"), Some("OutGainS")),
+            (42, 13) => (-1e+02, 1e+02, 40, false, 0, Some("%"), Some("BalanceS")),
             (43, 2) => (-2e+01, 0.0, 40, false, 1, Some("dB"), Some("InGainA")),
             (43, 3) => (0.0, 1e+01, 100, false, 1, Some(""), Some("ThreshA")),
             (43, 4) => (1.0, 6.0, 5, false, 0, Some(""), Some("TimeA")),
@@ -654,19 +684,19 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (49, 6) => (1.0, 5e+01, 49, false, 0, Some(""), Some("MidQ")),
             (49, 7) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("HiGain")),
             (49, 8) => (1.0, 5e+01, 49, false, 0, Some(""), Some("HiFreq")),
-            (50, 1) => (1e+03, 1e+04, 50, true, 0, Some("Hz"), Some("TuneA")),
+            (50, 1) => (1e+03, 1e+04, 50, true, 1, Some("Hz"), Some("TuneA")),
             (50, 2) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("PeakA")),
             (50, 3) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("ZeroFillA")),
             (50, 4) => (-5e+01, 5e+01, 50, false, 0, Some(""), Some("TimbreA")),
             (50, 5) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("HarmoncsA")),
             (50, 6) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("MixA")),
-            (50, 8) => (1e+03, 1e+04, 50, true, 0, Some("Hz"), Some("TuneB")),
+            (50, 8) => (1e+03, 1e+04, 50, true, 1, Some("Hz"), Some("TuneB")),
             (50, 9) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("PeakB")),
             (50, 10) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("ZeroFillB")),
             (50, 11) => (-5e+01, 5e+01, 50, false, 0, Some(""), Some("TimbreB")),
             (50, 12) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("HarmoncsB")),
             (50, 13) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("MixB")),
-            (51, 1) => (1e+03, 1e+04, 50, true, 0, Some("Hz"), Some("Tune")),
+            (51, 1) => (1e+03, 1e+04, 50, true, 1, Some("Hz"), Some("Tune")),
             (51, 2) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("Peak")),
             (51, 3) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("ZeroFill")),
             (51, 4) => (-5e+01, 5e+01, 50, false, 0, Some(""), Some("Timbre")),
@@ -764,12 +794,35 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
             (60, 6) => (0.0, 1e+02, 50, false, 0, Some("%"), Some("Mix")),
             _ => return None,
         };
+    // Edit's %.Nkf uses a k separator above the Hz threshold. Only
+    // these registered fields use it, including some but not all filters.
+    let format = match (algorithm, parameter) {
+        (0..=5 | 17, 4)
+        | (0..=6 | 8..=10 | 13 | 14, 8)
+        | (7, 10)
+        | (10, 12)
+        | (11, 6)
+        | (12, 5)
+        | (14, 11)
+        | (21 | 24 | 25, 3)
+        | (21..=23, 10)
+        | (26, 5 | 11)
+        | (50, 1 | 8)
+        | (51, 1)
+        | (57, 6 | 10 | 16 | 20)
+        | (58, 6 | 10)
+        | (59, 12)
+        | (60, 5) => Some("kilo"),
+        (21..=25, 6) | (26, 12) => Some("signed"),
+        _ => None,
+    };
     Some(FxPositionDef {
         min,
         max,
         steps,
         logarithmic,
         precision,
+        format,
         unit,
         registered_label,
     })

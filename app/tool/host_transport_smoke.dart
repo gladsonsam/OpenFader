@@ -81,7 +81,7 @@ Future<void> main(List<String> args) async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
     final events = await second.poll(second.clientId, 100000);
     if (!events.any((e) {
-      final event = jsonDecode(e);
+      final event = e is String ? jsonDecode(e) : null;
       return event is Map &&
           event['type'] == 'param' &&
           event['ch'] == 0 &&
@@ -91,7 +91,7 @@ Future<void> main(List<String> args) async {
       throw StateError('No mute event received by second client');
     }
     if (!events.any((text) {
-      final event = jsonDecode(text);
+      final event = text is String ? jsonDecode(text) : null;
       return event is Map &&
           event['type'] == 'state' &&
           event['strips'] is List &&

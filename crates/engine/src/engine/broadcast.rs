@@ -13,6 +13,9 @@ impl Engine {
     /// instead of N. Per-client binary meter encoding still happens in the
     /// adapters (binary frames carry a per-connection sequence number).
     pub(super) fn broadcast(&self, event: Event) {
+        if matches!(event, Event::Locks { .. }) {
+            return self.publish_locks(None);
+        }
         let shared = SharedEvent::new(event);
         let clients = self.clients.read().unwrap();
         for entry in clients.values() {
@@ -40,6 +43,9 @@ impl Engine {
     /// Unicast one event to a single client (direct replies, denials).
     /// Notifies tick waiters like [`broadcast`](Engine::broadcast) does.
     pub(super) fn unicast(&self, id: &str, event: Event) {
+        if matches!(event, Event::Locks { .. }) {
+            return self.publish_locks(Some(id));
+        }
         if let Some(entry) = self.clients.read().unwrap().get(id) {
             Self::push_to(entry, SharedEvent::new(event));
         }
@@ -104,11 +110,23 @@ impl Engine {
     /// starves the next focus). Idempotent; also runs on [`ClientHandle`]
     /// drop.
     pub(super) fn remove_client(&self, id: &str) {
-        let existed = self.clients.write().unwrap().remove(id).is_some();
-        if !existed {
-            return;
+        {
+            let mut clients = self.clients.write().unwrap();
+            if clients.remove(id).is_none() {
+                return;
+            }
+            self.policy_revisions.write().unwrap().remove(id);
+            self.mix_drafts.revoke(id);
+            self.live_edits.interrupt_client(id, true);
         }
         self.retire_native_requests(id);
+        self.fx_preset_stops.revoke(id);
+        self.processor_groups.revoke(id);
+        self.local_groups.revoke(id);
+        self.monitor_groups.lock().unwrap().revoke(id);
+        self.gain_reviews.revoke(id);
+        self.input_links.revoke(id);
+        self.feedback_eq.lock().unwrap().revoke(id, true);
         // Drop can run after the runtime is gone; asynchronous cleanup is best effort.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
             let drv = self.active_drv();
@@ -125,7 +143,13 @@ impl Engine {
         let released = {
             let mut locks = self.locks.write().unwrap();
             let before = locks.len();
-            locks.retain(|_, l| l.holder != id);
+            locks.retain(|&ch, l| {
+                if l.holder == id {
+                    self.feedback_eq.lock().unwrap().ownership_changed(ch);
+                    return false;
+                }
+                true
+            });
             locks.len() != before
         };
         if released {
@@ -133,9 +157,40 @@ impl Engine {
         }
     }
 
+    /// A dropped key-listen owner's grant must survive just long enough for
+    /// the same guarded release as explicit detach. Keep ordinary departures
+    /// synchronous and never defer a write to a replacement session.
+    pub(super) fn drop_client(
+        self: &Arc<Self>,
+        id: &str,
+        runtime: Option<&tokio::runtime::Handle>,
+    ) {
+        if !self.clients.read().unwrap().contains_key(id) {
+            return;
+        }
+        if let Ok(lease) = self.key_listen.try_lock() {
+            if lease.as_ref().is_none_or(|(epoch, owner)| {
+                *epoch != self.connection_gen.load(Ordering::Acquire) || owner != id
+            }) {
+                self.remove_client(id);
+                return;
+            }
+        }
+        if let Some(runtime) = runtime
+            .cloned()
+            .or_else(|| tokio::runtime::Handle::try_current().ok())
+        {
+            let engine = Arc::clone(self);
+            let id = id.to_owned();
+            runtime.spawn(async move { engine.detach_client(&id).await });
+        } else {
+            self.remove_client(id);
+        }
+    }
+
     /// Drop entries whose mailbox is closed (receiver dropped without
     /// detach); the next roster broadcast carries the pruned count.
-    pub(super) fn prune_closed(&self) {
+    pub(super) fn prune_closed(self: &Arc<Self>) {
         let dead: Vec<String> = self
             .clients
             .read()
@@ -145,7 +200,7 @@ impl Engine {
             .map(|(id, _)| id.clone())
             .collect();
         for id in dead {
-            self.remove_client(&id);
+            self.drop_client(&id, None);
         }
     }
 
@@ -192,7 +247,13 @@ impl Engine {
         let now = Instant::now();
         let mut locks = self.locks.write().unwrap();
         let before = locks.len();
-        locks.retain(|_, l| now < l.expires_at);
+        locks.retain(|&ch, l| {
+            if now >= l.expires_at {
+                self.feedback_eq.lock().unwrap().ownership_changed(ch);
+                return false;
+            }
+            true
+        });
         locks.len() != before
     }
 
@@ -248,7 +309,27 @@ impl Engine {
     /// Build the `locks` event from the current table. Expired entries are
     /// skipped defensively even if pruning was skipped.
     pub(super) fn locks_message_inner(&self) -> Event {
+        Self::live_locks(&self.locks.read().unwrap())
+    }
+
+    // Lock/unlock, detach, role changes, expiry and resync can all race.
+    // Keep the read guard until enqueue, so a delayed event cannot put
+    // an older owner back after a newer lock or release reached the UI.
+    pub(super) fn publish_locks(&self, only: Option<&str>) {
+        let clients = self.clients.read().unwrap();
         let locks = self.locks.read().unwrap();
+        let shared = SharedEvent::new(Self::live_locks(&locks));
+        for (id, entry) in clients.iter() {
+            if only.is_none_or(|target| target == id) {
+                Self::push_to(entry, shared.clone());
+            }
+        }
+        drop(locks);
+        drop(clients);
+        self.notify.notify_one();
+    }
+
+    fn live_locks(locks: &HashMap<u16, StripLock>) -> Event {
         let now = Instant::now();
         let mut holds = std::collections::BTreeMap::new();
         let mut chs: Vec<u16> = locks.keys().copied().collect();

@@ -4,7 +4,7 @@
 //!
 //! - Behringer XR18 firmware OSC map, FW 1.14 (xr-meters `parameters.txt`,
 //!   extracted from Behringer-provided firmware): the gate block carries
-//!   `on [0,1]`, `mode [0,4] // GATE, EXP2, EXP3, EXP4, DUCK`,
+//!   `on [0,1]`, `mode [0,4]` (see the verified order below),
 //!   `thr [0.0,1.0] lin(161) // -80..0`, `range [0.0,1.0] lin(58) // 3..60`,
 //!   `attack [0.0,1.0] lin(121) // 0..120`,
 //!   `hold [0.0,1.0] log(101) // 0.02..2000`,
@@ -41,9 +41,19 @@ pub const GATE_HOLD_MAX_MS: f32 = 2000.0;
 /// Gate release bounds in ms (firmware map `log(101) // 5..4000`).
 pub const GATE_REL_MIN_MS: f32 = 5.0;
 pub const GATE_REL_MAX_MS: f32 = 4000.0;
-/// Gate mode bounds (firmware map `0..4 // GATE, EXP2, EXP3, EXP4, DUCK`).
+/// Native index order from X AIR Edit 1.8.0, corroborated by comparing
+/// firmware 1.20 gate containers with the corresponding exported scenes.
+/// Numeric presets and OSC messages always retain their original indices.
+/// The curves describe a static preview, separate from the measured meters.
+pub(super) const MODES: [(&str, &str, &str); 5] = [
+    ("EXP2", "Expander 2:1", "expansion_2_1"),
+    ("EXP3", "Expander 3:1", "expansion_3_1"),
+    ("EXP4", "Expander 4:1", "expansion_4_1"),
+    ("GATE", "Gate", "gate_attenuation"),
+    ("DUCK", "Duck", "duck_attenuation"),
+];
 pub const GATE_MODE_MIN: i32 = 0;
-pub const GATE_MODE_MAX: i32 = 4;
+pub const GATE_MODE_MAX: i32 = MODES.len() as i32 - 1;
 /// Gate key-source bounds (firmware map `0..22 // SELF, Ch01..16, Bus1..6`).
 pub const GATE_KEY_SRC_MIN: i32 = 0;
 pub const GATE_KEY_SRC_MAX: i32 = 22;

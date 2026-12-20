@@ -26,6 +26,7 @@ mod automation;
 pub mod capture_client;
 pub mod coordinator_backend;
 pub mod engine_adapter;
+mod monitor_interrupt;
 pub mod playback_client;
 mod recorder;
 pub mod recording_annotations;
@@ -130,7 +131,11 @@ async fn ws_handler(
     let active = if app.remote_audience {
         remote_token(&app, &headers)
             .and_then(|t| app.remote.access.authenticate_connection(t))
-            .map(|(_, rx)| rx)
+            .map(|(id, active)| RemoteSession {
+                host: Arc::clone(&app.remote),
+                id,
+                active,
+            })
     } else {
         None
     };
@@ -183,6 +188,7 @@ struct Outbox {
     spectrum_sent: u64,
     spectrum_dropped: u64,
     gr: HashMap<u16, openfader_engine::SharedEvent>,
+    automix: HashMap<u16, openfader_engine::SharedEvent>,
     gr_sent: u64,
     gr_dropped: u64,
     outputs: Option<openfader_engine::SharedEvent>,
@@ -238,6 +244,11 @@ impl Outbox {
                     self.gr_dropped += 1;
                 }
             }
+            E::AutomixGain { ch, .. } => {
+                if self.automix.insert(*ch, frame).is_some() {
+                    self.gr_dropped += 1;
+                }
+            }
             _ => self.control.push_back(frame),
         }
     }
@@ -249,6 +260,7 @@ impl Outbox {
             + self.taps.len()
             + self.spectrum.len()
             + self.gr.len()
+            + self.automix.len()
     }
 
     fn is_empty(&self) -> bool {
@@ -300,8 +312,11 @@ impl Outbox {
             (event, self.taps_binary, StreamKind::Meters)
         } else if let Some(event) = pop_any(&mut self.spectrum) {
             (event, self.binary, StreamKind::Spectrum)
+        } else if let Some(event) = pop_any(&mut self.gr) {
+            (event, self.binary, StreamKind::Gr)
         } else {
-            (pop_any(&mut self.gr)?, self.binary, StreamKind::Gr)
+            // Automix gains are JSON-only latest values.
+            (pop_any(&mut self.automix)?, false, StreamKind::Gr)
         };
         Some((encode_stream(event, &mut self.seq, t_ms, binary), kind))
     }
@@ -436,9 +451,23 @@ async fn handle_socket(
     engine: Arc<openfader_engine::Engine>,
     name: Option<String>,
     sim_only: bool,
-    active: Option<tokio::sync::watch::Receiver<bool>>,
+    remote: Option<RemoteSession>,
 ) {
-    let client = engine.attach(name).await;
+    let client = if let Some(session) = &remote {
+        let client = engine.attach_remote(name).await;
+        if !session
+            .host
+            .access
+            .bind_actor(&session.id, &client.id, &engine)
+        {
+            client.detach().await;
+            return;
+        }
+        client
+    } else {
+        engine.attach(name).await
+    };
+    let active = remote.as_ref().map(|session| session.active.clone());
     let id = client.id.clone();
     let (ws_tx, ws_rx) = socket.split();
     let outbox = Arc::new(Mutex::new(Outbox::default()));
@@ -455,7 +484,7 @@ async fn handle_socket(
         let notify = Arc::clone(&notify);
         let id = id.clone();
         tokio::spawn(async move {
-            let mut rx = ws_rx;
+            let mut rx = monitor_interrupt::Inbox::new(ws_rx);
             while let Some(msg) = rx.next().await {
                 match msg {
                     Ok(Message::Text(text)) => {
@@ -480,7 +509,9 @@ async fn handle_socket(
                                 break;
                             }
                         } else {
-                            engine.handle_json(&id, &text).await;
+                            if !rx.dispatch(&engine, &id, &text).await {
+                                break;
+                            }
                             let mut outbox = outbox.lock().await;
                             outbox.binary = engine.client_binary_meters(&id);
                             outbox.taps_binary = engine.client_taps(&id);
@@ -578,6 +609,9 @@ async fn handle_socket(
         inbound.abort();
         pump.abort();
         sender.abort();
+        if let Some(session) = remote {
+            session.host.access.unbind_actor(&session.id, &id);
+        }
         engine.detach_client(&id).await;
     } else {
         let _ = tokio::join!(inbound, pump, sender);
@@ -643,6 +677,21 @@ async fn recorder_request(
     if !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
+    let automatic_permit = if app.remote_audience && request["op"] == "command" {
+        let Some(permit) =
+            remote_token(&app, &headers).and_then(|value| app.remote.access.recorder_permit(value))
+        else {
+            return (
+                StatusCode::FORBIDDEN,
+                Json(
+                    serde_json::json!({"ok":false,"error":"Recording controls require full access"}),
+                ),
+            );
+        };
+        (request["command"]["action"] == "enter_soundcheck").then_some(permit)
+    } else {
+        None
+    };
     if app.remote_audience
         && request["op"] == "command"
         && matches!(
@@ -678,7 +727,12 @@ async fn recorder_request(
             Some("stop" | "stop_recording")
         );
     let is_start = request["op"] == "command" && request["command"]["action"] == "start_recording";
-    let mut value = app.recorder.as_ref().unwrap().request(request).await;
+    let mut value = app
+        .recorder
+        .as_ref()
+        .unwrap()
+        .request_with_permit(request, automatic_permit)
+        .await;
     if value["ok"] == true {
         if let Some(automation) = &app.automation {
             if is_stop {
@@ -1007,6 +1061,12 @@ async fn stop_listener(listener: Option<RemoteListener>) {
         let _ = task.await;
     }
 }
+
+struct RemoteSession {
+    host: Arc<RemoteHost>,
+    id: String,
+    active: tokio::sync::watch::Receiver<bool>,
+}
 struct RemoteHost {
     access: remote_access::RemoteAccess,
     listener: tokio::sync::Mutex<Option<RemoteListener>>,
@@ -1055,7 +1115,7 @@ async fn remote_admin(
     uri: axum::http::Uri,
     body: Option<Json<serde_json::Value>>,
 ) -> (StatusCode, Json<serde_json::Value>) {
-    if !recorder_authorized(&app, &headers) {
+    if app.remote_audience || !recorder_authorized(&app, &headers) {
         return error_reply(StatusCode::UNAUTHORIZED, "unauthorized");
     }
     let mut listener = app.remote.listener.lock().await;
@@ -1171,8 +1231,31 @@ async fn remote_admin(
             }
             _ => return error_reply(StatusCode::CONFLICT, "remote access disabled"),
         },
-        ("GET", "/api/remote/v1/clients") => {
-            serde_json::json!({"clients":app.remote.access.clients()})
+        ("GET", "/api/remote/v1/clients") => app.remote.access.client_access(&app.engine),
+        ("POST", "/api/remote/v1/access") => {
+            let remote = Arc::clone(&app.remote);
+            let engine = Arc::clone(&app.engine);
+            let request = body.map(|b| b.0).unwrap_or_default();
+            match tokio::task::spawn_blocking(move || {
+                remote.access.update_access(&engine, &request)?;
+                Ok::<_, anyhow::Error>(remote.access.client_access(&engine))
+            })
+            .await
+            {
+                Ok(Ok(view)) => view,
+                Ok(Err(error)) => {
+                    return (
+                        StatusCode::CONFLICT,
+                        Json(serde_json::json!({"error":error.to_string()})),
+                    )
+                }
+                Err(_) => {
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(serde_json::json!({"error":"Client access update failed."})),
+                    )
+                }
+            }
         }
         ("POST", "/api/remote/v1/revoke") => {
             let id = body
@@ -1470,6 +1553,7 @@ pub async fn run_with_full(
                     root.join("remote-identity.json"),
                 ))?
                 .with_password_file(root.join("remote-password.json"))?
+                .with_access_marker(root.join("new-clients-read-only"))?
             } else {
                 remote_access::RemoteAccess::new(&MemoryIdentity::default())?
             }

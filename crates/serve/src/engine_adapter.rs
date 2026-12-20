@@ -58,6 +58,13 @@ impl RoutingProvider for EngineAdapter {
     fn snapshot_keys(&self) -> Vec<String> {
         self.keys.clone()
     }
+    async fn check_playback(&mut self, fresh: bool) -> anyhow::Result<()> {
+        self.check_cancelled()?;
+        self.session
+            .check_soundcheck_playback(&mut self.driver_state, fresh)
+            .await?;
+        self.check_cancelled()
+    }
     async fn identity(&mut self) -> anyhow::Result<String> {
         self.session.check()?;
         Ok(serde_json::to_string(self.session.identity())?)

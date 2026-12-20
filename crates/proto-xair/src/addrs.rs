@@ -81,8 +81,7 @@ pub const CONNECT_PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from
 
 /// Mute-group master count, rig-verified (XR18 FW 1.20, 2026-10-18):
 /// `/config/mute/1..4` answer int, `/config/mute/5..8` are silent.
-/// (`/config/mute/N/name` and per-channel membership leaves are silent
-/// — masters only, no assign path.)
+/// Membership is the strip's `grp/mute` bitmask.
 pub const MUTE_GROUPS: u8 = 4;
 
 /// OSC address of one mute-group master (`/config/mute/N`, 1-based,

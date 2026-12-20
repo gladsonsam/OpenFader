@@ -196,6 +196,21 @@ impl SelectorSession {
         Ok(descriptor)
     }
 
+    /// Revalidate playback consumers without changing the pinned routes.
+    pub async fn check_soundcheck_playback(
+        &self,
+        driver_state: &mut serde_json::Value,
+        fresh: bool,
+    ) -> anyhow::Result<()> {
+        self.check()?;
+        let result = self
+            .driver
+            .check_soundcheck_playback(driver_state, fresh)
+            .await;
+        self.check()?;
+        result
+    }
+
     /// Read a provider-owned route while the connection remains pinned.
     pub async fn soundcheck_route_read(
         &self,

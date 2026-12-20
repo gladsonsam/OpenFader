@@ -99,7 +99,8 @@ mixin _AppStoreAssignments on _AppStoreContext {
     return value is bool ? value : null;
   }
 
-  String? _assignmentUnavailable(ChannelNameTarget target, String id) {
+  String? _assignmentUnavailable(ChannelNameTarget target, String id,
+      {bool settling = false}) {
     if (target.accessEpoch != controlAccessEpoch) {
       return 'Local access limits changed. Reopen Quick Assign.';
     }
@@ -115,12 +116,20 @@ mixin _AppStoreAssignments on _AppStoreContext {
       return 'This assignment is unavailable on this channel.';
     }
     final group = _group.firstMatch(id);
-    if (group != null &&
-        group[1] == 'subgroup' &&
-        !accessTargetAllowed(
-          'subgroup/${(int.parse(group[2]!) + 1).toString().padLeft(2, '0')}',
-        )) {
-      return 'This group is limited on this device.';
+    if (group != null) {
+      final family = group[1] == 'subgroup' ? 'subgroup' : 'mgroup';
+      final n = (int.parse(group[2]!) + 1).toString().padLeft(2, '0');
+      if (engine.clientPolicy?.allowMain == false ||
+          !accessTargetAllowed(target.key) ||
+          !accessTargetAllowed('$family/$n')) {
+        return 'Group access limited';
+      }
+    }
+    final fields = _linkedEditFields(id);
+    if (fields != null) {
+      return _linkedEdit(target.channel, id, fields, settling: settling) == null
+          ? 'Check strip access and link state.'
+          : null;
     }
     // Protect the sibling while linked or link state is unknown/pending.
     // Do not expand the write: the backend owns each provider's link policy.
@@ -139,6 +148,12 @@ mixin _AppStoreAssignments on _AppStoreContext {
         partner,
     ];
     for (final ch in members) {
+      if (group != null) {
+        final key = engine.strips.where((s) => s.ch == ch).singleOrNull?.key;
+        if (key == null || !accessTargetAllowed(key)) {
+          return 'Group access limited';
+        }
+      }
       if (!_accessParamAllowed(ch, id)) {
         return 'This assignment is limited on this device.';
       }
@@ -187,9 +202,17 @@ mixin _AppStoreAssignments on _AppStoreContext {
         const ChannelAssignmentResult('This assignment is unavailable.'),
       );
     }
+    final fields = _linkedEditFields(id);
+    final guard =
+        fields == null ? null : _linkedEdit(target.channel, id, fields);
+    if (fields != null && (guard == null || guard.observed != expected)) {
+      return Future.value(const ChannelAssignmentResult(
+          'Assignment changed. Review and try again.'));
+    }
     final command = group == null
         ? {
-            'cmd': 'param',
+            'cmd': guard == null ? 'param' : 'param_guarded',
+            if (guard != null) 'expect': guard.expected,
             'ch': target.channel,
             'key': target.key,
             'field': id,
@@ -224,7 +247,8 @@ mixin _AppStoreAssignments on _AppStoreContext {
             ? 'Output relationship changed. Reopen Quick Assign.'
             : null) ??
         _assignmentUnavailable(target, id) ??
-        (assignmentForChannel(target, id) != expected
+        (assignmentForChannel(target, id) != expected ||
+                guard?.identity != channelEditContext(target, id)
             ? 'Assignment changed. Review and try again.'
             : null);
     if (dispatchError != null) {
@@ -269,7 +293,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
   void _pollAssignmentEdit(double now) {
     final edit = _assignmentEdit;
     if (edit == null) return;
-    final error = _assignmentUnavailable(edit.target, edit.id);
+    final error = _assignmentUnavailable(edit.target, edit.id, settling: true);
     if (error != null || now >= edit.deadline) {
       _interruptAssignmentEdit(
         error ??
@@ -296,13 +320,16 @@ mixin _AppStoreAssignments on _AppStoreContext {
       return;
     }
     final group = _group.firstMatch(edit.id);
+    final writer = engine.clientId.isEmpty ? _clientId : engine.clientId;
     final matches = group == null
         ? event['type'] == 'param' &&
-              event['field'] == edit.id &&
-              (event['by'] == null || event['by'] == _clientId) &&
-              event['value'] == edit.value &&
-              (event['authority'] == 'accepted' ||
-                  event['authority'] == 'verified')
+            event['field'] == edit.id &&
+            event['value'] == edit.value &&
+            (_linkedEditFields(edit.id) != null
+                ? event['by'] == writer && event['authority'] == 'verified'
+                : (event['by'] == null || event['by'] == _clientId) &&
+                    (event['authority'] == 'accepted' ||
+                        event['authority'] == 'verified'))
         : event['type'] == '${group[1]}_assign' &&
               event['group'] ==
                   (_canonicalOutput(

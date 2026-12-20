@@ -1,258 +1,119 @@
-//! XR18 Main/DCA monitoring switches, with verified per-target admission.
+//! Per-switch authority within the XR18's shared solo bank. A normal
+//! release is valid only while this writer's activation remains observed.
 use super::*;
-use openfader_core::destinations::{DestinationChoice, DestinationControl, DestinationValue};
-use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
-pub(super) type Cache = super::prefs::BoolRows<5>;
-fn target_index(target: &str) -> Option<usize> {
-    match target {
-        "main" => Some(0),
-        "vca/01" => Some(1),
-        "vca/02" => Some(2),
-        "vca/03" => Some(3),
-        "vca/04" => Some(4),
+pub(super) const SIZE: usize = 54;
+pub(super) const MAPPED: u64 = ((1 << 21) - 1) | (((1 << 15) - 1) << 39);
+const PAIRS: usize = 11; // Eight input pairs, then three bus pairs.
+
+pub(super) fn pair(index: usize) -> Option<(usize, usize)> {
+    match index {
+        0..=15 => Some((index / 2, index & !1)),
+        39..=44 => Some((8 + (index - 39) / 2, 39 + ((index - 39) & !1))),
         _ => None,
     }
 }
-fn value(msg: &OscMessage, index: usize) -> anyhow::Result<bool> {
-    anyhow::ensure!(msg.addr == addrs::SOLO_SW, "Unexpected solo reply");
-    super::monitor::solo_value(msg.args.get(49 + index), 49 + index)
+
+pub(super) struct State {
+    pub revisions: [u64; SIZE],
+    links: [Option<(Instant, bool)>; PAIRS],
+    owners: std::collections::HashMap<u64, (String, u64)>,
 }
-pub(super) fn record(
-    cache: &std::sync::Mutex<Cache>,
-    msg: &OscMessage,
-    at: Instant,
-    generation: u64,
-) {
-    let leaf = msg
-        .addr
-        .strip_prefix("/-stat/solosw/")
-        .and_then(|s| s.parse::<usize>().ok())
-        .filter(|i| (50..=54).contains(i));
-    if msg.addr != addrs::SOLO_SW && leaf.is_none() {
-        return;
-    }
-    let mut c = cache.lock().unwrap();
-    if c.generation != generation {
-        return;
-    }
-    for (i, row) in c.rows.iter_mut().enumerate() {
-        if leaf.is_some_and(|n| n != i + 50) {
-            continue;
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            revisions: [0; SIZE],
+            links: [None; PAIRS],
+            owners: Default::default(),
         }
-        row.observe(at, || {
-            if leaf.is_some() {
-                super::monitor::solo_value(msg.args.first(), i + 49)
-            } else {
-                value(msg, i)
+    }
+}
+
+impl State {
+    pub fn claim(&mut self, mask: u64, writer: &str, epoch: u64) {
+        self.owners.insert(mask, (writer.into(), epoch));
+    }
+
+    pub fn owns(&self, mask: u64, writer: &str, epoch: u64) -> bool {
+        self.owners
+            .get(&mask)
+            .is_some_and(|(who, session)| who == writer && *session == epoch)
+    }
+
+    pub fn claimed(&self, bit: u64) -> bool {
+        self.owners.keys().any(|mask| mask & bit != 0)
+    }
+
+    pub fn changed(&mut self, mask: u64) {
+        self.owners.retain(|bits, _| bits & mask == 0);
+        for (i, revision) in self.revisions.iter_mut().enumerate() {
+            if mask & (1 << i) != 0 {
+                *revision = revision.wrapping_add(1);
             }
-        });
+        }
     }
-}
-impl XAirDriver {
-    pub(super) fn refresh_target_solo(&self, session: std::sync::Arc<OscSession>) {
-        if self.model != addrs::XAirModel::Xr18 {
-            return;
-        }
-        let task = tokio::spawn(async move {
-            let _ = session
-                .query_timeout(addrs::SOLO_SW, Duration::from_millis(350))
-                .await;
-        });
-        self.tasks.lock().unwrap().push(task);
-    }
-    pub(super) fn target_solo_controls(&self) -> Vec<DestinationControl> {
-        if self.model != addrs::XAirModel::Xr18 || !self.connected.load(Ordering::Acquire) {
-            return vec![];
-        }
-        let generation = self.connection_generation.load(Ordering::Acquire);
-        let c = self.target_solo.lock().unwrap();
-        if c.generation != generation {
-            return vec![];
-        }
-        let topology = self.topology();
-        let Some(all) = (0..self.strip_count())
-            .map(|i| openfader_core::strip_key_for_index(&topology, i))
-            .collect::<Option<Vec<_>>>()
-        else {
-            return vec![];
-        };
-        c.rows
+
+    pub fn revision(&self, mask: u64) -> u64 {
+        self.revisions
             .iter()
             .enumerate()
-            .map(|(i, row)| DestinationControl {
-                active_when: None,
-                read_only: false,
-                revision: Some(row.revision),
-                generation: Some(generation),
-                preset: false,
-                members: if i == 0 {
-                    vec!["main".into()]
-                } else {
-                    all.clone()
-                },
-                target: if i == 0 {
-                    "main".into()
-                } else {
-                    format!("vca/{i:02}")
-                },
-                target_label: if i == 0 {
-                    "Main LR".into()
-                } else {
-                    format!("DCA {i}")
-                },
-                target_name: None,
-                send_slot: None,
-                surface: "solo".into(),
-                description: "Monitoring Solo switch.".into(),
-                id: "solo".into(),
-                label: "Solo".into(),
-                tap_tempo: false,
-                gesture: None,
-                choices: vec![
-                    DestinationChoice {
-                        value: 0.0,
-                        label: "Off".into(),
-                    },
-                    DestinationChoice {
-                        value: 1.0,
-                        label: "On".into(),
-                    },
-                ],
-                range: None,
-                current: row
-                    .value
-                    .filter(|_| {
-                        !row.pending
-                            && row
-                                .observed
-                                .is_some_and(|at| at.elapsed() <= Duration::from_secs(5))
-                    })
-                    .map(|v| DestinationValue {
-                        value: f32::from(v),
-                        verified: true,
-                    }),
-            })
-            .collect()
+            .filter(|(i, _)| mask & (1 << i) != 0)
+            .fold(0u64, |v, (_, n)| v.wrapping_add(*n))
     }
-    pub(super) async fn set_target_solo_checked(
-        &self,
-        target: &str,
-        id: &str,
-        requested: f32,
-        expected: f32,
-        snapshot: &[DestinationControl],
-        check: &(dyn Fn() -> bool + Send + Sync),
-    ) -> anyhow::Result<DestinationControl> {
-        let i = target_index(target).ok_or_else(|| anyhow::anyhow!("Unsupported target Solo"))?;
-        anyhow::ensure!(
-            self.model == addrs::XAirModel::Xr18
-                && id == "solo"
-                && (requested == 0.0 || requested == 1.0),
-            "Invalid target Solo"
-        );
-        let _lane = self.target_solo_write.lock().await;
-        let _dispatch = self.bus_dispatch.read().await;
-        let generation = self.connection_generation.load(Ordering::Acquire);
-        let valid = || {
-            self.connected.load(Ordering::Acquire)
-                && self.connection_generation.load(Ordering::Acquire) == generation
-                && check()
-        };
-        let current = || {
-            self.target_solo_controls()
-                .into_iter()
-                .filter(|r| r.target == target)
-                .collect::<Vec<_>>()
-        };
-        anyhow::ensure!(
-            valid()
-                && snapshot.len() == 1
-                && current() == snapshot
-                && snapshot[0]
-                    .current
-                    .as_ref()
-                    .is_some_and(|v| v.verified && v.value == expected),
-            "Target Solo state or access changed"
-        );
-        let session = self.session().await?.as_ref().unwrap().clone();
-        let (_, reply) = session
-            .query_received_timeout(addrs::SOLO_SW, Duration::from_millis(350))
-            .await?;
-        anyhow::ensure!(
-            valid() && f32::from(value(&reply, i)?) == expected && current() == snapshot,
-            "Target Solo state or access changed"
-        );
+
+    pub fn mask(&self, index: usize) -> Option<u64> {
+        if let Some((pair, first)) = pair(index) {
+            let (at, linked) = self.links[pair]?;
+            if at.elapsed() > super::exclusive_solo::FRESH {
+                return None;
+            }
+            if linked {
+                return Some(3 << first);
+            }
+        }
+        Some(1 << index)
+    }
+
+    fn observe(&mut self, pair: usize, at: Instant, value: Option<bool>) {
+        let prior = self.links[pair];
+        if prior.map(|(_, linked)| linked) != value
+            || prior.is_some_and(|(t, _)| at.duration_since(t) > super::exclusive_solo::FRESH)
         {
-            let mut c = self.target_solo.lock().unwrap();
-            anyhow::ensure!(
-                c.generation == generation
-                    && Some(c.rows[i].revision) == snapshot[0].revision
-                    && !c.rows[i].pending,
-                "Target Solo changed"
-            );
-            c.rows[i].pending = true;
-            c.rows[i].invalidate();
+            let first = if pair < 8 {
+                pair * 2
+            } else {
+                39 + (pair - 8) * 2
+            };
+            self.changed(3 << first);
         }
-        let mut pending = super::prefs::RowPending {
-            cache: &*self.target_solo,
-            generation,
-            index: i,
-            confirmed: false,
-        };
-        let guard = self.session().await?;
-        anyhow::ensure!(
-            valid()
-                && guard
-                    .as_ref()
-                    .is_some_and(|s| std::sync::Arc::ptr_eq(s, &session)),
-            "Target Solo session changed"
-        );
-        if requested != expected {
-            session
-                .send_checked(
-                    &format!("{}/{:02}", addrs::SOLO_SW, i + 50),
-                    vec![OscType::Int(requested as i32)],
-                    &|| {
-                        anyhow::ensure!(valid(), "Target Solo access or session changed");
-                        Ok(())
-                    },
-                )
-                .await?;
+        self.links[pair] = value.map(|linked| (at, linked));
+    }
+
+    pub fn record_link(&mut self, msg: &OscMessage, at: Instant) {
+        if msg.addr.starts_with("/config/chlink") {
+            if let Some((pair, linked)) = assignments::parse_channel_link(msg) {
+                self.observe(pair, at, Some(linked));
+            } else {
+                let flags = assignments::channel_links(msg);
+                for pair in 0..8 {
+                    self.observe(pair, at, flags.map(|links| links[pair]));
+                }
+            }
+        } else if let Some((pair, linked)) = assignments::parse_bus_link(msg) {
+            self.observe(pair + 8, at, Some(linked));
+        } else {
+            let links = match (msg.addr.as_str(), msg.args.as_slice()) {
+                (
+                    "/config/buslink",
+                    [OscType::Int(a @ 0..=1), OscType::Int(b @ 0..=1), OscType::Int(c @ 0..=1)],
+                ) => Some([a, b, c]),
+                _ => None,
+            };
+            for pair in 0..3 {
+                self.observe(pair + 8, at, links.map(|flags| *flags[pair] == 1));
+            }
         }
-        let (at, reply) = session
-            .query_received_timeout(addrs::SOLO_SW, Duration::from_millis(350))
-            .await?;
-        anyhow::ensure!(
-            valid() && f32::from(value(&reply, i)?) == requested,
-            "Target Solo result uncertain"
-        );
-        {
-            let mut c = self.target_solo.lock().unwrap();
-            anyhow::ensure!(
-                c.generation == generation
-                    && c.rows[i].pending
-                    && c.rows[i].floor.is_none_or(|floor| at >= floor),
-                "Target Solo confirmation invalidated"
-            );
-            let row = &mut c.rows[i];
-            row.value = Some(requested == 1.0);
-            row.observed = Some(at);
-            row.floor = Some(at);
-            row.revision = row.revision.wrapping_add(1);
-        }
-        anyhow::ensure!(valid(), "Target Solo result uncertain");
-        pending.confirmed = true;
-        drop(pending);
-        current()
-            .into_iter()
-            .next()
-            .filter(|r| {
-                r.current
-                    .as_ref()
-                    .is_some_and(|v| v.verified && v.value == requested)
-            })
-            .ok_or_else(|| anyhow::anyhow!("Target Solo session changed"))
     }
 }

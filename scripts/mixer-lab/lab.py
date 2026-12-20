@@ -196,6 +196,35 @@ def tooling_fingerprints():
             if p.is_file() and p.suffix in {'.dart', '.rs', '.py', '.json', '.md'}}
 
 
+def inventory(drivers, output):
+    """Export disconnected driver declarations without starting either lab process."""
+    recorded = revision()
+    source = ROOT / 'crates/engine/examples/provider_inventory.rs'
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    report = {
+        'time_utc': dt.datetime.now(dt.timezone.utc).isoformat(),
+        'openfader': recorded, 'inventory_sha256': digest,
+        'scope': 'Static declarations only. Excludes connected controls, wire, hardware and UI verification.',
+        'drivers': {},
+    }
+    for driver in dict.fromkeys(drivers):
+        result = call(['cargo', 'run', '--locked', '--quiet', '-p', 'openfader-engine',
+                       '--example', 'provider_inventory', '--', driver], cwd=ROOT, stdout=subprocess.PIPE)
+        data = json.loads(result.stdout)
+        report['drivers'][driver] = data
+        print(f"{driver}: {sum(f['count'] for f in data['topology'])} strips, "
+              f"{len(data['params'])} parameter IDs, {len(data['unresolved_ids'])} unresolved IDs, "
+              f"{len(data['routing_planes'])} routing planes, {len(data['fx_types'])} driver FX types")
+    if recorded != revision() or digest != hashlib.sha256(source.read_bytes()).hexdigest():
+        raise RuntimeError('Source changed during inventory. Rerun with stable files.')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open('x') as stream:
+        json.dump(report, stream, indent=2)
+        stream.write('\n')
+    print(report['scope'])
+    print(f'Inventory: {output}')
+
+
 def run(models, output, quick=False, scenario=None):
     output.mkdir(parents=True, exist_ok=False)
     report = {'time_utc': dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -267,6 +296,9 @@ def main():
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('setup')
     sub.add_parser('matrix')
+    p = sub.add_parser('inventory', help='Export static engine declarations without connecting to a mixer')
+    p.add_argument('drivers', nargs='+', help='Registered driver keys, e.g. xair x32')
+    p.add_argument('--output', type=Path, help='New JSON file for the inventory')
     p = sub.add_parser('run')
     p.add_argument('models', nargs='*', choices=list(MATRIX['fixtures']) + ['all'])
     p.add_argument('--output', type=Path)
@@ -279,6 +311,9 @@ def main():
         setup()
     elif args.command == 'matrix':
         print(json.dumps(MATRIX, indent=2))
+    elif args.command == 'inventory':
+        output = args.output or CACHE / 'inventories' / dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f.json')
+        inventory(args.drivers, output.resolve())
     elif args.command == 'emulator':
         preflight()
         directory = CACHE / 'sessions' / dt.datetime.now().strftime('%Y%m%d-%H%M%S-%f')

@@ -13,6 +13,314 @@ fn default_driver() -> String {
     "sim".to_string()
 }
 
+/// Cancel a single pending FX preset write on the issuing client.
+/// A confirmation already in progress continues to its normal receipt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct FxPresetCancel {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub generation: u64,
+    pub slot: u8,
+}
+
+/// A captured input group never accepts client fader values, mute states,
+/// or saved restore positions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalGroupCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub destination: Option<String>,
+    pub strips: Option<Vec<String>>,
+    pub token: Option<String>,
+    pub choice: Option<usize>,
+}
+
+/// A comparison can only name an engine-retained capture and desired
+/// values. Never accept baseline values, scope or device data from a file.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixDraftCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub capture_id: Option<String>,
+    pub edits: Option<Vec<MixDraftEdit>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rebase: Option<Box<MixDraftReference>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub review_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selection: Option<Vec<MixDraftField>>,
+}
+
+/// Detached, read-only history. It may request a new capture, never a
+/// review or a write. Transport tokens are intentionally absent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixDraftReference {
+    pub version: u8,
+    pub driver: String,
+    pub fader_intervals: u16,
+    pub truncate_scale_bits: u32,
+    pub targets: Vec<String>,
+    pub rows: Vec<MixDraftOrigin>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixDraftOrigin {
+    pub key: String,
+    pub name: String,
+    pub source: String,
+    pub source_witness: Option<String>,
+    pub original_tick: u16,
+    pub original_mute: bool,
+    pub tick: u16,
+    pub mute: bool,
+}
+
+/// Selection refers only to proposed fields on a one-use review.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixDraftField {
+    pub key: String,
+    pub field: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixDraftEdit {
+    pub key: String,
+    pub field: String,
+    pub value: Value,
+}
+
+/// A temporary selection permits a single common threshold displacement.
+/// No caller-provided per-input values, native guards or routes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ProcessorGroupCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub field: Option<String>,
+    pub strips: Option<Vec<String>>,
+    pub token: Option<String>,
+    pub delta_db: Option<f64>,
+}
+
+/// Apply can only choose an exact relative dB offset from the private
+/// provider review. Clients never supply targets or native routes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GainCompensationCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    /// Absence retains the original control. Any alternative must come
+    /// from the current provider and is bound for the whole review.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    pub key: Option<String>,
+    pub preview_id: Option<String>,
+    pub delta_db: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub all_monitors: Option<bool>,
+}
+
+/// Preview identifies a pair by one stable key. Only the issuing client
+/// may consume the server's single-use review.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InputLinkCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub key: String,
+    pub linked: bool,
+    pub operation: String,
+    pub preview_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InputLinkChange {
+    pub key: String,
+    pub field: String,
+    pub label: String,
+    pub before: String,
+    pub after: String,
+}
+
+/// Only a read-only preset review accepts a stored document. Apply consumes
+/// the server's preview for this client, connection and selection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MixCopyCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub source: Option<String>,
+    pub destination: Option<String>,
+    pub strips: Option<Vec<String>>,
+    pub preview_id: Option<String>,
+    /// Decoded strictly after correlation, so malformed documents get a
+    /// normal rejected mix_copy_result without touching the provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<Value>,
+    /// Apply-only consent for the reviewed open destination. Omission by
+    /// an older client cannot grant permission to mute a bus.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mute_destination: Option<bool>,
+}
+
+/// The driver names eligible destinations, participants and tap choices.
+/// Apply consumes one preview and can only repeat the original selection.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SendTapBatchCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub destination: Option<String>,
+    pub strips: Option<Vec<String>>,
+    pub tap: Option<u16>,
+    pub preview_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mute_destination: Option<bool>,
+}
+
+/// A reviewed send accepts a relative offset. A separately captured Main
+/// fader accepts one native tick. The two permit types never interchange.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MonitorGroupCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub destination: Option<String>,
+    pub strips: Option<Vec<String>>,
+    pub capture_id: Option<String>,
+    pub offset_db: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tick: Option<u16>,
+}
+
+/// One explicit strip action. A level must match a complete provider
+/// preset, including its displayed units. The engine pins it at review.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum LayerStep {
+    Mute {
+        strip: String,
+        muted: bool,
+    },
+    Level {
+        strip: String,
+        fader: openfader_core::layer_action::Number,
+    },
+}
+
+/// A named or numbered OpenFader scene, never a mixer snapshot slot.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerScene {
+    pub revision: u64,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub number: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub show: Option<String>,
+}
+
+/// Full local recall uses the same reviewed identity as selective recall.
+/// The engine owns the fade and scope. A partial selection is never promoted
+/// to full recall by ignoring unknown fields.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalRecallCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub scene: LayerScene,
+}
+
+/// Success means the engine finished its plan. A hardware write may carry
+/// only provider acceptance. Partial means writes may already have occurred.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalRecallStatus {
+    Success,
+    Partial,
+    Refused,
+}
+
+/// One explicit source from a local scene and the live input chosen
+/// for its control. A mapping never carries the control's value.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerRemap {
+    pub from: String,
+    pub to: String,
+    pub name: String,
+    pub source: String,
+}
+
+// A present but null map must not fall through to same-strip recall.
+fn deserialize_remap<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Vec<LayerRemap>>, D::Error> {
+    Vec::<LayerRemap>::deserialize(deserializer).map(Some)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LayerActionCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub actions: Option<Vec<LayerStep>>,
+    /// The field + strips form resolves targets only from a pinned local scene.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub field: Option<openfader_core::layer_action::Control>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strips: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scene: Option<LayerScene>,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_remap",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub remap: Option<Vec<LayerRemap>>,
+    pub token: Option<String>,
+    pub index: Option<usize>,
+}
+
+/// Preview identifies a live observation. Subsequent actions can only
+/// reference the operator's own server-side review or verified receipt.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FeedbackEqCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub operation: String,
+    pub key: Option<String>,
+    pub token: Option<String>,
+}
+
 /// Client -> engine command.
 ///
 /// Deserializes both `{"cmd":"focus","ch":N}` and
@@ -104,6 +412,18 @@ pub enum Cmd {
     /// Shared desk RTA interest while EQ is visible; null releases this client.
     SpectrumTarget {
         ch: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        epoch: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        spectrum_epoch: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        position: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        resume: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        solo_priority: bool,
     },
     Focus {
         ch: Option<u16>,
@@ -227,12 +547,35 @@ pub enum Cmd {
     /// (`mode` memory|device, `status` ready|error|uncertain, monotonic
     /// `revision`, `error`, `bytes`). Works in memory mode too.
     LocalLibraryStatus,
+    LocalLibraryRecall(LocalRecallCommand),
+    /// Offline document operation. Does not select or access a mixer.
+    SceneFile {
+        request_id: String,
+        action: Value,
+    },
+    LocalGroup(LocalGroupCommand),
+    ProcessorGroup(ProcessorGroupCommand),
+    MixDraft(MixDraftCommand),
+    GainCompensation(GainCompensationCommand),
+    InputLink(InputLinkCommand),
+    MixCopy(MixCopyCommand),
+    SendTapBatch(SendTapBatchCommand),
+    MonitorGroup(MonitorGroupCommand),
+    LayerAction(LayerActionCommand),
+    FeedbackEq(FeedbackEqCommand),
     NativeLibrary {
         request_id: String,
         driver: String,
         epoch: u64,
         action: Value,
         expected: Option<Value>,
+    },
+    MixerName {
+        request_id: String,
+        writer: String,
+        driver: String,
+        epoch: u64,
+        action: openfader_core::mixer_name::Action,
     },
     LanRead {
         request_id: String,
@@ -270,6 +613,7 @@ pub enum Cmd {
         #[serde(rename = "type", alias = "fx_type")]
         fx_type: String,
     },
+    FxSetTypeGuarded(openfader_core::fx::edit::Replace),
     /// R2: set one normalized FX param by id
     /// (`{"cmd":"fx_param","slot":1,"id":"mix","value":0.8}`).
     FxParam {
@@ -277,6 +621,9 @@ pub enum Cmd {
         id: String,
         value: f32,
     },
+    /// A live parameter edit based on the slot's most recent FX event.
+    FxParamGuarded(openfader_core::fx::edit::Edit),
+    FxPresetCancel(FxPresetCancel),
     /// R2: bypass switch per FX slot.
     FxBypass {
         slot: u8,
@@ -287,6 +634,8 @@ pub enum Cmd {
         slot: u8,
         on: bool,
     },
+    /// One reviewed mapping step. Retain the other destinations as witnesses.
+    RouteStep(RouteStepCommand),
     /// Provider destination identity, session and expected display guard.
     /// A null source clears; legacy patch commands remain supported.
     RoutePatch {
@@ -320,19 +669,18 @@ pub enum Cmd {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
-    /// R2: switch to offline editing on the named driver model
-    /// (`{"cmd":"offline","model":"xair"}`): the engine runs the sim model
-    /// keyed to that desk's topology and records every write as a change.
+    /// Open the local simulator under a requested model label. Its
+    /// topology and starting values come from the simulator itself.
     Offline {
         model: String,
     },
-    /// R2: push the recorded offline change list to the newly connected
-    /// desk (`{"cmd":"offline_push","confirm":true}`).
+    /// Confirm retained local edits at the current epoch. This command
+    /// has no device-bound review or hardware write authority.
     OfflinePush {
         #[serde(default)]
         confirm: bool,
     },
-    /// R2: discard the recorded offline change list.
+    /// Discard the recorded local change list at the current epoch.
     OfflineDiscard,
     /// Realtime negotiation (MR1): `{"cmd":"hello","binary_meters":true}`.
     /// Stores the per-client binary-meter preference and unicasts a
@@ -351,6 +699,9 @@ pub enum Cmd {
         epoch: u64,
         ch: u16,
         key: String,
+        /// A linked block must name its peer on capture and every step.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        partner: Option<String>,
         processor: String,
         field: Option<String>,
         value: Option<serde_json::Value>,
@@ -499,22 +850,41 @@ impl Cmd {
             "disconnect",
             "info",
             "diagnostics",
+            "lan_read",
+            "lan_write",
+            "mixer_name",
             "scene_save",
             "scene_recall",
             "scene_rename",
             "scene_delete",
             "scene_clear",
             "local_library_status",
+            "local_library_recall",
             "local_library_mutate",
+            "scene_file",
+            "local_group",
+            "processor_group",
+            "mix_draft",
+            "gain_compensation",
+            "input_link",
+            "mix_copy",
+            "send_tap_batch",
+            "monitor_group",
+            "layer_action",
+            "feedback_eq",
             "native_library",
             "console_controls",
             "console_control_set",
             "native_library_cancel",
             "fx_set_type",
+            "fx_set_type_guarded",
             "fx_param",
+            "fx_param_guarded",
+            "fx_preset_cancel",
             "fx_bypass",
             "fx_on",
             "route_patch",
+            "route_step",
             "patch_set",
             "patch_clear",
             "offline",
@@ -540,9 +910,9 @@ impl Cmd {
 /// One durable local-library mutation action (the `action` payload of
 /// [`Cmd::LocalLibraryMutate`]). Internally tagged on `"op"`: exactly one
 /// of `save` / `rename` / `delete` / `clear_numbered` / `capture` /
-/// `delete_named` / `reset` — no nested generic or arbitrary commands.
+/// `delete_named` / `delete_empty_show` / `move_named` / `reset`.
 /// `save`/`rename`/`delete`/`clear_numbered` target the numbered slots
-/// `001..=999`; `capture`/`delete_named` target the named show library;
+/// `001..=999`. Named operations target the local show library.
 /// `reset` durably empties BOTH libraries plus the current-slot marker
 /// without touching the mixer, and is the only overwrite path while the
 /// library health latches `error`/`uncertain`.
@@ -555,7 +925,29 @@ pub enum LibraryAction {
     ClearNumbered,
     Capture { show: String, name: String },
     DeleteNamed { show: String, name: String },
+    DeleteEmptyShow(EmptyShow),
+    MoveNamed(NamedSceneMove),
     Reset,
+}
+
+/// Exact name of an existing empty local show. Deleting its last scene
+/// never implies permission to remove the show.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EmptyShow {
+    pub show: String,
+}
+
+/// One-based show positions before moving. The scene ends at the target's
+/// former position. Both names must match that revision of the show.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedSceneMove {
+    pub show: String,
+    pub name: String,
+    pub from: u16,
+    pub to: u16,
+    pub target: String,
 }
 
 impl LibraryAction {
@@ -568,6 +960,8 @@ impl LibraryAction {
             LibraryAction::ClearNumbered => "clear_numbered",
             LibraryAction::Capture { .. } => "capture",
             LibraryAction::DeleteNamed { .. } => "delete_named",
+            LibraryAction::DeleteEmptyShow(_) => "delete_empty_show",
+            LibraryAction::MoveNamed(_) => "move_named",
             LibraryAction::Reset => "reset",
         }
     }
@@ -677,11 +1071,17 @@ pub struct FxPositionCaps {
     pub steps: u32,
     pub curve: FxPositionCurve,
     pub precision: u8,
+    /// Optional text style understood by the provider's position codec.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 /// Optional provider-owned discrete choices in normalized FX space.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FxParamCaps {
+    /// Display bank. Unbanked controls are shared across all pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bank: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub position: Option<FxPositionCaps>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -720,6 +1120,15 @@ pub struct FxCaps {
     pub state_controls: bool,
 }
 
+/// Independent mute sources for a member strip. DCA entries are master
+/// strip indices. Mute groups use their own zero-based group indices.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GroupMuteSources {
+    pub ch: u16,
+    pub dcas: Vec<u16>,
+    pub groups: Vec<u8>,
+}
+
 /// One `caps.groups` row (R2): addressable master-section counts behind
 /// the bus/subgroup/mute-group commands. Zero = honest `unsupported` on
 /// the active driver (never faked).
@@ -734,9 +1143,7 @@ pub struct GroupsCaps {
     pub subgroups: u8,
     #[serde(default)]
     pub mute_groups: u8,
-    /// Per-channel assign-leaf support: false where the desk has no
-    /// assign leaf (X-Air: no subgroup/mute-group membership leaves
-    /// masters only). The UI collapses assign toggles there (never faked).
+    /// Per-channel assignment support, independent of master availability.
     #[serde(default = "default_true")]
     pub mg_assign: bool,
     #[serde(default = "default_true")]
@@ -813,6 +1220,26 @@ pub struct RoutingTargetCaps {
 pub struct RoutingSource {
     pub group: String,
     pub index: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteStepCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub plane: String,
+    pub destination: String,
+    pub rows: Vec<ReviewedRoute>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewedRoute {
+    pub destination: String,
+    pub expected: String,
+    pub guard: Option<Value>,
+    pub source: RoutingSource,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -898,17 +1325,24 @@ pub struct SceneEntry {
 }
 
 /// One `fx` slot state row (R2). `params` maps param id -> normalized
-/// 0.0..=1.0 value in the slot type's table order; `ret_label` is the
-/// design's return label (`Ret 1/2` …); `level` is the slot's return
-/// meter 0..1 when actually available.
+/// 0.0..=1.0 value in the slot type's table order. `return_meter` is
+/// the provider's stable strip key for live telemetry. `level` is the
+/// current return peak (0..1) only when a fresh sample is available.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FxSlotState {
     pub slot: u8,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub guard: Option<openfader_core::fx::edit::Guard>,
     #[serde(rename = "type")]
     pub fx_type: String,
     pub on: bool,
     pub bypass: bool,
     pub ret_label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_meter: Option<String>,
+    /// Destination identity for extra controls belonging to this rack slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control_target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub level: Option<f32>,
     pub params: BTreeMap<String, f32>,
@@ -936,11 +1370,12 @@ pub struct PatchEntry {
 }
 
 /// One `offline_diff` change row (R2): a param write recorded while
-/// offline (`from` = desk value at offline-entry, `to` = edited value).
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// offline (`from` = original editor value, `to` = edited value).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct OfflineChange {
     pub strip: u16,
-    /// Stable strip key (see [`StateStrip::key`]).
+    /// Canonical strip key, `main` for the main fader or `fx/NN` for
+    /// a rack slot. Historical rows without a key remain display-only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     pub id: String,
@@ -973,6 +1408,18 @@ pub enum Event {
     },
     You {
         id: String,
+    },
+    /// Private read-only projection for the attached actor. A null list
+    /// allows every strip, while an empty list allows none.
+    ClientPolicy {
+        id: String,
+        role: String,
+        allowed_strips: Option<Vec<u16>>,
+        allow_main: bool,
+        allow_rename: bool,
+        allow_recall: bool,
+        allow_files: bool,
+        max_fader: f32,
     },
     State {
         driver: String,
@@ -1061,11 +1508,28 @@ pub enum Event {
         ch: u16,
         bins: Vec<f32>,
     },
+    /// Only the operator who requested the selector receives this receipt.
+    SpectrumTargetResult {
+        request_id: u64,
+        epoch: u64,
+        ch: Option<u16>,
+        selection: Option<openfader_core::rta::SpectrumSelection>,
+        message: Option<String>,
+    },
     /// Verified provider audio-frequency bins; legacy `spectrum` is envelope activity.
     AudioSpectrum {
         ch: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        priority_base: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        selector_epoch: Option<u64>,
         bins_db: Vec<f32>,
         band_edges_hz: Vec<f32>,
+        /// Possible sustained tone, indexed into this exact measurement.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        feedback_candidate_bin: Option<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        feedback_candidate_id: Option<String>,
         source: String,
         position: String,
         epoch: u64,
@@ -1096,6 +1560,8 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         guarded_processor_targets:
             Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>>,
+        #[serde(default, skip_serializing_if = "is_false")]
+        input_link_preview: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         input_processor_guard: bool,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -1256,10 +1722,32 @@ pub enum Event {
         error: Option<String>,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         bytes: Option<u64>,
+        /// This engine understands move_named. Write policy still applies.
+        #[serde(default, skip_serializing_if = "is_false")]
+        move_named: bool,
+        /// A separate action can remove an empty local show.
+        #[serde(default, skip_serializing_if = "is_false")]
+        delete_empty_show: bool,
+        /// Reviewed full recall with a correlated terminal outcome.
+        #[serde(default, skip_serializing_if = "is_false")]
+        guarded_recall: bool,
+    },
+    /// Unicast, tied to one reviewed library target and mixer session.
+    LocalLibraryRecallResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        scene: LayerScene,
+        revision: u64,
+        status: LocalRecallStatus,
+        overrode_locks: Vec<u16>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     /// R2 durable-mutation result (unicast, always correlated by
     /// `request_id`): `operation` names the mutation (`save`, `rename`,
-    /// `delete`, `clear_numbered`, `capture`, `delete_named`, `reset`);
+    /// `delete`, `clear_numbered`, `capture`, `delete_named`, `delete_empty_show`,
+    /// `move_named`, `reset`).
     /// `status` is `committed`, `rejected` or `uncertain`; `revision` is
     /// the current revision (bumped on committed/uncertain, unchanged on
     /// rejected). Rejections and uncertain outcomes also arrive as a
@@ -1280,6 +1768,34 @@ pub enum Event {
     Fx {
         slots: Vec<FxSlotState>,
     },
+    /// Only a matching hardware readback produces an applied value.
+    FxParamResult {
+        request_id: String,
+        applied: Option<f32>,
+        param_revision: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paired_revision: Option<u64>,
+        /// True only when a matching stop prevented dispatch.
+        #[serde(default, skip_serializing_if = "is_false")]
+        stopped: bool,
+        message: Option<String>,
+    },
+    FxTypeResult {
+        request_id: String,
+        applied: Option<String>,
+        revision: Option<u64>,
+        message: Option<String>,
+    },
+    /// Direct reply to the author of one mapping step, before the routing broadcast.
+    RouteStepResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        destination: String,
+        status: String,
+        message: String,
+        observed: Option<Box<PatchEntry>>,
+    },
     /// R2 routing patches: one row per patched input strip.
     Routing {
         /// Complete provider display, including explicit unpatched destinations.
@@ -1287,10 +1803,8 @@ pub enum Event {
         destinations: Vec<PatchEntry>,
         patches: Vec<PatchEntry>,
     },
-    /// R2 offline change report: emitted on connect while an offline
-    /// change list is pending. Nothing is pushed until the client sends
-    /// `offline_push` with `confirm:true` (or drops it with
-    /// `offline_discard`).
+    /// Pending local values for review. The legacy confirmation cannot
+    /// authorize writes to a connected mixer.
     OfflineDiff {
         changes: Vec<OfflineChange>,
         count: usize,
@@ -1351,6 +1865,11 @@ pub enum Event {
         group: u8,
         name: String,
     },
+    /// Full read-only overlay. Empty rows clear the prior indication.
+    GroupMutes {
+        epoch: u64,
+        rows: Vec<GroupMuteSources>,
+    },
     /// R2 mute-group-membership echo (`mute_group_assign`).
     MuteGroupAssign {
         ch: u16,
@@ -1386,7 +1905,97 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         data: Option<String>,
     },
+    MixerNameResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
     LanResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    /// Document data is unicast only to the requesting client.
+    SceneFileResult {
+        request_id: String,
+        result: Value,
+    },
+    ProcessorGroupResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    LocalGroupResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    MixDraftResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    GainCompensationResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        key: Option<String>,
+        result: Value,
+    },
+    InputLinkResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        key: String,
+        linked: bool,
+        operation: String,
+        status: String,
+        message: String,
+        members: Vec<String>,
+        changes: Vec<InputLinkChange>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_id: Option<String>,
+    },
+    MixCopyResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    SendTapBatchResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    MonitorGroupResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    LayerActionResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        operation: String,
+        result: Value,
+    },
+    FeedbackEqResult {
         request_id: String,
         driver: String,
         epoch: u64,
@@ -1446,6 +2055,7 @@ impl Event {
     pub fn tag(&self) -> &'static str {
         match self {
             Event::You { .. } => "you",
+            Event::ClientPolicy { .. } => "client_policy",
             Event::State { .. } => "state",
             Event::Param { .. } => "param",
             Event::Shows { .. } => "shows",
@@ -1457,6 +2067,7 @@ impl Event {
             Event::DestinationControlResult { .. } => "destination_control_result",
             Event::Meters { .. } => "meters",
             Event::Spectrum { .. } => "spectrum",
+            Event::SpectrumTargetResult { .. } => "spectrum_target_result",
             Event::AudioSpectrum { .. } => "audio_spectrum",
             Event::Gr { .. } => "gr",
             Event::AutomixGain { .. } => "automix_gain",
@@ -1476,11 +2087,16 @@ impl Event {
             Event::Link { .. } => "link",
             Event::Info { .. } => "info",
             Event::Diagnostics { .. } => "diagnostics",
+            Event::MixerNameResult { .. } => "mixer_name_result",
             Event::Scenes { .. } => "scenes",
             Event::LocalLibraryStatus { .. } => "local_library_status",
+            Event::LocalLibraryRecallResult { .. } => "local_library_recall_result",
             Event::LocalLibraryResult { .. } => "local_library_result",
             Event::Fx { .. } => "fx",
+            Event::FxParamResult { .. } => "fx_param_result",
+            Event::FxTypeResult { .. } => "fx_type_result",
             Event::Routing { .. } => "routing",
+            Event::RouteStepResult { .. } => "route_step_result",
             Event::OfflineDiff { .. } => "offline_diff",
             Event::Taps { .. } => "taps",
             Event::Bus { .. } => "bus",
@@ -1488,6 +2104,7 @@ impl Event {
             Event::SubgroupAssign { .. } => "subgroup_assign",
             Event::MuteGroup { .. } => "mute_group",
             Event::MuteGroupName { .. } => "mute_group_name",
+            Event::GroupMutes { .. } => "group_mutes",
             Event::Master { .. } => "master",
             Event::MuteGroupAssign { .. } => "mute_group_assign",
             Event::Main { .. } => "main",
@@ -1495,6 +2112,17 @@ impl Event {
             Event::File { .. } => "file",
             Event::NativeSnapshots { .. } => "native_snapshots",
             Event::LanResult { .. } => "lan_result",
+            Event::SceneFileResult { .. } => "scene_file_result",
+            Event::ProcessorGroupResult { .. } => "processor_group_result",
+            Event::LocalGroupResult { .. } => "local_group_result",
+            Event::MixDraftResult { .. } => "mix_draft_result",
+            Event::GainCompensationResult { .. } => "gain_compensation_result",
+            Event::InputLinkResult { .. } => "input_link_result",
+            Event::MixCopyResult { .. } => "mix_copy_result",
+            Event::SendTapBatchResult { .. } => "send_tap_batch_result",
+            Event::MonitorGroupResult { .. } => "monitor_group_result",
+            Event::LayerActionResult { .. } => "layer_action_result",
+            Event::FeedbackEqResult { .. } => "feedback_eq_result",
             Event::NativeLibraryResult { .. } => "native_library_result",
             Event::ConsoleControls { .. } => "console_controls",
             Event::ConsoleControlResult { .. } => "console_control_result",
@@ -1615,14 +2243,99 @@ impl std::ops::Deref for SharedEvent {
 /// for the adapter to wrap in an [`Event::Error`] unicast, the connection
 /// stays open either way.
 pub fn parse_cmd(text: &str) -> Result<Cmd, String> {
+    parse_session_cmd(text).map(|(cmd, _)| cmd)
+}
+
+/// Hot edits carry the viewer's sync_epoch in a top-level `epoch` field.
+/// Keep the public typed command shapes intact. Reviewed operations continue
+/// to own their own session fields, parsing and correlated rejection replies.
+pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String> {
     let v: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("invalid JSON: {e}"))?;
     if let Some(tag) = v.get("cmd").and_then(serde_json::Value::as_str) {
+        if tag == "processor_group" && text.len() > 4096 {
+            return Err("processor group command too large".into());
+        }
+        if tag == "local_group" && text.len() > 4096 {
+            return Err("local group command too large".into());
+        }
+        if tag == "mix_draft" && text.len() > 32 * 1024 {
+            return Err("mix draft command too large".into());
+        }
+        if tag == "gain_compensation" && text.len() > 2048 {
+            return Err("gain compensation command too large".into());
+        }
+        if tag == "input_link" && text.len() > 2048 {
+            return Err("input link command too large".into());
+        }
+        if tag == "route_step" && text.len() > 128 * 1024 {
+            return Err("routing review too large".into());
+        }
+        if tag == "mix_copy" {
+            let limit = if v.get("operation").and_then(Value::as_str) == Some("preview_preset") {
+                128 * 1024
+            } else {
+                16 * 1024
+            };
+            if text.len() > limit {
+                return Err("mix copy command too large".into());
+            }
+        }
+        if tag == "send_tap_batch" && text.len() > 16 * 1024 {
+            return Err("send tap batch command too large".into());
+        }
+        if tag == "monitor_group" && text.len() > 16 * 1024 {
+            return Err("monitor group command too large".into());
+        }
+        if tag == "layer_action" && text.len() > 4096 {
+            return Err("layer action command too large".into());
+        }
+        if tag == "local_library_recall" && text.len() > 8192 {
+            return Err("local recall command too large".into());
+        }
+        if tag == "feedback_eq" && text.len() > 2048 {
+            return Err("feedback EQ command too large".into());
+        }
         if !Cmd::known_tags().contains(&tag) {
             return Err(format!("unknown cmd {tag:?}"));
         }
     }
-    serde_json::from_value(v).map_err(|e| format!("invalid command: {e}"))
+    let epoch = v.get("epoch").map(Value::as_u64);
+    let cmd: Cmd = serde_json::from_value(v).map_err(|e| format!("invalid command: {e}"))?;
+    if cmd.live_edit() && epoch == Some(None) {
+        return Err("invalid command: epoch must be an unsigned integer".into());
+    }
+    Ok((cmd, epoch.flatten()))
+}
+
+impl Cmd {
+    /// The surface commands which predate epoch-bearing review requests.
+    pub(crate) fn live_edit(&self) -> bool {
+        matches!(
+            self,
+            Self::OfflinePush { .. }
+                | Self::OfflineDiscard
+                | Self::Fader { .. }
+                | Self::Mute { .. }
+                | Self::MainFader { .. }
+                | Self::MainMute { .. }
+                | Self::Solo { .. }
+                | Self::ClearSolo
+                | Self::Param { .. }
+                | Self::ParamGuarded { .. }
+                | Self::BusFader { .. }
+                | Self::BusMute { .. }
+                | Self::SubgroupFader { .. }
+                | Self::SubgroupMute { .. }
+                | Self::SubgroupAssign { .. }
+                | Self::MuteGroup { .. }
+                | Self::MuteGroupAssign { .. }
+                | Self::FxSetType { .. }
+                | Self::FxParam { .. }
+                | Self::FxBypass { .. }
+                | Self::FxOn { .. }
+        )
+    }
 }
 
 /// `skip_serializing_if` for additive bools that default false (keeps

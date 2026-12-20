@@ -75,7 +75,7 @@ fn used_counts_match_notes() {
         (39, 29),
         (40, 58),
         (41, 7),
-        (42, 14),
+        (42, 13),
         (44, 5),
         (45, 10),
         (47, 12),
@@ -127,7 +127,7 @@ fn spot_labels_units_ranges() {
     assert_eq!(d.options, Some(DLY_MODE));
 
     let d = fx_param_def(28, 1).unwrap(); // GEQ 20 Hz band
-    assert_eq!((d.label, d.unit, d.min, d.max), ("20", "Hz", "-15", "+15"));
+    assert_eq!((d.label, d.unit, d.min, d.max), ("20", "dB", "-15", "+15"));
     let d = fx_param_def(28, 32).unwrap(); // GEQ master
     assert_eq!(d.label, "Lvl");
     let d = fx_param_def(27, 64).unwrap(); // GEQ2 B master
@@ -149,35 +149,35 @@ fn inferred_flags_match_notes() {
     assert!(!fx_param_def(0, 1).unwrap().inferred);
     assert!(!fx_param_def(49, 3).unwrap().inferred);
     assert!(!fx_param_def(56, 1).unwrap().inferred);
-    assert!(fx_param_def(4, 16).unwrap().inferred); // CHAM ERLevelR
+    assert!(!fx_param_def(4, 16).unwrap().inferred); // CHAM ERLevelR
     assert!(!fx_param_def(8, 4).unwrap().inferred); // GATE Density primary registration
-    assert!(fx_param_def(60, 3).unwrap().inferred); // PIT Delay range
-    assert!(fx_param_def(41, 2).unwrap().inferred); // FAC InGain range
+    assert!(!fx_param_def(60, 3).unwrap().inferred); // PIT Delay range
+    assert!(!fx_param_def(41, 2).unwrap().inferred); // FAC InGain range
     assert!(!fx_param_def(41, 3).unwrap().inferred);
-    assert!(fx_param_def(49, 2).unwrap().inferred); // ENH Spread name
-    assert!(fx_param_def(49, 6).unwrap().inferred); // ENH MidQ name
-    assert!(fx_param_def(56, 6).unwrap().inferred); // AMP Level order
+    assert!(!fx_param_def(49, 2).unwrap().inferred); // ENH Spread name
+    assert!(!fx_param_def(49, 6).unwrap().inferred); // ENH MidQ name
+    assert!(!fx_param_def(56, 6).unwrap().inferred); // AMP Level order
     assert!(!fx_param_def(56, 9).unwrap().inferred); // AMP Cabinet ok
-    assert!(fx_param_def(54, 3).unwrap().inferred); // SON Process scale
+    assert!(!fx_param_def(54, 3).unwrap().inferred); // SON Process scale
     assert!(!fx_param_def(54, 1).unwrap().inferred);
-    // Contested 47 (grid ULC2 vs section ULC): every row inferred.
+    // The editor's type table identifies the dual ULC record.
     for par in 1..=12 {
-        assert!(fx_param_def(47, par).unwrap().inferred, "ULC2 par {par}");
+        assert!(!fx_param_def(47, par).unwrap().inferred, "ULC2 par {par}");
     }
-    // Wholly flagged effects: every row inferred.
+    // Registered parameter blocks.
     for par in 1..=12 {
-        assert!(fx_param_def(59, par).unwrap().inferred, "PIT2 par {par}");
+        assert!(!fx_param_def(59, par).unwrap().inferred, "PIT2 par {par}");
     }
     for par in 1..=11 {
-        assert!(fx_param_def(33, par).unwrap().inferred, "P1A par {par}");
+        assert!(!fx_param_def(33, par).unwrap().inferred, "P1A par {par}");
     }
     for par in 1..=16 {
-        assert!(fx_param_def(48, par).unwrap().inferred, "ENH2 par {par}");
+        assert!(!fx_param_def(48, par).unwrap().inferred, "ENH2 par {par}");
     }
-    for par in 1..=14 {
-        assert!(fx_param_def(42, par).unwrap().inferred, "FAC1M par {par}");
+    for par in 1..=13 {
+        assert!(!fx_param_def(42, par).unwrap().inferred, "FAC1M par {par}");
     }
-    assert!(!fx_param_def(43, 1).unwrap().inferred); // FAC2 same layout, clean
+    assert!(!fx_param_def(43, 1).unwrap().inferred); // FAC2 dual switch
 }
 
 #[test]
@@ -200,5 +200,5 @@ fn dual_banks_split_cleanly() {
 
     let b = fx_param_def(55, 18).unwrap(); // AMP2 Cabinet B
     assert_eq!((b.label, b.bank), ("Cabinet", Some("B")));
-    assert!(fx_param_def(55, 6).unwrap().inferred); // order flag survives banking
+    assert!(!fx_param_def(55, 6).unwrap().inferred); // AMP2 Level A
 }

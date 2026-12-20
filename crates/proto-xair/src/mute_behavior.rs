@@ -36,6 +36,24 @@ pub(super) fn record(
     c.rows[index].observe(at, || value(msg, index));
 }
 impl XAirDriver {
+    /// The two independent overlays used by X AIR Edit's checkHardMute.
+    /// With hard mutes off the XR18 instead changes the member's mix/on,
+    /// including restoring ON after the last overlapping group releases.
+    /// Never infer an overlay from an expired or pending preference.
+    pub fn group_mute_overlays(&self) -> (bool, bool) {
+        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+            return (false, false);
+        }
+        let c = self.mute_behavior.lock().unwrap();
+        if c.generation != self.connection_generation.load(Ordering::Acquire) {
+            return (false, false);
+        }
+        (
+            c.rows[0].current() == Some(true),
+            c.rows[1].current() == Some(true),
+        )
+    }
+
     pub(super) fn refresh_mute_behavior(&self, session: std::sync::Arc<OscSession>) {
         if self.model != addrs::XAirModel::Xr18 {
             return;
@@ -101,18 +119,10 @@ impl XAirDriver {
                     },
                 ],
                 range: None,
-                current: row
-                    .value
-                    .filter(|_| {
-                        !row.pending
-                            && row
-                                .observed
-                                .is_some_and(|at| at.elapsed() <= Duration::from_secs(5))
-                    })
-                    .map(|v| DestinationValue {
-                        value: f32::from(v),
-                        verified: true,
-                    }),
+                current: row.current().map(|v| DestinationValue {
+                    value: f32::from(v),
+                    verified: true,
+                }),
             })
             .collect()
     }

@@ -63,7 +63,7 @@ impl Engine {
     }
 
     /// Cached static poll list: topology × capabilities × scopes, built
-    /// once per driver. Drop-class filtering happens at drain time.
+    /// once per connection. Drop-class filtering happens at drain time.
     pub(super) fn static_poll_list(&self, driver: &str) -> Vec<(u16, &'static str)> {
         {
             let cache = self.poll_static.read().unwrap();
@@ -74,13 +74,14 @@ impl Engine {
         let topo = self.driver_topology(driver);
         let caps = self.driver_capabilities(driver);
         let reg = self.registry(driver);
+        let provider = self.drv(driver);
         let mut out = Vec::new();
         for fam in &topo {
             for s in fam.first..fam.first + fam.count {
                 for id in &caps {
                     let scoped = reg
                         .find(id)
-                        .map(|def| params::supports_kind(def, fam.kind))
+                        .map(|def| provider.param_applies_at(def, fam, StripId(s as u16)))
                         .unwrap_or(true);
                     if !scoped {
                         continue;
@@ -146,15 +147,11 @@ impl Engine {
             .map(|s| s.to_string())
             .collect();
         drop(dropped);
-        // Scope-filter per strip (mirrors poll_list): only ids the strip's
-        // kind supports are queued.
+        // Use the same kind and family scopes as the background poll.
         let topo = self.driver_topology(&driver);
         let reg = self.registry(&driver);
-        let kind_of = |ch: u16| {
-            topo.iter()
-                .find(|f| (f.first..f.first + f.count).contains(&(ch as usize)))
-                .map(|f| f.kind)
-        };
+        let provider = self.drv(&driver);
+        let family_of = |ch: u16| topo.iter().find(|family| family.contains(usize::from(ch)));
         let mut q = self.focus_queue.write().unwrap();
         q.retain(|(d, c, _, _)| d != &driver || !chs.contains(c));
         // Core-first drain order (three push waves; each wave pushes its
@@ -164,7 +161,7 @@ impl Engine {
             if (ch as usize) >= nstrips {
                 continue;
             }
-            let Some(kind) = kind_of(ch) else {
+            let Some(fam) = family_of(ch) else {
                 continue;
             };
             let scoped: Vec<&String> = ids
@@ -174,7 +171,7 @@ impl Engine {
                         && !is_core_id(id, false)
                         && reg
                             .find(id)
-                            .map(|def| params::supports_kind(def, kind))
+                            .map(|def| provider.param_applies_at(def, fam, StripId(ch)))
                             .unwrap_or(true)
                 })
                 .collect();
@@ -187,13 +184,13 @@ impl Engine {
                 if (ch as usize) >= nstrips {
                     continue;
                 }
-                let Some(kind) = kind_of(ch) else {
+                let Some(fam) = family_of(ch) else {
                     continue;
                 };
                 for id in wave.iter().rev() {
                     let supported = reg
                         .find(id)
-                        .is_none_or(|def| params::supports_kind(def, kind));
+                        .is_none_or(|def| provider.param_applies_at(def, fam, StripId(ch)));
                     if supported && ids.iter().any(|s| s == id) {
                         q.push_front((driver.clone(), ch, id.to_string(), writer.to_string()));
                     }

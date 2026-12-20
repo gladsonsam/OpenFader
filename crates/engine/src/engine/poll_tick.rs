@@ -48,9 +48,16 @@ impl Engine {
                     queue.push_back((driver.clone(), *ch, id.to_string(), String::new()));
                 }
             }
-            eprintln!("engine: {driver} reconciliation queued {} keys; regular query budget, no snapshot reset", list.len());
+            openfader_core::diagnostic!("engine: {driver} reconciliation queued {} keys; regular query budget, no snapshot reset", list.len());
         }
         let mut batch: Vec<(u16, String)> = Vec::with_capacity(n);
+        if n > 0 {
+            if let Some(read) = self.sync_state.lock().unwrap().master_recovery.as_mut()
+                .and_then(master_recovery::MasterRecovery::next_read)
+            {
+                batch.push(read);
+            }
+        }
         let focus_limit = self.drv(&driver).poll_focus_limit(n);
         while batch.len() < focus_limit {
             match self.pop_focus(&driver) {

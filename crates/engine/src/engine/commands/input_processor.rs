@@ -1,7 +1,10 @@
 //! Correlated input processor capture/write results, separate from preamp guards.
+mod group;
+pub(crate) use group::ProcessorGroups;
+mod pair;
 use super::*;
 impl Engine {
-    fn input_processor_context(
+    pub(super) fn input_processor_context(
         &self,
         ch: u16,
         processor: &str,
@@ -69,22 +72,29 @@ impl Engine {
             json!({"driver":driver,"epoch":epoch,"key":key,"params":params,"topology":topology,"stereo_pairs":stereo_pairs,"guarded_processor_targets":guarded_processor_targets}),
         )
     }
-    fn input_processor_access(&self, ch: u16, epoch: u64, writer: &str) -> anyhow::Result<()> {
+    fn processor_members(&self, ch: u16) -> Vec<u16> {
+        self.active_drv()
+            .stereo_pairs()
+            .into_iter()
+            .find(|p| p.contains(&ch))
+            .map(Vec::from)
+            .unwrap_or_else(|| vec![ch])
+    }
+
+    pub(super) fn input_processor_access(
+        &self,
+        ch: u16,
+        epoch: u64,
+        writer: &str,
+    ) -> anyhow::Result<()> {
         anyhow::ensure!(
             !self.reads_suspended.load(Ordering::Acquire)
                 && epoch == self.connection_gen.load(Ordering::Acquire),
             "Input connection changed; result uncertain"
         );
         let policy = self.policy_of(writer);
-        for member in self
-            .active_drv()
-            .stereo_pairs()
-            .into_iter()
-            .find(|p| p.contains(&ch))
-            .map(Vec::from)
-            .unwrap_or_else(|| vec![ch])
-        {
-            policy.allow_strip(StripId(member))?;
+        for member in self.processor_members(ch) {
+            policy.allow_direct_edit(StripId(member), || self.active_drv().topology())?;
             anyhow::ensure!(
                 self.lock_holder(member)
                     .is_none_or(|holder| holder == writer),
@@ -100,6 +110,7 @@ impl Engine {
         epoch: u64,
         ch: u16,
         key: String,
+        partner: Option<String>,
         processor: String,
         field: Option<String>,
         value: Option<Value>,
@@ -112,14 +123,39 @@ impl Engine {
                 !request_id.is_empty() && request_id.len() <= 128,
                 "Invalid processor request ID"
             );
+            let requested = ch;
             let ch = self.resolve_strip(ch, Some(&key))?;
+            anyhow::ensure!(
+                requested == ch && self.active_strip_key(ch).as_deref() == Some(&key),
+                "Input identity changed"
+            );
             self.input_processor_access(ch, epoch, writer)?;
-            let context = self.input_processor_context(ch, &processor, epoch)?;
+            let pair = partner.as_deref().map(|key| {
+                self.processor_pair(ch, key, &processor)
+            }).transpose()?;
+            // Each preset step returns the whole guard for the next step.
+            // Bind it to this grant as well as the provider's descriptor.
+            let current_context = || -> anyhow::Result<Value> {
+                let mut context = self.input_processor_context(ch, &processor, epoch)?;
+                let revision = self
+                    .client_policy_revision(writer)
+                    .ok_or_else(|| anyhow::anyhow!("Input processor client disconnected"))?;
+                context["policy_revision"] = json!(revision);
+                if let Some(members) = pair {
+                    context["pair"] = self.processor_ownership(&members.map(|m|m.0), writer, true)?;
+                } else {
+                    // A modal can outlive a lock that has already been
+                    // released. Pin the same access scope used at dispatch.
+                    context["review"] = self.processor_ownership(&self.processor_members(ch), writer, false)?;
+                }
+                Ok(context)
+            };
+            let context = current_context()?;
             let mut provider_guard = guard;
             if let Some(g) = provider_guard.as_mut() {
                 anyhow::ensure!(
                     g["engine_context"] == context && g.to_string().len() <= 65536,
-                    "Input descriptor, provider or session changed"
+                    "Input descriptor, access or session changed"
                 );
                 g.as_object_mut()
                     .ok_or_else(|| anyhow::anyhow!("Invalid processor guard"))?
@@ -142,47 +178,59 @@ impl Engine {
             let preflight = || {
                 self.input_processor_access(ch, epoch, writer)?;
                 anyhow::ensure!(
-                    self.input_processor_context(ch, &processor, epoch)? == context,
-                    "Input descriptor changed before dispatch or during readback; result uncertain"
+                    current_context()? == context,
+                    "Input descriptor or access changed during dispatch or readback; result uncertain"
                 );
                 Ok(())
             };
-            let mut snapshot = self
-                .active_drv()
-                .input_processor(
-                    StripId(ch),
-                    &processor,
-                    write,
-                    provider_guard.as_ref(),
-                    &preflight,
-                )
-                .await?;
+            let started = Instant::now();
+            let (mut snapshot, receipts, observed) = if let Some(members) = pair {
+                let (snapshot, reads) = self.active_drv()
+                    .paired_input_processor(members, &processor, write, provider_guard.as_ref(), &preflight)
+                    .await?;
+                anyhow::ensure!(reads.iter().all(|r| r.received_at >= started), "Stale processor pair");
+                (snapshot, reads, started)
+            } else {
+                let (snapshot, observed) = self.active_drv()
+                    .observed_input_processor(StripId(ch), &processor, write, provider_guard.as_ref(), &preflight)
+                    .await?;
+                anyhow::ensure!(observed >= started, "Stale processor result");
+                (snapshot, Vec::new(), observed)
+            };
             self.input_processor_access(ch, epoch, writer)?;
             anyhow::ensure!(
-                self.input_processor_context(ch, &processor, epoch)? == context,
-                "Input descriptor changed during readback; result uncertain"
+                current_context()? == context,
+                "Input descriptor or access changed during readback; result uncertain"
+            );
+            anyhow::ensure!(
+                snapshot["provider"] == self.active_driver()
+                    && snapshot["ch"] == ch
+                    && snapshot["processor"] == processor
+                    && snapshot.get("pair").is_some() == pair.is_some(),
+                "Processor scope changed"
             );
             snapshot
                 .as_object_mut()
                 .ok_or_else(|| anyhow::anyhow!("Invalid provider snapshot"))?
                 .insert("engine_context".into(), context);
             if let (Some(field), Some(value)) = (field, value) {
+                if let Some(members) = pair {
+                    self.confirm_processor_pair(members, &snapshot, &field, &value, receipts,
+                        provider_guard.as_ref().expect("checked guard"))?;
+                    self.note_write(writer);
+                    return Ok(snapshot);
+                }
                 // Provider success requires fresh readback. Publish that state
                 // through the existing parameter path for ordinary screens.
-                let verified = snapshot["rows"]
-                    .as_array()
-                    .and_then(|rows| rows.iter().find(|r| r["id"] == field))
-                    .map(|r| r["value"].clone());
-                anyhow::ensure!(
-                    verified.as_ref().is_some_and(|v| refresh_agrees(v, &value)),
-                    "Input command accepted without matching readback; result uncertain"
-                );
-                let read = verified.expect("checked readback");
-                self.apply_inbound(ch, &field, &json_to_param_value(&read)?);
+                let read = Self::processor_value(&snapshot, &field)?;
+                let actual = json_to_param_value(read)?;
+                anyhow::ensure!(self.processor_agrees(&field, &actual, &value)?,
+                    "Input command accepted without matching readback. Check the mixer.");
+                self.publish_processor_values(&field, &[(ch, &actual, observed)])?;
                 out.push(Event::Param {
                     ch,
                     field,
-                    value: read,
+                    value: read.clone(),
                     by: Some(writer.into()),
                     key: self.active_strip_key(ch),
                     authority: Some("verified".into()),

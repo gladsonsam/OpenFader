@@ -1,6 +1,26 @@
 // Provider identity resolution shared by the final raw/guarded send boundary.
 import 'access_limits.dart';
 
+/// Null keeps the provider's existing access fallback. An empty projection
+/// denotes a malformed guard and must not grant access to a single strip.
+List<int>? inputRouteMembers(Map? route) {
+  final guard = route?['guard'];
+  if (guard is! Map || !guard.containsKey('members')) return null;
+  final members = guard['members'];
+  if (route?['authority'] != 'provider_display' ||
+      guard['strip'] != route?['strip'] ||
+      guard['generation'] is! int ||
+      guard['revision'] is! int ||
+      members is! List ||
+      members.isEmpty ||
+      members.first != route?['strip'] ||
+      members.any((ch) => ch is! int || ch < 0) ||
+      members.toSet().length != members.length) {
+    return const [];
+  }
+  return members.cast<int>();
+}
+
 bool routingCommandAccessAllowed(
   Map command,
   Iterable<Map> destinations, {

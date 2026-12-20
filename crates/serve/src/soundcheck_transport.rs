@@ -16,6 +16,7 @@ pub struct Coordinator<R, P> {
     playback: Option<P>,
     generation: u64,
     output_may_be_active: bool,
+    playback_issue: Option<String>,
 }
 impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
     /// Construct with the journal-backed controller and the pinned routing provider.
@@ -26,6 +27,7 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
             playback: None,
             generation: 0,
             output_may_be_active: false,
+            playback_issue: None,
         }
     }
     pub fn routing_mut(&mut self) -> &mut R {
@@ -70,6 +72,7 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
         let playback = prepare(take).await?;
         self.playback = Some(playback);
         self.generation = generation;
+        self.playback_issue = None;
         let entered = self
             .controller
             .enter(&mut self.routing, plan)
@@ -164,6 +167,7 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
     /// Resume a paused session; a failed request may still have started output.
     pub async fn play(&mut self) -> anyhow::Result<Value> {
         self.session()?;
+        self.routing.check_playback(true).await?;
         self.output_may_be_active = true;
         let result = self
             .session()?
@@ -171,17 +175,24 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
             .await
             .map_err(anyhow::Error::msg)?;
         self.controller.play_requested()?;
+        self.playback_issue = None;
         Ok(result)
     }
     /// Seek within the prepared session; return the helper's response unchanged.
-    pub async fn seek(&self, frame: u64) -> anyhow::Result<Value> {
+    pub async fn seek(&mut self, frame: u64) -> anyhow::Result<Value> {
+        if self.output_may_be_active {
+            self.routing.check_playback(false).await?;
+        }
         self.session()?
             .seek(self.generation, frame)
             .await
             .map_err(anyhow::Error::msg)
     }
     /// Configure looping in the helper; return its response unchanged.
-    pub async fn set_loop(&self, start: u64, end: u64, enabled: bool) -> anyhow::Result<Value> {
+    pub async fn set_loop(&mut self, start: u64, end: u64, enabled: bool) -> anyhow::Result<Value> {
+        if self.output_may_be_active {
+            self.routing.check_playback(false).await?;
+        }
         self.session()?
             .set_loop(self.generation, start, end, enabled)
             .await
@@ -190,9 +201,40 @@ impl<R: RoutingProvider, P: PlaybackTransport> Coordinator<R, P> {
     pub fn has_playback(&self) -> bool {
         self.playback.is_some()
     }
+    /// On an observed conflict, silence the output without changing any route.
+    /// The host cancels the helper if this fails or exceeds its deadline.
+    pub async fn monitor_playback(&mut self) -> anyhow::Result<()> {
+        if self.output_may_be_active {
+            if let Err(error) = self.routing.check_playback(false).await {
+                self.playback_issue = Some(error.to_string());
+                let response = self
+                    .session()?
+                    .pause(self.generation)
+                    .await
+                    .map_err(anyhow::Error::msg)?;
+                anyhow::ensure!(
+                    matches!(
+                        response["status"]["transport"].as_str(),
+                        Some("paused" | "stopped")
+                    ),
+                    "Playback pause unconfirmed"
+                );
+                self.controller.pause();
+                self.output_may_be_active = false;
+            }
+        }
+        Ok(())
+    }
     /// Read the helper's real callback position and state without synthesizing progress.
     pub async fn status(&self) -> anyhow::Result<Value> {
-        self.session()?.status().await.map_err(anyhow::Error::msg)
+        let mut response = self.session()?.status().await.map_err(anyhow::Error::msg)?;
+        if let (Some(error), Some(status)) = (
+            &self.playback_issue,
+            response.get_mut("status").and_then(Value::as_object_mut),
+        ) {
+            status.insert("playback_error".into(), Value::String(error.to_string()));
+        }
+        Ok(response)
     }
 }
 

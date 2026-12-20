@@ -2,7 +2,7 @@
 //! Local serialization and observed-state checks are not atomic desk CAS.
 use crate::{addrs::ChannelBlock, input::alias_target, Dl32sDriver, DL32S_CAPABILITIES};
 use openfader_core::{
-    input_processors::{domain, member, writable},
+    input_processors::{member, segmented_domain, writable},
     ParamValue, StripId,
 };
 use openfader_transport::mackie::{MackieSession, REQUEST_TIMEOUT, VALUE_TYPE_PARAM};
@@ -91,7 +91,7 @@ fn capture(
         .map(|(raw, revision, _)| json!({"raw":raw,"revision":revision}))
         .collect::<Vec<_>>();
     Ok((
-        json!({"provider":"dl32s","generation":generation,"ch":ch,"processor":processor,"domain":domain(&ids),"rows":rows,"links":links}),
+        json!({"provider":"dl32s","generation":generation,"ch":ch,"processor":processor,"domain":segmented_domain(processor, &ids),"rows":rows,"links":links}),
         observed.iter().map(|r| r.2).collect(),
     ))
 }
@@ -292,7 +292,7 @@ impl Dl32sDriver {
                 if let Err(error) = crate::native_refresh::parameters(session, &addresses).await {
                     // No replay/retry and no fabricated evidence. UI continues
                     // to report waiting for verified readback if this fails.
-                    eprintln!("dl32s: input DSP readback request failed (edits remain unverified): {error:#}");
+                    openfader_core::diagnostic!("dl32s: input DSP readback request failed (edits remain unverified): {error:#}");
                 }
             }
         });

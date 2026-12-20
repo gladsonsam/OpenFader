@@ -45,7 +45,12 @@ impl Engine {
         let params: Vec<ParamDef> = live
             .iter()
             .filter_map(|id| reg.find(id).map(|def| {
-                let mut frame = param_def_frame(def);
+                let mut frame = param_def_frame(def, self.drv(&driver).param_scope_tags(def));
+                if let Some(value) = self.drv(&driver).param_numeric_default(def.id) {
+                    if reg.validate(def.id, &ParamValue::Float(value)).is_ok() {
+                        frame.default = json!(value);
+                    }
+                }
                 if let Some((_, label)) = labels.iter().find(|(id, label)| *id == def.id && !label.is_empty()) {
                     frame.label.clone_from(label);
                 }
@@ -78,13 +83,63 @@ impl Engine {
                 }
                 if let Some(slot) = def.id.strip_prefix("send").and_then(|id| id.strip_suffix("_level")).and_then(|id| id.parse::<u16>().ok()) {
                     if let Some(destination) = self.drv(&driver).send_destination(slot) {
-                        frame.presentations.insert(0, json!({ "destination": {
-                            "key": destination.key, "label": destination.label, "stereo": destination.stereo, "allow_self": destination.allow_self,
-                        }}));
+                        let mut destination = json!(destination);
+                        if let Some((id, active, assignment)) = self.drv(&driver).send_mode_control(slot) {
+                            destination["mode_control"] = json!({ "id": id, "active": active, "assignment": assignment });
+                        }
+                        frame.presentations.insert(0, json!({ "destination": destination }));
                     }
+                }
+                if let Some(control) = self.drv(&driver).linked_control(def.id) {
+                    let mut row = json!({ "linked_control": control });
+                    if self.drv(&driver).paired_preset_field(def.id) {
+                        row["paired_preset"] = json!(true);
+                        if self.drv(&driver).paired_channel_guard() {
+                            row["paired_channel"] = json!(true);
+                        }
+                    }
+                    let fields = self.drv(&driver).linked_edit_fields(def.id);
+                    if !fields.is_empty() {
+                        row["linked_fields"] = json!(fields);
+                        let group = self.drv(&driver).linked_edit_group(def.id);
+                        if !group.is_empty() {
+                            row["linked_group"] = json!(group);
+                        }
+                    }
+                    if let Some(required) = self.drv(&driver).send_edit_fields(def.id) {
+                        row["send_fields"] = json!(required);
+                    }
+                    frame.presentations.insert(0, row);
                 }
                 if let Some(group) = self.drv(&driver).param_recall_group(def.id) {
                     frame.presentations.insert(0, json!({ "recall_group": group }));
+                }
+                let detents = self.drv(&driver).param_detents(def.id);
+                if !detents.is_empty() {
+                    let runs: Vec<_> = detents.into_iter().map(|(end, intervals)| {
+                        json!({ "end": end, "intervals": intervals })
+                    }).collect();
+                    frame.presentations.insert(0, json!({ "detents": runs }));
+                }
+                if def.id == "fader" {
+                    if let Some((intervals, scale)) = self.drv(&driver).fader_quantization() {
+                        let steps = f32::from(intervals);
+                        if intervals > 0 && (steps..steps + 1.).contains(&scale) {
+                            frame.presentations.insert(0, json!({
+                                "fader_quantization": { "intervals": intervals, "truncate_scale": scale }
+                            }));
+                        }
+                    }
+                }
+                if let Some((intervals, logarithmic)) = self.drv(&driver).param_grid(def.id) {
+                    if intervals > 0 && def.max > def.min && (!logarithmic || def.min > 0.) {
+                        frame.presentations.insert(0, json!({ "grid": { "intervals": intervals, "log": logarithmic } }));
+                    }
+                }
+                if let Some(step) = self.drv(&driver).param_step(def.id) {
+                    if step.is_finite() && step > 0.0 && step <= def.max - def.min {
+                        frame.presentations.insert(0, json!({ "step": step }));
+                    }
                 }
                 if let Some((min, max, unit)) = self.drv(&driver).param_numeric_display(def.id) {
                     if min.is_finite() && max.is_finite() && min < max {
@@ -95,9 +150,15 @@ impl Engine {
                 }
                 if !swatches.is_empty() {
                     frame.presentations.insert(0, json!({
-                        "swatches": swatches.iter().map(|s| json!({
-                            "value": s.value, "label": s.label, "rgb": s.rgb,
-                        })).collect::<Vec<_>>()
+                        "swatches": swatches.iter().map(|s| {
+                            let mut row = json!({
+                                "value": s.value, "label": s.label, "rgb": s.rgb,
+                            });
+                            if self.drv(&driver).swatch_inverted(def.id, s.value) {
+                                row["inverted"] = json!(true);
+                            }
+                            row
+                        }).collect::<Vec<_>>()
                     }));
                 }
                 if !symbols.is_empty() {
@@ -136,7 +197,7 @@ impl Engine {
                 count: f.count,
                 name_prefix: f.name_prefix.to_string(),
                 color_default: f.color_default,
-                params_scope: vec![f.kind.as_str().to_string()],
+                params_scope: self.drv(&driver).family_scope_tags(f),
                 strip_keys: (f.first..f.first + f.count)
                     .filter_map(|i| openfader_core::strip_key_for_index(&topo_fams, i))
                     .collect(),
@@ -145,6 +206,7 @@ impl Engine {
         Event::Caps {
             factory_processor_presets: self.drv(&driver).factory_processor_presets(),
             guarded_processor_targets: self.drv(&driver).guarded_processor_targets(),
+            input_link_preview: self.drv(&driver).input_link_preview(),
             input_processor_guard: self.drv(&driver).input_processor_guard(),
             channel_processing_guard: self.drv(&driver).channel_processing_guard(),
             driver: driver.clone(),
@@ -217,7 +279,7 @@ pub(super) fn presentation_condition_frame(condition: params::ParamCondition) ->
 }
 
 /// One `caps` catalogue entry.
-pub(super) fn param_def_frame(def: &params::ParamDef) -> ParamDef {
+pub(super) fn param_def_frame(def: &params::ParamDef, scopes: Vec<String>) -> ParamDef {
     use params::ParamKind;
     let (min, max) = match def.kind {
         ParamKind::Float | ParamKind::Enum => (json!(def.min), json!(def.max)),
@@ -227,7 +289,7 @@ pub(super) fn param_def_frame(def: &params::ParamDef) -> ParamDef {
         id: def.id.to_string(),
         kind: def.kind.as_str().to_string(),
         scope: def.scope.as_str().to_string(),
-        scopes: def.scopes.iter().map(|k| k.as_str().to_string()).collect(),
+        scopes,
         min,
         max,
         unit: def.unit.to_string(),

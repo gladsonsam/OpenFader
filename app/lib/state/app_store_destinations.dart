@@ -6,10 +6,12 @@ part of 'app_store.dart';
 abstract interface class _AppStoreDestinationsContract {
   void _interruptDestinationEdits(String error);
   bool _destinationHasPending(String target);
+  bool get _soloChangePending;
   Future<String?> _sendDestinationControl(
     DestinationControlVm control,
     double value, {
     List<DestinationControlVm>? guard,
+    void Function(DestinationControlVm)? onApplied,
   });
   void _pollDestinationEdits(double now);
   void _receiveDestinationResult(Map<String, dynamic> frame);
@@ -18,6 +20,13 @@ abstract interface class _AppStoreDestinationsContract {
 mixin _AppStoreDestinations on _AppStoreContext {
   int _destinationRequestSequence = 0;
   final Map<String, _DestinationEdit> _destinationEdits = {};
+
+  @override
+  DestinationControlVm? keyListenFor(String target, {required bool gate}) =>
+      engine.destinationControls.where((row) =>
+          row.target == target &&
+          row.id == (gate ? 'gate_key_listen' : 'comp_key_listen') &&
+          row.keyListen).singleOrNull;
 
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
@@ -46,6 +55,10 @@ mixin _AppStoreDestinations on _AppStoreContext {
               control.surface != 'clock_rate' &&
               control.surface != 'midi_setup' &&
               control.surface != 'mute_behavior' &&
+              control.surface != 'mute_group' &&
+              !control.keyListen &&
+              !control.exclusiveSolo &&
+              !control.guardedSolo &&
               !control.targetSolo &&
               !control.talkbackGesture) ||
           control.authority == 'verified') &&
@@ -57,7 +70,11 @@ mixin _AppStoreDestinations on _AppStoreContext {
     DestinationControlVm control,
     double value,
   ) {
-    if (!destinationControlIsCurrent(control)) {
+    if (control.surface == 'key_listen' ||
+        control.surface == 'exclusive_solo' ||
+        control.guardedSolo ||
+        control.surface == 'mute_group' ||
+        !destinationControlIsCurrent(control)) {
       return Future.value(
         'Connection or setting changed. Reopen this control.',
       );
@@ -97,14 +114,14 @@ mixin _AppStoreDestinations on _AppStoreContext {
     );
   }
 
+  @override
   Future<DestinationEditResult> setDestinationControlWithReceipt(
-    DestinationControlVm control,
-    double value,
-  ) async {
-    if (!destinationControlIsCurrent(control) || !control.talkbackGesture) {
+      DestinationControlVm control, double value) async {
+    if (!destinationControlIsCurrent(control) ||
+        (!control.talkbackGesture && !control.keyListen && !control.exclusiveSolo) ||
+        (control.exclusiveSolo && !_exclusiveSoloReady(control))) {
       return const DestinationEditResult(
-        'Talkback connection or access changed.',
-      );
+          'Connection or access changed.');
     }
     DestinationControlVm? applied;
     final error = await _sendDestinationControl(
@@ -119,18 +136,22 @@ mixin _AppStoreDestinations on _AppStoreContext {
       onApplied: (row) => applied = row,
     );
     return DestinationEditResult(
-      error ??
-          (applied == null
-              ? 'Talkback write has no independent ownership receipt; result uncertain.'
-              : null),
-      applied,
-    );
+        error ??
+            (applied == null
+                ? 'Change unconfirmed. Check the mixer.'
+                : null),
+        applied);
   }
 
   @override
   bool _destinationHasPending(String target) => _destinationEdits.values.any(
     (edit) => _outputScopesOverlap(edit.target.target, target),
   );
+
+  @override
+  bool get _soloChangePending =>
+      _destinationEdits.values.any(
+          (edit) => edit.target.exclusiveSolo || edit.target.guardedSolo);
 
   @override
   Future<String?> _sendDestinationControl(
@@ -240,23 +261,42 @@ mixin _AppStoreDestinations on _AppStoreContext {
     }
     for (final entry in _destinationEdits.entries.toList()) {
       final edit = entry.value;
+      // An external release exists only while the switch is on. Match its
+      // verified receipt against the persistent switch after the change.
+      if (edit.target.surface == 'solo_release' && edit.accepted) {
+        final receipt = edit.applied;
+        final current = engine.destinationControls.where((row) =>
+            row.surface == 'manual_solo' && row.guardedSolo &&
+            row.epoch == edit.target.epoch &&
+            row.target == edit.target.target &&
+            row.generation == edit.target.generation &&
+            row.authority == 'verified').singleOrNull;
+        if (receipt != null && current != null && now < edit.deadline) {
+          if (current.revision == receipt.revision &&
+              listEquals(current.members, receipt.members) &&
+              current.value == 0) {
+            _finishDestinationEdit(entry.key, null);
+            continue;
+          }
+          if (current.revision! > receipt.revision!) {
+            _finishDestinationEdit(entry.key, 'Solo changed elsewhere.');
+            continue;
+          }
+        }
+      }
       if (edit.onApplied != null &&
           edit.accepted &&
           edit.applied != null &&
-          engine.destinationControls.any(
-            (row) =>
-                row.epoch == edit.target.epoch &&
-                row.target == edit.target.target &&
-                row.id == edit.target.id &&
-                row.generation == edit.applied!.generation &&
-                row.authority == 'verified' &&
-                row.revision != null &&
-                row.revision! > edit.applied!.revision!,
-          )) {
-        _finishDestinationEdit(
-          entry.key,
-          'Talkback changed after readback; ownership not acquired. Current mixer state preserved.',
-        );
+          engine.destinationControls.any((row) =>
+              row.epoch == edit.target.epoch &&
+              row.target == edit.target.target &&
+              row.id == edit.target.id &&
+              row.generation == edit.applied!.generation &&
+              row.authority == 'verified' &&
+              row.revision != null &&
+              row.revision! > edit.applied!.revision!)) {
+        _finishDestinationEdit(entry.key,
+            'Setting changed elsewhere. Check the mixer.');
         continue;
       }
       if (now < edit.deadline &&
@@ -297,11 +337,17 @@ mixin _AppStoreDestinations on _AppStoreContext {
       final row = DestinationControlVm.fromJson(edit.target.epoch, rawApplied);
       if (row != null &&
           row.target == edit.target.target &&
+          row.surface == edit.target.surface &&
           row.id == edit.target.id &&
           row.generation == edit.target.generation &&
           row.revision != null &&
           row.revision != edit.target.revision &&
           row.talkbackGesture == edit.target.talkbackGesture &&
+          row.exclusiveSolo == edit.target.exclusiveSolo &&
+          row.guardedMuteGroup == edit.target.guardedMuteGroup &&
+          (!row.guardedMuteGroup || listEquals(row.members, edit.target.members)) &&
+          row.guardedSolo == edit.target.guardedSolo &&
+          (!row.guardedSolo || listEquals(row.members, edit.target.members)) &&
           row.authority == 'verified' &&
           row.value == edit.recalledValue) {
         edit.applied = row;

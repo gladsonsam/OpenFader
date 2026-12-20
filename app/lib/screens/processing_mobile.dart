@@ -8,7 +8,16 @@ class _PhoneNavPreview extends StatelessWidget {
   const _PhoneNavPreview(
       {required this.store, required this.tab, required this.active});
   @override
-  Widget build(BuildContext context) => tab == ChannelTab.eq
+  Widget build(BuildContext context) {
+    if (tab == ChannelTab.gate || tab == ChannelTab.comp) {
+      return ListenableBuilder(
+          listenable: store.reductionChanges,
+          builder: (context, _) => _preview(context));
+    }
+    return _preview(context);
+  }
+
+  Widget _preview(BuildContext context) => tab == ChannelTab.eq
       ? CustomPaint(
           size: Size.infinite,
           painter: _EqPreviewPainter(store.eq, ConsolePalette.of(context)))
@@ -18,9 +27,13 @@ class _PhoneNavPreview extends StatelessWidget {
               palette: ConsolePalette.of(context),
               tab: tab,
               active: active,
-              gain: store.preamp.gain,
-              phantom: store.preamp.phantom,
-              invert: store.preamp.invert,
+              gain: tab == ChannelTab.input ? _inputGainPosition(store) : null,
+              phantom: tab == ChannelTab.input
+                  ? _inputPhantomReading(store)
+                  : null,
+              invert: tab == ChannelTab.input && store.paramApplies('polarity')
+                  ? store.paramBool('polarity')
+                  : null,
               reduction: tab == ChannelTab.input
                   ? null
                   : store.grDb(
@@ -30,8 +43,9 @@ class _PhoneNavPreview extends StatelessWidget {
 class _PhoneOverviewPainter extends CustomPainter {
   final ConsolePalette palette;
   final ChannelTab tab;
-  final bool active, phantom, invert;
-  final double gain;
+  final bool active;
+  final bool? phantom, invert;
+  final double? gain;
   final double? reduction;
   const _PhoneOverviewPainter(
       {required this.palette,
@@ -71,18 +85,25 @@ class _PhoneOverviewPainter extends CustomPainter {
 
     final ink = active ? palette.accent : palette.textSecondary;
     if (tab == ChannelTab.input) {
-      box(const Rect.fromLTWH(6, 26, 138, 20), palette.chip,
-          edge: palette.lineCtl);
-      final fill = 10 + gain.clamp(0, 60) / 60 * 120;
-      box(Rect.fromLTWH(10, 31, fill, 10), palette.processingSelected,
-          edge: palette.accent, radius: 3);
-      box(Rect.fromLTWH((14 + fill).clamp(14, 130), 24, 9, 24), palette.panKnob,
-          radius: 3);
-      text('48V', const Offset(51, 85), 20,
-          phantom ? palette.phantom : palette.mutedText);
-      box(const Rect.fromLTWH(93, 68, 40, 34), palette.chip, radius: 10);
-      text('Ø', const Offset(113, 85), 22,
-          invert ? palette.accent : palette.mutedText);
+      if (gain case final position?) {
+        box(const Rect.fromLTWH(6, 26, 138, 20), palette.chip,
+            edge: palette.lineCtl);
+        final fill = 10 + position * 120;
+        box(Rect.fromLTWH(10, 31, fill, 10), palette.processingSelected,
+            edge: palette.accent, radius: 3);
+        box(Rect.fromLTWH((14 + fill).clamp(14, 130), 24, 9, 24),
+            palette.panKnob, radius: 3);
+      }
+      if (phantom case final on?) {
+        text('48V', const Offset(51, 85), 20,
+            on ? palette.phantom : palette.mutedText);
+      }
+      if (invert case final inverted?) {
+        final center = Offset(phantom == null ? 75 : 113, gain == null ? 60 : 85);
+        box(Rect.fromCenter(center: center, width: 40, height: 34),
+            palette.chip, radius: 10);
+        text('Ø', center, 22, inverted ? palette.accent : palette.mutedText);
+      }
     } else {
       final axis = Path()
         ..moveTo(12, 10)

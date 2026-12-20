@@ -62,9 +62,7 @@ class _LayersSection extends StatelessWidget {
                   ),
                 ),
                 subtitle: Text(
-                  '${mixerChannelCount(layer.channelKeys.length)}, '
-                  '${layer.effectiveStripsPerPage} per page'
-                  '${layer.deviceHint == null ? '' : ', ${layer.deviceHint}'}',
+                  layer.summaryFor(store.layerEndpoint),
                   style: TextStyle(
                     fontFamily: AppDesign.font,
                     fontSize: AppDesign.body,
@@ -86,11 +84,13 @@ class _LayersSection extends StatelessWidget {
                         switch (action) {
                           case 'edit':
                             await showMixerLayerEditor(context,
+                                catalog: store.layoutCatalog,
                                 layer: layer, channels: channels);
                           case 'rename':
                             await showMixerLayerRename(context, layer);
                           case 'duplicate':
-                            await duplicateMixerLayer(layer);
+                            await duplicateMixerLayer(layer,
+                                endpoint: store.layerEndpoint);
                           case 'delete':
                             await deleteMixerLayer(layer.id,
                                 activeSelection: activeKey,
@@ -128,6 +128,7 @@ class _LayersSection extends StatelessWidget {
                   await saveMixerLayer(layer);
                   if (context.mounted) {
                     await showMixerLayerEditor(context,
+                        catalog: store.layoutCatalog,
                         layer: layer, channels: channels);
                   }
                 }),

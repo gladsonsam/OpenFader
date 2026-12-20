@@ -14,6 +14,7 @@ pub(super) fn legacy_send_destination(
         _ => return None,
     };
     Some(SendDestination {
+        master_key: None,
         key: format!("{family}/{index:02}"),
         label: format!("{label} {index}"),
         stereo: false,

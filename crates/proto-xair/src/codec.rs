@@ -56,6 +56,13 @@ pub fn wire_to_log(w: f32, min: f32, max: f32, tag: &str, what: &str) -> anyhow:
     if !(0.0..=1.0).contains(&w) {
         anyhow::bail!("{tag} {what} wire value {w} outside 0..=1");
     }
+    // Preserve both endpoints exactly through a capture and validation.
+    if w == 0.0 {
+        return Ok(min);
+    }
+    if w == 1.0 {
+        return Ok(max);
+    }
     Ok(min * (w * (max / min).ln()).exp())
 }
 

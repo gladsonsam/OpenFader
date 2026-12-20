@@ -5,6 +5,7 @@ part of 'app_store.dart';
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStoreChannelContract {
   int get _channel;
+  void _selectProcessorStrip(int ch);
   set _focusCh(int? value);
   bool get locked;
 }
@@ -31,95 +32,25 @@ mixin _AppStoreChannel on _AppStoreContext {
       .where((row) => row.surface == 'input_insert' && row.target == stripKey));
 
   @override
-  ChannelInsertVm? get inputInsert {
-    final controls = inputInserts;
-    final enabled = controls
-        .where((control) =>
-            control.choices.length == 2 &&
-            control.choices.first.label.toLowerCase() == 'off' &&
-            control.choices.last.label.toLowerCase() == 'on')
-        .firstOrNull;
-    final source = controls
-        .where((control) =>
-            control.choices.length > 2 &&
-            control.choices.first.label.toLowerCase() == 'off')
-        .firstOrNull;
-    if (enabled == null ||
-        source == null ||
-        enabled.value == null ||
-        source.value == null) {
-      return null;
-    }
-    final editable = destinationControlIsCurrent(enabled) &&
-        destinationControlIsCurrent(source);
-    return ChannelInsertVm(
-        context: (
-          connectionEpoch,
-          controlAccessEpoch,
-          enabled.revision,
-          enabled.generation,
-          enabled.value,
-          source.revision,
-          source.generation,
-          source.value,
-        ),
-        label: enabled.value == enabled.choices.first.value
-            ? enabled.choices.first.label
-            : source.valueLabel ?? 'Unavailable',
-        choices: source.choices,
-        value: enabled.value == enabled.choices.first.value
-            ? source.choices.first.value
-            : source.value!,
-        editable: editable,
-        unavailableReason: editable ? null : 'Insert control unavailable');
-  }
-
-  @override
-  Future<String?> setInputInsert(ChannelInsertVm snapshot, double value) async {
-    var live = inputInsert;
-    if (live == null ||
-        !live.editable ||
-        live.context != snapshot.context ||
-        !live.choices.any((choice) => choice.value == value)) {
-      return 'Insert changed; reopen the control.';
-    }
-    var controls = inputInserts;
-    var enabled = controls
-        .where((control) =>
-            control.choices.length == 2 &&
-            control.choices.first.label.toLowerCase() == 'off' &&
-            control.choices.last.label.toLowerCase() == 'on')
-        .first;
-    var source = controls
-        .where((control) =>
-            control.choices.length > 2 &&
-            control.choices.first.label.toLowerCase() == 'off')
-        .first;
-    final off = value == live.choices.first.value;
-    if (off) return setDestinationControl(enabled, enabled.choices.first.value);
-    if (source.value != value) {
-      final error = await setDestinationControl(source, value);
-      if (error != null) return error;
-      controls = inputInserts;
-      enabled =
-          controls.where((control) => control.id == enabled.id).firstOrNull ??
-              enabled;
-      source =
-          controls.where((control) => control.id == source.id).firstOrNull ??
-              source;
-      if (source.value != value || !destinationControlIsCurrent(enabled)) {
-        return 'Insert source readback changed; reopen the control.';
-      }
-    }
-    return enabled.value == enabled.choices.last.value
-        ? null
-        : setDestinationControl(enabled, enabled.choices.last.value);
-  }
-
-  @override
   List<DestinationControlVm> get automixSettings =>
-      List.unmodifiable(engine.destinationControls
-          .where((row) => row.surface == 'automix_settings'));
+      paramApplies('automix_group')
+          ? List.unmodifiable(engine.destinationControls
+              .where((row) => row.surface == 'automix_settings'))
+          : const [];
+
+  @override
+  AutomixGainState get automixGainState {
+    final group = paramNum('automix_group');
+    final choices = automixGroupChoices(paramMetadata('automix_group'));
+    if (!paramApplies('automix_group') ||
+        ps.isPending(_maps, _channel, 'automix_group') ||
+        group == null ||
+        parameterStepIndex(choices, group) < 0) {
+      return AutomixGainState.unavailable;
+    }
+    return mixerProviderPolicy(engine.driver)
+        .automixGainState(group, automixSettings);
+  }
 
   // Current open channel index.
 
@@ -130,12 +61,18 @@ mixin _AppStoreChannel on _AppStoreContext {
   void openChannel(int ch) {
     final wasOutput = outputProcessingTarget != null;
     _outputProcessingTarget = null;
-    if (_channel == ch) {
-      if (wasOutput) notifyListeners();
-      return;
-    }
+    if (!wasOutput && _channel == ch) return;
+    _selectProcessorStrip(ch);
+    notifyListeners();
+  }
+
+  @override
+  void _selectProcessorStrip(int ch) {
+    if (_channel == ch) return;
+    _cancelEqGesture();
     _channel = ch;
     _syncSelectedChannelMeters();
+    _observeGain();
     engine.clearAudioSpectrum();
     engine.spectrum.clear();
     _spectrum.value = const [];
@@ -143,7 +80,6 @@ mixin _AppStoreChannel on _AppStoreContext {
     _clearAudioSpectrumPeaks();
     cmdFocus();
     _invalidateDerived(); // sends are channel-scoped (sendN_on)
-    notifyListeners();
   }
 
   @override
@@ -169,7 +105,13 @@ mixin _AppStoreChannel on _AppStoreContext {
   ValueNotifier<double> faderNote() => faderOf(_channel);
 
   @override
-  void setFaderDb(double db) => setFader(_channel, dbToPos(db));
+  Object? get channelFaderIdentity => _directFaderIdentity(_channel);
+
+  @override
+  void setFaderDb(double db) {
+    final position = _typedFaderPosition(db, faderNote().value);
+    if (position != null) setFader(_channel, position);
+  }
 
   @override
   List<double>? get faderEntryRange {
@@ -177,8 +119,10 @@ mixin _AppStoreChannel on _AppStoreContext {
     if (engine.driver == 'sim') return [-90, 10];
     final law = lawForDriver(engine.driver);
     if (law == null) return null;
+    final grid = _faderGrid;
+    final first = grid == null ? law.floorDb : law.toDb(1 / grid.intervals);
     return [
-      law.floorDb.clamp(-90, 10).toDouble(),
+      first.clamp(-90, 10).toDouble(),
       law.topDb.clamp(-90, 10).toDouble()
     ];
   }
@@ -252,6 +196,32 @@ mixin _AppStoreChannel on _AppStoreContext {
   bool paramApplies(String leaf) =>
       _stripParamApplies(_channel, _providerLeaf(engine, leaf));
 
+  /// Keep a drag across its own level echoes. Text entries and menus also
+  /// compare the exact reviewed values through linkedEditContext.
+  @override
+  Object? sendGestureContext(int slot) {
+    final scope = _inputScope(_channel, 'send${slot}_level');
+    if (scope == null) return null;
+    return (
+      engine.syncEpoch,
+      scope.members.join(','),
+      scope.fields.join(','),
+      scope.mode,
+      scope.route,
+      scope.generation,
+      scope.revision,
+    );
+  }
+
+  @override
+  ({Object context, bool paired})? linkedEditContext(String leaf) {
+    final field = _providerLeaf(engine, leaf);
+    if (field.startsWith('send')) return _sendEditContext(_channel, field);
+    final fields = _linkedEditFields(field);
+    if (fields == null) return null;
+    return _linkedEdit(_channel, field, fields)?.identity;
+  }
+
   @override
   String? localAccessMessage(String leaf) {
     final field = _providerLeaf(engine, leaf);
@@ -266,16 +236,41 @@ mixin _AppStoreChannel on _AppStoreContext {
   bool supports(String leaf) {
     final desk = _providerLeaf(engine, leaf);
     if (!paramApplies(leaf)) return false;
+    final stage = _inputStageLeaf(desk);
+    if (stage != null && _inputStage(_channel, desk, stage) == null) {
+      return false;
+    }
+    final fields = _linkedEditFields(desk);
+    if (fields != null && _linkedEdit(_channel, desk, fields) == null) {
+      return false;
+    }
+    if (outputProcessingTarget != null && desk.startsWith('eq')) {
+      final selector = outputEqSelector;
+      if (selector == null || selector.active == null ||
+          (desk != 'eq_on' && selector.active != OutputEqKind.parametric)) {
+        return false;
+      }
+    }
     if (mixerProviderPolicy(engine.driver).requiresRoutedPreamp &&
         (desk == 'gain' || desk == 'phantom')) {
       if ((desk == 'gain' ? preampGainAvailable : preampPhantomAvailable) !=
           true) {
         return false;
       }
+      final scope = preampScope;
+      if (scope != null &&
+          (!scope.editable ||
+              (desk == 'gain' ? scope.gain : scope.phantom) == null)) {
+        return false;
+      }
     }
     if (!_accessParamAllowed(_channel, desk) ||
         !engine.capsReady ||
         _presetEditingBlocked(_channel, desk)) {
+      return false;
+    }
+    if ((_MixSend.levelPattern.hasMatch(desk) || _sendProfile(_channel, desk) != null) &&
+        _nativeInputReady(_channel, desk) == false) {
       return false;
     }
     final presentation = paramMetadata(desk);
@@ -285,7 +280,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     }
     final sendPan = RegExp(r'^send([1-9]\d*)_pan$').firstMatch(desk);
     if (sendPan != null &&
-        !_sendDestinationIsStereoAux(int.parse(sendPan[1]!))) {
+        !_sendDestinationIsStereo(
+            paramMetadata('send${sendPan[1]}_level')?['destination'])) {
       return false;
     }
     final cutControl = RegExp(r'^eq([1-6])_(gain|q)$').firstMatch(desk);
@@ -326,15 +322,59 @@ mixin _AppStoreChannel on _AppStoreContext {
       };
 
   @override
+  void matchPreampGain(ChannelPreampScopeVm reviewed, double value) {
+    final policy = mixerProviderPolicy(engine.driver);
+    final approval = policy.gainMatchApproval;
+    final leaf = policy.preampStateLeaf;
+    final scope = preampScope;
+    if (scope == null || approval == null || leaf == null ||
+        !reviewed.editable || !scope.editable || !supports('gain') ||
+        reviewed.context != scope.context || reviewed.gain != scope.gain ||
+        scope.gain == null || !value.isFinite ||
+        !scope.gainMatch.any((row) => row.gain == value)) {
+      return;
+    }
+    final expected = _preampExpect(_channel);
+    if (expected['source'] != scope.source || expected[leaf] is! String) return;
+    // The selected input's current gain can still change its partners.
+    _send(Cmds.paramGuarded(_channel, 'gain', value, {
+      ...expected,
+      'gain': scope.gain!,
+      approval: true,
+    }));
+  }
+
+  @override
   void cmdParam(String leaf, Object value) {
     var desk = _providerLeaf(engine, leaf);
     if (desk == 'name') return; // Use the captured-target rename contract.
+    if (desk == 'gain' && preampScope?.gainMatch.isNotEmpty == true) return;
     if (!supports(desk)) return;
     if (value is num && !value.isFinite) return;
-    final choices = parameterChoices(paramMetadata(desk));
+    final metadata = paramMetadata(desk);
+    final requested = metadata?['step'] == null
+        ? value
+        : value is num
+            ? parameterStep(metadata)?.resolve(value.toDouble())
+            : null;
+    if (requested == null) return;
+    final automix = desk == 'automix_group' || desk == 'automix_weight';
+    final choices = desk == 'automix_group'
+        ? automixGroupChoices(metadata)
+        : parameterChoices(metadata);
+    if (desk == 'automix_group' && choices.isEmpty) return;
+    if (desk == 'automix_weight') {
+      final range = parameterRange(metadata);
+      if (range == null ||
+          requested is! num ||
+          requested < range.first ||
+          requested > range.last) {
+        return;
+      }
+    }
     if (choices.isNotEmpty &&
-        (value is! num ||
-            !choices.any((c) => (c.value - value).abs() < .0001))) {
+        (requested is! num ||
+            !choices.any((c) => (c.value - requested).abs() < .0001))) {
       return;
     }
     // DSP edits (including delayed ChannelWrites flushes) use the current
@@ -347,12 +387,23 @@ mixin _AppStoreChannel on _AppStoreContext {
           r'^(gate|comp)_(thr|range|att|hold|rel|ratio|knee|makeup|filter_freq|mix)$',
         ).hasMatch(desk);
     final range = isDspRange ? _editableRange(desk) : null;
-    if (isDspRange && (range == null || value is! num)) return;
+    if (isDspRange && (range == null || requested is! num)) return;
     var coerced = range == null
-        ? value
-        : (value as num).toDouble().clamp(range.first, range.last);
-    coerced = mixerProviderPolicy(engine.driver)
-        .quantizeParameter(desk, coerced);
+        ? requested
+        : (requested as num).toDouble().clamp(range.first, range.last);
+    if (metadata?['grid'] != null) {
+      final grid = ParameterGrid.fromMetadata(metadata);
+      if (grid == null || coerced is! num) return;
+      coerced = grid.snap(coerced.toDouble());
+    }
+    if (metadata?['detents'] != null) {
+      if (coerced is! num) return;
+      final detent = parameterDetent(metadata, coerced.toDouble());
+      if (detent == null) return;
+      coerced = detent;
+    }
+    coerced =
+        mixerProviderPolicy(engine.driver).quantizeParameter(desk, coerced);
     // Capture family authority before the coalescer can outlive this selection.
     final context = _paramOutputContext(_channel, desk);
     final canonicalChannel = _canonicalParamChannel(_channel, desk);
@@ -368,25 +419,97 @@ mixin _AppStoreChannel on _AppStoreContext {
         desk = field;
       }
     }
-    _maps.confirmed.putIfAbsent(ch, () => {});
-    ps.noteOptimistic(_maps, ch, desk, coerced, _nowMs());
-    final epoch = engine.session;
+    if ((_MixSend.levelPattern.hasMatch(desk) || _sendProfile(ch, desk) != null) &&
+        _writeNativeInput(ch, desk, coerced)) {
+      return;
+    }
+    if (_queueScopedSend(ch, desk, coerced)) {
+      _invalidateDerived();
+      if (_AppStorePoll._sendHotField.hasMatch(desk)) {
+        _syncSendParamNotes();
+      } else {
+        notifyListeners();
+      }
+      return;
+    }
+    final stage = _inputStageLeaf(desk);
+    if (stage != null) {
+      final scope = _inputStage(ch, desk, stage);
+      if (scope == null || coerced == scope.observed) return;
+      _send(Cmds.paramGuarded(
+          ch, desk, coerced, {stage: scope.guard, desk: scope.observed}));
+      return;
+    }
+    final fields = _linkedEditFields(desk);
+    if (fields != null) {
+      if (desk.startsWith('eq')) _cancelEqGesture();
+      final edit = _linkedEdit(ch, desk, fields);
+      if (edit == null || coerced == edit.observed) return;
+      _send(Cmds.paramGuarded(ch, desk, coerced, edit.expected));
+      return;
+    }
     final expected = desk == 'gain' || desk == 'phantom'
         ? _preampExpect(ch)
         : <String, Object>{};
+    if (desk == 'gain' || desk == 'phantom') {
+      final scope = preampScope;
+      if (scope != null) {
+        final observed = desk == 'gain' ? scope.gain : scope.phantom;
+        if (!scope.editable || observed == null || observed == coerced) return;
+        // One intentional release or confirmation. Never light 48 V or
+        // move another strip's gain based on an optimistic local echo.
+        _send(Cmds.paramGuarded(ch, desk, coerced, {...expected, desk: observed}));
+        return;
+      }
+    }
+    if (automix && paramApplies('automix_group')) {
+      final group = paramNum('automix_group');
+      final options = automixGroupChoices(paramMetadata('automix_group'));
+      if (group == null ||
+          parameterStepIndex(options, group) < 0 ||
+          ps.isPending(_maps, ch, 'automix_group')) {
+        return;
+      }
+      expected['automix_group'] = group;
+    }
+    Object automixContext() => (
+          stripKey,
+          controlAccessEpoch,
+          jsonEncode(paramMetadata(desk)),
+          jsonEncode(paramMetadata('automix_group')),
+        );
+    final captured = automix ? automixContext() : null;
+    final dynamics = dynamicsEditContext(desk, paramNum, paramBool);
+    final access = controlAccessEpoch;
+    final selectedEq = desk.startsWith('eq')
+        ? outputEqSelector?.control : null;
+    _maps.confirmed.putIfAbsent(ch, () => {});
+    ps.noteOptimistic(_maps, ch, desk, coerced, _nowMs());
+    final epoch = engine.session;
     _coalescer.offer('param:$ch:$desk', () {
       if (engine.session != epoch ||
           (context != null && !_outputEditCurrent(context))) {
         return;
       }
       if (_maps.pending[ps.pendingKey(ch, desk)]?.value != coerced) return;
-      if (expected.isNotEmpty &&
-          (engine.session != epoch ||
-              expected.entries.any(
-                (e) => ps.optimisticValue(_maps, ch, e.key) != e.value,
-              ))) {
+      if (!_accessParamAllowed(ch, desk) ||
+          (selectedEq != null && selectedEq != outputEqSelector?.control) ||
+          (automix && (captured != automixContext() || !supports(desk))) ||
+          (dynamics != null &&
+              (_channel != ch ||
+                  controlAccessEpoch != access ||
+                  !supports(desk) ||
+                  dynamics != dynamicsEditContext(desk, paramNum, paramBool))) ||
+          expected.entries.any((e) {
+            if (e.key == desk) return _maps.confirmed[ch]?[desk] != e.value;
+            return ps.optimisticValue(_maps, ch, e.key) != e.value;
+          })) {
         if (_maps.pending[ps.pendingKey(ch, desk)]?.value == coerced) {
           _maps.pending.remove(ps.pendingKey(ch, desk));
+          if (dynamics != null && _channel == ch) {
+            _invalidateDerived();
+            notifyListeners();
+          }
         }
         return;
       }
@@ -429,67 +552,6 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   void cmdUnlock() => _send(Cmds.unlock(_channel));
-
-  @override
-  void cmdSubgroupAssign(int g, bool on) {
-    if (!engine.connected ||
-        g < 0 ||
-        g >= subgroupCount ||
-        subgroupAssigned(g) == null) {
-      return;
-    }
-    final context = _captureOutputEdit(
-      'subgroup/${(g + 1).toString().padLeft(2, '0')}',
-      'assignment',
-    );
-    if (context == null) return;
-    final canonicalGroup = int.parse(context.target.split('/').last) - 1;
-    engine.subgroupAssign['$_channel:$canonicalGroup'] = on;
-    _send(
-      Cmds.subgroupAssign(
-        _channel,
-        canonicalGroup,
-        on,
-        relationship: context.relationship,
-      ),
-    );
-    _invalidateDerived();
-    notifyListeners();
-  }
-
-  @override
-  void cmdMuteGroupAssign(int g, bool on) {
-    if (!engine.connected ||
-        g < 0 ||
-        g >= muteGroupCount ||
-        muteGroupAssigned(g) == null) {
-      return;
-    }
-    engine.muteGroupAssign['$_channel:$g'] = on;
-    _send(Cmds.muteGroupAssign(_channel, g, on));
-    _invalidateDerived();
-    notifyListeners();
-  }
-
-  // Providers may declare a fixed stereo destination; other desks need a live link value.
-
-  bool _sendDestinationIsStereoAux(int slot) {
-    if (slot < 1) return false;
-    final destination = paramMetadata('send${slot}_level')?['destination'];
-    if (destination is Map && destination['stereo'] == true) {
-      return true;
-    }
-    for (final family in engine.topology) {
-      if (family['kind'] != 'bus') continue;
-      final first = family['first'];
-      final count = family['count'];
-      if (first is! num || count is! num || slot > count.toInt()) continue;
-      final destination = first.toInt() + slot - 1;
-      return engine.valueKnown(destination, 'link') &&
-          engine.params[destination]?['link'] == true;
-    }
-    return false;
-  }
 
   double? sendPan(int slot) {
     if (!supports('send${slot}_pan')) return null;
@@ -554,10 +616,6 @@ mixin _AppStoreChannel on _AppStoreContext {
   @override
   void setViewGroupAssigned(int group, bool on) =>
       cmdParam('view${group + 1}_assign', on);
-
-  @override
-  void setCompSoftKnee(bool soft) =>
-      cmdParam('comp_knee', mixerProviderPolicy(engine.driver).compKnee(soft));
 
   bool stripHasProcessor(int channel, ChannelTab tab) {
     final leaf = switch (tab) {
@@ -834,10 +892,6 @@ mixin _AppStoreChannel on _AppStoreContext {
       envelope: paramNum('${p}_env')?.toInt(),
       mix: paramNum('${p}_mix'),
       auto: paramBool('${p}_auto'),
-      softKnee: kind == DynKind.comp && paramNum('comp_knee') != null
-          ? mixerProviderPolicy(engine.driver)
-              .isSoftKnee(paramNum('comp_knee')!)
-          : null,
     );
   }
 
@@ -848,18 +902,12 @@ mixin _AppStoreChannel on _AppStoreContext {
   ChannelDynVm get comp => _dyn(DynKind.comp);
 
   List<int> get _sendSlots {
-    final family = _presetFamily(_channel);
-    final familyScopes = family?['params_scope'];
-    final kinds = familyScopes is List ? familyScopes : [family?['kind']];
     final slots = <int>[];
     final sourceKey = stripKey;
     for (final id in engine.supportedParams) {
       final match = RegExp(r'^send([1-9][0-9]*)_level$').firstMatch(id);
       if (match == null) continue;
-      final scopes = engine.parameterMetadata[id]?['scopes'];
-      if (scopes is List && scopes.isNotEmpty && !scopes.any(kinds.contains)) {
-        continue;
-      }
+      if (!paramApplies(id)) continue;
       final destination = paramMetadata(id)?['destination'];
       if (destination is Map &&
           destination['allow_self'] == false &&
@@ -871,12 +919,41 @@ mixin _AppStoreChannel on _AppStoreContext {
     return slots..sort();
   }
 
+  // A provider can report one shared send for both destination buses.
+  // Keep both rows if the second would hide an independent control.
+  Iterable<(int, String)> get _sendRows sync* {
+    final remaining = _sendSlots.toSet();
+    while (remaining.isNotEmpty) {
+      final slot = remaining.first;
+      remaining.remove(slot);
+      final field = 'send${slot}_level';
+      final scope = _sendProfile(_channel, field) == null
+          ? null
+          : _inputScope(_channel, field);
+      final name = _sendName(slot);
+      if (scope?.paired == true && scope!.fields.length == 2) {
+        final other = scope.fields.singleWhere((id) => id != field);
+        final peer = int.tryParse(_MixSend.levelPattern.firstMatch(other)?[1] ?? '');
+        if (peer != null && remaining.contains(peer) &&
+            !paramApplies('send${peer}_pan') &&
+            !paramApplies('send${peer}_on') &&
+            !engine.destinationControls.any((row) => row.sendSlot == peer)) {
+          remaining.remove(peer);
+          final next = _sendName(peer);
+          yield (slot, name == next ? '$name $slot–$peer' : '$name / $next');
+          continue;
+        }
+      }
+      yield (slot, name);
+    }
+  }
+
   @override
   List<ChannelSendVm> get sends {
     final cached = _sendsCache;
     if (cached != null) return cached;
     final built = List<ChannelSendVm>.unmodifiable([
-      for (final slot in _sendSlots)
+      for (final (slot, name) in _sendRows)
         ChannelSendVm(
           destinationControls: List.unmodifiable(
             engine.destinationControls.where(
@@ -884,7 +961,8 @@ mixin _AppStoreChannel on _AppStoreContext {
             ),
           ),
           slot: slot,
-          destName: _sendName(slot),
+          destName: name,
+          inactiveMode: _inactiveSendMode(slot),
           level: paramNum('send${slot}_level') == null
               ? double.nan
               : dbToPos(paramNum('send${slot}_level')!),
@@ -894,16 +972,32 @@ mixin _AppStoreChannel on _AppStoreContext {
           canMute: supports('send${slot}_on') || supports(_sendMuteLeaf(slot)),
           pan: sendPan(slot),
           tap: paramNum('send${slot}_tap')?.toInt(),
-          tapOptions: supports('send${slot}_tap')
+          tapOptions: paramApplies('send${slot}_tap')
               ? parameterChoices(paramMetadata('send${slot}_tap'))
-                    .map((c) => c.value.toInt())
-                    .toList()
               : const [],
+          grpon: _sendMembership(slot),
         ),
 
     ]);
     _sendsCache = built;
     return built;
+  }
+
+  // A denied edit can still have a verified group assignment. Retain its
+  // readout only when the provider says the membership control is visible.
+  bool? _sendMembership(int slot) {
+    final field = 'send${slot}_grpon';
+    if (supports(field)) return paramBool(field);
+    if (_sendProfile(_channel, field) == null ||
+        !paramApplies(field) ||
+        _presetVerifiedFields[_channel]?.contains(field) != true) {
+      return null;
+    }
+    final row = paramMetadata(field);
+    if (row == null || row['hidden'] == true || row['available'] == false) {
+      return null;
+    }
+    return paramBool(field);
   }
 
   String _sendMuteLeaf(int slot) {
@@ -921,7 +1015,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     }
     final destination = paramMetadata('send${slot}_level')?['destination'];
     if (destination is Map && destination['key'] is String) {
-      final key = destination['key'];
+      final key = destination['master_key'] ?? destination['key'];
       for (final strip in engine.strips) {
         if (strip.key == key && strip.name.isNotEmpty) return strip.name;
       }
@@ -1041,11 +1135,12 @@ mixin _AppStoreChannel on _AppStoreContext {
 
   @override
   void setSendLevel(int slot, double value) {
+    if (!_hasFaderLaw || !value.isFinite) return;
+    final field = 'send${slot}_level';
+    final range = _editableRange(field);
+    if (range == null) return;
     final db = posToDb(value.clamp(0.0, 1.0));
-    final floor =
-        (paramMetadata('send${slot}_level')?['min'] as num?)?.toDouble() ??
-            -90.0;
-    cmdParam('send${slot}_level', db.isFinite ? db : floor);
+    cmdParam(field, db.isFinite ? db.clamp(range.first, range.last) : range.first);
   }
 
   @override

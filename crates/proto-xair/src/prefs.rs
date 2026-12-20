@@ -116,6 +116,11 @@ pub(super) struct BoolRow {
     pub(super) pending: bool,
 }
 impl BoolRow {
+    /// The verified value while fresh and no write is pending.
+    pub(super) fn current(&self) -> Option<bool> {
+        self.value
+            .filter(|_| !self.pending && self.observed.is_some_and(|at| at.elapsed() <= FRESH))
+    }
     pub(super) fn invalidate(&mut self) {
         self.revision = self.revision.wrapping_add(1);
         self.value = None;
@@ -229,6 +234,22 @@ pub(super) const CLOCK_RATE: Toggle = Toggle {
     send_unchanged: true,
 };
 
+const USB_FULL: i32 = 0;
+const USB_FULL_REASON: &str = "USB 18 × 18 required";
+
+/// A return selector does not establish the available USB channels.
+/// The stereo interface mapping has no verified compensation profile.
+pub(super) async fn require_full_usb(session: &OscSession) -> anyhow::Result<OscMessage> {
+    let address = USB_INTERFACE.address;
+    let reply = session
+        .query_timeout(address, TIMEOUT)
+        .await
+        .map_err(|_| anyhow::anyhow!("Check USB interface mode"))?;
+    let mode = parse(&reply, address, 1).ok_or_else(|| anyhow::anyhow!("Check USB interface mode"))?;
+    anyhow::ensure!(mode == USB_FULL, USB_FULL_REASON);
+    Ok(reply)
+}
+
 /// One device-setup row; `value` maps the cached int to the row value.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn pref_row(
@@ -283,6 +304,16 @@ pub(super) fn pref_row(
 }
 
 impl XAirDriver {
+    pub fn gain_compensation_control(&self) -> openfader_core::gain_compensation::SourceControl {
+        openfader_core::gain_compensation::SourceControl {
+            target: "device_setup",
+            surface: USB_INTERFACE.surface,
+            id: USB_INTERFACE.id,
+            value: USB_FULL as f32,
+            reason: USB_FULL_REASON,
+        }
+    }
+
     pub(super) fn refresh_pref(&self, session: std::sync::Arc<OscSession>, address: &'static str) {
         if self.model != addrs::XAirModel::Xr18 {
             return;

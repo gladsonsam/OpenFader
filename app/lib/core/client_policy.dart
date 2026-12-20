@@ -1,0 +1,108 @@
+/// A private projection of the engine actor's current access. The host
+/// assigns this role. It is never persisted or sent back as a command.
+class ClientPolicy {
+  const ClientPolicy._(
+    this.role,
+    this.allowedStrips,
+    this.allowMain,
+    this.allowRename,
+    this.allowRecall,
+    this.allowFiles,
+    this.maxFader,
+  );
+
+  static const pending = ClientPolicy._(
+    '',
+    <int>{},
+    false,
+    false,
+    false,
+    false,
+    0,
+  );
+
+  final String role;
+  final Set<int>? allowedStrips;
+  final bool allowMain, allowRename, allowRecall, allowFiles;
+  final double maxFader;
+
+  /// Only an explicit null allow-list means all strips. An incomplete or
+  /// unrecognized projection must not grant permissions.
+  static ClientPolicy? read(Map<String, dynamic> frame) {
+    final role = frame['role'];
+    final strips = frame['allowed_strips'];
+    final cap = frame['max_fader'];
+    if (!const {'admin', 'engineer', 'musician'}.contains(role) ||
+        !frame.containsKey('allowed_strips') ||
+        strips != null &&
+            (strips is! List ||
+                strips.length > 65536 ||
+                strips.any((ch) => ch is! int || ch < 0 || ch > 65535)) ||
+        frame['allow_main'] is! bool ||
+        frame['allow_rename'] is! bool ||
+        frame['allow_recall'] is! bool ||
+        frame['allow_files'] is! bool ||
+        cap is! num ||
+        !cap.isFinite ||
+        cap < 0 ||
+        cap > 1) {
+      return pending;
+    }
+    final policy = ClientPolicy._(
+      role as String,
+      strips == null ? null : Set<int>.unmodifiable(strips.cast<int>()),
+      frame['allow_main'] as bool,
+      frame['allow_rename'] as bool,
+      frame['allow_recall'] as bool,
+      frame['allow_files'] as bool,
+      cap.toDouble(),
+    );
+    // Unrestricted admin and legacy connections share the normal hot path.
+    return policy.role == 'admin' &&
+            policy.allowedStrips == null &&
+            policy.allowMain &&
+            policy.allowRename &&
+            policy.allowRecall &&
+            policy.allowFiles &&
+            policy.maxFader == 1
+        ? null
+        : policy;
+  }
+
+  bool sameAs(ClientPolicy? other) =>
+      other != null &&
+      role == other.role &&
+      allowMain == other.allowMain &&
+      allowRename == other.allowRename &&
+      allowRecall == other.allowRecall &&
+      allowFiles == other.allowFiles &&
+      maxFader == other.maxFader &&
+      allowedStrips?.length == other.allowedStrips?.length &&
+      (allowedStrips == null ||
+          allowedStrips!.containsAll(other.allowedStrips!));
+
+  bool get waiting => role.isEmpty;
+
+  bool get allowsSharedChanges =>
+      (role == 'admin' || role == 'engineer') &&
+      allowedStrips == null &&
+      allowMain && allowRecall && allowRename && maxFader == 1;
+
+  bool allowsStrip(int ch) => allowedStrips?.contains(ch) ?? true;
+
+  bool allowsFader(Object? value) =>
+      value is num && value.isFinite && value >= 0 && value <= maxFader;
+
+  String get summary {
+    if (waiting) return 'Waiting for server permissions';
+    if (allowedStrips?.isEmpty == true && !allowMain && !allowRecall) {
+      return 'Server · Read only';
+    }
+    return [
+      'Server · ${role[0].toUpperCase()}${role.substring(1)}',
+      if (allowedStrips case final strips?)
+        '${strips.length} ${strips.length == 1 ? 'strip' : 'strips'}',
+      if (maxFader < 1) 'Fader cap ${(maxFader * 100).toStringAsFixed(1)}%',
+    ].join(' · ');
+  }
+}

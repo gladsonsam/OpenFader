@@ -17,7 +17,7 @@ class _AppearanceDetail extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (desktop != null) _DesktopBehavior(desktop: desktop!),
-        _DisplayPreferences(prefs: prefs, first: desktop == null),
+        _DisplayPreferences(store: store, prefs: prefs, first: desktop == null),
         _SurfaceSection(store: store, toast: toast),
         _StripLayoutSection(store: store),
         _LayersSection(store: store, toast: toast),
@@ -27,12 +27,19 @@ class _AppearanceDetail extends StatelessWidget {
 }
 
 class _DisplayPreferences extends StatelessWidget {
-  const _DisplayPreferences({required this.prefs, required this.first});
+  const _DisplayPreferences({
+    required this.store,
+    required this.prefs,
+    required this.first,
+  });
+  final SettingsStore store;
   final PrefsService prefs;
   final bool first;
 
   @override
-  Widget build(BuildContext context) => Column(
+  Widget build(BuildContext context) {
+    final soloScope = store.exclusiveSoloScope;
+    return Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       _Section(
@@ -139,7 +146,7 @@ class _DisplayPreferences extends StatelessWidget {
         ],
       ),
       _Section(
-        title: 'Touch controls',
+        title: 'Interaction',
         children: [
           _PrefRow(
             label: 'Larger fader touch targets',
@@ -151,10 +158,42 @@ class _DisplayPreferences extends StatelessWidget {
               },
             ),
           ),
+          _PrefRow(
+            label: 'Select on fader touch',
+            trailing: _Toggle(
+              label: 'Select on fader touch',
+              value: prefs.selectOnFaderTouch,
+              onChanged: prefs.setSelectOnFaderTouch,
+            ),
+          ),
+          _PrefRow(
+            label: 'Follow last solo',
+            trailing: _Toggle(
+              label: 'Follow last solo',
+              value: prefs.followLastSolo,
+              onChanged: prefs.setFollowLastSolo,
+            ),
+          ),
+          if (soloScope != null)
+            _PrefRow(
+              label: 'Exclusive solo',
+              desc: 'Unlinked inputs and returns on this mixer',
+              trailing: _Toggle(
+                label: 'Exclusive solo',
+                value: prefs.exclusiveSolo(soloScope),
+                onChanged: (v) async {
+                  if (store.exclusiveSoloScope != soloScope) {
+                    throw StateError('Mixer changed. Reopen this setting.');
+                  }
+                  await prefs.setExclusiveSolo(soloScope, v);
+                },
+              ),
+            ),
         ],
       ),
     ],
   );
+  }
 }
 
 class _DesktopBehavior extends StatefulWidget {

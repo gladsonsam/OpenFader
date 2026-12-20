@@ -2,7 +2,7 @@ part of 'app_store.dart';
 
 class _ChannelProcessingCopy {
   final String driver, family, domain, nativeDomain, name;
-  final ChannelNameTarget source;
+  final ChannelNameTarget? source;
   final int epoch;
   final Map<String, Object> values;
   _ChannelProcessingCopy(
@@ -21,11 +21,14 @@ class _ChannelProcessingPlan {
   final ChannelProcessingTarget target;
   final _ChannelProcessingCopy copy;
   final Map<String, dynamic> snapshot;
-  _ChannelProcessingPlan(this.target, this.copy, this.snapshot);
+  final List<String> changes;
+  final _ChannelPresetReview? preset;
+  _ChannelProcessingPlan(
+      this.target, this.copy, this.snapshot, this.changes, this.preset);
 }
 
 /// Composes the existing strict provider lane into one complete DSP block.
-/// No file library or per-processor clipboard state is involved.
+/// Named subsets and the live clipboard use the same review and write path.
 extension _ChannelClipboard on _AppStorePresets {
   List<String> _channelProcessingFields(ProcessorPresetTarget target) => [
         for (final field in engine.supportedParams)
@@ -62,6 +65,12 @@ extension _ChannelClipboard on _AppStorePresets {
       if (block != null && _presetFields(block).isNotEmpty) blocks.add(block);
     }
     if (blocks.isEmpty) return null;
+    final first = blocks.first;
+    if (_presetPairs[first] != null) {
+      _processingPairs[first] = _readPresetPair(
+        first.channel, first.kind, processing: true,
+      );
+    }
     return ChannelProcessingTarget(target, blocks);
   }
 
@@ -70,14 +79,14 @@ extension _ChannelClipboard on _AppStorePresets {
     bool paste = false,
   }) {
     if (!engine.channelProcessingGuard) {
-      return 'This provider does not advertise guarded channel DSP copy / paste. Use its supported processor libraries.';
+      return 'Processing copy unavailable on this mixer.';
     }
     if (target.identity.accessEpoch != controlAccessEpoch) {
       return 'Access changed. Reopen the channel popup.';
     }
     if (_channelRecall != null ||
         _presetRecalls.values.any(
-          (r) => r.target.channel == target.identity.channel,
+          (r) => r.tracks(target.identity.channel),
         )) {
       return 'Wait for channel processing to finish.';
     }
@@ -99,6 +108,21 @@ extension _ChannelClipboard on _AppStorePresets {
     final anchor = target.blocks.first;
     final fields = _channelProcessingFields(anchor);
     if (fields.isEmpty) return 'No channel processing fields were advertised.';
+    final reviewed = _processingPairs[anchor];
+    if (target.blocks.any((block) => _presetPairs[block] != null)) {
+      if (reviewed == null ||
+          !setEquals(reviewed.fields, fields.toSet()) ||
+          target.blocks.any((b) => _presetPairs[b]?.key != reviewed.key)) {
+        return 'Use individual presets for this linked pair.';
+      }
+      final current = _readPresetPair(anchor.channel, anchor.kind, processing: true);
+      if (current == null ||
+          current.context != reviewed.context ||
+          !setEquals(current.shared, reviewed.shared) ||
+          !setEquals(current.fields, reviewed.fields)) {
+        return 'Input pair changed. Reopen the channel.';
+      }
+    }
     final pair =
         engine.stereoPairs.where((p) => p.contains(anchor.channel)).firstOrNull;
     for (final field in fields) {
@@ -107,12 +131,15 @@ extension _ChannelClipboard on _AppStorePresets {
           return 'Channel processing or its partner is limited on this device.';
         }
       }
-      if (_maps.pending.containsKey(ps.pendingKey(anchor.channel, field))) {
-        return 'Wait for all channel processing changes to be confirmed.';
-      }
-      if (_presetVerifiedFields[anchor.channel]?.contains(field) != true ||
-          !ps.confirmedKnown(_maps, anchor.channel, field)) {
-        return 'Waiting for verified ${_presetSettingLabel(field)} readback. Open channel processing, then reopen this popup.';
+      for (final ch in [anchor.channel, if (reviewed != null) reviewed.channel]) {
+        if (ps.isPending(_maps, ch, field)) {
+          return 'Waiting for processing changes.';
+        }
+        if (ch == anchor.channel &&
+            (_presetVerifiedFields[ch]?.contains(field) != true ||
+                !ps.confirmedKnown(_maps, ch, field))) {
+          return 'Waiting for ${_presetSettingLabel(field)}. Open channel processing first.';
+        }
       }
     }
     if (paste) {
@@ -134,21 +161,16 @@ extension _ChannelClipboard on _AppStorePresets {
       target.blocks.first,
       _presetGeneration,
       processing: true,
+      pair: _processingPairs[target.blocks.first],
     );
     _channelRecall = recall;
-    _presetRecalls[(recall.target.channel, recall.target.kind)] = recall;
-    for (final field in _channelProcessingFields(recall.target)) {
-      _coalescer.cancel('param:${recall.target.channel}:$field');
-    }
-    _notifyPresetRecall();
+    _trackInputRecall(recall);
     return recall;
   }
 
   void _endChannelProcessing(_PresetRecall recall) {
-    final slot = (recall.target.channel, recall.target.kind);
-    if (identical(_presetRecalls[slot], recall)) _presetRecalls.remove(slot);
     if (identical(_channelRecall, recall)) _channelRecall = null;
-    if (!_presetDisposed) _notifyPresetRecall();
+    _endInputProcessor(recall);
   }
 
   Future<String?> _copyChannelProcessing(ChannelProcessingTarget target) async {
@@ -198,7 +220,8 @@ extension _ChannelClipboard on _AppStorePresets {
           .where((b) => processorPresetField(b.kind, entry.key))
           .firstOrNull;
       if (block != null) {
-        final error = _presetValueError(block, entry.key, entry.value);
+        final error =
+            _presetValueError(block, entry.key, entry.value, saved: values);
         if (error != null) throw StateError(error);
       } else if (!channelProcessingField(entry.key) ||
           engine.parameterMetadata[entry.key]?['kind'] != 'bool' ||
@@ -211,31 +234,90 @@ extension _ChannelClipboard on _AppStorePresets {
   }
 
   Future<ChannelProcessingPaste> _prepareChannelProcessingPaste(
-    ChannelProcessingTarget target,
-  ) async {
-    final error = _channelProcessingError(target, paste: true);
+    ChannelProcessingTarget target, {
+    _ChannelPresetReview? preset,
+  }) async {
+    final error = _channelProcessingError(target, paste: preset == null);
     if (error != null) throw StateError(error);
-    final copy = _channelClipboard!;
-    _validateChannelProcessingValues(target, copy.values);
+    final clipboard = preset == null ? _channelClipboard! : null;
+    if (clipboard != null) _validateChannelProcessingValues(target, clipboard.values);
     final recall = _beginChannelProcessing(target);
     try {
+      preset?.check();
       final snapshot = await _inputProcessorStep(recall);
       _validateInputSnapshot(recall.target, snapshot, processing: true);
+      final copy = clipboard ?? preset!.materialize(snapshot);
+      if (preset != null) _validateChannelProcessingValues(target, copy.values);
       if (copy.nativeDomain != jsonEncode(snapshot['domain'])) {
         throw StateError('Source and destination native DSP domains differ.');
       }
       final stale = _channelProcessingReady(target);
       if (stale != null) throw StateError(stale);
+      if (preset == null && !identical(copy, _channelClipboard)) {
+        throw StateError('Clipboard changed. Copy again.');
+      }
+      final current = {
+        for (final row in snapshot['rows'] as List)
+          row['id'] as String: row['value'] as Object,
+      };
+      // Compare the native values exactly. Slider echo tolerances can hide
+      // a real step, especially when a time control is near its lower end.
+      final changes = <String>[];
+      final policy = mixerProviderPolicy(copy.driver);
+      var inactive = false;
+      for (final entry in copy.values.entries) {
+        if (current[entry.key] == entry.value) continue;
+        if (policy.skipRecalledField(entry.key, copy.values)) {
+          inactive = true;
+        } else {
+          changes.add(entry.key);
+        }
+      }
+      int order(String f) => f.endsWith('_on') ? 4 : _presetFieldOrder(f);
+      changes.sort((a, b) {
+        final cmp = order(a).compareTo(order(b));
+        return cmp == 0 ? a.compareTo(b) : cmp;
+      });
+      String label(String key) => key.replaceAll('/', '').toUpperCase();
+      String channel(String name, String key) {
+        final tag = label(key);
+        return name.isEmpty || name == tag ? tag : '$tag · $name';
+      }
+      final pair = recall.pair;
+      final destination = label(recall.target.key);
+      final groups = <ProcessingChanges>[];
+      for (final shared in [true, false]) {
+        final rows = [
+          for (final field in changes)
+            if ((pair?.shared.contains(field) ?? false) == shared)
+              _describeChange(field, current, copy.values),
+        ];
+        if (rows.isEmpty) continue;
+        groups.add((
+          target: shared
+              ? '$destination + ${label(pair!.key)}'
+              : pair == null
+                  ? destination
+                  : '$destination only',
+          shared: shared,
+          rows: List<ProcessingChange>.unmodifiable(rows),
+        ));
+      }
       final proposal = ChannelProcessingPaste(
-        '${copy.name} (${copy.source.key})',
-        '${recall.target.name} (${recall.target.key})',
-        copy.values.length,
+        copy.source == null ? copy.name : channel(copy.name, copy.source!.key),
+        channel(recall.target.name, recall.target.key),
+        groups: groups,
+        inactive: inactive,
       );
-      _channelPlans[proposal] = _ChannelProcessingPlan(
-        target,
-        copy,
-        jsonDecode(jsonEncode(snapshot)) as Map<String, dynamic>,
-      );
+      if (changes.isNotEmpty) {
+        _channelPlans[proposal] = _ChannelProcessingPlan(
+          target,
+          copy,
+          jsonDecode(jsonEncode(snapshot)) as Map<String, dynamic>,
+          List.unmodifiable(changes),
+          preset,
+        );
+      }
       return proposal;
     } finally {
       _endChannelProcessing(recall);
@@ -243,8 +325,9 @@ extension _ChannelClipboard on _AppStorePresets {
   }
 
   void _cancelChannelProcessing() {
+    _channelPresetTicket++;
     _channelRecall?.stop(
-      'Channel processing cancelled. An in-flight setting may have changed; result uncertain. No further settings will be sent.',
+      'Stopped. Check the last setting.',
     );
   }
 
@@ -256,7 +339,6 @@ extension _ChannelClipboard on _AppStorePresets {
     var confirmed = 0, attempted = 0;
     final total = proposal.settings;
     _PresetRecall? recall;
-    final skipped = <String>[];
     try {
       if (plan == null) {
         throw StateError(
@@ -264,66 +346,64 @@ extension _ChannelClipboard on _AppStorePresets {
       }
       final target = plan.target;
       final copy = plan.copy;
+      final preset = plan.preset;
+      preset?.check();
       final ready = _channelProcessingError(target);
       if (ready != null) throw StateError(ready);
-      if (copy.driver != engine.driver ||
+      if ((preset == null && !identical(_channelClipboard, copy)) ||
+          copy.driver != engine.driver ||
           copy.family != target.blocks.first.family ||
           copy.domain != _channelProcessingDomain(target)) {
         throw StateError('Channel DSP domains changed. Copy again.');
       }
       _validateChannelProcessingValues(target, copy.values);
       recall = _beginChannelProcessing(target);
+      if (preset != null) {
+        await preset.recheckSaved();
+        preset.check();
+      }
       // Validate the exact destination captured BEFORE confirmation, including
       // every sibling/bypass revision and both link words, before any write.
       var snapshot = await _inputProcessorStep(recall, snapshot: plan.snapshot);
-      final fields = copy.values.keys.toList()
-        ..sort((a, b) {
-          final order = (a.endsWith('_on') ? 4 : _presetFieldOrder(a))
-              .compareTo(b.endsWith('_on') ? 4 : _presetFieldOrder(b));
-          return order == 0 ? a.compareTo(b) : order;
-        });
-      for (final field in fields) {
+      if (jsonEncode(snapshot) != jsonEncode(plan.snapshot)) {
+        throw StateError('Processing changed. Review again.');
+      }
+      for (final field in plan.changes) {
+        preset?.check();
+        if (preset == null && !identical(_channelClipboard, copy)) {
+          throw StateError('Clipboard changed. Copy again.');
+        }
         final error =
             _channelProcessingReady(target) ?? _presetRecallError(recall);
         if (error != null) throw StateError(error);
-        if (mixerProviderPolicy(copy.driver)
-            .skipRecalledField(field, copy.values)) {
-          skipped.add(field);
-          continue;
-        }
-        final row = (snapshot['rows'] as List).firstWhere(
-          (r) => r['id'] == field,
-        );
         final value = copy.values[field]!;
-        // These are captured provider values, not optimistic slider echoes.
-        // The UI echo tolerance can hide distinct native DSP values and must
-        // never turn a required write into a falsely verified unchanged row.
-        final unchanged = row['value'] == value;
-        if (!unchanged) attempted++;
+        final previous = snapshot;
+        attempted++;
         snapshot = await _inputProcessorStep(
           recall,
           snapshot: snapshot,
-          field: unchanged ? null : field,
-          value: unchanged ? null : value,
+          field: field,
+          value: value,
         );
         _validateInputSnapshot(recall.target, snapshot, processing: true);
+        preset?.verifyStep(previous, snapshot, field, value);
+        final row = (snapshot['rows'] as List).singleWhere((r) => r['id'] == field);
+        if (row['value'] != value) {
+          throw StateError('Mixer returned a different value.');
+        }
         confirmed++;
       }
+      preset?.check();
       final finalError =
           _channelProcessingReady(target) ?? _presetRecallError(recall);
       if (finalError != null) throw StateError(finalError);
-      return ProcessorPresetResult(
-        error: skipped.isEmpty
-            ? null
-            : 'Inactive shelf Q kept unchanged: ${skipped.join(', ')}. $confirmed of $total settings verified.',
-        confirmed: confirmed,
-        total: total,
-      );
+      return ProcessorPresetResult(error: null, confirmed: confirmed, total: total);
     } catch (error) {
+      final reason = error is StateError ? error.message : error.toString();
       return ProcessorPresetResult(
-        error:
-            '$error $attempted writes attempted; $confirmed of $total settings verified. '
-            'Remaining settings are unverified. No changes were rolled back; no reconnect replay.',
+        error: attempted == 0
+            ? reason
+            : '$reason $confirmed/$total changes verified. Check the mixer.',
         confirmed: confirmed,
         total: total,
       );

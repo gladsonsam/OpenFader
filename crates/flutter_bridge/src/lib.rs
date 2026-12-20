@@ -33,6 +33,7 @@ use openfader_engine::{ClientHandle, Engine};
 mod frb_generated; /* AUTO INJECTED BY flutter_rust_bridge. This line may not be accurate, and you can change it according to your needs. */
 
 pub mod api;
+mod local_midi;
 
 /// Fallback drain bound when Dart passes `cap == 0` (mirrors the bridge's
 /// `ENGINE_DRAIN_CAP`: one batch, overflow stays queued).
@@ -81,6 +82,7 @@ pub(crate) struct BridgeClient {
     pub(crate) pending_json: VecDeque<String>,
     // Output meters are JSON-only realtime telemetry, never reliable backlog.
     pub(crate) pending_output_json: Option<String>,
+    pub(crate) pending_automix_json: std::collections::BTreeMap<u16, String>,
 }
 
 impl BridgeClient {
@@ -90,6 +92,7 @@ impl BridgeClient {
             bin_seq: 0,
             pending_json: VecDeque::new(),
             pending_output_json: None,
+            pending_automix_json: Default::default(),
         }
     }
 }

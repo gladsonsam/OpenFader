@@ -19,8 +19,11 @@ class LocalLibraryStatus {
   final int revision;
   final String? error;
   final int? bytes;
-  const LocalLibraryStatus._(
-      this.mode, this.status, this.revision, this.error, this.bytes);
+  final bool moveNamed;
+  final bool deleteEmptyShow;
+  final bool guardedRecall;
+  const LocalLibraryStatus._(this.mode, this.status, this.revision, this.error,
+      this.bytes, this.moveNamed, this.deleteEmptyShow, this.guardedRecall);
 
   static LocalLibraryStatus? fromJson(Map<String, dynamic> frame) {
     final mode = _mode(frame['mode']);
@@ -39,8 +42,15 @@ class LocalLibraryStatus {
         (mode == LocalLibraryMode.memory && frame['bytes'] != null)) {
       return null;
     }
-    return LocalLibraryStatus._(mode, status, frame['revision'] as int,
-        frame['error'] as String?, frame['bytes'] as int?);
+    return LocalLibraryStatus._(
+        mode,
+        status,
+        frame['revision'] as int,
+        frame['error'] as String?,
+        frame['bytes'] as int?,
+        frame['move_named'] == true,
+        frame['delete_empty_show'] == true,
+        frame['guarded_recall'] == true);
   }
 
   @override
@@ -50,9 +60,89 @@ class LocalLibraryStatus {
       other.status == status &&
       other.revision == revision &&
       other.error == error &&
-      other.bytes == bytes;
+      other.bytes == bytes &&
+      other.moveNamed == moveNamed &&
+      other.deleteEmptyShow == deleteEmptyShow &&
+      other.guardedRecall == guardedRecall;
   @override
-  int get hashCode => Object.hash(mode, status, revision, error, bytes);
+  int get hashCode =>
+      Object.hash(mode, status, revision, error, bytes, moveNamed,
+          deleteEmptyShow, guardedRecall);
+}
+
+/// An exact local target. A named scene and a numbered snapshot may share
+/// the same name, and either can be replaced in another library revision.
+class LocalRecallTarget {
+  const LocalRecallTarget(this.revision, this.name, {this.number, this.show});
+  final int revision;
+  final String name;
+  final int? number;
+  final String? show;
+
+  Map<String, dynamic> toJson() => {
+        'revision': revision,
+        'name': name,
+        'number': ?number,
+        'show': ?show,
+      };
+
+  bool matches(Object? scene) =>
+      scene is Map &&
+      scene.length == 3 &&
+      scene['revision'] is int &&
+      scene['revision'] == revision &&
+      scene['name'] == name &&
+      (number != null
+          ? scene['number'] is int && scene['number'] == number
+          : show != null && scene['show'] == show);
+}
+
+enum LocalRecallStatus { success, partial, refused, unconfirmed }
+
+class LocalRecallResult {
+  const LocalRecallResult._(this.status, this.overrides, this.message);
+  const LocalRecallResult.refused(String reason)
+      : this._(LocalRecallStatus.refused, 0, reason);
+  const LocalRecallResult.unconfirmed()
+      : this._(LocalRecallStatus.unconfirmed, 0, null);
+
+  final LocalRecallStatus status;
+  final int overrides;
+  final String? message;
+
+  /// Only an exact terminal engine receipt can release a dispatched recall.
+  /// Timeout and loss of authority are local outcomes, never wire statuses.
+  static LocalRecallResult? fromJson(Map<String, dynamic> frame,
+      String requestId, String driver, int epoch, LocalRecallTarget target) {
+    final revision = frame['revision'];
+    final message = frame['message'];
+    final locks = frame['overrode_locks'];
+    if (frame['type'] != 'local_library_recall_result' ||
+        frame['request_id'] != requestId ||
+        frame['driver'] != driver ||
+        frame['epoch'] is! int ||
+        frame['epoch'] != epoch ||
+        !target.matches(frame['scene']) ||
+        !_unsigned(revision) ||
+        locks is! List ||
+        locks.any((n) => n is! int || n < 0 || n > 65535) ||
+        locks.toSet().length != locks.length) {
+      return null;
+    }
+    if (frame['status'] == 'success' && message == null &&
+        revision == target.revision) {
+      return LocalRecallResult._(LocalRecallStatus.success, locks.length, null);
+    }
+    if (message is! String || message.trim().isEmpty || locks.isNotEmpty) {
+      return null;
+    }
+    return switch (frame['status']) {
+      'partial' when revision == target.revision =>
+        LocalRecallResult._(LocalRecallStatus.partial, 0, message),
+      'refused' => LocalRecallResult.refused(message),
+      _ => null,
+    };
+  }
 }
 
 class LocalLibraryAction {
@@ -60,8 +150,11 @@ class LocalLibraryAction {
   final int? number;
   final String? show;
   final String? name;
+  final int? from;
+  final int? to;
+  final String? target;
   const LocalLibraryAction._(this.operation,
-      {this.number, this.show, this.name});
+      {this.number, this.show, this.name, this.from, this.to, this.target});
   factory LocalLibraryAction.save(int number, String name) =>
       LocalLibraryAction._numbered('save', number, name);
   factory LocalLibraryAction.rename(int number, String name) =>
@@ -80,12 +173,38 @@ class LocalLibraryAction {
       LocalLibraryAction._named('capture', show, name);
   factory LocalLibraryAction.deleteNamed(String show, String name) =>
       LocalLibraryAction._named('delete_named', show, name);
+  factory LocalLibraryAction.deleteEmptyShow(String show) {
+    if (show.trim().isEmpty || show.trim() != show) {
+      throw ArgumentError.value(show, 'show');
+    }
+    return LocalLibraryAction._('delete_empty_show', show: show);
+  }
   factory LocalLibraryAction._named(String op, String show, String name) {
     if (show.trim().isEmpty || name.trim().isEmpty) {
       throw ArgumentError('Empty show or scene name');
     }
     return LocalLibraryAction._(op, show: show, name: name);
   }
+
+  // UI indices are zero-based. Bind both endpoints to the displayed order.
+  factory LocalLibraryAction.moveNamed(
+      String show, List<String> order, int from, int to) {
+    RangeError.checkValidIndex(from, order);
+    RangeError.checkValidIndex(to, order);
+    if (show.trim().isEmpty ||
+        order[from].trim().isEmpty ||
+        order[to].trim().isEmpty ||
+        order[from] == order[to]) {
+      throw ArgumentError('Invalid scene move');
+    }
+    return LocalLibraryAction._('move_named',
+        show: show,
+        name: order[from],
+        from: from + 1,
+        to: to + 1,
+        target: order[to]);
+  }
+
   const LocalLibraryAction.reset() : this._('reset');
   static const operations = {
     'save',
@@ -94,6 +213,8 @@ class LocalLibraryAction {
     'clear_numbered',
     'capture',
     'delete_named',
+    'delete_empty_show',
+    'move_named',
     'reset'
   };
   Map<String, Object> toJson() => {
@@ -101,6 +222,9 @@ class LocalLibraryAction {
         'n': ?number,
         'show': ?show,
         'name': ?name,
+        'from': ?from,
+        'to': ?to,
+        'target': ?target,
       };
 }
 

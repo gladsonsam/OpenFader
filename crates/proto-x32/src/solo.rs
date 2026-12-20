@@ -313,7 +313,7 @@ async fn refresh_ids(
         set.spawn(async move {
             for index in &chunk {
                 if let Err(error) = refresh_solo_on(&session, generation, *index).await {
-                    eprintln!("x32: solo refresh {index:02} unavailable: {error:#}");
+                    openfader_core::diagnostic!("x32: solo refresh {index:02} unavailable: {error:#}");
                     invalidate_one(generation, *index);
                 }
             }

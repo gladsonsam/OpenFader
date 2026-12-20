@@ -5,15 +5,135 @@ class _InputTab extends StatelessWidget {
   final ValueChanged<ChannelFocus> onFocus;
   const _InputTab({required this.store, required this.onFocus});
 
+  Future<void> _matchGain(
+      BuildContext context, ChannelPreampScopeVm reviewed) async {
+    final strip = store.stripKey;
+    bool current() {
+      final live = store.preampScope;
+      return live != null && live.editable && live.context == reviewed.context &&
+          live.gain == reviewed.gain && store.stripKey == strip &&
+          store.supports('gain');
+    }
+
+    if (!current()) return;
+    // Several inputs can already agree. Offer each observed level once.
+    final sources = <double, List<String>>{};
+    for (final row in reviewed.gainMatch) {
+      (sources[row.gain] ??= []).add(row.source);
+    }
+    if (sources.length < 2) return;
+    double? chosen;
+    final result = await showConsoleDialog<double>(
+      context,
+      builder: (dialog) => StatefulBuilder(
+        builder: (context, setChoice) => ListenableBuilder(
+          listenable: store,
+          builder: (context, _) {
+            final p = ConsolePalette.of(context);
+            final valid = current();
+            return ConsoleDialog(
+              title: 'Match gain',
+              content: valid
+                  ? Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        ConsoleText(
+                          reviewed.consumers.join(' · '),
+                          role: ConsoleTextRole.body,
+                          tone: ConsoleTextTone.muted,
+                        ),
+                        const SizedBox(height: AppDesign.spaceMd),
+                        for (final row in sources.entries)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Semantics(
+                              selected: chosen == row.key,
+                              button: true,
+                              child: InkWell(
+                                onTap: () => setChoice(() => chosen = row.key),
+                                child: Container(
+                                  constraints: const BoxConstraints(
+                                    minHeight: AppDesign.touchTarget,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppDesign.spaceSm,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: row.key == chosen
+                                        ? p.processingSelected
+                                        : p.well,
+                                    borderRadius: AppDesign.radius,
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        chosen == row.key
+                                            ? Icons.radio_button_checked
+                                            : Icons.radio_button_unchecked,
+                                        size: 19,
+                                        color: row.key == chosen
+                                            ? p.accent
+                                            : p.text,
+                                      ),
+                                      const SizedBox(width: AppDesign.spaceSm),
+                                      Expanded(
+                                        child: ConsoleText(
+                                          row.value.join(', '),
+                                          role: ConsoleTextRole.controlLabel,
+                                        ),
+                                      ),
+                                      const SizedBox(width: AppDesign.spaceSm),
+                                      ConsoleText(
+                                        _gainDb(row.key),
+                                        role: ConsoleTextRole.controlLabel,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    )
+                  : const ConsoleText(
+                      'Gain changed. Review again.',
+                      role: ConsoleTextRole.body,
+                    ),
+              actions: consoleDialogActions(
+                dialog,
+                confirmLabel: chosen == null
+                    ? 'Apply'
+                    : 'Match ${_gainDb(chosen!)}',
+                onConfirm: valid && chosen != null
+                    ? () => Navigator.pop(dialog, chosen)
+                    : null,
+              ),
+            );
+          },
+        ),
+      ),
+    );
+    if (result != null && context.mounted && current()) {
+      store.matchPreampGain(reviewed, result);
+    }
+  }
+
+  static String _gainDb(double gain) =>
+      '${double.parse(gain.toStringAsPrecision(7))} dB';
+
   Future<void> _confirmPhantom(BuildContext context) async {
     final current = store.paramBool('phantom');
     if (!store.supports('phantom') || current == null) return;
     final sameStrip = _sameStrip(store);
     final name = store.displayName;
-    final target = _sourceContext(store);
+    final scope = store.preampScope;
+    Object sourceContext() =>
+        (_sourceContext(store), store.preampScope?.context);
+    final target = sourceContext();
     bool targetCurrent() =>
         sameStrip() &&
-        _sourceContext(store) == target &&
+        sourceContext() == target &&
         store.supports('phantom') &&
         store.paramBool('phantom') == current;
     final confirmed = await showConsoleDialog<bool>(
@@ -24,9 +144,11 @@ class _InputTab extends StatelessWidget {
           return ConsoleDialog(
             title: current ? 'Turn off 48V?' : 'Turn on 48V?',
             content: ConsoleText(
-              targetCurrent()
-                  ? '${current ? 'Disable' : 'Enable'} phantom power for $name?'
-                  : 'The channel, source, or connection changed. Reopen this confirmation.',
+              !targetCurrent()
+                  ? 'The channel, source, or connection changed. Reopen this confirmation.'
+                  : scope != null
+                      ? '${scope.source} · ${scope.consumers.join(', ')}'
+                      : '${current ? 'Disable' : 'Enable'} phantom power for $name?',
               role: ConsoleTextRole.controlLabel,
               tone: ConsoleTextTone.muted,
             ),
@@ -210,85 +332,6 @@ class _InputTab extends StatelessWidget {
     );
   }
 
-  Future<void> _editInsert(BuildContext context) async {
-    final snapshot = store.inputInsert;
-    if (snapshot == null || !snapshot.editable) return;
-    var sending = false;
-    String? error;
-    await showConsoleDialog<void>(
-      context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setLocalState) => ListenableBuilder(
-          listenable: store,
-          builder: (context, _) {
-            final current =
-                store.inputInsert?.context == snapshot.context &&
-                store.inputInsert?.editable == true;
-            return ConsoleDialog(
-              title: 'Insert',
-              content: SizedBox(
-                width: 420,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    CompactChoicePicker<DestinationChoiceVm>(
-                      choices: snapshot.choices,
-                      label: (option) => option.label,
-                      selected: (option) => option.value == snapshot.value,
-                      onSelected: current && !sending
-                          ? (option) async {
-                              if (option.value == snapshot.value) {
-                                return;
-                              }
-                              setLocalState(() {
-                                sending = true;
-                                error = null;
-                              });
-                              final result = await store.setInputInsert(
-                                snapshot,
-                                option.value,
-                              );
-                              if (!dialogContext.mounted) return;
-                              if (result == null) {
-                                Navigator.pop(dialogContext);
-                              } else {
-                                setLocalState(() {
-                                  sending = false;
-                                  error = result;
-                                });
-                              }
-                            }
-                          : null,
-                    ),
-                    if (!current)
-                      const Text(
-                        'The channel or connection changed. Reopen this control.',
-                      ),
-                    if (sending) const LinearProgressIndicator(),
-                    if (error != null) ...[
-                      const SizedBox(height: 8),
-                      Text(error!),
-                    ],
-                  ],
-                ),
-              ),
-              actions: [
-                ConsoleButton(
-                  variant: ConsoleButtonVariant.quiet,
-                  size: ConsoleButtonSize.regular,
-                  onPressed: sending
-                      ? null
-                      : () => Navigator.pop(dialogContext),
-                  label: 'Cancel',
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
@@ -319,8 +362,33 @@ class _InputTab extends StatelessWidget {
       ),
     );
     final pre = store.preamp;
+    final polarity = store.inputStageContext('polarity');
+    void invert() {
+      if (polarity == store.inputStageContext('polarity') &&
+          store.preamp.invert == pre.invert) {
+        store.toggleInvert();
+      }
+    }
+
+    final preampScope = store.preampScope;
+    final phantom = _inputPhantomReading(store);
+    final phantomReason = store.localAccessMessage('phantom') ??
+        (store.preampPhantomAvailable == false
+            ? preampScope?.linked == true
+                ? '48V read-only on linked inputs'
+                : '48V unavailable for this source'
+            : null);
+    final trimLabel = store.paramMetadata('trim')?['label'];
+    final pair = preampScope?.gainPair;
+    final gainLabel = pair != null
+        ? 'Gain · ${preampScope!.source} + $pair'
+        : (preampScope?.consumers.length ?? 0) > 1
+            ? 'Gain · ${preampScope!.consumers.length} channels'
+            : 'Gain';
+    final hasReturnTrim = store.paramApplies('provider:return_trim');
     final hasSource =
         store.inputSource != null ||
+        hasReturnTrim ||
         const [
           'source',
           'source_a',
@@ -347,14 +415,14 @@ class _InputTab extends StatelessWidget {
         store.hasDelay || store.paramApplies('delay_ms') || hasInsert;
     final hasAssignments =
         store.supports('automix_group') ||
+        store.paramApplies('automix_group') ||
+        store.paramApplies('automix_weight') ||
+        store.paramApplies('provider:automix_gain') ||
         store.paramApplies('lr_assign') ||
         store.subgroupCount > 0 ||
         store.dcaCount > 0 ||
         store.muteGroupCount > 0 ||
-        store.viewGroupCount > 0 ||
-        store.automixSettings.isNotEmpty ||
-        store.paramApplies('automix_weight') ||
-        store.paramApplies('provider:automix_gain');
+        store.viewGroupCount > 0;
 
     Widget onOffRow(String leaf, String label) {
       final on = store.paramBool(leaf) == true;
@@ -427,6 +495,18 @@ class _InputTab extends StatelessWidget {
                   : null,
             ),
           ),
+        if (hasReturnTrim) ...[
+          const SizedBox(height: 10),
+          _InputPreampControl(
+            store: store,
+            leaf: 'provider:return_trim',
+            label:
+                store.paramMetadata('provider:return_trim')?['label']
+                    as String? ??
+                'Return trim',
+            onFocus: onFocus,
+          ),
+        ],
         if (store.paramApplies('provider:input_mode')) ...[
           const SizedBox(height: 10),
           if (store.sourceMode?.editable == true)
@@ -452,19 +532,19 @@ class _InputTab extends StatelessWidget {
     Widget phantomKey(BuildContext context) => SizedBox(
       width: 72,
       child: Tooltip(
-        message: store.preampPhantomAvailable == false
-            ? '48V unavailable for this source'
-            : pre.phantom
-            ? '48V on'
-            : '48V off',
+        message:
+            phantomReason ??
+            (phantom == null
+                ? 'Waiting for 48V'
+                : phantom
+                ? '48V on'
+                : '48V off'),
         child: _ProcessingButton(
           label: '48V',
-          active: pre.phantom,
-          semanticsLabel: store.preampPhantomAvailable == false
-              ? '48V unavailable for this source'
-              : pre.phantom
-              ? 'Turn off 48V'
-              : 'Turn on 48V',
+          active: phantom == true,
+          semanticsLabel:
+              phantomReason ??
+              (phantom == true ? 'Turn off 48V' : 'Turn on 48V'),
           onTap: store.supports('phantom')
               ? () => _confirmPhantom(context)
               : null,
@@ -472,16 +552,57 @@ class _InputTab extends StatelessWidget {
       ),
     );
 
+    final compensation = store.gainCompensation;
+    final compensationField = compensation?.gainInputField;
+    final input = (
+      store.connectionEpoch,
+      store.controlAccessEpoch,
+      store.stripKey,
+    );
+    final compensate = compensation == null || compensationField == null
+        ? null
+        : IconButton(
+            tooltip: 'Gain compensation',
+            icon: const Icon(Icons.balance_outlined, size: 21),
+            onPressed: () {
+              if (input !=
+                      (
+                        store.connectionEpoch,
+                        store.controlAccessEpoch,
+                        store.stripKey,
+                      ) ||
+                  compensation.gainInputField != compensationField) {
+                return;
+              }
+              _reviewGain(context, compensation, store.displayName);
+            },
+          );
+
     final preampControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (store.paramApplies('gain')) ...[
-          _InputPreampControl(
-            store: store,
-            leaf: 'gain',
-            label: 'Gain',
-            onFocus: onFocus,
-          ),
+          if (preampScope != null && preampScope.gainMatch.isNotEmpty)
+            _ProcessingButton(
+              label: 'Match gain',
+              detail:
+                  store.localAccessMessage('gain') ??
+                  (!preampScope.editable || !store.supports('gain')
+                      ? 'Gain unavailable'
+                      : '${preampScope.gainMatch.length} preamps · '
+                            '${preampScope.consumers.join(' · ')}'),
+              onTap: preampScope.editable && store.supports('gain')
+                  ? () => _matchGain(context, preampScope)
+                  : null,
+            )
+          else
+            _InputPreampControl(
+              store: store,
+              leaf: 'gain',
+              label: gainLabel,
+              onFocus: onFocus,
+              trailing: compensationField == 'gain' ? compensate : null,
+            ),
           const SizedBox(height: 8),
         ],
         if (store.paramApplies('trim')) ...[
@@ -492,11 +613,14 @@ class _InputTab extends StatelessWidget {
               final phantom = store.paramApplies('phantom')
                   ? phantomKey(context)
                   : null;
-              final polarity = _ProcessingButton(
-                label: 'Ø',
-                active: pre.invert,
-                semanticsLabel: 'Invert polarity',
-                onTap: store.supports('polarity') ? store.toggleInvert : null,
+              final polarityKey = KeyedSubtree(
+                key: ValueKey(polarity),
+                child: _ProcessingButton(
+                  label: 'Ø',
+                  active: pre.invert,
+                  semanticsLabel: 'Invert polarity',
+                  onTap: store.supports('polarity') ? invert : null,
+                ),
               );
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -504,18 +628,25 @@ class _InputTab extends StatelessWidget {
                   _InputPreampControl(
                     store: store,
                     leaf: 'trim',
-                    label: 'Trim',
+                    label:
+                        trimLabel is String &&
+                            trimLabel.isNotEmpty &&
+                            trimLabel != 'trim'
+                        ? trimLabel
+                        : 'Trim',
                     onFocus: onFocus,
-                    trailing: phantom == null || wrap
-                        ? polarity
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              polarity,
-                              const SizedBox(width: AppDesign.spaceSm),
-                              phantom,
-                            ],
-                          ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (compensationField == 'trim' && compensate != null)
+                          compensate,
+                        polarityKey,
+                        if (phantom != null && !wrap) ...[
+                          const SizedBox(width: AppDesign.spaceSm),
+                          phantom,
+                        ],
+                      ],
+                    ),
                   ),
                   if (phantom != null && wrap) ...[
                     const SizedBox(height: AppDesign.spaceSm),
@@ -533,7 +664,7 @@ class _InputTab extends StatelessWidget {
             active: pre.invert,
             enabled: store.supports('polarity'),
             buttonLabel: 'Ø',
-            onTap: store.toggleInvert,
+            onTap: invert,
           ),
           const SizedBox(height: 8),
         ],
@@ -584,44 +715,15 @@ class _InputTab extends StatelessWidget {
           ),
           const SizedBox(height: 12),
         ],
-        if (store.inputInsert != null)
-          _ProcessingButton(
-            label: 'Insert',
-            detail: store.inputInsert!.editable
-                ? store.inputInsert!.label
-                : store.inputInsert!.unavailableReason ??
-                      store.inputInsert!.label,
-            onTap: store.inputInsert!.editable
-                ? () => _editInsert(context)
-                : null,
-          )
-        else if (store.inputInserts.isNotEmpty)
-          for (var i = 0; i < store.inputInserts.length; i++) ...[
-            if (i > 0) const SizedBox(height: 8),
-            Builder(
-              builder: (context) {
-                final control = store.inputInserts[i];
-                return _ProcessingButton(
-                  label: control.label,
-                  detail: control.valueLabel,
-                  onTap:
-                      control.available &&
-                          store.destinationControlIsCurrent(control)
-                      ? () => showConsoleDialog<void>(
-                          context,
-                          builder: (_) => DestinationControlEditor(
-                            changes: store,
-                            accessEpoch: () => store.controlAccessEpoch,
-                            isCurrent: store.destinationControlIsCurrent,
-                            apply: store.setDestinationControl,
-                            control: control,
-                          ),
-                        )
-                      : null,
-                );
-              },
-            ),
-          ],
+        if (store.inputInserts.isNotEmpty)
+          _InsertRow(
+            key: ValueKey((
+              store.connectionEpoch,
+              store.controlAccessEpoch,
+              store.stripKey,
+            )),
+            store: store,
+          ),
         // Provider-labelled simple insert controls supplement the richer surface.
         if (store.inputInserts.isEmpty && store.paramApplies('insert_on')) ...[
           onOffRow('insert_on', 'Insert'),
@@ -677,11 +779,7 @@ class _InputTab extends StatelessWidget {
         if (hasAssignments)
           _InputSection(
             title: 'Assignments & automix',
-            child: _InputAssignments(
-              store: store,
-              wide: wide,
-              onFocus: onFocus,
-            ),
+            child: _InputAssignments(store: store, onFocus: onFocus),
           ),
       ],
     );
@@ -748,6 +846,130 @@ class _InputTab extends StatelessWidget {
         ),
       ],
     );
+  }
+}
+
+/// Picking a processor must never enable it. The switch can include another
+/// strip even when the selector applies only to this strip.
+class _InsertRow extends StatefulWidget {
+  const _InsertRow({super.key, required this.store});
+  final ChannelStore store;
+
+  @override
+  State<_InsertRow> createState() => _InsertRowState();
+}
+
+class _InsertRowState extends State<_InsertRow> {
+  bool _pending = false;
+  String? _error;
+
+  bool _current(DestinationControlVm row) =>
+      mounted &&
+      !_pending &&
+      row.available &&
+      widget.store.inputInserts.contains(row) &&
+      widget.store.destinationControlIsCurrent(row);
+
+  Future<void> _switch(DestinationControlVm row) async {
+    if (!_current(row) || !row.insertPower || row.authority != 'verified') {
+      return;
+    }
+    setState(() {
+      _pending = true;
+      _error = null;
+    });
+    final error =
+        await widget.store.setDestinationControl(row, row.value == 1 ? 0 : 1);
+    if (!mounted) return;
+    setState(() {
+      _pending = false;
+      _error = error;
+    });
+  }
+
+  void _choose(DestinationControlVm row) {
+    if (!_current(row)) return;
+    final store = widget.store;
+    setState(() => _error = null);
+    showDialog<void>(
+        animationStyle: AnimationStyle.noAnimation,
+        context: context,
+        builder: (_) => DestinationControlEditor(
+            quickChoice: true,
+            changes: store,
+            accessEpoch: () => store.controlAccessEpoch,
+            isCurrent: (r) => mounted && widget.store == store && _current(r),
+            apply: store.setDestinationControl,
+            control: row));
+  }
+
+  Widget _picker(DestinationControlVm row, {bool compact = false}) {
+    final enabled = _current(row);
+    final detail = row.valueLabel ?? 'Unavailable';
+    final action = enabled ? () => _choose(row) : null;
+    return Semantics(
+        button: true,
+        enabled: enabled,
+        excludeSemantics: true,
+        label: row.label,
+        value: detail,
+        onTap: action,
+        child: _ProcessingButton(
+            label: compact ? 'Insert' : row.label,
+            detail: detail,
+            onTap: action));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final rows = widget.store.inputInserts;
+    final source = rows.where((r) => r.insertSource).singleOrNull;
+    final power = rows.where((r) => r.insertPower).singleOrNull;
+    if (rows.length != 2 ||
+        source == null ||
+        power == null ||
+        power.target != source.target) {
+      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        for (var i = 0; i < rows.length; i++) ...[
+          if (i > 0) const SizedBox(height: 8),
+          _picker(rows[i]),
+        ],
+      ]);
+    }
+    final palette = ConsolePalette.of(context);
+    final verified = power.authority == 'verified' && power.available;
+    final enabled = verified && _current(power);
+    final active = power.value == 1;
+    final change = enabled ? () => _switch(power) : null;
+    final label = !verified
+        ? '${power.label} unavailable'
+        : active
+            ? 'Bypass ${power.label}'
+            : 'Enable ${power.label}';
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: _picker(source, compact: true)),
+        const SizedBox(width: 6),
+        if (power.members.length > 1) const _LinkedEditIcon(),
+        Semantics(
+            label: label,
+            excludeSemantics: true,
+            enabled: enabled,
+            toggled: verified ? active : null,
+            onTap: change,
+            child: IconButton(
+                tooltip: label,
+                onPressed: change,
+                color: active ? palette.accent : palette.textSecondary,
+                icon: _pending
+                    ? const SizedBox.square(
+                        dimension: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2))
+                    : Icon(verified ? Icons.power_settings_new : Icons.sync))),
+      ]),
+      if (_error != null)
+        Text(_error!, style: AppDesign.type(13, color: palette.meterAmber)),
+    ]);
   }
 }
 
@@ -996,9 +1218,19 @@ class _InputPreampControl extends StatelessWidget {
     final range = _inputRange(metadata);
     final value = store.paramNum(leaf);
     final unit = metadata?['unit'] as String? ?? '';
+    final increment = parameterStep(metadata);
+    final scope = leaf == 'gain' ? store.preampScope : null;
+    final stage = store.inputStageContext(leaf);
+    final missingStep = increment == null &&
+        (metadata?['step'] != null || leaf == 'provider:return_trim');
     String readout(double v) =>
-        '${v.toStringAsFixed(1)}${unit.isEmpty ? '' : ' $unit'}';
-    final enabled = store.supports(leaf) && value != null && range != null;
+        '${v.toStringAsFixed(increment?.decimals ?? 1)}${unit.isEmpty ? '' : ' $unit'}';
+    final enabled =
+        store.supports(leaf) &&
+        value != null &&
+        value.isFinite &&
+        range != null &&
+        !missingStep;
     final text =
         store.localAccessMessage(leaf) ??
         (!store.capabilitiesReady
@@ -1007,22 +1239,41 @@ class _InputPreampControl extends StatelessWidget {
             ? 'Unavailable for this source'
             : metadata == null
             ? 'Not supported'
-            : value == null || !store.supports(leaf)
+            : value == null || !value.isFinite || !store.supports(leaf)
             ? 'Loading…'
-            : range == null
+            : range == null || missingStep
             ? '${readout(value)}, range unavailable'
             : readout(value));
     void focusPreamp() {
       if (!enabled) return;
       onFocus(
-        _parameterFocus(store, leaf, section, label, () {
-          final live = store.paramNum(leaf);
-          return live == null ? 'Loading…' : readout(live);
-        }, (v) => store.setPreamp(leaf, v)),
+        _parameterFocus(
+          store,
+          leaf,
+          section,
+          label,
+          () {
+            final live = store.paramNum(leaf);
+            return live == null ? 'Loading…' : readout(live);
+          },
+          (v) => store.setPreamp(leaf, v),
+          increment: increment,
+        ),
       );
     }
 
     return ConsoleSlider(
+      // Captured linked-stage and preamp scope bind a drag to what was shown.
+      key: ValueKey((
+        store.connectionEpoch,
+        store.controlAccessEpoch,
+        store.stripKey,
+        scope?.context,
+        scope?.gain,
+        stage,
+        leaf,
+        increment,
+      )),
       label: label,
       compact: true,
       inline: inlineLabel,
@@ -1030,7 +1281,7 @@ class _InputPreampControl extends StatelessWidget {
       color: leaf == 'gain' ? palette.mute : palette.success,
       fillFromStart: true,
       solidFill: true,
-      value: value ?? range?.min ?? 0,
+      value: value != null && value.isFinite ? value : range?.min ?? 0,
       resetValue: range == null
           ? null
           : numericResetValue(
@@ -1044,7 +1295,13 @@ class _InputPreampControl extends StatelessWidget {
       enabled: enabled,
       onFocus: enabled ? focusPreamp : null,
       onChanged: (v) {
-        store.setPreamp(leaf, v);
+        if (stage != store.inputStageContext(leaf)) return;
+        if (scope != null &&
+            (scope.context != store.preampScope?.context ||
+                scope.gain != store.preampScope?.gain)) {
+          return;
+        }
+        store.setPreamp(leaf, increment?.snap(v) ?? v);
         focusPreamp();
       },
       trailing: trailing,

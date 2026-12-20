@@ -64,7 +64,16 @@ class ProcessorPresetTarget {
   /// DSP block this target addresses.
   final ProcessorPresetKind kind;
 
+  /// Only the shared settings follow the stereo partner.
+  final String? pairCue;
+  String get recallDestination {
+    final cue = pairCue;
+    if (cue == null) return name;
+    return cue.startsWith('$name + ') ? cue : '$cue · $name';
+  }
+
   const ProcessorPresetTarget({
+    this.pairCue,
     required this.session,
     required this.channel,
     required this.key,
@@ -226,6 +235,36 @@ class ProcessorPreset {
       };
 }
 
+/// One read-only comparison. The store retains the exact source and mixer
+/// guard privately. Only this proposal can approve those changes once.
+class ProcessorPresetReview {
+  final String destination;
+  final String summary;
+  final int changes;
+  final bool inactive;
+
+  ProcessorPresetReview({
+    required this.destination,
+    required this.summary,
+    required this.changes,
+    required this.inactive,
+  });
+
+  String get message {
+    final kept = inactive ? 'Bypass and inactive Q' : 'Bypass';
+    return '$destination\n$summary · $kept unchanged.';
+  }
+
+  String get status {
+    final result = switch (changes) {
+      0 => 'No changes',
+      1 => '1 change verified',
+      _ => '$changes changes verified',
+    };
+    return inactive ? '$result · Inactive Q unchanged' : result;
+  }
+}
+
 /// Recall outcome for the UI.
 class ProcessorPresetResult {
   final String? error;
@@ -264,11 +303,13 @@ abstract class ProcessorPresetStore implements Listenable {
     String name,
   );
 
-  /// Recall preset [id] onto [target]; only live-capped fields are written.
-  Future<ProcessorPresetResult> recallProcessorPreset(
+  /// Compare the selected device preset with a fresh read-only capture.
+  Future<ProcessorPresetReview> prepareProcessorPreset(
     ProcessorPresetTarget target,
-    String id,
+    ProcessorPreset preset,
   );
+
+  Future<ProcessorPresetResult> applyProcessorPreset(ProcessorPresetReview review);
 
   /// Rename preset [id] in scope.
   Future<String?> renameProcessorPreset(
@@ -303,7 +344,7 @@ abstract class InputProcessorPresetStore implements ProcessorPresetStore {
   });
   String? processorPasteError(ProcessorPresetTarget target);
   String? copyInputProcessor(ProcessorPresetTarget target);
-  Future<ProcessorPresetResult> pasteInputProcessor(
+  Future<ProcessorPresetReview> prepareInputPaste(
     ProcessorPresetTarget target,
   );
 }
@@ -433,8 +474,14 @@ Set<String> processorPresetFields(ProcessorPresetKind kind) {
         'lpf_slope',
       },
     ProcessorPresetKind.outputGeq => {
+        'eq_mode',
         'geq_master_gain',
-        for (var i = 1; i <= 31; i++) 'geq${i}_gain',
+        // These are storage keys, never an inventory. Preserve both native
+        // spellings and check exact IDs and value domains on the live output.
+        for (var i = 1; i <= kProcessorPresetMaxValuesPerPreset; i++) ...{
+          'geq${i}_gain',
+          'geq${i.toString().padLeft(2, '0')}_gain',
+        },
       },
     ProcessorPresetKind.outputCompressor =>
       _compPresetFields.where((f) => f != 'comp_mode').toSet(),

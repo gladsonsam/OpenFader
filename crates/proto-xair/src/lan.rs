@@ -5,9 +5,17 @@ use std::{sync::atomic::Ordering, time::Duration};
 pub use openfader_core::lan::*;
 
 impl XAirDriver {
+    pub(super) fn connected_lan_profile(&self) -> Option<LanCapabilities> {
+        // The configured model can differ from the /info reply on the wire.
+        (self.connected.load(Ordering::Acquire) && self.xr18_profile.load(Ordering::Acquire))
+            .then_some(LanCapabilities {
+                guarded_modes: &[LanMode::Static, LanMode::Dhcp, LanMode::DhcpServer],
+                apply: true,
+            })
+    }
+
     fn lan_valid(&self, generation: u64) -> bool {
-        self.model == addrs::XAirModel::Xr18
-            && self.connected.load(Ordering::Acquire)
+        self.connected_lan_profile().is_some()
             && self.connection_generation.load(Ordering::Acquire) == generation
     }
     async fn lan_read_pinned(
@@ -110,6 +118,7 @@ impl XAirDriver {
         let _lock = self.lan_operations.lock().await;
         let mut staged = false;
         let operation = async {
+            desired.validate_change(&expected.stored)?;
             let generation = expected.generation;
             anyhow::ensure!(
                 self.lan_valid(generation) && authorize(),

@@ -114,7 +114,9 @@ class NativeLibraryVm {
   final List<NativeBankDescriptor> banks;
   final List<NativeCopyForm> copyForms;
   final NativeArchiveDescriptor? archive;
-  NativeLibraryVm._(this.guard, this.banks, this.copyForms, this.archive);
+  final Map<String, dynamic>? _slotReview;
+  NativeLibraryVm._(
+      this.guard, this.banks, this.copyForms, this.archive, this._slotReview);
   String get label => guard['label'] as String;
   String get authority => guard['authority'] as String;
   bool get connected => guard['connected'] == true;
@@ -124,8 +126,65 @@ class NativeLibraryVm {
       ? guard['capacity_label'] as String
       : '$capacity user slots';
   String get limitations => guard['limitations'] as String;
+  int? get nameMaxBytes => guard['name_max_bytes'] as int?;
+  int? get reviewLifetimeMs => _slotReview?['valid_for_ms'] as int?;
+  NativeLibraryVm get inventoryOnly => _slotReview == null
+      ? this
+      : NativeLibraryVm._(guard, banks, copyForms, archive, null);
+
+  // Only ordinary named rows can be linked to a recording. Reviewed rows
+  // are local to this response and never become part of the request guard.
   List<Map<String, dynamic>> get slots =>
       (guard['slots'] as List).cast<Map<String, dynamic>>();
+  Iterable<Map<String, dynamic>> get displaySlots sync* {
+    yield* slots;
+    for (final row in (guard['restricted_slots'] as List? ?? const [])
+        .cast<Map<String, dynamic>>()) {
+      final reviewed = row['slot'] == _slotReview?['slot'];
+      yield {
+        ...row,
+        'needs_review': !reviewed,
+        if (reviewed) 'scope': _slotReview!['scope'],
+      };
+    }
+  }
+
+  Map<String, dynamic> warningAcknowledgement(String op, int slot) => {
+        'op': op,
+        'slot': slot,
+        'generation': guard['generation'],
+        'revision': guard['revision'],
+      };
+  bool get readOnlyRefresh =>
+      guard['read_only_refresh'] == true && supports('refresh');
+
+  bool _unnamed(Map<String, dynamic> row) =>
+      row['write_warning'] == null &&
+      row['name'] is String && (row['name'] as String).trim().isEmpty;
+
+  String? unnamedWarning(Map<String, dynamic> row) =>
+      _unnamed(row) ? guard['unnamed_warning'] as String? : null;
+
+  bool allowSaveName(Map<String, dynamic> row) =>
+      _unnamed(row) && guard['save_unnamed_as'] == true && supports('replace');
+
+  String? scopeSummary(Map<String, dynamic> slot) {
+    if (!hasScope(slot)) return null;
+    final fields = scopeFields!;
+    final mask = slot['scope'] as String;
+    final on = <String>[], off = <String>[];
+    for (final field in fields) {
+      final active = mask[field['index'] as int] == '+';
+      (active ? on : off).add(field['label'] as String);
+    }
+    final count = '${on.length}/${fields.length} recall flags enabled';
+    if (on.isEmpty || off.isEmpty) return count;
+    if (on.length <= 4) return '$count\n${on.join(' · ')}';
+    if (off.length <= 4) return '$count\nExcluded · ${off.join(' · ')}';
+    return count;
+  }
+
+  String? get replaceUnavailable => guard['replace_unavailable'] as String?;
   String? get refreshTitle => guard['refresh_title'] as String?;
   String? get refreshDescription => guard['refresh_description'] as String?;
   List<String> get headers {
@@ -160,7 +219,7 @@ class NativeLibraryVm {
       (slot['scope'] as String).length == scopeFields!.length &&
       RegExp(r'^[+-]+$').hasMatch(slot['scope'] as String);
   bool supports(String op) => (guard['operations'] as List).contains(op);
-  static NativeLibraryVm? parse(Object? raw) {
+  static NativeLibraryVm? parse(Object? raw, {Object? slotReview}) {
     if (raw is! Map<String, dynamic> ||
         raw['label'] is! String ||
         !const ['mixer', 'simulation'].contains(raw['authority']) ||
@@ -175,7 +234,17 @@ class NativeLibraryVm {
         raw['limitations'] is! String) {
       return null;
     }
+    if ((raw['operations'] as List).any((v) => v is! String || v.isEmpty)) {
+      return null;
+    }
+    for (final key in ['read_only_refresh', 'save_unnamed_as']) {
+      if (raw.containsKey(key) && raw[key] is! bool) return null;
+    }
     final operations = raw['operations'].cast<String>();
+    final nameMaxBytes = raw['name_max_bytes'];
+    if (nameMaxBytes != null && (nameMaxBytes is! int || nameMaxBytes < 1)) {
+      return null;
+    }
     final ids = <int>{};
     for (final row in raw['slots'] as List) {
       if (row is! Map<String, dynamic> ||
@@ -184,6 +253,38 @@ class NativeLibraryVm {
           !ids.add(row['slot'] as int)) {
         return null;
       }
+    }
+    final restricted = raw['restricted_slots'] ?? const [];
+    if (restricted is! List ||
+        restricted.length > raw['capacity'] ||
+        (restricted.isNotEmpty && !operations.contains('review_slot'))) {
+      return null;
+    }
+    for (final row in restricted) {
+      if (row is! Map<String, dynamic> ||
+          row['slot'] is! int ||
+          !ids.add(row['slot'] as int) ||
+          row.containsKey('name') ||
+          row.containsKey('scope') ||
+          row['require_replacement_name'] is! bool) {
+        return null;
+      }
+      for (final key in ['write_warning', 'review_warning']) {
+        final message = row[key];
+        if (message is! String ||
+            message.trim().isEmpty ||
+            message.length > 256) {
+          return null;
+        }
+      }
+    }
+    if (slotReview != null &&
+        (slotReview is! Map<String, dynamic> ||
+            slotReview.containsKey('name') ||
+            slotReview['valid_for_ms'] is! int ||
+            slotReview['valid_for_ms'] <= 0 ||
+            !restricted.any((row) => row['slot'] == slotReview['slot']))) {
+      return null;
     }
     if (raw.containsKey('headers') &&
         (raw['headers'] is! List ||
@@ -199,7 +300,10 @@ class NativeLibraryVm {
             (raw['banks_note'] as String).length > 256)) {
       return null;
     }
-    for (final key in ['refresh_title', 'refresh_description']) {
+    for (final key in [
+      'refresh_title', 'refresh_description', 'unnamed_warning',
+      'replace_unavailable',
+    ]) {
       if (raw.containsKey(key) &&
           raw[key] != null &&
           (raw[key] is! String ||
@@ -218,7 +322,16 @@ class NativeLibraryVm {
         archive == null) {
       return null;
     }
-    return NativeLibraryVm._(Map.unmodifiable(raw), banks, copyForms, archive);
+    final view = NativeLibraryVm._(Map.unmodifiable(raw), banks, copyForms,
+        archive, slotReview as Map<String, dynamic>?);
+    if (raw['scope_fields'] != null &&
+        (view.scopeFields == null || view.slots.any((s) => !view.hasScope(s)))) {
+      return null;
+    }
+    if (slotReview != null && !view.hasScope(slotReview)) {
+      return null;
+    }
+    return view;
   }
 
   static List<NativeBankDescriptor>? _parseBanks(

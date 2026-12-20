@@ -13,6 +13,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/access_policy.dart';
 import '../core/talkback_gesture.dart';
+import '../core/monitor_group.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/strip_layout.dart';
 import '../mixer/surface_layout.dart';
@@ -173,6 +174,13 @@ class PrefsService extends ChangeNotifier {
   int get peakHold => _prefs?.getInt('openfader.peakHold') ?? 1;
   bool get holdClips => _prefs?.getBool('openfader.holdClips') ?? true;
   bool get largeTargets => _prefs?.getBool('openfader.largeTargets') ?? true;
+  bool get selectOnFaderTouch =>
+      _prefs?.getBool('openfader.selectOnFaderTouch') ?? true;
+  bool get followLastSolo =>
+      _prefs?.getBool('openfader.followLastSolo') ?? false;
+  static const _exclusiveSoloPrefix = 'openfader.exclusiveSolo.';
+  bool exclusiveSolo(String scope) =>
+      _prefs?.getBool('$_exclusiveSoloPrefix$scope') ?? false;
 
   // --- channel strips -------------------------------------------------------
   static const stripLayoutKey = 'openfader.stripLayout.v1';
@@ -234,9 +242,19 @@ class PrefsService extends ChangeNotifier {
   static const layersKey = 'openfader.layers.v1';
   static const activeLayerIdKey = 'openfader.activeLayerId';
 
-  /// User layers with defaults fallback on missing/corrupt payloads.
-  List<MixerLayer> get mixerLayers =>
-      MixerLayer.tryDecodeList(_prefs?.getString(layersKey)) ?? const [];
+  String? _layerData;
+  List<MixerLayer> _layers = const [];
+
+  /// Keep stable bindings across meter and fader updates. A reload, import
+  /// or failed preferences write invalidates the cached snapshot by value.
+  List<MixerLayer> get mixerLayers {
+    final raw = _prefs?.getString(layersKey);
+    if (raw != _layerData) {
+      _layers = MixerLayer.tryDecodeList(raw, local: true) ?? const [];
+      _layerData = raw;
+    }
+    return _layers;
+  }
 
   /// Active layer id; unknown ids fall back to the built-in All layer.
   String get activeMixerLayerId =>
@@ -248,7 +266,7 @@ class PrefsService extends ChangeNotifier {
       );
 
   Future<void> setMixerLayers(List<MixerLayer> layers) =>
-      _set(layersKey, MixerLayer.encodeList(layers));
+      _set(layersKey, MixerLayer.encodeList(layers, local: true));
 
   // --- selected layer/view (per mixer connection) --------------------------
   static const mixerSelectionPrefix = 'openfader.mixerSelection.v1';
@@ -312,6 +330,39 @@ class PrefsService extends ChangeNotifier {
     notifyListeners();
   }
 
+  List<MonitorGroup> monitorGroups(String scope) {
+    const invalid = MonitorGroupException('Saved groups are unreadable.');
+    try {
+      final raw = _prefs?.getString('openfader.monitorGroups.$scope');
+      if (raw == null) return const [];
+      final data = jsonDecode(raw);
+      if (data is! List) throw invalid;
+      final groups = <MonitorGroup>[];
+      final ids = <String>{};
+      for (final row in data) {
+        if (row is! Map || row['id'] is! String || row['name'] is! String ||
+            row['strips'] is! List) {
+          throw invalid;
+        }
+        final group = MonitorGroup(
+          id: row['id'] as String,
+          name: row['name'] as String,
+          strips: List<String>.from(row['strips'] as List),
+          pairs: MonitorGroup.readPairs(row) ?? (throw invalid),
+        );
+        if (!group.valid || !ids.add(group.id)) throw invalid;
+        groups.add(group);
+      }
+      return List.unmodifiable(groups);
+    } catch (_) {
+      // Never silently trim a malformed membership or overwrite the list.
+      throw invalid;
+    }
+  }
+
+  Future<void> saveMonitorGroups(String scope, List<MonitorGroup> groups) =>
+      _set('openfader.monitorGroups.$scope', jsonEncode(groups));
+
   List<CustomMixerView> mixerViews(String scope) {
     try {
       final data =
@@ -373,6 +424,11 @@ class PrefsService extends ChangeNotifier {
   Future<void> setPeakHold(int v) => _set('openfader.peakHold', v);
   Future<void> setHoldClips(bool v) => _set('openfader.holdClips', v);
   Future<void> setLargeTargets(bool v) => _set('openfader.largeTargets', v);
+  Future<void> setSelectOnFaderTouch(bool v) =>
+      _set('openfader.selectOnFaderTouch', v);
+  Future<void> setFollowLastSolo(bool v) => _set('openfader.followLastSolo', v);
+  Future<void> setExclusiveSolo(String scope, bool v) =>
+      _set('$_exclusiveSoloPrefix$scope', v);
   Future<void> setAutoBackup(bool v) => _set('openfader.autoBackup', v);
   Future<void> setBackupCreatedAt(String v) =>
       _set('openfader.backupCreatedAt', v);
@@ -406,6 +462,9 @@ class PrefsService extends ChangeNotifier {
       'openfader.peakHold',
       'openfader.holdClips',
       'openfader.largeTargets',
+      'openfader.selectOnFaderTouch',
+      'openfader.followLastSolo',
+      ...p.getKeys().where((key) => key.startsWith(_exclusiveSoloPrefix)),
       'openfader.autoBackup',
       stripLayoutKey,
       layersKey,

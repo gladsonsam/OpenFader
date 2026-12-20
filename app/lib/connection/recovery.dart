@@ -13,7 +13,9 @@ class ConnectionRecovery extends ChangeNotifier {
 
   final Future<bool> Function(RecoveryTarget target) _connect;
   final Stopwatch _clock = Stopwatch()..start();
-  static const _delays = [1, 2, 5];
+  // While the existing session is probing control health, let it repair
+  // several missed replies before replacing the underlying connection.
+  static const _delays = [8, 2, 5];
   RecoveryTarget? _target;
   Duration? _due;
   Duration? _deadline;
@@ -24,6 +26,7 @@ class ConnectionRecovery extends ChangeNotifier {
   bool _disposed = false;
 
   bool get active => _due != null || _running;
+  bool get exhausted => _exhausted;
   String get status => _exhausted
       ? 'Automatic reconnect stopped after $_attempt attempts. Use Retry or connect again.'
       : active
@@ -66,6 +69,11 @@ class ConnectionRecovery extends ChangeNotifier {
       return;
     }
     if (busy || _target == null || _exhausted) return;
+    if (host.isNotEmpty &&
+        (driver != _target!.driver || host != _target!.host)) {
+      cancel();
+      return;
+    }
     final now = _clock.elapsed;
     if (_running) {
       if (_deadline != null && now >= _deadline!) {

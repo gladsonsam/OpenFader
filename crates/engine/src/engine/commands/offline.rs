@@ -10,6 +10,7 @@ impl Engine {
         out: &mut Vec<Event>,
         policy: &Policy,
     ) -> anyhow::Result<Option<Event>> {
+        policy.allow_shared_change()?;
         match cmd {
             Cmd::Offline { model } => {
                 if !self.known(&model) {
@@ -18,56 +19,53 @@ impl Engine {
                         self.expected_drivers()
                     );
                 }
-                {
-                    let mut off = self.offline.write().unwrap();
-                    off.active = true;
-                    off.model = model.clone();
-                    off.prev_driver = self.active_driver();
-                    off.changes.clear();
-                    off.pending_push = false;
-                }
+                self.ensure_offline_empty()?;
+                let editor = self.drv("sim");
+                anyhow::ensure!(
+                    editor.retains_offline_edits() && !editor.is_hardware(),
+                    "Offline editor unavailable"
+                );
+                let mut lease = self.key_listen.lock().await;
+                self.finish_key_listen(&mut lease, None).await;
+                let handoff = self.live_edits.handoff().await;
+                let routes = self
+                    .routing_mutation
+                    .try_lock()
+                    .map_err(|_| anyhow::anyhow!("Routing is busy"))?;
+                self.ensure_offline_empty()?;
+                self.policy_of(writer).allow_shared_change()?;
                 self.invalidate_connection();
                 self.reads_suspended.store(false, Ordering::Release);
-                *self.active.write().unwrap() = "sim".to_string();
+                *self.active.write().unwrap() = editor.name().to_owned();
+                self.start_offline_draft(&editor);
+                *self.link.write().unwrap() = LinkState {
+                    state: "offline".into(),
+                    name: format!("Offline ({model})"),
+                    ..Default::default()
+                };
+                drop(routes);
+                drop(handoff);
+                drop(lease);
                 self.health_strikes.store(0, Ordering::Release);
-                {
-                    let mut link = self.link.write().unwrap();
-                    link.state = "offline".to_string();
-                    link.name = format!("Offline ({model})");
-                    link.ip = String::new();
-                }
                 self.post_switch(writer, out, true).await?;
-                // post_switch broadcasts the pre-offline link frame; swap
-                // it for the offline one.
-                if let Some(last) = out
-                    .iter_mut()
-                    .rev()
-                    .find(|e| matches!(e, Event::Link { .. }))
-                {
-                    *last = self.link_message_cached();
-                }
                 Ok(None)
             }
             Cmd::OfflinePush { confirm } => {
                 if !confirm {
                     anyhow::bail!("offline_push needs confirm:true");
                 }
-                if !self.offline.read().unwrap().pending_push {
-                    anyhow::bail!("no offline diff pending (connect with offline changes first)");
-                }
                 policy.allow_recall()?;
-                self.offline_push_apply(writer, out).await?;
-                self.note_writer_activity(writer);
-                self.push_state_with_by(writer, out).await;
+                out.extend(self.offline_receipts(writer, true).await?);
                 Ok(None)
             }
             Cmd::OfflineDiscard => {
-                {
-                    let mut off = self.offline.write().unwrap();
-                    off.active = false;
+                let mut off = self.offline.write().unwrap();
+                if off.active {
                     off.changes.clear();
-                    off.pending_push = false;
+                } else {
+                    *off = OfflineState::default();
                 }
+                drop(off);
                 out.push(self.offline_diff_message());
                 Ok(None)
             }

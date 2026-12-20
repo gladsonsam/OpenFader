@@ -315,12 +315,14 @@ fn pcm_to_24(b: &[u8]) -> i32 {
         _ => i32::from_le_bytes([b[0], b[1], b[2], b[3]]) >> 8,
     }
 }
-fn validate_take(dir: &Path) -> io::Result<TakeManifest> {
+// An existing empty recording may be selected for deletion. Playback
+// and transfer require a nonempty take as well as a valid container.
+pub(crate) fn validate_recording(dir: &Path) -> io::Result<TakeManifest> {
     reject_link(dir)?;
     reject_link(&dir.join("manifest.json"))?;
     let m = read_manifest(dir)?;
-    if !m.complete || m.frames == 0 {
-        return Err(invalid("take incomplete or empty"));
+    if !m.complete {
+        return Err(invalid("take requires recovery"));
     }
     for s in &m.segments {
         reject_link(&dir.join(&s.file))?;
@@ -336,6 +338,13 @@ fn validate_take(dir: &Path) -> io::Result<TakeManifest> {
         }
     }
     Ok(m)
+}
+pub(crate) fn validate_take(dir: &Path) -> io::Result<TakeManifest> {
+    let manifest = validate_recording(dir)?;
+    if manifest.frames == 0 {
+        return Err(invalid("take is empty"));
+    }
+    Ok(manifest)
 }
 /// Import 16/24/32-bit integer PCM WAV into a new native take directory.
 pub fn import_wav(source: &Path, destination: &Path) -> io::Result<TakeManifest> {

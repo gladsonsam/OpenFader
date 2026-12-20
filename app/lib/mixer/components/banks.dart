@@ -1,7 +1,20 @@
+import 'dart:async';
+
+import '../../core/mix_copy.dart';
+import '../../core/local_group.dart' show LocalGroupMenu;
+import '../../core/monitor_group.dart';
+import '../../core/send_tap_batch.dart';
 import '../design.dart';
 import '../../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
+import 'gain_faders.dart';
+import 'mix_copy.dart';
+import 'mix_draft.dart';
+import 'local_group.dart';
+import 'monitor_group.dart';
+import 'monitor_presets.dart';
+import 'send_tap_batch.dart';
 import '../store.dart';
 import '../../settings/prefs.dart';
 import 'toggle.dart';
@@ -43,40 +56,277 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
   if (context.mounted) action?.call();
 }
 
+typedef _MixTool = ({
+  String label,
+  IconData icon,
+  Future<void> Function() open,
+});
+
 Future<void> showMixerBuses(
-    BuildContext context, MixerController controller,
-    {Iterable<MixerBusRow>? entries}) async {
-  final selected = await showAnchoredMenu<String>(context, [
-    for (final bus in entries ?? controller.store.busRows)
-      PopupMenuItem(
-          value: bus.id,
-          height: 56,
-          child: Row(children: [
-            Expanded(
-                child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                  Text(bus.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mixerType(context, AppDesign.controlLabel)),
-                  Text(bus.sub,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: mixerType(context, AppDesign.caption,
-                          color: ConsolePalette.of(context).mutedText)),
-                ])),
-            if (bus.active)
-              Icon(Icons.check,
-                  color: ConsolePalette.of(context).accent, size: 20),
-          ])),
-  ]);
+    BuildContext context, MixerController controller) async {
+  final store = controller.store;
+  final epoch = store.connectionEpoch;
+  final wide = store.busRows.length > 5;
+  final copyMenu = store.inspectMixCopy();
+  final Future<Object?> groupMenu = store.sendsOnFaders
+      ? store.inspectMonitorGroups()
+      : store.inspectLocalGroups();
+  final tapMenu = store.inspectSendTaps();
+  final menuChanges = Listenable.merge([controller, store.mixDraft]);
+  if (store.masterProcessingTarget == 'main') {
+    unawaited(store.inspectMixDraft());
+  }
+  _MixTool? tool;
+
+  List<_MixTool> tools(MixCopyMenu? copy, Object? groups,
+      SendTapMenu? taps) => [
+    if (copy != null && copy.destinations.isNotEmpty && store.mixCopyCurrent(copy))
+      (label: 'Copy mix', icon: Icons.copy_outlined, open: () async {
+        try {
+          if (store.mixCopyCurrent(copy)) await showMixCopy(context, store, copy);
+        } finally {
+          store.closeMixCopy(copy);
+        }
+      }),
+    if (copy != null && store.monitorPresetsCurrent(copy))
+      (label: 'Presets', icon: Icons.bookmarks_outlined, open: () async {
+        try {
+          if (store.monitorPresetsCurrent(copy)) {
+            await showMonitorPresets(context, store, copy);
+          }
+        } finally {
+          store.closeMixCopy(copy);
+        }
+      }),
+    if (store.masterProcessingTarget == 'main' &&
+        (store.mixDraft.value.canPull || store.mixDraft.value.draft != null))
+      (label: 'Mix draft', icon: Icons.edit_note_outlined, open: () async {
+        if (store.masterProcessingTarget != 'main') return;
+        controller.midi.disarm();
+        await showMixDraft(context, store);
+      }),
+    if (groups is LocalGroupMenu && store.localGroupsCurrent(groups))
+      (label: 'Groups', icon: Icons.groups_outlined,
+          open: () => showLocalGroups(context, store, groups)),
+    if (groups is MonitorGroupMenu && store.monitorGroupsCurrent(groups))
+      (label: 'Groups', icon: Icons.groups_outlined,
+          open: () => showMonitorGroups(context, controller, groups)),
+    if (taps != null && store.sendTapsCurrent(taps))
+      (label: 'Tap points', icon: Icons.call_split,
+          open: () => showSendTaps(context, store, taps)),
+  ];
+
+  Widget mixGrid(BuildContext panel, Widget? _) {
+    if (store.connectionEpoch != epoch || !controller.connected) {
+      return const Padding(
+          padding: EdgeInsets.all(16), child: Text('Mix unavailable'));
+    }
+    // Destinations can arrive separately after recovery. Keep taps attached
+    // to their original destination if a row appears above the pointer.
+    final rows = store.busRows;
+    final palette = ConsolePalette.of(panel);
+    final gain = store.gainFadersAvailable;
+    return GridView.builder(
+        padding: const EdgeInsets.all(8),
+        shrinkWrap: true,
+        itemCount: rows.length + (gain ? 1 : 0),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: wide ? 2 : 1,
+            mainAxisExtent: 48,
+            mainAxisSpacing: 4,
+            crossAxisSpacing: 4),
+        itemBuilder: (_, index) {
+          if (index == rows.length) {
+            return TextButton.icon(
+                key: const ValueKey('gain-faders'),
+                style: TextButton.styleFrom(
+                    backgroundColor: palette.well,
+                    foregroundColor: palette.text,
+                    padding: const EdgeInsets.symmetric(horizontal: 8)),
+                icon: Icon(Icons.mic_none, size: 18, color: palette.phantom),
+                label: const Text('Gain'),
+                onPressed: () {
+                  tool = (label: 'Gain', icon: Icons.mic_none,
+                      open: () => showGainFaders(context, controller));
+                  Navigator.pop(panel);
+                });
+          }
+          final row = rows[index];
+          final color = row.active ? palette.accent : palette.text;
+          final button = Semantics(
+              key: ValueKey(row.id),
+              selected: row.active,
+              label: row.sub,
+              child: TextButton(
+                  onPressed: () => Navigator.pop(panel, row.id),
+                  style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      foregroundColor: color,
+                      backgroundColor: row.active ? palette.selected : palette.well,
+                      shape: const RoundedRectangleBorder(
+                          borderRadius: AppDesign.radius)),
+                  child: Row(children: [
+                    Expanded(child: Text(row.name,
+                        style: mixerType(context, 15, color: color, weight: FontWeight.w600),
+                        maxLines: 1, overflow: TextOverflow.ellipsis)),
+                    if (row.insert)
+                      Icon(Icons.swap_horiz, color: palette.amber, size: 17,
+                          semanticLabel: 'Insert'),
+                    if (row.muted)
+                      Icon(Icons.volume_off_outlined, color: palette.mute, size: 17),
+                    if (row.active) Icon(Icons.check, size: 18, color: color),
+                  ])));
+          if (!row.active) return button;
+          // Independent reads keep earlier actions available while the
+          // remaining provider capabilities arrive.
+          return FutureBuilder<MixCopyMenu?>(
+              key: ValueKey(row.id),
+              future: copyMenu,
+              builder: (_, copy) => FutureBuilder<Object?>(
+                  future: groupMenu,
+                  builder: (_, groups) => FutureBuilder<SendTapMenu?>(
+                      future: tapMenu,
+                      builder: (anchor, taps) {
+                        final actions = tools(copy.data, groups.data, taps.data);
+                        if (actions.isEmpty) return button;
+                        final direct = actions.singleOrNull;
+                        return Row(children: [
+                          Expanded(child: button),
+                          Builder(builder: (anchor) => IconButton(
+                              tooltip: direct?.label ?? 'Mix actions',
+                              color: color,
+                              icon: Icon(direct?.icon ?? Icons.more_horiz, size: 20),
+                              onPressed: () async {
+                                final action = direct ?? await showAnchoredMenu<_MixTool>(
+                                  anchor, [
+                                    for (final option in actions)
+                                      PopupMenuItem(
+                                          height: 48,
+                                          value: option,
+                                          child: Row(children: [
+                                            Icon(option.icon, size: 18),
+                                            const SizedBox(width: 10),
+                                            Text(option.label),
+                                          ])),
+                                  ],
+                                );
+                                if (action == null || !panel.mounted) return;
+                                tool = action;
+                                Navigator.pop(panel);
+                              })),
+                        ]);
+                      })));
+        });
+  }
+
+  final selected = await showAnchoredPopover<String>(context,
+      (_) => ListenableBuilder(listenable: menuChanges, builder: mixGrid),
+      width: wide ? 332 : 222);
+  if (tool case final action?) {
+    if (context.mounted && store.connectionEpoch == epoch) await action.open();
+    return;
+  }
   if (context.mounted &&
+      controller.connected &&
+      controller.store.connectionEpoch == epoch &&
       selected != null &&
       controller.store.busRows.any((bus) => bus.id == selected)) {
     controller.store.selectBus(selected);
   }
+}
+
+/// The fixed master has no pan control. Use that position to change the
+/// destination without leaving the faders, including on a narrow phone.
+class MixerMixPicker extends StatelessWidget {
+  final MixerController controller;
+  const MixerMixPicker({super.key, required this.controller});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    final canPick = controller.store.busRows.length > 1 ||
+        controller.store.gainFadersAvailable;
+    final active = controller.store.sendsOnFaders;
+    final action = canPick ? () => showMixerBuses(context, controller) : null;
+    return Semantics(
+        button: true,
+        excludeSemantics: true,
+        enabled: canPick,
+        label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
+        onTap: action,
+        child: TextButton(
+            style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                backgroundColor: active ? palette.accent : palette.control,
+                foregroundColor: active ? palette.onAccent : palette.text,
+                shape: const RoundedRectangleBorder(
+                    borderRadius: AppDesign.radius)),
+            onPressed: action,
+            child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(active ? 'Sends' : 'Mix'),
+                  if (canPick) const Icon(Icons.expand_more, size: 18),
+                ]))));
+  }
+}
+
+// Both the strip button and keyboard shortcut take this path. The store
+// captures an exact reviewed scope, including the current mixer session.
+Future<void> mixerSoloAction(BuildContext context, MixerController controller,
+    [MixerChannel? channel]) async {
+  if (channel != null && !channel.master && channel.channel == null) return;
+  final review = controller.store.soloReview(channel == null
+      ? null
+      : channel.master
+          ? -1
+          : channel.channel);
+  if (review == null) {
+    if (channel != null) {
+      controller.toggleSolo(channel);
+    } else {
+      controller.store.clearSolos();
+    }
+    return;
+  }
+  await _reviewMixerAction(context, review);
+}
+
+VoidCallback? _groupAction(BuildContext context, MixerMuteGroup state) {
+  final review = state.review;
+  return review == null ? state.toggle : () => _reviewMixerAction(context, review);
+}
+
+Future<void> _reviewMixerAction(
+    BuildContext context, MixerActionReview review) async {
+  final approved = await showConsoleDialog<bool>(
+    context,
+    builder: (context) => ConsoleDialog(
+      title: review.title,
+      message: review.detail,
+      actions: consoleDialogActions(context,
+          confirmLabel: review.action,
+          onConfirm: () => Navigator.pop(context, true)),
+    ),
+  );
+  if (context.mounted && approved == true) review.confirm();
+}
+
+Widget _sheetGroup(BuildContext context, MixerController controller, int g) {
+  final state = controller.store.muteGroup(g);
+  final label = controller.muteGroupLabel(g);
+  return MixerToggle(
+    fontSize: AppDesign.body,
+    label: label,
+    channelName: 'Mute group ${g + 1}',
+    on: state.muted ?? false,
+    unavailableReason: state.muted == null
+        ? state.reason ?? 'Group unavailable'
+        : state.reason,
+    activeColor: ConsolePalette.of(context).mute,
+    activeForeground: ConsolePalette.of(context).onDanger,
+    onPressed: _groupAction(context, state),
+  );
 }
 
 Future<void> showMixerMuteGroups(
@@ -103,15 +353,7 @@ Future<void> showMixerMuteGroups(
                 for (var g = 0; g < controller.muteGroupCount; g++)
                   SizedBox(
                     width: keyWidth,
-                    child: MixerToggle(
-                      fontSize: AppDesign.body,
-                      label: controller.muteGroupLabel(g),
-                      channelName: 'Mute group ${g + 1}',
-                      on: controller.store.engine.muteGroups[g] ?? false,
-                      activeColor: ConsolePalette.of(context).mute,
-                      activeForeground: ConsolePalette.of(context).onDanger,
-                      onPressed: () => controller.toggleMuteGroup(g),
-                    ),
+                    child: _sheetGroup(context, controller, g),
                   ),
               ],
             );

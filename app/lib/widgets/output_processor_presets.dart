@@ -1,4 +1,5 @@
 import 'inline_feedback.dart';
+import 'key_listen.dart';
 import '../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -17,37 +18,44 @@ class OutputProcessorPresetActions extends StatelessWidget {
   Widget build(BuildContext context) =>
       InlineFeedbackScope(expand: false, builder: _build);
 
-  Widget _build(BuildContext context) => ConsoleActionGroup(children: [
-        ConsoleButton(
-            icon: Icons.folder_open,
-            label: 'Presets / Paste',
-            onPressed: () {
-              final target = store.captureOutputPresetTarget(surface);
-              if (target == null) {
-                InlineFeedbackScope.show(context,
-                    'Output presets are unavailable or settings are changing.');
-                return;
-              }
-              showConsoleDialog<void>(
-                  context,
-                  barrierDismissible: false,
-                  builder: (_) =>
-                      _OutputPresetLibrary(store: store, target: target));
-            }),
-        ConsoleButton(
-            icon: Icons.copy,
-            label: 'Copy processor',
-            onPressed: () {
-              final target = store.captureOutputPresetTarget(surface);
-              final error = target == null
-                  ? 'Output presets are unavailable or settings are changing.'
-                  : store.copyOutputProcessor(target);
-              InlineFeedbackScope.show(
-                  context,
-                  error ??
-                      'Processor copied. Bypass states and global temperature stay unchanged.');
-            }),
-      ]);
+  Widget _build(BuildContext context) {
+    final target = store.outputProcessingTarget;
+    final listen = surface == 'output_comp' && target != null
+        ? store.keyListenFor(target, gate: false)
+        : null;
+    return ConsoleActionGroup(children: [
+      ConsoleButton(
+          icon: Icons.folder_open,
+          label: 'Presets / Paste',
+          onPressed: () {
+            final target = store.captureOutputPresetTarget(surface);
+            if (target == null) {
+              InlineFeedbackScope.show(context,
+                  'Output presets are unavailable or settings are changing.');
+              return;
+            }
+            showConsoleDialog<void>(
+                context,
+                barrierDismissible: false,
+                builder: (_) =>
+                    _OutputPresetLibrary(store: store, target: target));
+          }),
+      ConsoleButton(
+          icon: Icons.copy,
+          label: 'Copy processor',
+          onPressed: () {
+            final target = store.captureOutputPresetTarget(surface);
+            final error = target == null
+                ? 'Output presets are unavailable or settings are changing.'
+                : store.copyOutputProcessor(target);
+            InlineFeedbackScope.show(
+                context,
+                error ??
+                    'Processor copied. Bypass states and global temperature stay unchanged.');
+          }),
+      if (listen != null) KeyListenButton(store: store, control: listen),
+    ]);
+  }
 }
 
 class _OutputPresetLibrary extends StatefulWidget {
@@ -174,6 +182,8 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                 : widget.store
                     .outputPresetTargetError(_completedTarget ?? widget.target);
             final enabled = !_busy && !_recallSucceeded && error == null;
+            final mode = widget.store.outputEqSelector?.control;
+            final graphic = mode != null && widget.target.controls.contains(mode);
             return ConsoleDialog(
                 scrollable: false,
                 title: '${widget.target.kind!.label}, ${widget.target.name}',
@@ -184,11 +194,21 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                             mainAxisSize: MainAxisSize.min,
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                          const Text(
-                              'Recall or paste applies this processor only. Bypass/on states and global temperature stay unchanged. Writes are ordered; cancellation stops before the next setting. Changes already sent are not rolled back.'),
+                          Text(graphic
+                              ? mode.members.length > 1
+                                  ? 'Gains and mode · Both outputs'
+                                  : 'Gains and mode only'
+                              : 'Processor only · Bypass unchanged'),
                           const SizedBox(height: 12),
-                          ConsoleFeedback(message: error ?? _message ?? (_recallSucceeded ?
-                            'Reopen presets to use the updated processor state.' : null)),
+                          ConsoleFeedback(
+                              message: error ??
+                                  _message ??
+                                  (_recallSucceeded
+                                      ? 'Reopen presets to use the updated processor state.'
+                                      : _recalling
+                                          ? 'Stop keeps applied changes.'
+                                          : null)),
+                          if (_busy) const LinearProgressIndicator(),
                           TextField(
                               controller: _name,
                               enabled: enabled,
