@@ -9,6 +9,7 @@ import '../core/fx_position_scale.dart';
 import '../core/fx_presets.dart';
 import '../core/output_meters.dart';
 import '../core/access_limits.dart';
+import '../mixer/custom_buttons.dart';
 import '../screens/fx.dart';
 import 'store_adapter.dart';
 
@@ -31,12 +32,99 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   String? _selectedBank;
   bool _linkedBanks = false;
 
-  bool get _globalAccessAllowed =>
+  bool get _globalAccessAllowed => _allowed(_cur);
+
+  bool _allowed(FxSlot? slot) =>
       app.accessFamilyAllowed(AccessFamily.fx) &&
-      (_cur == null ||
+      (slot == null ||
           app.accessTargetAllowed(
-            _cur!.controlTarget ?? 'fx/${_cur!.slot.toString().padLeft(2, '0')}',
+            slot.controlTarget ?? 'fx/${slot.slot.toString().padLeft(2, '0')}',
           ));
+
+  /// The effects a button can switch or tap, with the checks of the FX page.
+  List<ButtonTarget> get buttonTargets {
+    String limited(bool allowed) =>
+        allowed ? 'Not possible now' : 'Limited for you';
+    if (_nativeRack) {
+      return [
+        for (final control in destinationControls)
+          if (!control.readOnly &&
+              (control.canTapTempo ||
+                  !control.numeric && control.choices.length == 2))
+            _nativeButton(control, limited),
+      ];
+    }
+    return [
+      for (final s in _raw)
+        if (engine.fxStateControls)
+          ButtonTarget(
+            ButtonKind.effect,
+            '${s.slot}',
+            _buttonName(s),
+            on: s.on,
+            reason: _allowed(s) ? null : limited(false),
+            act: () async {
+              final now = _raw.where((o) => o.slot == s.slot).firstOrNull;
+              if (now != null) _setOn(now, !now.on);
+              return null;
+            },
+          ),
+      for (final s in _raw)
+        if (_tapTargetOf(s) != null)
+          ButtonTarget(
+            ButtonKind.tap,
+            '${s.slot}',
+            _buttonName(s),
+            reason: _tapBindingOf(s, linked: false) == null
+                ? limited(_allowed(s))
+                : null,
+            act: () {
+              // The taps belong to the slot that is open on the FX page.
+              if (_cur?.slot != s.slot) selectSlot(s.slot);
+              return tap();
+            },
+          ),
+    ];
+  }
+
+  String _buttonName(FxSlot slot) {
+    final type = slot.type.isEmpty ? '' : typeLabel(slot.type);
+    return ['FX ${slot.slot}', if (type.isNotEmpty) type].join(' ');
+  }
+
+  ButtonTarget _nativeButton(
+    DestinationControlVm control,
+    String Function(bool allowed) limited,
+  ) {
+    final reason = destinationControlIsCurrent(control)
+        ? null
+        : limited(
+            app.accessFamilyAllowed(AccessFamily.fx) &&
+                app.accessTargetAllowed(control.target),
+          );
+    final key = '${control.target}/${control.id}';
+    if (control.canTapTempo) {
+      return ButtonTarget(
+        ButtonKind.tap,
+        key,
+        control.destinationName,
+        reason: reason,
+        act: () => tapDestinationControl(control),
+      );
+    }
+    final [off, on] = control.choices;
+    return ButtonTarget(
+      ButtonKind.effect,
+      key,
+      '${control.destinationName} ${control.label}',
+      on: control.valueLabel == null ? null : control.value == on.value,
+      reason: reason,
+      act: () => setDestinationControl(
+        control,
+        control.value == on.value ? off.value : on.value,
+      ),
+    );
+  }
 
   @override
   int get controlAccessEpoch => app.controlAccessEpoch;
@@ -489,18 +577,28 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   String? get tapTarget => _tapBinding?.id;
 
-  ({String id, FxTapSequence sequence})? get _tapBinding {
-    final c = _cur;
+  String? _tapTargetOf(FxSlot slot) {
+    final id = _typeMetadata(slot.type)?['tap_target'];
+    return id is String && slot.params.containsKey(id) ? id : null;
+  }
+
+  ({String id, FxTapSequence sequence})? get _tapBinding =>
+      _tapBindingOf(_cur, linked: _linkedBanks);
+
+  ({String id, FxTapSequence sequence})? _tapBindingOf(
+    FxSlot? c, {
+    required bool linked,
+  }) {
     if (c == null ||
-        _linkedBanks ||
-        !_globalAccessAllowed ||
+        linked ||
+        !_allowed(c) ||
         !engine.connected ||
         engine.clientPolicy?.allowRecall == false) {
       return null;
     }
     final metadata = _typeMetadata(c.type);
-    final id = metadata?['tap_target'];
-    if (id is! String || !c.params.containsKey(id)) return null;
+    final id = _tapTargetOf(c);
+    if (id == null) return null;
     if (c.guarded && (c.parameter(id) == null || !app.fxSlotEditable(c))) {
       return null;
     }
@@ -619,8 +717,12 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   void setOn(bool on) {
     final c = _cur;
-    if (c == null || !stateControlsSupported) return;
-    send(Cmds.fxOn(c.slot, on));
+    if (c != null) _setOn(c, on);
+  }
+
+  void _setOn(FxSlot slot, bool on) {
+    if (!_allowed(slot) || !engine.fxStateControls) return;
+    send(Cmds.fxOn(slot.slot, on));
   }
 
   @override

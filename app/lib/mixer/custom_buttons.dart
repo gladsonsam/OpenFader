@@ -1,0 +1,160 @@
+import 'package:flutter/foundation.dart' show Listenable, listEquals;
+
+import 'store.dart' show MixerActionReview;
+
+/// What a button that someone added can do.
+enum ButtonKind {
+  mute('Mute', switches: true),
+  solo('Solo', switches: true),
+  muteGroup('Mute group', switches: true),
+  effect('Effect', switches: true),
+  tap('Tap tempo'),
+  page('Page'),
+  mix('Mix'),
+  scene('Scene'),
+  snapshot('Snapshot');
+
+  final String label;
+
+  /// Has an on and an off, so it can also act only while it is held.
+  final bool switches;
+  const ButtonKind(this.label, {this.switches = false});
+}
+
+/// One thing a button does. [target] is the key the mixer, or the layout for a
+/// page, has for it. [name] is what it was called when it was chosen, for when
+/// the mixer does not have it.
+class ButtonAction {
+  final ButtonKind kind;
+  final String target, name;
+  const ButtonAction(this.kind, this.target, this.name);
+
+  static ButtonAction? _decode(Object? data) {
+    if (data is! Map) return null;
+    final kind = ButtonKind.values
+        .where((kind) => kind.name == data['do'])
+        .firstOrNull;
+    final target = data['on'], name = data['name'];
+    if (kind == null || target is! String || target.isEmpty) return null;
+    return ButtonAction(kind, target, name is String ? name : target);
+  }
+
+  Map<String, Object> toJson() => {'do': kind.name, 'on': target, 'name': name};
+
+  @override
+  bool operator ==(Object other) =>
+      other is ButtonAction &&
+      kind == other.kind &&
+      target == other.target &&
+      name == other.name;
+
+  @override
+  int get hashCode => Object.hash(kind, target, name);
+}
+
+class CustomButton {
+  final String id;
+
+  /// Never empty. Only the first one is used for now.
+  final List<ButtonAction> actions;
+
+  /// Acts while it is held and goes back when it is let go.
+  final bool hold;
+  const CustomButton(this.id, this.actions, {this.hold = false});
+
+  ButtonAction get action => actions.first;
+
+  static String newId() => 'button_${DateTime.now().microsecondsSinceEpoch}';
+
+  CustomButton copyWith({List<ButtonAction>? actions, bool? hold}) =>
+      CustomButton(id, actions ?? this.actions, hold: hold ?? this.hold);
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'actions': [for (final action in actions) action.toJson()],
+    if (hold) 'hold': true,
+  };
+
+  /// Skips what cannot be read, so one button never loses the rest.
+  static List<CustomButton> decodeAll(Object? data) {
+    final seen = <String>{};
+    return List.unmodifiable([
+      if (data is List)
+        for (final entry in data.whereType<Map>())
+          if (entry case {'id': final String id, 'actions': final List list})
+            if ([for (final action in list) ?ButtonAction._decode(action)]
+                case final actions when actions.isNotEmpty && seen.add(id))
+              CustomButton(id, actions, hold: entry['hold'] == true),
+    ]);
+  }
+
+  /// The same button for a page that has another key now.
+  CustomButton withPageKeys(Map<String, String> moved) => copyWith(
+    actions: [
+      for (final action in actions)
+        action.kind == ButtonKind.page && moved.containsKey(action.target)
+            ? ButtonAction(action.kind, moved[action.target]!, action.name)
+            : action,
+    ],
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is CustomButton &&
+      id == other.id &&
+      hold == other.hold &&
+      listEquals(actions, other.actions);
+
+  @override
+  int get hashCode => Object.hash(id, hold, Object.hashAll(actions));
+}
+
+/// The buttons of a page: under the key of a strip, or under [pageButtons].
+typedef PageButtons = Map<String, List<CustomButton>>;
+const pageButtons = '';
+
+PageButtons pageButtonsFromJson(Object? json) => {
+  if (json is Map)
+    for (final MapEntry(:key, :value) in json.entries)
+      if (CustomButton.decodeAll(value) case final buttons
+          when key is String && buttons.isNotEmpty)
+        key: buttons,
+};
+
+/// Where a button is: in the sidebar, or on the page under [strip].
+typedef ButtonPlace = ({bool sidebar, String strip});
+const ButtonPlace sidebarPlace = (sidebar: true, strip: pageButtons);
+const ButtonPlace pagePlace = (sidebar: false, strip: pageButtons);
+
+/// Something outside the strips that a button can act on.
+class ButtonTarget {
+  final ButtonKind kind;
+  final String key, name;
+
+  /// What the mixer reports. Null has no on and off, or is not known.
+  final bool? on;
+
+  /// Why it cannot be used now.
+  final String? reason;
+
+  /// Has to be confirmed before anything is sent.
+  final MixerActionReview? review;
+
+  /// Returns what went wrong.
+  final Future<String?> Function()? act;
+  const ButtonTarget(
+    this.kind,
+    this.key,
+    this.name, {
+    this.on,
+    this.reason,
+    this.review,
+    this.act,
+  });
+}
+
+/// The effects, scenes and snapshots of the mixer that is connected.
+abstract interface class ButtonTargets {
+  Listenable get changes;
+  List<ButtonTarget> get targets;
+}

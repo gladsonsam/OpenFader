@@ -12,6 +12,7 @@ import '../geometry.dart';
 import '../design.dart' show MixerStripMetrics, mixerType;
 import '../strip_layout.dart';
 import 'banks.dart';
+import 'custom_button.dart';
 import 'fader.dart';
 import 'layout_gestures.dart';
 import 'nameplate.dart';
@@ -192,6 +193,7 @@ class _MixerStripState extends State<MixerStrip> {
         StripElement.automix: AppDesign.touchTarget,
         StripElement.sends: AppDesign.touchTarget * sends.length,
         StripElement.groups: AppDesign.touchTarget,
+        StripElement.buttons: AppDesign.touchTarget,
         StripElement.pan: AppDesign.touchTarget,
         StripElement.mute: AppDesign.touchTarget,
         StripElement.solo: AppDesign.touchTarget,
@@ -269,6 +271,7 @@ class _MixerStripState extends State<MixerStrip> {
         StripElement.groups,
         StripElement.source,
         StripElement.automix,
+        StripElement.buttons,
       ]) {
         if (faderNeedsSpace()) visible.remove(row);
       }
@@ -418,6 +421,7 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.automix: AppDesign.touchTarget,
           StripElement.sends: AppDesign.touchTarget * sends.length,
           StripElement.groups: AppDesign.touchTarget,
+          StripElement.buttons: AppDesign.touchTarget,
         };
         final maximum = {
           StripElement.nameplate:
@@ -431,6 +435,7 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.automix: AppDesign.settingsRowHeight,
           StripElement.sends: AppDesign.settingsRowHeight * sends.length,
           StripElement.groups: AppDesign.touchTarget * 2,
+          StripElement.buttons: AppDesign.settingsRowHeight,
         };
         for (final MapEntry(key: el, value: height) in heights.entries) {
           limits[el] = (
@@ -659,6 +664,19 @@ class _MixerStripState extends State<MixerStrip> {
               channel: ch,
               store: controller.store,
               onTap: () => _openProcessing(ChannelTab.input),
+            ),
+          ),
+        ),
+        StripElement.buttons: place(
+          StripElement.buttons,
+          part(
+            (_) => true,
+            () => Center(
+              child: StripButtonCell(
+                controller: controller,
+                channel: ch,
+                editing: edit != null,
+              ),
             ),
           ),
         ),

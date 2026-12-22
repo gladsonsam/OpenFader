@@ -1,8 +1,12 @@
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
+
+import 'package:flutter/foundation.dart' show VoidCallback;
 // Shell adapter: scenes responsibility. The shell owns polling.
 import '../engine.dart';
 import '../core/layer_action.dart';
 import '../core/scenes_store.dart';
+import '../mixer/custom_buttons.dart';
 import '../state/app_store.dart' show SceneInputRecall;
 import 'store_adapter.dart';
 import 'native_library_store.dart';
@@ -390,12 +394,61 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
 
   @override
   void recallShow(String name) {
-    final selected = show;
-    if (selected == null ||
-        !(engine.shows[selected]?.contains(name) ?? false)) {
-      return;
+    if (show case final selected?) _recallFrom(selected, name);
+  }
+
+  void _recallFrom(String show, String name) {
+    if (!(engine.shows[show]?.contains(name) ?? false)) return;
+    unawaited(_recall(name, show: show));
+  }
+
+  /// The scenes and snapshots a button can recall, after the same question.
+  List<ButtonTarget> get buttonTargets {
+    final reason = app.blockedAccess.isNotEmpty || !canRecall
+        ? 'Limited for you'
+        : busy
+        ? 'Busy with the last change'
+        : fullRecallUnavailable;
+    ButtonTarget target(
+      ButtonKind kind,
+      String key,
+      String name,
+      VoidCallback recall,
+    ) {
+      final captured = actionContext;
+      return ButtonTarget(
+        kind,
+        key,
+        name,
+        reason: reason,
+        review: (
+          title: recallTitle(name),
+          detail: recallDetail,
+          action: recallLabel,
+          confirm: () {
+            if (validateActionContext(captured)) recall();
+          },
+        ),
+      );
     }
-    unawaited(_recall(name, show: selected));
+
+    return [
+      for (final entry in entries)
+        target(
+          ButtonKind.snapshot,
+          '${entry.number}',
+          entry.name,
+          () => recall(entry.number),
+        ),
+      for (final MapEntry(key: show, value: scenes) in engine.shows.entries)
+        for (final name in scenes)
+          target(
+            ButtonKind.scene,
+            jsonEncode([show, name]),
+            name,
+            () => _recallFrom(show, name),
+          ),
+    ];
   }
 
   @override

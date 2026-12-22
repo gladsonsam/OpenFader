@@ -17,9 +17,11 @@ import '../settings/prefs.dart';
 import '../state/app_store.dart';
 import '../u4law.dart';
 import '../core/control_reset.dart';
+import 'custom_buttons.dart';
 import 'design.dart';
 import 'mixer_layers.dart';
 import 'mixer_setup.dart';
+import 'store.dart' show MixerBusRole;
 import 'strip_layout.dart';
 import 'surface_layout.dart';
 import 'musician_layout.dart';
@@ -180,7 +182,9 @@ class MixerController extends ChangeNotifier {
   double scrollOffset = 0;
   bool _disposed = false;
   String _driver;
-  MixerController(this.store) : _driver = store.engine.driver {
+  /// What a button can act on outside the strips.
+  final ButtonTargets? buttonTargets;
+  MixerController(this.store, {this.buttonTargets}) : _driver = store.engine.driver {
     _memberSession = (store.engine.driver, store.connectionEpoch);
     store.addListener(_changed);
     PrefsService.instance.addListener(_layersChanged);
@@ -446,6 +450,21 @@ class MixerController extends ChangeNotifier {
         .where((s) => store.accessTargetAllowed(s.key))
         .toList(),
   ).map(_channel).toList();
+
+  /// The strip with this key for a button, or why there is none. The main strip
+  /// belongs to the selected mix.
+  (MixerChannel?, String?) buttonStrip(String key) {
+    if (key == store.masterProcessingTarget) return (master, null);
+    final strip = store.engine.strips.where((s) => s.key == key).firstOrNull;
+    if (strip == null) return (null, 'Not on this mixer');
+    if (!store.accessTargetAllowed(key)) return (null, 'Limited for you');
+    if (!store.engine.hasConnector(strip.ch)) return (null, noInputReason);
+    final main = store.busRows
+        .where((row) => row.id == key && row.role == MixerBusRole.main)
+        .firstOrNull;
+    if (main != null) return (null, 'Choose ${main.name} first');
+    return (_channel(strip), null);
+  }
 
   /// Every channel a page can have.
   List<MixerChannel> get pageOptions =>

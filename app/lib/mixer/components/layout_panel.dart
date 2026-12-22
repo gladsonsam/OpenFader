@@ -11,17 +11,20 @@ import '../../widgets/channel_symbol.dart';
 import '../../widgets/inline_feedback.dart';
 import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
+import '../custom_buttons.dart';
 import '../mixer_layers.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'arrange_musician.dart';
 import 'bar_keys.dart';
+import 'custom_button.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
 
 part 'layout_panel_strips.dart';
 part 'layout_panel_bars.dart';
+part 'layout_panel_buttons.dart';
 part 'layout_panel_pages.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
@@ -62,6 +65,7 @@ IconData _tabIcon(EditTab tab) => switch (tab) {
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
   EditTab.bars => Icons.view_sidebar_outlined,
+  EditTab.buttons => Icons.smart_button,
 };
 
 /// Takes the place of the mixer toolbar during an edit, at the same size.
@@ -152,6 +156,30 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       expand: true,
       onPressed: () => edit.open(open ? null : edit.lastTab),
     );
+    // The next tap says what a button does.
+    final pointing = edit.pointing;
+    final hint = ConsoleText(
+      edit.pointsAtStrip ? 'Tap a strip' : 'Tap what it does',
+      weight: FontWeight.w600,
+      textAlign: widget.side ? TextAlign.center : null,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+    );
+    final stop = ConsoleIconButton(
+      label: 'Cancel the button',
+      onPressed: edit.stopPointing,
+      child: const Icon(Icons.close),
+    );
+    final list = Builder(
+      builder: (anchor) => ConsoleButton(
+        label: 'List',
+        size: ConsoleButtonSize.regular,
+        padding: ConsoleButtonPadding.tight,
+        onPressed: edit.pointsAtStrip
+            ? null
+            : () => showButtonActions(anchor, widget.controller),
+      ),
+    );
     if (widget.side) {
       Widget pair(Widget a, Widget b) => Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -165,7 +193,9 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             spacing: AppDesign.spaceXs,
-            children: [pair(cancel, done), pair(undo, redo), layout],
+            children: pointing
+                ? [pair(stop, list), hint]
+                : [pair(cancel, done), pair(undo, redo), layout],
           ),
         ),
       );
@@ -183,27 +213,30 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
         ),
         child: Row(
           spacing: AppDesign.spaceXs,
-          children: [
-            cancel,
-            if (widget.compact)
-              Expanded(child: layout)
-            else
-              for (final tab in EditTab.values)
-                Expanded(
-                  child: ConsoleKey(
-                    label: tab.label,
-                    icon: _tabIcon(tab),
-                    toggle: true,
-                    on: tab == edit.tab,
-                    tone: ConsoleKeyTone.accent,
-                    expand: true,
-                    onPressed: () => edit.open(tab == edit.tab ? null : tab),
-                  ),
-                ),
-            undo,
-            redo,
-            done,
-          ],
+          children: pointing
+              ? [stop, Expanded(child: hint), list]
+              : [
+                  cancel,
+                  if (widget.compact)
+                    Expanded(child: layout)
+                  else
+                    for (final tab in EditTab.values)
+                      Expanded(
+                        child: ConsoleKey(
+                          label: tab.label,
+                          icon: _tabIcon(tab),
+                          toggle: true,
+                          on: tab == edit.tab,
+                          tone: ConsoleKeyTone.accent,
+                          expand: true,
+                          onPressed: () =>
+                              edit.open(tab == edit.tab ? null : tab),
+                        ),
+                      ),
+                  undo,
+                  redo,
+                  done,
+                ],
         ),
       ),
     );
@@ -263,9 +296,10 @@ class LayoutPanel extends StatelessWidget {
       builder: (context) => SingleChildScrollView(
         key: PageStorageKey(('layout-panel', tab)),
         primary: false,
-        padding: const EdgeInsets.fromLTRB(
+        padding: EdgeInsets.fromLTRB(
           AppDesign.spaceMd,
-          AppDesign.spaceXs,
+          // Nothing is above it beside the edit bar.
+          toolbar == null ? AppDesign.spaceXs : AppDesign.spaceMd,
           AppDesign.spaceMd,
           AppDesign.spaceLg,
         ),
@@ -274,6 +308,7 @@ class LayoutPanel extends StatelessWidget {
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),
           EditTab.bars => _BarsTab(controller, gestures, unavailable),
+          EditTab.buttons => _ButtonsTab(controller, gestures),
         },
       ),
     );
@@ -333,9 +368,7 @@ class LayoutPanel extends StatelessWidget {
               padding: const EdgeInsets.all(AppDesign.spaceXs),
               child: Row(
                 spacing: AppDesign.spaceXs,
-                children: [
-                  for (final option in EditTab.values) choice(option),
-                ],
+                children: [for (final option in EditTab.values) choice(option)],
               ),
             ),
           if (overlay)
@@ -361,6 +394,7 @@ class _Tile extends StatelessWidget {
 
   /// Something to know about a part that is on. Marks the picture.
   final String? note;
+
   /// Can still be moved, but does nothing on this mixer or device.
   final bool dim;
   final double height;

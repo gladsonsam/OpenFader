@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart' show listEquals, mapEquals;
 
 import '../engine.dart' show EngineState, Strip;
+import 'custom_buttons.dart';
 import 'musician_layout.dart';
 import 'strip_layout.dart';
 import 'surface_layout.dart';
@@ -106,6 +107,8 @@ class MixerLayer {
   /// Strip layouts that are different on this page.
   final Map<StripKind, StripLayout> strips;
 
+  final PageButtons buttons;
+
   const MixerLayer({
     required this.id,
     required this.name,
@@ -118,6 +121,7 @@ class MixerLayer {
     this.followsBank = false,
     this.width = 0,
     this.strips = const {},
+    this.buttons = const {},
   });
 
   /// A page that comes with the mixer, before anyone changes it.
@@ -129,7 +133,8 @@ class MixerLayer {
         deviceHint = null,
         arrangements = const {},
         width = 0,
-        strips = const {};
+        strips = const {},
+        buttons = const {};
 
   /// Driver and model, without the part that names one mixer.
   static String? _modelOf(String? endpoint) {
@@ -182,6 +187,7 @@ class MixerLayer {
     bool? followsBank,
     int? width,
     Map<StripKind, StripLayout>? strips,
+    PageButtons? buttons,
     bool clearScope = false,
   }) =>
       MixerLayer(
@@ -196,6 +202,7 @@ class MixerLayer {
         followsBank: followsBank ?? this.followsBank,
         width: width ?? this.width,
         strips: strips ?? this.strips,
+        buttons: buttons ?? this.buttons,
       );
 
   Map<String, Object?> toJson() => {
@@ -211,6 +218,7 @@ class MixerLayer {
         if (followsBank) 'followsBank': true,
         if (width != 0) 'width': width,
         if (strips.isNotEmpty) 'strips': stripsToJson(strips),
+        if (buttons.isNotEmpty) 'buttons': buttons,
       };
 
   factory MixerLayer.fromJson(Map<dynamic, dynamic> json) {
@@ -267,6 +275,7 @@ class MixerLayer {
       followsBank: json['followsBank'] == true,
       width: SurfaceLayout.cleanWidth(json['width']),
       strips: stripsFromJson(json['strips']),
+      buttons: pageButtonsFromJson(json['buttons']),
     );
   }
 
@@ -306,6 +315,7 @@ class MixerLayer {
       deviceHint == shared.deviceHint &&
       width == shared.width &&
       mapEquals(strips, shared.strips) &&
+      jsonEncode(buttons) == jsonEncode(shared.buttons) &&
       shared.arrangements.entries.every((entry) =>
           arrangements.entries.any((own) =>
               (own.key == entry.key || _modelOf(own.key) == entry.key) &&
@@ -321,6 +331,7 @@ class MixerLayer {
       followsBank == other.followsBank &&
       width == other.width &&
       mapEquals(strips, other.strips) &&
+      jsonEncode(buttons) == jsonEncode(other.buttons) &&
       listEquals(channelKeys, other.channelKeys) &&
       stripsPerPage == other.stripsPerPage &&
       deviceHint == other.deviceHint &&

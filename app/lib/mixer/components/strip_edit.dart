@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
+import '../custom_buttons.dart';
 import '../strip_layout.dart';
 import 'layout_gestures.dart';
 import 'strip.dart';
@@ -181,6 +183,11 @@ class StripEditOverlay extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    if (row == StripElement.buttons)
+                      tool('Change button', Icons.ads_click, () {
+                        Navigator.pop(context);
+                        _edit.point(_buttonPlace);
+                      }),
                     if (!row.mandatory)
                       tool(
                         'Hide ${_label(row)}',
@@ -228,8 +235,21 @@ class StripEditOverlay extends StatelessWidget {
               );
             },
           ),
-          width: AppDesign.touchTarget * 5 + AppDesign.spaceLg,
+          width:
+              AppDesign.touchTarget * (row == StripElement.buttons ? 6 : 5) +
+              AppDesign.spaceLg,
         );
+
+  ButtonPlace get _buttonPlace => (sidebar: false, strip: channel.key);
+
+  /// An empty place for a button is there to put one in.
+  void _tap(BuildContext anchor, StripElement row) {
+    if (row == StripElement.buttons && _edit.buttonsAt(_buttonPlace).isEmpty) {
+      if (!gestures.dragging) _edit.point(_buttonPlace);
+      return;
+    }
+    unawaited(_tools(anchor, row));
+  }
 
   Future<void> _channelTools(BuildContext anchor) async => gestures.dragging
       ? null
@@ -453,7 +473,7 @@ class StripEditOverlay extends StatelessWidget {
               ),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _tools(anchor, row),
+                onTap: () => _tap(anchor, row),
                 child: _face(palette, row),
               ),
             ),

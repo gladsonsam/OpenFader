@@ -70,6 +70,7 @@ import 'connection_store.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
 import 'settings_store.dart';
+import 'button_targets.dart';
 import 'fx_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
@@ -229,13 +230,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _showStart =
         widget.api is! RemoteHost &&
         PrefsService.instance.startupDest != 'last';
-    _mixer = MixerController(widget.store);
     _personalMix = ShellPersonalMixStore(widget.store);
     _conn = ShellConnectionStore(widget.store);
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
     _settings = ShellSettingsStore(widget.store);
     _fx = ShellFxStore(widget.store);
+    _mixer = MixerController(
+      widget.store,
+      buttonTargets: ShellButtonTargets(_fx, _scenes),
+    );
     _debug = ShellDebugStore(widget.store);
     _consoleControls = ShellConsoleControlsStore(widget.store);
     _applyMeterTuning();
