@@ -90,6 +90,7 @@ impl Engine {
                             engine.mix_drafts.expire();
                             engine.gain_reviews.expire(engine.connection_gen.load(Ordering::Acquire));
                             engine.input_links.expire(engine.connection_gen.load(Ordering::Acquire));
+                            engine.setup_actions.expire(engine.connection_gen.load(Ordering::Acquire));
                             if engine.prune_expired_locks() {
                                 engine.broadcast(engine.locks_message_inner());
                             }

@@ -51,6 +51,7 @@ mod sync_decode;
 
 pub mod addrs;
 mod assignments;
+mod bus_link;
 mod clock_rate;
 mod discovery;
 mod exclusive_solo;
@@ -84,6 +85,7 @@ mod param_guarded;
 mod param_read;
 mod param_rules;
 mod param_write;
+mod setup;
 mod surface;
 mod target_solo;
 mod telemetry;
@@ -169,6 +171,8 @@ pub struct XAirDriver {
     health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
     fader_grid: std::sync::RwLock<Option<openfader_core::FaderGrid>>,
+    /// Version in the `/info` reply. Empty when unknown or disconnected.
+    firmware: std::sync::RwLock<String>,
     facts: std::sync::RwLock<Option<&'static models::ModelFacts>>,
     /// Last decoded `/meters/6` ALL DYN frame (`None` until the first blob
     /// is ingested). Serves the `gate_gr` / `comp_gr` param reads — the
@@ -272,6 +276,7 @@ impl XAirDriver {
             health_session: Default::default(),
             peer: Mutex::new(String::new()),
             fader_grid: Default::default(),
+            firmware: Default::default(),
             facts: std::sync::RwLock::new(Some(models::offline())),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
@@ -298,6 +303,11 @@ impl XAirDriver {
     /// sources, USB trim and the USB interface mode exist.
     pub fn usb_audio(&self) -> bool {
         self.model_facts().is_some_and(|m| m.usb_audio())
+    }
+
+    /// Ask a rule in [`models`] about the connected firmware.
+    fn firmware_rule(&self, rule: fn(&str) -> bool) -> bool {
+        self.known_model() && rule(&self.firmware.read().unwrap())
     }
 
     /// The actual peer includes the selected port after discovery or sweep.

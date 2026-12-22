@@ -162,3 +162,10 @@ pub(crate) fn meter_layout(firmware: &str) -> Option<MeterLayout> {
 pub(crate) fn combined_rta_write(firmware: &str) -> bool {
     firmware == "1.20"
 }
+
+/// What switching a bus link on copies is known. The evidence for 1.26 is a
+/// simulator that was measured on a 1.26 desk. 1.20 was not measured, so its
+/// link is switched without a list of the changes.
+pub(crate) fn bus_link_copies(firmware: &str) -> bool {
+    firmware == "1.26"
+}

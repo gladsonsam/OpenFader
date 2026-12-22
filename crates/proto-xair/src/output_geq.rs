@@ -87,7 +87,7 @@ impl Drop for Pending<'_> {
     }
 }
 
-fn band_label(band: &str) -> String {
+pub(super) fn band_label(band: &str) -> String {
     match band.split_once('k') {
         Some((whole, "")) => format!("{whole} kHz"),
         Some((whole, part)) => format!("{whole}.{part} kHz"),
