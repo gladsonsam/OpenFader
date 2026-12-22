@@ -1,6 +1,7 @@
 //! Main/alternate input patching and selected physical preamp addressing.
 use crate::{
     mapping::{root, Mapping, WireKind},
+    models::ModelFacts,
     WingDriver,
 };
 use anyhow::{ensure, Context};
@@ -55,19 +56,48 @@ fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
 }
 
 impl WingDriver {
-    /// Physical local sockets differ between the WING variants. Unknown
-    /// identities expose no assumed local socket count.
-    pub fn local_input_count(&self) -> u8 {
+    pub(crate) fn model_facts(&self) -> anyhow::Result<&'static ModelFacts> {
         let link = self.link.read().unwrap();
-        match link
-            .as_ref()
-            .map(|link| link.info.model.to_ascii_lowercase())
-            .as_deref()
-        {
-            Some("ngc-full" | "wing-bk") => 8,
-            Some("wing-compact" | "wing-rack") => 24,
-            _ => 0,
-        }
+        Ok(link.as_ref().context("WING: not connected")?.facts)
+    }
+
+    /// Source groups of the connected model, without the ones it has no
+    /// connectors for.
+    pub fn source_groups(&self) -> Vec<(&'static str, &'static str, u8)> {
+        let facts = self.model_facts().ok();
+        ROUTING_GROUPS
+            .iter()
+            .map(|&(key, label, count)| {
+                let count = match facts {
+                    Some(facts) => facts.sources(key, count),
+                    // Without a model, its own connectors are unknown.
+                    None if matches!(key, "LCL" | "AUX") => 0,
+                    None => count,
+                };
+                (key, label, count)
+            })
+            .filter(|(_, _, count)| *count > 0)
+            .collect()
+    }
+
+    /// Refuse a source this model has no connector for.
+    pub(crate) fn check_source(&self, group: &str, index: u8) -> anyhow::Result<()> {
+        let shared = ROUTING_GROUPS
+            .iter()
+            .find(|(g, _, _)| *g == group)
+            .map(|(_, _, n)| *n)
+            .context("WING: unknown source group")?;
+        let facts = self.model_facts()?;
+        ensure!(
+            (1..=shared).contains(&index),
+            "WING: source index out of range"
+        );
+        ensure!(
+            index <= facts.sources(group, shared),
+            "The {} does not have {group} input {index}",
+            facts.name
+        );
+        Ok(())
     }
 
     /// The source parameter a patch changed and its new value.
@@ -101,15 +131,7 @@ impl WingDriver {
             "WING: selected source has no controllable preamp"
         );
         let index: u8 = index.parse()?;
-        ensure!(
-            (1..=if group == "LCL" {
-                self.local_input_count()
-            } else {
-                48
-            })
-                .contains(&index),
-            "WING: preamp out of range"
-        );
+        self.check_source(group, index)?;
         Ok(Mapping {
             path: format!(
                 "/io/in/{group}/{index}/{}",
@@ -158,20 +180,9 @@ impl WingDriver {
         index: u8,
     ) -> anyhow::Result<String> {
         route_prefix(strip, target)?;
-        let max = ROUTING_GROUPS
-            .iter()
-            .find(|(g, _, _)| *g == group)
-            .map(|(_, _, n)| *n)
-            .context("WING: unknown source group")?;
-        let max = if group == "LCL" {
-            self.local_input_count()
-        } else {
-            max
-        };
-        ensure!(
-            group == "OFF" || (1..=max).contains(&index),
-            "WING: source index out of range"
-        );
+        if group != "OFF" {
+            self.check_source(group, index)?;
+        }
         let session = self.session()?;
         let _guard = self.writes.lock().await;
         self.ensure_current(&session)?;

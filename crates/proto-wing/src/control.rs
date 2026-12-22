@@ -84,13 +84,7 @@ impl WingDriver {
                 if !matches!(group, "LCL" | "A" | "B" | "C") {
                     return Ok(false);
                 }
-                if group == "LCL" {
-                    let index: u8 = index.parse()?;
-                    if index == 0 || index > self.local_input_count() {
-                        return Ok(false);
-                    }
-                }
-                return Ok(true);
+                return Ok(self.check_source(group, index.parse()?).is_ok());
             }
             if matches!(group, "BUS" | "MAIN" | "MTX") {
                 return Ok(false);

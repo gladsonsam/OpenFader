@@ -82,11 +82,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
 
     // ---- Input routing ----
     fn routing_groups(&self) -> Vec<RoutingGroup> {
-        openfader_proto_wing::ROUTING_GROUPS.iter().filter(|(key, _, _)| *key != "OFF")
-            .filter_map(|&(key, label, count)| {
-                let count = if key == "LCL" { self.local_input_count() } else { count };
-                (count > 0).then_some(RoutingGroup { key, label, count: count as usize })
-            }).collect()
+        self.source_groups().into_iter()
+            .map(|(key, label, count)| RoutingGroup { key, label, count: count as usize })
+            .collect()
     }
     fn canonical_routing_target<'a>(&self, target: &'a str) -> &'a str {
         if target.is_empty() { "main" } else { target }

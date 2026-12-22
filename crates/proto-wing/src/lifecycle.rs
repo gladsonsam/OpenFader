@@ -2,6 +2,7 @@
 use crate::{
     capabilities,
     mapping::{mapping, root, Mapping, STRIPS, TOPOLOGY},
+    models,
     WingDriver, QUERY_TIMEOUT,
 };
 use anyhow::{ensure, Context};
@@ -16,6 +17,7 @@ use tokio::{sync::broadcast, task::JoinHandle};
 pub(crate) struct Link {
     pub(crate) session: Arc<OscSession>,
     pub(crate) info: MixerInfo,
+    pub(crate) facts: &'static models::ModelFacts,
     pub(crate) updates: JoinHandle<()>,
     pub(crate) meters: Option<openfader_transport::wing::WingMeterSession>,
 }
@@ -153,17 +155,27 @@ impl WingDriver {
     }
     pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.drop_link();
         let peer = openfader_transport::resolve_peer(addr, 2223)?;
         // WING allows ONE global OSC event subscriber, so use query polling
         // by default: connecting must not steal another client's subscription.
         let session = Arc::new(OscSession::connect(peer, None).await?);
-        let response = session.query_timeout("/?", Duration::from_secs(2)).await?;
+        let response = session
+            .query_timeout("/?", Duration::from_secs(2))
+            .await
+            .map_err(|_| {
+                anyhow::anyhow!(
+                    "no reply from {peer} - check the mixer is powered, on this network, and the IP is correct"
+                )
+            })?;
         let [OscType::String(raw)] = response.args.as_slice() else {
             anyhow::bail!("WING: invalid identity response")
         };
         let (model, _) =
             parse_info_reply(raw.as_bytes(), "WING").context("WING: invalid identity")?;
+        let facts = models::facts(&model)
+            .with_context(|| openfader_core::unsupported_model("WING", &model))?;
+        // A refused mixer must not end the session that is in use.
+        self.drop_link();
         let fields: Vec<_> = raw.split(',').collect();
         let info = MixerInfo {
             name: fields[2].into(),
@@ -224,6 +236,7 @@ impl WingDriver {
         *self.link.write().unwrap() = Some(Link {
             session,
             info,
+            facts,
             updates,
             meters,
         });

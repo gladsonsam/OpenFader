@@ -14,6 +14,7 @@ pub mod fx;
 pub mod groups;
 mod lifecycle;
 pub mod mapping;
+pub mod models;
 pub mod native;
 mod presentation;
 mod processors;
