@@ -1238,15 +1238,14 @@ pub const ROUTE_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(
 
 /// Renewal cadence for the session-owned maintenance task: entries older
 /// than [`ROUTE_RENEW_AFTER`] are re-read every [`ROUTE_RENEW_EVERY`], so
-/// the oldest servable entry stays at most `RENEW_AFTER` plus one bounded
+/// the oldest servable entry stays at most both periods plus one bounded
 /// pass duration old — always under [`ROUTE_CACHE_TTL`] while connected.
 /// No page timers: the shell's 80 ms poll stays the only meter clock.
 const ROUTE_RENEW_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
-const ROUTE_RENEW_AFTER: std::time::Duration = std::time::Duration::from_secs(3);
+const ROUTE_RENEW_AFTER: std::time::Duration = std::time::Duration::from_millis(2500);
 
-/// Bounded fanout for route hydration/renewal queries (concurrent lanes;
-/// same-address queries still serialize in the transport shard guard).
-const ROUTE_FANOUT: usize = 8;
+/// Bounded fanout for route hydration/renewal queries.
+const ROUTE_FANOUT: usize = 16;
 
 /// Demand signal from the push plane to the session-owned maintenance
 /// task (see [`route_maintenance_task`]).
@@ -1670,34 +1669,112 @@ pub(crate) async fn refresh_route_on(
     })
 }
 
-/// Re-read a small id set on the pinned session with bounded fanout.
-/// Per-destination failures are reported and skipped (never cached, never
-/// fatal to the pass); renewal or the next desk push retries them.
-/// Output destinations refresh both the route triple and the
-/// extra-control leaves (`invert`, `delay/on|time` on `main`); a failed
+/// Re-read an id set on the pinned session with bounded fanout. A failed
+/// destination stays unavailable and never fails the pass; one summary line
+/// covers all failures. Output destinations refresh both the route triple and
+/// the extra-control leaves (`invert`, `delay/on|time` on `main`); a failed
 /// extra leaf only drops its own control row, never the route.
 async fn refresh_ids(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
     ids: &[String],
 ) {
+    let lanes = std::sync::Arc::new(tokio::sync::Semaphore::new(ROUTE_FANOUT));
     let mut set = tokio::task::JoinSet::new();
-    for chunk in ids.chunks(ids.len().div_ceil(ROUTE_FANOUT).max(1)) {
+    for id in ids {
         let session = std::sync::Arc::clone(session);
-        let chunk = chunk.to_vec();
+        let lanes = std::sync::Arc::clone(&lanes);
+        let id = id.clone();
         set.spawn(async move {
-            for id in &chunk {
-                if let Err(error) = refresh_route_on(&session, generation, id).await {
-                    openfader_core::diagnostic!("x32: route refresh {id} unavailable (retry on renewal or desk push): {error:#}");
-                    continue;
-                }
-                if let Err(error) = refresh_output_controls_on(&session, generation, id).await {
-                    openfader_core::diagnostic!("x32: output control refresh {id} unavailable (retry on renewal or desk push): {error:#}");
-                }
-            }
+            let _lane = lanes.acquire().await;
+            let result = match refresh_route_on(&session, generation, &id).await {
+                Ok(_) => refresh_output_controls_on(&session, generation, &id).await,
+                Err(error) => Err(error),
+            };
+            result.err().map(|error| format!("{id}: {error:#}"))
         });
     }
-    while set.join_next().await.is_some() {}
+    let mut failures = Vec::new();
+    while let Some(result) = set.join_next().await {
+        failures.extend(result.ok().flatten());
+    }
+    if let Some(first) = failures.first() {
+        openfader_core::diagnostic!(
+            "x32: {} of {} route reads unavailable, first {first}",
+            failures.len(),
+            ids.len()
+        );
+    }
+}
+
+/// User routing arrived with later firmware. A desk without it never answers
+/// these reads, so they must not hold up the routes every desk has.
+fn is_optional_route(id: &str) -> bool {
+    id.starts_with("userrout/")
+}
+
+/// Advertised destinations without a fresh observation on this session.
+fn unread_route_ids(generation: u64) -> Vec<String> {
+    let cache = ROUTE_CACHE.lock();
+    all_route_ids()
+        .into_iter()
+        .filter(|id| {
+            !cache.as_ref().is_ok_and(|cache| {
+                cache
+                    .get(&(generation, id.clone()))
+                    .is_some_and(|hit| hit.at.elapsed() < ROUTE_CACHE_TTL)
+            })
+        })
+        .collect()
+}
+
+/// Reads of destinations the desk has not answered. They run beside the main
+/// loop, one pass at a time, and wait longer after every pass that leaves some
+/// unanswered. A missing reply stays unavailable.
+struct UnansweredRoutes {
+    pass: tokio::task::JoinSet<()>,
+    wait: std::time::Duration,
+    due: tokio::time::Instant,
+}
+
+impl UnansweredRoutes {
+    const FIRST_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+    const LAST_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+    fn new() -> Self {
+        Self {
+            pass: tokio::task::JoinSet::new(),
+            wait: Self::FIRST_WAIT,
+            due: tokio::time::Instant::now(),
+        }
+    }
+
+    /// Read again now, for example after a desk change.
+    fn restart(&mut self) {
+        self.wait = Self::FIRST_WAIT;
+        self.due = tokio::time::Instant::now();
+    }
+
+    fn poll(
+        &mut self,
+        session: &std::sync::Arc<openfader_transport::OscSession>,
+        generation: u64,
+    ) {
+        while self.pass.try_join_next().is_some() {}
+        if !self.pass.is_empty() || tokio::time::Instant::now() < self.due {
+            return;
+        }
+        let ids = unread_route_ids(generation);
+        if ids.is_empty() {
+            self.wait = Self::FIRST_WAIT;
+            return;
+        }
+        self.due = tokio::time::Instant::now() + self.wait;
+        self.wait = (self.wait * 2).min(Self::LAST_WAIT);
+        let session = std::sync::Arc::clone(session);
+        self.pass
+            .spawn(async move { refresh_ids(&session, generation, &ids).await });
+    }
 }
 
 /// Independently re-read the extra-control leaves behind one
@@ -1758,27 +1835,29 @@ pub(crate) async fn refresh_output_controls_on(
     Ok(())
 }
 
-/// Re-read every advertised route on the pinned session. Same per-id
-/// honesty as [`refresh_ids`]: an unreadable destination stays
-/// unavailable instead of failing (or faking) the whole plane.
-pub(crate) async fn hydrate_all_routes(
-    session: std::sync::Arc<openfader_transport::OscSession>,
+/// Re-read every route that all firmware has. [`UnansweredRoutes`] reads the
+/// rest without delaying these.
+async fn hydrate_core_routes(
+    session: &std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
 ) {
-    refresh_ids(&session, generation, &all_route_ids()).await;
+    let mut ids = all_route_ids();
+    ids.retain(|id| !is_optional_route(id));
+    refresh_ids(session, generation, &ids).await;
 }
 
-/// Session-owned route maintenance: initial full hydration of all 161
-/// destinations plus the 42 tap rows and the invert/delay control rows,
-/// then desk-push refresh plus TTL renewal. Aborted with the link (see
-/// `Link::Drop`); the fanout [`tokio::task::JoinSet`]s drop their query
-/// children with the task, so no query task outlives the connection.
+/// Session-owned route maintenance: initial hydration, then desk-push refresh
+/// plus TTL renewal. Aborted with the link (see `Link::Drop`); every
+/// [`tokio::task::JoinSet`] drops its query children with the task, so no query
+/// task outlives the connection.
 pub(crate) async fn route_maintenance_task(
     session: std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
     mut dirty: tokio::sync::mpsc::UnboundedReceiver<RouteRefresh>,
 ) {
-    hydrate_all_routes(session.clone(), generation).await;
+    let mut unanswered = UnansweredRoutes::new();
+    hydrate_core_routes(&session, generation).await;
+    unanswered.poll(&session, generation);
     let mut ticker = tokio::time::interval(ROUTE_RENEW_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Skip the immediate tick: hydration just stamped every row.
@@ -1804,16 +1883,13 @@ pub(crate) async fn route_maintenance_task(
                 }
                 if full {
                     invalidate_all_routes(generation);
-                    hydrate_all_routes(session.clone(), generation).await;
+                    hydrate_core_routes(&session, generation).await;
+                    unanswered.restart();
+                    unanswered.poll(&session, generation);
                 } else {
                     ids.sort();
                     ids.dedup();
-                    // A storm of single leaves is cheaper as one pass.
-                    if ids.len() > 40 {
-                        hydrate_all_routes(session.clone(), generation).await;
-                    } else {
-                        refresh_ids(&session, generation, &ids).await;
-                    }
+                    refresh_ids(&session, generation, &ids).await;
                 }
             }
             _ = ticker.tick() => {
@@ -1821,6 +1897,7 @@ pub(crate) async fn route_maintenance_task(
                 if !stale.is_empty() {
                     refresh_ids(&session, generation, &stale).await;
                 }
+                unanswered.poll(&session, generation);
             }
         }
     }
