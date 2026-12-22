@@ -50,7 +50,8 @@ impl XAirDriver {
             );
             anyhow::ensure!(
                 models::soundcheck_routing(&info[2]),
-                "This model has no configured multichannel USB audio interface"
+                "{}",
+                models::soundcheck_refusal(&info[2])
             );
             let mut sends = Vec::with_capacity(18);
             for n in 1..=18 {
