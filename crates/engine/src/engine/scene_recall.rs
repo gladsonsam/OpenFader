@@ -480,9 +480,9 @@ impl Engine {
         scope: Option<&RecallScope>,
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
-        progress: Option<&RecallProgress<'_>>,
-        attempt: &retry::Attempt,
+        attempt: &retry::Attempt<'_>,
     ) -> anyhow::Result<Recalled> {
+        let progress = attempt.progress;
         let writer = access.writer;
         let driver = access.driver.clone();
         let generation = access.generation;

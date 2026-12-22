@@ -10,7 +10,8 @@ const PATIENCE: Duration = Duration::from_secs(8);
 const PAUSE: Duration = Duration::from_millis(250);
 
 #[derive(Default)]
-pub(super) struct Attempt {
+pub(super) struct Attempt<'a> {
+    pub(super) progress: Option<&'a RecallProgress<'a>>,
     /// Set before the first source opens. The recall must not start again
     /// after that.
     pub(super) released: AtomicBool,
@@ -47,12 +48,13 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         check()?;
-        let mut state = Attempt::default();
+        let mut state = Attempt {
+            progress,
+            ..Default::default()
+        };
         let drv = self.drv(&access.driver);
         let Some(links) = patiently(&check, || drv.scene_link_state()).await? else {
-            return self
-                .recall_pass(scene, fade_ms, scope, access, out, progress, &state)
-                .await;
+            return Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state)).await;
         };
         let levels = patiently(&check, || {
             self.scene_levels(drv.as_ref(), scene, scope, &access.driver)
@@ -66,10 +68,9 @@ impl Engine {
         let mut attempt = 1;
         drv.log_scene_writes(true).await?;
         let result = loop {
-            let error = match self
-                .recall_pass(scene, fade_ms, scope, access, out, progress, &state)
-                .await
-            {
+            // On the heap: this future is too large for a worker's stack.
+            let pass = Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state));
+            let error = match pass.await {
                 Ok(done) => break Ok(done),
                 Err(error) => error,
             };
