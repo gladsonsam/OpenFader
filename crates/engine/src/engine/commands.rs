@@ -215,6 +215,10 @@ impl Engine {
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
             if let Some((index, field)) = group_write {
                 self.retire_group_observation(index, &field, started);
+                // Subgroup membership is push-only; the rest can be read.
+                if !field.starts_with("_sg") {
+                    self.settle_read(index, &field);
+                }
             }
         }
         match result {

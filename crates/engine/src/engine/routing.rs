@@ -234,6 +234,7 @@ impl Engine {
     ) {
         if let Some((field, written)) = &patch.param {
             let written = param_value_json(written);
+            self.settle_read(strip, field);
             let refreshed = self.refresh_param(StripId(strip), field, &written).await;
             let (value, authority) = match refreshed {
                 Some(v) => (v, "verified"),
