@@ -333,8 +333,17 @@ class _InputTab extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) => _page(
+      context,
+      // Two columns only where both still hold their controls.
+      wide:
+          MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint &&
+          box.maxWidth >= AppDesign.touchTarget * 10,
+    ),
+  );
+
+  Widget _page(BuildContext context, {required bool wide}) {
     final src = store.source;
     final sameSourceStrip = _sameStrip(store);
     Widget sourceKeyControl(int index, String label) => SizedBox(
