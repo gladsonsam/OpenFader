@@ -63,7 +63,7 @@ class MeterFeed {
   }
 
   static Future<MeterFeed> open(Uri uri) async {
-    final feed = MeterFeed._(await WebSocket.connect('$uri'));
+    final feed = MeterFeed._(await openEngine(uri));
     feed.socket.add(Cmds.hello(false, true));
     return feed;
   }

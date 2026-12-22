@@ -49,6 +49,15 @@ const consoles = [
   ),
 ];
 
+/// A host that also records asks every client for its token.
+Future<WebSocket> openEngine(Uri uri) {
+  final token = Platform.environment['OPENFADER_RECORDER_TOKEN'];
+  return WebSocket.connect(
+    '$uri',
+    headers: {if (token != null) 'Authorization': 'Bearer $token'},
+  );
+}
+
 /// One engine client. [XairProbe] can open more to test shared sessions.
 class LabClient {
   final WebSocket socket;
@@ -174,7 +183,7 @@ class XairProbe extends LabClient {
       (family(key)['strip_keys'] as List)[position - 1] as String;
 
   Future<LabClient> partner() async {
-    final client = LabClient(await WebSocket.connect('$uri'));
+    final client = LabClient(await openEngine(uri));
     client.socket.add(Cmds.hello(false, true));
     await until(
       () => client.epoch != null && client.caps != null,

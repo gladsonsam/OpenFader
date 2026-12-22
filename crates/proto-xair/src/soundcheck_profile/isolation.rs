@@ -44,8 +44,11 @@ pub fn playback_preflight(readback: &Value) -> Result<(Preflight, Value)> {
             left + 1,
             left + 2
         );
-        plan.keys
-            .extend(["usb_pair", "bank"].map(|field| format!("return/{id}/{field}")));
+        // The plan may switch the aux return, under its own journal keys.
+        if id != AUX {
+            plan.keys
+                .extend(["usb_pair", "bank"].map(|field| format!("return/{id}/{field}")));
+        }
     }
     let mut live = Map::new();
     for (ch, input) in readback["inputs"]
@@ -207,8 +210,9 @@ impl XAirDriver {
                 .enumerate()
             {
                 let intended = &state["expected"][ch.to_string()];
+                // The plan leaves a channel without an input as it is.
                 ensure!(
-                    input["bank"] == 1
+                    (input["bank"] == 1 || input["analog"] == 18)
                         && ["analog", "usb", "bank"]
                             .iter()
                             .all(|key| input[key] == intended[key]),
