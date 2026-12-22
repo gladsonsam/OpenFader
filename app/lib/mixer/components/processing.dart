@@ -238,12 +238,15 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
               Expanded(
                 child: SizedBox(
                   height: AppDesign.spaceSm,
-                  child: CustomPaint(
-                    painter: _DynamicsPainter(
-                      palette,
-                      fraction,
-                      reduction: fixture == null ? channel.reduction : null,
-                      gate: gate,
+                  // It moves all the time. Alone, it leaves the strip as it is.
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      painter: _DynamicsPainter(
+                        palette,
+                        fraction,
+                        reduction: fixture == null ? channel.reduction : null,
+                        gate: gate,
+                      ),
                     ),
                   ),
                 ),
@@ -757,5 +760,16 @@ class _EqPainter extends CustomPainter {
   bool shouldRepaint(_EqPainter old) =>
       old.palette != palette ||
       !listEquals(old.response, response) ||
-      old.bands != bands;
+      !_sameBands(old.bands, bands);
+
+  static bool _sameBands(List<EqPreviewBand>? a, List<EqPreviewBand>? b) {
+    if (a == null || b == null) return a == b;
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].band != b[i].band || !listEquals(a[i].response, b[i].response)) {
+        return false;
+      }
+    }
+    return true;
+  }
 }
