@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
+import '../core/layout_file_store.dart';
 import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
 import '../core/setup_action.dart';
@@ -26,6 +27,10 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
     recents.load();
     mixes.refresh();
   }
+
+  /// Set by the shell, which has the mixer page.
+  @override
+  late final LayoutFileStore layouts;
 
   @override
   void dispose() {
