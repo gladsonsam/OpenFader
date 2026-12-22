@@ -689,6 +689,7 @@ impl MixerDriver for XAirDriver {
         if matches!(param, "gain" | "phantom") {
             return self.preamp_control_members(strip).await;
         }
+        self.renew_channel_link(strip, param).await;
         self.direct_control_members(strip, param)
     }
 
