@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
+import '../../core/haptics.dart';
 import '../../ui/console.dart';
 
 import 'dart:math' as math;
@@ -83,6 +84,8 @@ class _MixerFaderState extends State<MixerFader> {
     super.initState();
     widget.level?.addListener(_levelChanged);
   }
+
+  static final _unity = MixerFaderScale.positionForDb(0);
 
   double get _level => widget.level?.value ?? widget.channel.fader;
   bool get _canUnity =>
@@ -242,6 +245,10 @@ class _MixerFaderState extends State<MixerFader> {
     // rather than requiring the finger to undo an off-track overshoot.
     final next = (_drag.value - delta.dy / _travel).clamp(0.0, 1.0);
     if (next == _drag.value) return;
+    if (widget.nativeTrack == null &&
+        (_drag.value < _unity) != (next < _unity)) {
+      hapticTick();
+    }
     _drag.value = next;
     _queuePosition(next);
   }
@@ -265,7 +272,10 @@ class _MixerFaderState extends State<MixerFader> {
     _flushPosition();
     setState(_endHold);
     widget.onTouchEnd?.call(true);
-    unity?.call();
+    if (unity != null) {
+      hapticTick();
+      unity();
+    }
   }
 
   void _cancel(PointerCancelEvent event) {

@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../strip_layout.dart';
@@ -64,6 +65,11 @@ class LayoutGestures with WidgetsBindingObserver {
   /// The edge that is held and cannot go further: a row, or null for the width.
   final stop = ValueNotifier<LayoutStop?>(null);
 
+  void stopAt(LayoutStop? at) {
+    if (at != null && at != stop.value) hapticTick();
+    stop.value = at;
+  }
+
   /// How far the strips are drawn from where the scroll position puts them,
   /// so the strip being sized stays under the pointer at either end.
   final shift = ValueNotifier<double>(0);
@@ -120,7 +126,6 @@ class LayoutGestures with WidgetsBindingObserver {
       if (patient && touch)
         DelayedMultiDragGestureRecognizer(delay: _rest)
           ..onStart = (at) {
-            unawaited(HapticFeedback.selectionClick());
             begin(at);
             return null;
           },
@@ -152,7 +157,12 @@ class LayoutGestures with WidgetsBindingObserver {
         case PointerUpEvent():
           _drag?.move(event.position);
           _drag?.drop?.call();
-          _drag?.edits == false ? _finish() : _edit.release();
+          if (_drag?.edits == false) {
+            _finish();
+          } else {
+            hapticTick();
+            _edit.release();
+          }
         case PointerCancelEvent():
           putBack();
       }
@@ -172,6 +182,7 @@ class LayoutGestures with WidgetsBindingObserver {
     if (drag == null || drag.edits && !_edit.hold(_finish)) return;
     _pointer = pointer;
     _drag = drag;
+    if (drag.edits) hapticTick();
     _watch();
     // Draws the strips once with what is held above the rest.
     if (drag.edits) _edit.attempt();

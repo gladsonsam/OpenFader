@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../strip_layout.dart';
@@ -117,18 +118,22 @@ class StripEditOverlay extends StatelessWidget {
     final before = layout.adjustment(row);
     final top = math.min(most, rect.height + room);
     var value = before;
+    var snapped = (rect.height - automatic).abs() < AppDesign.spaceXs;
     return LayoutDrag(
       move: (now) {
         final by = (now.dy - at.dy) / gestures.zoom * (above ? 1 : -1);
         final wanted = rect.height + by;
         final height = wanted.clamp(least, math.max(least, top));
-        gestures.stop.value = (wanted - height).abs() < 1
-            ? null
-            : (kind: _kind, row: row);
+        gestures.stopAt(
+          (wanted - height).abs() < 1 ? null : (kind: _kind, row: row),
+        );
         final span = height < automatic ? automatic - least : most - automatic;
         var share = span <= 0 ? 0.0 : (height - automatic) / span;
         // The automatic height is easy to hit again.
-        if ((height - automatic).abs() < AppDesign.spaceXs) share = 0;
+        final snap = (height - automatic).abs() < AppDesign.spaceXs;
+        if (snap) share = 0;
+        if (snap && !snapped) hapticTick();
+        snapped = snap;
         final next = by.abs() < 1
             ? before
             : ((share + fader) / _sizeStep).round() * _sizeStep;

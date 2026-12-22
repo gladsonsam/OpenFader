@@ -150,9 +150,11 @@ class _MixerPageState extends State<MixerPage> {
     final now = (grid.width / zoom).round();
     final asked = width / zoom;
     final next = asked.clamp(grid.least, grid.most).round();
-    _gestures.stop.value = asked < grid.least - 1 || asked > grid.most + 1
-        ? (kind: null, row: null)
-        : null;
+    _gestures.stopAt(
+      asked < grid.least - 1 || asked > grid.most + 1
+          ? (kind: null, row: null)
+          : null,
+    );
     widget.controller.edit.attempt(
       next == now ? null : () => widget.controller.edit.setWidth(next),
     );
