@@ -37,7 +37,7 @@ mixin _AppStorePoll on _AppStoreContext {
 
   /// Frames that came in faster than one poll handles.
   final List<Object> _behind = [];
-  Object? _behindSession;
+  Object? _behindSource;
 
   /// More is waiting than the last poll took. Poll again without a pause.
   bool get pollBehind => _behind.isNotEmpty;
@@ -47,13 +47,15 @@ mixin _AppStorePoll on _AppStoreContext {
   Future<List<Object>> _drain() async {
     final transport = _api;
     for (var full = true; full;) {
-      final next = await _api.poll(_clientId, _batch);
-      if (transport is SessionEngineApi) {
-        // A replaced host connection starts over with its own frames.
-        final session = transport.polledSession;
-        if (session != _behindSession) _behind.clear();
-        _behindSession = session;
-      }
+      final client = _clientId;
+      final next = await _api.poll(client, _batch);
+      // Another client or a replaced host connection starts with its own frames.
+      final source = (
+        client,
+        transport is SessionEngineApi ? transport.polledSession : null,
+      );
+      if (source != _behindSource) _behind.clear();
+      _behindSource = source;
       full = next.length >= _batch;
       if (!full && _behind.isEmpty) return next;
       _behind.addAll(next);
@@ -535,6 +537,13 @@ mixin _AppStorePoll on _AppStoreContext {
       _sendHotField.hasMatch(field) ||
       _eqHotField.hasMatch(field);
 
+  /// A reading that arrives as a parameter each time a channel is opened. Its
+  /// meter follows the measurements, so only the first one changes a screen.
+  bool _isKnownMeter(Object? ch, String field) =>
+      ch is num &&
+      field == _providerLeaf(engine, 'provider:automix_gain') &&
+      engine.valueKnown(ch.toInt(), field);
+
   bool _controlOnlyFrame(Map<String, dynamic> e) {
     switch (e['type']) {
       case 'group_mutes':
@@ -542,14 +551,16 @@ mixin _AppStorePoll on _AppStoreContext {
       case 'param':
         final field = e['field'] as String?;
         if (field == 'mute' || field == 'muted') _busRowsCache = null;
-        return field != null && _isHotControlField(field);
+        return field != null &&
+            (_isHotControlField(field) || _isKnownMeter(e['ch'], field));
       case 'params':
         final values = e['values'];
         if (values is! Map || values.isEmpty) return false;
         if (values.containsKey('mute') || values.containsKey('muted')) {
           _busRowsCache = null;
         }
-        return values.keys.every((k) => k is String && _isHotControlField(k));
+        return values.keys.every((k) =>
+            k is String && (_isHotControlField(k) || _isKnownMeter(e['ch'], k)));
       case 'master':
       case 'main':
       case 'bus':

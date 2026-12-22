@@ -35,9 +35,17 @@ fn mask_edit(mask: i32, group: u8, member: bool, bits: u32) -> i32 {
     next & ((1 << bits) - 1)
 }
 
+/// Names the section of an input's preamp. No mixer address starts like this.
+const PREAMP: &str = "preamp ";
+
 impl X32Driver {
     /// All groups of a strip sit in one mask leaf, so one read answers them.
+    /// An input and its preamp share the reads that tell its route.
     pub fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
+        if matches!(param, "source" | "x32:preamp_state" | "gain" | "phantom") {
+            let (_, fam) = fam_of(strip).ok()?;
+            return (fam.is_ch || fam.is_aux).then(|| format!("{PREAMP}{}", strip.0));
+        }
         let grouped = param.starts_with("_mg")
             || param.starts_with("dca") && param.ends_with("_assign");
         grouped
@@ -50,6 +58,9 @@ impl X32Driver {
         &self,
         section: &str,
     ) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> {
+        if let Some(strip) = section.strip_prefix(PREAMP) {
+            return self.read_preamp(StripId(strip.parse()?)).await;
+        }
         let session = self.session()?;
         let reply = session.query_timeout(section, crate::QUERY_TIMEOUT).await?;
         self.ensure_current(&session)?;
@@ -97,8 +108,6 @@ impl X32Driver {
         member: bool,
     ) -> anyhow::Result<()> {
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
-        self.ensure_current(&session)?;
         let (leaf, group, bits) = if param.starts_with("dca") {
             ("grp/dca", dca_group(param)?, 8)
         } else {
@@ -107,6 +116,8 @@ impl X32Driver {
         let (root, fam) = fam_of(strip)?;
         ensure!(!fam.is_dca, "x32: group assignment unavailable on DCA");
         let path = format!("{root}/{leaf}");
+        let _guard = self.setting_guard(&session, &path).await;
+        self.ensure_current(&session)?;
         let max: i32 = (1 << bits) - 1;
         let current = {
             let msg = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
@@ -154,7 +165,7 @@ impl X32Driver {
     pub async fn set_mute_master(&self, group: u8, muted: bool) -> anyhow::Result<()> {
         let path = self.mute_master(group).await?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         session
             .send(&path, vec![rosc::OscType::Int(i32::from(muted))])

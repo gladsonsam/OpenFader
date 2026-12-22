@@ -460,7 +460,7 @@ impl X32Driver {
             "X32 routing value out of range"
         );
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         ensure!(
             self.soundcheck_read(key, state, check).await? == expected,
             "X32 routing conflict"

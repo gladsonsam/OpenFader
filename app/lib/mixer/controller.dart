@@ -807,6 +807,27 @@ class MixerController extends ChangeNotifier {
     _followRevision++;
   }
 
+  /// Counts every change except which strip is selected, so strips that did
+  /// not gain or lose the selection can stay as they are.
+  int get contentRevision => _contentRevision;
+  int _contentRevision = 0;
+  int _storeRevision = -1;
+
+  @override
+  void notifyListeners() {
+    _contentRevision++;
+    super.notifyListeners();
+  }
+
+  void _notifySelection() {
+    if (_storeRevision != store.contentRevision) {
+      _storeRevision = store.contentRevision;
+      notifyListeners();
+    } else {
+      super.notifyListeners();
+    }
+  }
+
   void _changed() {
     if (_disposed) return;
     final session = (store.engine.driver, store.connectionEpoch);
@@ -828,7 +849,7 @@ class MixerController extends ChangeNotifier {
     _sanitizeSelection();
     _followSolo();
     _alignPageSelection();
-    notifyListeners();
+    _notifySelection();
   }
 
   /// Whether the mixer has reported the pages it comes with.
@@ -1077,7 +1098,7 @@ class MixerController extends ChangeNotifier {
     // A driver change or direct navigation can leave the open channel behind
     // the mixer selection. openChannel is a no-op when already aligned.
     if (channel.channel != null) store.openChannel(channel.channel!);
-    if (selectionChanged) notifyListeners();
+    if (selectionChanged) _notifySelection();
   }
 
   void selectFader(MixerChannel channel) {

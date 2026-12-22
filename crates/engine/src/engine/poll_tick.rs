@@ -38,7 +38,8 @@ impl Engine {
         let driver = self.active_driver();
         let n = self.effective_inflight(&driver);
         if self.repair_dirty.swap(false, Ordering::AcqRel) {
-            let list = self.static_poll_list(&driver);
+            let mut list = self.static_poll_list(&driver);
+            list.sort_by_key(|(_, id)| initial_load_priority(id));
             let mut queue = self.focus_queue.write().unwrap();
             Self::queue_missing(&mut queue, &driver, list.iter());
             openfader_core::diagnostic!("engine: {driver} reconciliation queued {} keys; regular query budget, no snapshot reset", list.len());

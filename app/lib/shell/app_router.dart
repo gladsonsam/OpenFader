@@ -558,8 +558,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       return;
     }
     _views.lost = null;
-    unawaited(_saveView(lost));
-    unawaited(_showLost(lost));
+    if (lost.complete) unawaited(_saveView(lost.view));
+    unawaited(_showLost(lost.view));
   }
 
   Future<void> _showLost(String text) async {
@@ -634,7 +634,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final hint = _conn.progressHint;
     final waiting = _showStart || _conn.probing || _conn.recovering;
     final failed = error != null || !waiting;
-    final reading = at != null && !at.finished;
+    final reading = at != null && !at.finished &&
+        (_showStart || _conn.probing || widget.store.engine.connected);
     if (_showStart &&
         !failed &&
         hint.isEmpty &&

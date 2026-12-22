@@ -73,6 +73,35 @@ class _MixerPageState extends State<MixerPage> {
   late final LayoutGestures _gestures;
   final _body = GlobalKey(), _strips = GlobalKey(), _panel = GlobalKey();
 
+  /// Strips of the last build by key, with everything they were built from.
+  final _built = <String, (Object, Widget)>{};
+  Object? _builtFrom;
+
+  /// The strip built before when nothing it shows has changed. A new
+  /// selection then costs the two strips it moves between, not all of them.
+  Widget _keepStrip(MixerChannel ch, bool mobile, Widget Function() build) {
+    final controller = widget.controller;
+    final from = (controller, controller.contentRevision, mobile);
+    if (_builtFrom != from) {
+      _builtFrom = from;
+      _built.clear();
+    }
+    final now = (
+      ch.channel,
+      ch.selected,
+      ch.master
+          ? controller.masterIdentityChannel
+          : controller.store.channelIndex == ch.channel,
+      controller.stripLayer,
+      controller.faderScope(ch),
+    );
+    final last = _built[ch.key];
+    if (last != null && last.$1 == now) return last.$2;
+    final strip = build();
+    _built[ch.key] = (now, strip);
+    return strip;
+  }
+
   /// How the strips were placed by the last build.
   _StripGrid _grid = const _StripGrid();
   int _pinRoom = 0;
@@ -820,7 +849,7 @@ class _MixerPageState extends State<MixerPage> {
                       builder: (context, ghost, strip) =>
                           ghost?.slot == slot ? const EmptySlot() : strip!,
                     );
-              Widget strip(MixerChannel ch, {int? index}) =>
+              Widget newStrip(MixerChannel ch, {int? index}) =>
                   ch.unavailable != null
                   ? UnavailableStrip(key: ValueKey(ch.key), channel: ch)
                   : MixerStrip(
@@ -919,6 +948,10 @@ class _MixerPageState extends State<MixerPage> {
                         }
                       },
                     );
+              Widget strip(MixerChannel ch, {int? index}) =>
+                  editing || widget.personalMix
+                  ? newStrip(ch, index: index)
+                  : _keepStrip(ch, mobile, () => newStrip(ch));
               Widget emptyState() {
                 if (widget.personalMix) {
                   return const ConsoleStatus(label: 'No sources for this mix');

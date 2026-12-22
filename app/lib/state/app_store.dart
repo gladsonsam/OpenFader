@@ -205,6 +205,9 @@ abstract interface class _AppStoreCoreContract {
   List<ChannelSendVm>? get _sendsCache;
   set _sendsCache(List<ChannelSendVm>? value);
   void _invalidateDerived();
+
+  /// Notifies that another channel is open and nothing else has changed.
+  void _notifyOpenChannel();
   double _nowMs();
 }
 
@@ -262,6 +265,19 @@ class AppStore extends _AppStoreContext
   @override
   late final _MusicianTargets _musicianTargets = _MusicianTargets(this);
   void _targetProfileChanged() => notifyListeners();
+
+  /// Counts every change except which channel is open.
+  int get contentRevision => _contentRevision;
+  int _contentRevision = 0;
+
+  @override
+  void notifyListeners() {
+    _contentRevision++;
+    super.notifyListeners();
+  }
+
+  @override
+  void _notifyOpenChannel() => super.notifyListeners();
 
   @override
   final EngineApi _api;

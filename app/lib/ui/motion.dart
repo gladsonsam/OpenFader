@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../palette.dart';
+
 /// Short visual responses never delay the action or change its hit area.
 abstract final class ConsoleMotion {
   static const press = Duration(milliseconds: 90);
@@ -92,13 +94,23 @@ class _ConsolePageRevealState extends State<ConsolePageReveal>
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
       animation: _curve,
-      child: widget.child,
+      child: RepaintBoundary(child: widget.child),
       builder: (context, child) {
         final progress =
             MediaQuery.disableAnimationsOf(context) ? 1.0 : _curve.value;
         return ClipRect(
             child: Transform.translate(
                 offset: Offset(0, 8 * (1 - progress)),
-                child: Opacity(opacity: .88 + .12 * progress, child: child)));
+                // The page colour over the page looks the same as fading the
+                // page in, without drawing it to a layer of its own first.
+                child: DecoratedBox(
+                    position: DecorationPosition.foreground,
+                    decoration: BoxDecoration(
+                        color: progress == 1
+                            ? null
+                            : ConsolePalette.of(context)
+                                .page
+                                .withValues(alpha: .12 * (1 - progress))),
+                    child: child)));
       });
 }
