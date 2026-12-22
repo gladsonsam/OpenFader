@@ -33,6 +33,65 @@ mixin _AppStorePoll on _AppStoreContext {
     }
   }
 
+  static const _batch = 512;
+
+  /// Frames that came in faster than one poll handles.
+  final List<Object> _behind = [];
+  Object? _behindSession;
+
+  /// More is waiting than the last poll took. Poll again without a pause.
+  bool get pollBehind => _behind.isNotEmpty;
+
+  /// The next frames, in order. A long queue is fetched whole, so values that
+  /// a later connection in it replaces are left out before they cost any time.
+  Future<List<Object>> _drain() async {
+    final transport = _api;
+    for (var full = true; full;) {
+      final next = await _api.poll(_clientId, _batch);
+      if (transport is SessionEngineApi) {
+        // A replaced host connection starts over with its own frames.
+        final session = transport.polledSession;
+        if (session != _behindSession) _behind.clear();
+        _behindSession = session;
+      }
+      full = next.length >= _batch;
+      if (!full && _behind.isEmpty) return next;
+      _behind.addAll(next);
+    }
+    _dropReplaced(_behind);
+    final count = math.min(_batch, _behind.length);
+    final frames = _behind.sublist(0, count);
+    _behind.removeRange(0, count);
+    return frames;
+  }
+
+  static final _valueFrame = RegExp(
+    r'^\{"type":"(?:params|solo|subgroup_assign|mute_group_assign)"',
+  );
+
+  /// A new connection clears every mixer value ([EngineState.applyFrame]), so
+  /// the ones queued before it would be read for nothing. The first epoch of a
+  /// client only ends its initial values, and a loaded mixer keeps its last
+  /// ones for the saved view.
+  void _dropReplaced(List<Object> frames) {
+    if (engine.loadProgress?.finished == true) return;
+    var epoch = engine.syncEpoch, end = 0;
+    for (final (i, frame) in frames.indexed) {
+      if (frame is! String || !frame.startsWith('{"type":"sync_epoch"')) {
+        continue;
+      }
+      final next = (jsonDecode(frame) as Map)['epoch'];
+      if (next is! int) return;
+      if (epoch != null && next != epoch) end = i;
+      epoch = next;
+    }
+    if (end == 0) return;
+    frames.replaceRange(0, end, [
+      for (final frame in frames.take(end))
+        if (frame is! String || !_valueFrame.hasMatch(frame)) frame,
+    ]);
+  }
+
   Future<void> _pollOnce() async {
     final now = _nowMs();
     _pollDestinationEdits(now);
@@ -114,7 +173,7 @@ mixin _AppStorePoll on _AppStoreContext {
       }
     }
     try {
-      frames = await _api.poll(_clientId, 512);
+      frames = await _drain();
     } catch (e) {
       _cancelEqGesture();
       _interruptFxEdits();

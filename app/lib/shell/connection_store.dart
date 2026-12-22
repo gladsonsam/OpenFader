@@ -193,6 +193,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   void _onLoadProgress() {
     loadProgress.value = engine.loadProgress;
+    if (engine.loadProgress case final load?) Timings.mark('load-${load.stage}');
     if (engine.loadProgress?.finished == true && engine.linkIp.isNotEmpty) Timings.mark('all-read');
     _progress();
   }
@@ -835,7 +836,9 @@ class ShellConnectionStore extends ShellStoreAdapter
     final waited = Stopwatch()..start();
     while (_probing && !isDisposed && waited.elapsed < limit) {
       await app.pollMeters();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await Future<void>.delayed(
+        app.pollBehind ? Duration.zero : const Duration(milliseconds: 20),
+      );
     }
   }
 
