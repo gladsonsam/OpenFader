@@ -19,6 +19,9 @@ class MeterFeed {
   final reduction = <int, (double, double)>{};
   final automix = <int, double?>{};
   Map<String, Map> outputs = const {};
+
+  /// The mixer connection that [outputs] belongs to.
+  int? outputsEpoch;
   Map? spectrum;
   final _clock = Stopwatch()..start();
   final _last = <String, int>{}, _worst = <String, int>{};
@@ -63,6 +66,7 @@ class MeterFeed {
             for (final f in (e['frames'] as List).cast<Map>())
               f['target'] as String: f,
           };
+          outputsEpoch = e['epoch'] as int?;
           // The banks arrive separately, so time each of them.
           for (final bank in outputs.keys.map(_bank).toSet()) {
             _seen(bank);
@@ -255,6 +259,7 @@ extension XairMeters on XairProbe {
   }
 
   String? _outputFault(MeterFeed feed, WireMeters wire, {bool? inferred}) {
+    if (feed.outputsEpoch != epoch) return 'frames of an earlier connection';
     for (final e in _outputLanes.entries) {
       final frame = feed.outputs[e.key];
       final bank = wire.frames[e.value.$1];
@@ -450,9 +455,11 @@ extension XairMeters on XairProbe {
   Future<void> _staleChecks(MeterFeed feed, WireMeters wire) async {
     final proxy = await FaultProxy.start();
     Future<void> connectThrough(String? firmware) async {
+      final before = epoch;
       await proxy.set({'firmware': firmware});
       await command(Cmds.disconnect());
       await attach(FaultProxy.address);
+      await until(() => epoch != before, 'New mixer connection');
       await _agree('Strip levels', () => _levelFault(feed, wire));
     }
 
