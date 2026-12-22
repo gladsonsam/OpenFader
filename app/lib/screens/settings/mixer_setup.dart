@@ -28,6 +28,11 @@ class _MixerSetupDetail extends StatelessWidget {
       );
       (groups[key] ??= []).add(control);
     }
+    final actions = <String, List<SetupAction>>{};
+    for (final action in store.setup.setupActions) {
+      // Bus links keep their rows, which open the review.
+      if (action.id != 'bus_link') (actions[action.group] ??= []).add(action);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -37,6 +42,25 @@ class _MixerSetupDetail extends StatelessWidget {
           if (group.first.surface == 'clock_rate')
             const _Note('Mute Main LR before changing the sample rate.'),
         ],
+        for (final MapEntry(key: name, value: group) in actions.entries)
+          _Section(
+            title: name,
+            children: [
+              for (final action in group)
+                if (action.unavailable ?? store.setup.setupUnavailable
+                    case final String reason)
+                  _PrefRow(
+                    label: action.label,
+                    desc: reason,
+                    trailing: const _ValueText('Unavailable'),
+                  )
+                else
+                  _ActionRow(
+                    label: action.label,
+                    onTap: () => showSetupAction(context, store.setup, action),
+                  ),
+            ],
+          ),
         _Section(
           title: 'Network',
           children: [
@@ -63,6 +87,7 @@ class _MixerSetupDetail extends StatelessWidget {
       'link_policy_state' || 'link_policy' => 'Link preferences',
       'usb_interface' => 'Audio / USB',
       'safe_levels' => 'Safe levels',
+      'autosave' => 'Autosave',
       'clock_rate' => 'Clock',
       'midi_setup' => 'MIDI',
       'mute_behavior' => 'Mute behavior',
@@ -200,6 +225,11 @@ class _MixerSetupDetail extends StatelessWidget {
     }
     final enabled = store.mixerSetupControlIsCurrent(control);
     final binary = _binary(control);
+    final review = control.surface == 'bus_link'
+        ? store.setup.setupActions
+              .where((a) => a.id == 'bus_link' && a.unavailable == null)
+              .firstOrNull
+        : null;
     final menu =
         control.surface == 'global' && !binary && control.choices.isNotEmpty;
     return LayoutBuilder(
@@ -226,6 +256,16 @@ class _MixerSetupDetail extends StatelessWidget {
                   ? null
                   : menu
                   ? () => _choose(anchor, control)
+                  : review != null
+                  ? () => showSetupAction(
+                      context,
+                      store.setup,
+                      review,
+                      values: {
+                        'pair': control.id,
+                        'linked': '${control.value != 1}',
+                      },
+                    )
                   : () => showConsoleDialog<void>(
                       context,
                       builder: (_) => DestinationControlEditor(

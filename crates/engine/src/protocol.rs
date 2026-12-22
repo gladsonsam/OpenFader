@@ -159,6 +159,24 @@ pub struct InputLinkChange {
     pub after: String,
 }
 
+/// Values carry the chosen settings of a preview. A secret is accepted only
+/// with the confirmed change.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SetupActionCommand {
+    pub request_id: String,
+    pub driver: String,
+    pub epoch: u64,
+    pub action: String,
+    pub operation: String,
+    #[serde(default)]
+    pub values: openfader_core::setup_action::Values,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<openfader_core::setup_action::Secret>,
+}
+
 /// Only a read-only preset review accepts a stored document. Apply consumes
 /// the server's preview for this client, connection and selection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -558,6 +576,7 @@ pub enum Cmd {
     MixDraft(MixDraftCommand),
     GainCompensation(GainCompensationCommand),
     InputLink(InputLinkCommand),
+    SetupAction(SetupActionCommand),
     MixCopy(MixCopyCommand),
     SendTapBatch(SendTapBatchCommand),
     MonitorGroup(MonitorGroupCommand),
@@ -688,10 +707,20 @@ pub enum Cmd {
     /// current preference (default off: JSON `meters`/`gr`/`spectrum`).
     /// R2 adds `"taps":true`: the client additionally wants per-strip meter
     /// taps (JSON `taps` frames, or WS BINARY type 3 when negotiated).
+    /// `"meter_batches":true` replaces the per-channel `gr` and
+    /// `automix_gain` frames with one `gr_batch` and one
+    /// `automix_gain_batch` per meter tick.
+    /// `"strip_params":true`: the client follows `param` and `params` for
+    /// strip names, faders and mutes, so it needs no full `state` after such
+    /// a write. Every other `state` still arrives.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
         taps: Option<bool>,
+        #[serde(default)]
+        meter_batches: Option<bool>,
+        #[serde(default)]
+        strip_params: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -867,6 +896,7 @@ impl Cmd {
             "mix_draft",
             "gain_compensation",
             "input_link",
+            "setup_action",
             "mix_copy",
             "send_tap_batch",
             "monitor_group",
@@ -1049,6 +1079,10 @@ pub struct TopologyFamily {
     /// `#[serde(default)]` so old `caps` fixtures still parse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strip_keys: Vec<String>,
+    /// Strips with a connector on this model, counted from `first`. Absent
+    /// when all of them have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected: Option<usize>,
 }
 
 /// One `caps.fx` param row (R2): a design FX type's param table entry.
@@ -1433,6 +1467,10 @@ pub enum Event {
         output_meter_targets: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         by: Option<String>,
+        /// Holds nothing that `param` and `params` did not already report.
+        /// Internal: clients with `strip_params` are not sent these.
+        #[serde(skip)]
+        repeats_params: bool,
     },
     Param {
         ch: u16,
@@ -1557,6 +1595,17 @@ pub enum Event {
         ch: u16,
         db: Option<f32>,
     },
+    /// Every channel's reduction as `[ch, gate, comp]`. Sent when a value
+    /// moved by a visible step, and as a refresh for late joiners.
+    GrBatch {
+        rows: Vec<(u16, f32, f32)>,
+    },
+    /// Every live channel's automix gain as `[ch, db]`. A channel that is
+    /// missing has no current gain.
+    AutomixGainBatch {
+        epoch: u64,
+        rows: Vec<(u16, f32)>,
+    },
     Caps {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         factory_processor_presets: Vec<serde_json::Value>,
@@ -1566,6 +1615,9 @@ pub enum Event {
             Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>>,
         #[serde(default, skip_serializing_if = "is_false")]
         input_link_preview: bool,
+        /// Reviewed setup changes, including unavailable ones with a reason.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        setup_actions: Vec<openfader_core::setup_action::SetupAction>,
         #[serde(default, skip_serializing_if = "is_false")]
         input_processor_guard: bool,
         #[serde(default, skip_serializing_if = "is_false")]
@@ -1977,6 +2029,21 @@ pub enum Event {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         preview_id: Option<String>,
     },
+    SetupActionResult {
+        request_id: String,
+        driver: String,
+        epoch: u64,
+        action: String,
+        operation: String,
+        status: String,
+        message: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        fields: Vec<openfader_core::setup_action::SetupField>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<openfader_core::setup_action::SetupReview>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview_id: Option<String>,
+    },
     MixCopyResult {
         request_id: String,
         driver: String,
@@ -2058,6 +2125,10 @@ pub enum Event {
         binary_meters: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         taps: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        meter_batches: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        strip_params: bool,
     },
 }
 
@@ -2081,6 +2152,8 @@ impl Event {
             Event::AudioSpectrum { .. } => "audio_spectrum",
             Event::Gr { .. } => "gr",
             Event::AutomixGain { .. } => "automix_gain",
+            Event::GrBatch { .. } => "gr_batch",
+            Event::AutomixGainBatch { .. } => "automix_gain_batch",
             Event::OutputMeters { .. } => "output_meters",
             Event::DynamicsMeters { .. } => "dynamics_meters",
             Event::Caps { .. } => "caps",
@@ -2128,6 +2201,7 @@ impl Event {
             Event::MixDraftResult { .. } => "mix_draft_result",
             Event::GainCompensationResult { .. } => "gain_compensation_result",
             Event::InputLinkResult { .. } => "input_link_result",
+            Event::SetupActionResult { .. } => "setup_action_result",
             Event::MixCopyResult { .. } => "mix_copy_result",
             Event::SendTapBatchResult { .. } => "send_tap_batch_result",
             Event::MonitorGroupResult { .. } => "monitor_group_result",
@@ -2184,6 +2258,16 @@ impl Event {
                 out.push((*ch).min(u16::from(u8::MAX)) as u8);
                 out.push(db_to_u8(*gate));
                 out.push(db_to_u8(*comp));
+                Some(out)
+            }
+            Event::GrBatch { rows } => {
+                let n = rows.len().min(usize::from(u8::MAX));
+                let mut out = header(BIN_TYPE_GR, n, n * 3);
+                for (ch, gate, comp) in rows.iter().take(n) {
+                    out.push((*ch).min(u16::from(u8::MAX)) as u8);
+                    out.push(db_to_u8(*gate));
+                    out.push(db_to_u8(*comp));
+                }
                 Some(out)
             }
             Event::Taps { tap, levels } => {
@@ -2277,6 +2361,9 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
         }
         if tag == "input_link" && text.len() > 2048 {
             return Err("input link command too large".into());
+        }
+        if tag == "setup_action" && text.len() > 4096 {
+            return Err("setup action command too large".into());
         }
         if tag == "route_step" && text.len() > 128 * 1024 {
             return Err("routing review too large".into());

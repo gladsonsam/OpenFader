@@ -1,6 +1,7 @@
 //! Simulator projection into the shared engine contracts.
 use super::*;
 use openfader_core::soundcheck_selectors;
+use openfader_proto_xair::input_routing::{selector_value, InputRoute};
 
 impl_dyn_driver!(openfader_sim::SimDriver {
     // ---- Identity and connection ----
@@ -64,6 +65,11 @@ impl_dyn_driver!(openfader_sim::SimDriver {
             })
             .collect()
     }
+    fn output_destination_ids(&self) -> Vec<String> {
+        // Every output exists on every model this driver serves.
+        static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        IDS.get_or_init(|| crate::drivers::routing::output_ids(DynDriver::routing_planes(self))).clone()
+    }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         let mut planes = routing::input_planes(self);
         planes.extend(routing::output_planes(openfader_sim::output_routing::planes()));
@@ -72,25 +78,15 @@ impl_dyn_driver!(openfader_sim::SimDriver {
     fn selector_change(&self, expected: crate::engine::selector_session::InputRouteSelectors, desired: crate::engine::selector_session::InputRouteSelectors) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
         crate::engine::providers::xair_routes::selector_change(expected, desired)
     }
-    fn selector_pair_valid(&self, left: u16) -> bool { left < 16 && left.is_multiple_of(2) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
         Ok(Some(soundcheck_selectors::route_json(self.selector_read(strip.0)?)))
     }
     async fn patch_target_guarded(&self, strip: StripId, target: &str, source: Option<(&str, u8)>, guard: Option<&serde_json::Value>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<RoutingPatch> {
         let guard = guard.ok_or_else(|| anyhow::anyhow!("missing route guard"))?;
-        let field = |name| -> anyhow::Result<i32> { Ok(i32::try_from(guard[name].as_i64().ok_or_else(|| anyhow::anyhow!("invalid route guard"))?)?) };
-        let expected = [field("analog")?, field("usb")?, field("bank")?];
-        let mut desired = expected;
-        let (index, value) = match (target, source) {
-            ("analog", None) => (0, 18),
-            ("analog", Some(("Mic", n @ 1..=16))) => (0, i32::from(n) - 1),
-            ("analog", Some(("Aux", n @ 1..=2))) => (0, i32::from(n) + 15),
-            ("usb", Some(("USB", n @ 1..=18))) => (1, i32::from(n) - 1),
-            ("bank", Some(("Bank", n @ 1..=2))) => (2, i32::from(n) - 1),
-            _ => anyhow::bail!("invalid selector"),
-        };
-        desired[index] = value;
-        self.selector_write(strip.0, expected, desired, check)?;
+        let expected = InputRoute::from_json(guard, "invalid route guard")?;
+        let value = selector_value(target, source).map_err(|_| anyhow::anyhow!("invalid selector"))?;
+        let desired = expected.with_pick(target, source)?;
+        self.selector_write(strip.0, expected.values(), desired.values(), check)?;
         Ok(RoutingPatch { label: value.to_string(), param: None })
     }
     fn source_bulk(&self) -> Option<std::collections::HashMap<u16, String>> {
@@ -167,47 +163,15 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         }
         Ok(())
     }
-    async fn fx_push(
-        &self,
-        strip: u8,
-        param: &str,
-        value: &serde_json::Value,
-    ) -> anyhow::Result<()> {
-        match param {
-            "type" => {
-                let serde_json::Value::String(t) = value else {
-                    anyhow::bail!("fx type push value must be a string")
-                };
-                self.set_fx_type(strip, t)
-            }
-            "on" => {
-                let serde_json::Value::Bool(b) = value else {
-                    anyhow::bail!("fx on push value must be a bool")
-                };
-                self.set_fx_on(strip, *b)
-            }
-            "bypass" => {
-                let serde_json::Value::Bool(b) = value else {
-                    anyhow::bail!("fx bypass push value must be a bool")
-                };
-                self.set_fx_bypass(strip, *b)
-            }
-            _ => {
-                let serde_json::Value::Number(n) = value else {
-                    anyhow::bail!("fx push value must be a number")
-                };
-                self.set_fx_param(strip, param, n.as_f64().unwrap_or(0.0) as f32)
-            }
-        }
-    }
 
     // ---- Scenes ----
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
         if openfader_sim::strip_schema::bus_send(param) || param.starts_with("aux") {
             return Some("sends_bus");
         }
+        // Slots 7 to 10 feed the effects. The bank keeps its own numbering.
         if param.starts_with("fx") { return Some("sends_fx"); }
-        None
+        send_destinations::legacy_recall_group(param, 6, 4)
     }
 
     // ---- Recording and soundcheck ----

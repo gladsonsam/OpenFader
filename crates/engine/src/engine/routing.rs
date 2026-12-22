@@ -43,18 +43,18 @@ impl Engine {
         Ok(patch)
     }
     /// Sample native revisions on the existing shell/control cadence. No new ticker.
-    pub(super) fn output_routing_fingerprint(&self, driver: &str) -> Value {
+    pub(super) fn output_routing_fingerprint(
+        &self,
+        driver: &str,
+    ) -> Vec<(String, Option<openfader_core::routing::RouteState>)> {
         let drv = self.drv(driver);
-        json!(drv
-            .routing_planes()
+        drv.output_destination_ids()
             .into_iter()
-            .flat_map(|p| p.destinations)
-            .filter(|d| d.output)
-            .map(|d| {
-                let state = drv.output_route(&d.id).ok().map(|s| route_guard(&s));
-                json!([d.id, state])
+            .map(|id| {
+                let state = drv.output_route(&id).ok();
+                (id, state)
             })
-            .collect::<Vec<_>>())
+            .collect()
     }
 
     /// Resolve only provider-owned stable IDs. Positional routing remains a
@@ -296,6 +296,30 @@ impl Engine {
                 },
                 group: r.group,
                 index: r.index,
+            });
+        }
+        // Routes the provider reports but does not offer as a destination.
+        let topology = drv.topology();
+        let mut read_only: Vec<_> = input_bulk
+            .iter()
+            .flatten()
+            .filter(|(_, (_, guard))| guard["read_only"] == true)
+            .collect();
+        read_only.sort_by_key(|(id, _)| *id);
+        for ((strip, target), (label, guard)) in read_only {
+            let Some((group, index)) = parse_route_label(label) else {
+                continue;
+            };
+            destinations.push(PatchEntry {
+                guard: Some(guard.clone()),
+                destination: None,
+                authority: Some("provider_display".to_string()),
+                target: target.clone(),
+                strip: *strip,
+                key: openfader_core::strip_key_for_index(&topology, usize::from(*strip)),
+                label: format!("{group} {index:02}"),
+                group,
+                index,
             });
         }
         for dest in catalog

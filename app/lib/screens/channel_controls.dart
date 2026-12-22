@@ -96,7 +96,9 @@ ChannelFocus _parameterFocus(ChannelStore store, String leaf, String title,
       label: label,
       compactLabel: compactLabel,
       matchesTarget: target == null ? null : () => sourceContext() == target,
-      valueListenable: store,
+      valueListenable: leaf.startsWith('eq')
+          ? Listenable.merge([store, store.eqChanges])
+          : store,
       text: () => current() ? text() : '—',
       editIdentity: () => (
         store.inputStageContext(leaf),

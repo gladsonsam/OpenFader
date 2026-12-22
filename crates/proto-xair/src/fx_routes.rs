@@ -1,4 +1,4 @@
-//! XR18 FX-return feedback interlock. Never infer silence from a fader,
+//! FX-return feedback interlock. Never infer silence from a fader,
 //! mute, tap, USB bank or insert bypass. The only absent edge is level(161)
 //! zero with the subgroup switch off. Every proof is scoped to one write.
 use super::{fx, insert, mix, return_routing::ReturnRoute, sync_decode, OscSession, XAirDriver};

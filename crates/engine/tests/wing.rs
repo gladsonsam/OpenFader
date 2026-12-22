@@ -182,14 +182,21 @@ fn wing_scene_scopes_keep_bus_matrix_main_and_fx_recall_independent() {
     // Other desks retain their historical scope meanings and fallbacks.
     for name in ["sim", "xair", "dl32s"] {
         let driver = &drivers.iter().find(|r| r.name == name).unwrap().driver;
-        for id in [
-            "send1_level",
-            "send7_level",
-            "lr_assign",
-            "eq1_gain",
-            "source_a",
-            "other",
+        let seventh = if name == "dl32s" {
+            "sends_bus"
+        } else {
+            "sends_fx"
+        };
+        for (id, expected) in [
+            ("send1_grpon", "sends_bus"),
+            ("send7_level", seventh),
+            ("send10_tap", "sends_fx"),
+            ("aux3_level", "sends_bus"),
+            ("fx1_level", "sends_fx"),
         ] {
+            assert_eq!(driver.param_recall_group(id), Some(expected), "{name} {id}");
+        }
+        for id in ["lr_assign", "eq1_gain", "source_a", "other"] {
             for group in ["sends_bus", "sends_fx", "config", "eq", "source"] {
                 assert_eq!(
                     scope(group).allows_param_for(driver.as_ref(), id),

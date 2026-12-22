@@ -12,7 +12,6 @@ import '../core/access_limits.dart';
 import '../screens/channel.dart' show ChannelTab;
 import '../core/channel_views.dart'
     show
-        EqPreviewBand,
         ParameterStep,
         ParameterStepValues,
         parameterRange,
@@ -65,10 +64,13 @@ class MixerChannel {
   final ValueListenable<double> meter;
   final ValueListenable<MeterReduction?>? reduction;
   final Map<String, Object> params;
-  final List<double>? eqPreview;
 
-  /// Per-band preview contributions (0 = high-pass), for colouring.
-  final List<EqPreviewBand>? eqBands;
+  /// The strip whose EQ curve the preview draws; null without a preview.
+  final int? eqStrip;
+
+  /// Why a saved channel cannot be used on this mixer. Its strip shows this
+  /// instead of controls.
+  final String? unavailable;
   const MixerChannel({
     required this.key,
     required this.name,
@@ -88,8 +90,8 @@ class MixerChannel {
     required this.meter,
     this.reduction,
     required this.params,
-    this.eqPreview,
-    this.eqBands,
+    this.eqStrip,
+    this.unavailable,
   });
   String get levelLabel => '${fmtDb(fader)} dB';
 
@@ -215,6 +217,8 @@ class MixerController extends ChangeNotifier {
       musicianLayout == null ? _pageStrips : _effectiveStrips;
 
   void _alignPageSelection() {
+    // A lost connection empties the surface. Keep the operator's place.
+    if (store.engine.strips.isEmpty) return;
     if (_page >= pageCount) _page = 0;
     final visible = _selectionStrips;
     bool present(String? key) =>
@@ -314,7 +318,9 @@ class MixerController extends ChangeNotifier {
   List<Strip> _resolveKeys(Iterable<String> keys) {
     final byKey = {
       for (final s in store.engine.strips)
-        if (s.key != 'main' && store.isMixerStripVisible(s)) s.key: s,
+        if (s.key != 'main' &&
+            (store.isMixerStripVisible(s) || !store.engine.hasConnector(s.ch)))
+          s.key: s,
     };
     final picked = <Strip>[];
     for (final key in keys) {
@@ -393,6 +399,11 @@ class MixerController extends ChangeNotifier {
   LayerChannelOption? channelOptionFor(String key) {
     for (final option in layerChannels) {
       if (option.key == key) return option;
+    }
+    for (final strip in store.engine.strips) {
+      if (strip.key == key && !store.engine.hasConnector(strip.ch)) {
+        return layerChannel(store.engine, strip);
+      }
     }
     return null;
   }
@@ -582,8 +593,7 @@ class MixerController extends ChangeNotifier {
     master: false,
     meter: store.meterOf(s.ch),
     reduction: store.reductionOf(s.ch),
-    eqPreview: monitor ? null : store.eqPreviewFor(s.ch),
-    eqBands: monitor ? null : store.eqPreviewBandsFor(s.ch),
+    eqStrip: monitor ? null : s.ch,
     params: monitor
         ? const {}
         : Map.unmodifiable({
@@ -596,6 +606,7 @@ class MixerController extends ChangeNotifier {
             if (store.engine.grComp.containsKey(s.ch))
               'comp_gr': store.engine.grComp[s.ch]!,
           }),
+    unavailable: store.engine.hasConnector(s.ch) ? null : noInputReason,
   );
   ResolvedChannelIcon _icon(int channel) {
     final target = store.captureNameTarget(channel);
@@ -640,8 +651,7 @@ class MixerController extends ChangeNotifier {
       master: true,
       meter: store.masterMeter,
       reduction: strip == null ? null : store.reductionOf(strip.ch),
-      eqPreview: strip == null ? null : store.eqPreviewFor(strip.ch),
-      eqBands: strip == null ? null : store.eqPreviewBandsFor(strip.ch),
+      eqStrip: strip?.ch,
       params: strip == null
           ? const {}
           : Map.unmodifiable(store.engine.params[strip.ch] ?? const {}),
@@ -653,7 +663,7 @@ class MixerController extends ChangeNotifier {
     for (final s in store.engine.strips) {
       if (s.key == _selectedKey) return _channel(s);
     }
-    return channels.firstOrNull;
+    return channels.where((c) => c.unavailable == null).firstOrNull;
   }
 
   /// Processing follows the store's open channel, including direct navigation.
@@ -778,6 +788,8 @@ class MixerController extends ChangeNotifier {
     unawaited(_restoreSelection(scope));
   }
 
+  String? _restoredScope;
+
   Future<void> _restoreSelection(String scope) async {
     if (_disposed) return;
     _restoringSelection = true;
@@ -809,6 +821,14 @@ class MixerController extends ChangeNotifier {
         await prefs.setMixerSelection(scope, key);
       }
       if (_disposed) return;
+      // The same mixer came back: stay on the strip the operator was using.
+      final returned = _restoredScope == scope;
+      _restoredScope = scope;
+      if (returned) {
+        _alignPageSelection();
+        notifyListeners();
+        return;
+      }
       _page = 0;
       // Restore selection is UI-only. Do not open/focus a channel: opening a
       // strip can send a focus command to the desk, and a saved view must not
@@ -971,6 +991,7 @@ class MixerController extends ChangeNotifier {
   bool onStripLayer(Object layer) => !_disposed && stripLayer == layer;
 
   Object? faderScope(MixerChannel ch) {
+    if (ch.unavailable != null) return null;
     final identity = store.mixerFaderIdentity(ch.master ? null : ch.channel);
     return identity == null ? null : (stripLayer, ch.key, ch.channel, identity);
   }
@@ -1192,7 +1213,9 @@ class MixerController extends ChangeNotifier {
 
   List<MixerChannel> get gainStrips => [
     for (final strip in store.engine.strips)
-      if (store.accessTargetAllowed(strip.key) && store.gainFaderApplies(strip.ch))
+      if (store.accessTargetAllowed(strip.key) &&
+          store.engine.hasConnector(strip.ch) &&
+          store.gainFaderApplies(strip.ch))
         _channel(strip),
   ];
 

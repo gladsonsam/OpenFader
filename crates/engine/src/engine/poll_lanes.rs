@@ -7,11 +7,32 @@ impl Engine {
         let driver = self.active_driver();
         let list = self.static_poll_list(&driver);
         let mut queue = self.focus_queue.write().unwrap();
-        for (strip, id) in list.into_iter().filter(|(strip, _)| *strip == ch) {
-            if !queue.iter().any(|(_, s, p, _)| *s == strip && p == id) {
-                queue.push_back((driver.clone(), strip, id.to_string(), String::new()));
-            }
-        }
+        Self::queue_missing(
+            &mut queue,
+            &driver,
+            list.iter().filter(|(strip, _)| *strip == ch),
+        );
+    }
+
+    /// Append the reads that are not already waiting.
+    pub(super) fn queue_missing<'a>(
+        queue: &mut VecDeque<(String, u16, String, String)>,
+        driver: &str,
+        reads: impl Iterator<Item = &'a (u16, &'static str)>,
+    ) {
+        let missing: Vec<_> = {
+            let mut waiting: HashSet<(u16, &str)> = queue
+                .iter()
+                .filter(|(d, ..)| d == driver)
+                .map(|(_, ch, id, _)| (*ch, id.as_str()))
+                .collect();
+            reads.filter(|(ch, id)| waiting.insert((*ch, *id))).collect()
+        };
+        queue.extend(
+            missing
+                .into_iter()
+                .map(|(ch, id)| (driver.to_string(), *ch, id.to_string(), String::new())),
+        );
     }
 
     // ================= R2: pipelined poller =================

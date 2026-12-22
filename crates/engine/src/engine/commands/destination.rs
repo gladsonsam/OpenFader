@@ -707,6 +707,13 @@ impl Engine {
                                 | "mute_behavior"
                                 | "clock_rate"
                         ) {
+                            anyhow::ensure!(
+                                row.surface != "bus_link"
+                                    || !driver.setup_actions().iter().any(|action| {
+                                        action.id == "bus_link" && action.unavailable.is_none()
+                                    }),
+                                "Review the bus link first"
+                            );
                             let topology = driver.topology();
                             let members = row
                                 .members

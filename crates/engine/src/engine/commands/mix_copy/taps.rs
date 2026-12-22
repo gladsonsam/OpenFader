@@ -137,21 +137,13 @@ impl Engine {
             for key in &plan.destination.members {
                 let strip = admit(key)?;
                 if will_mute {
-                    ensure!(
-                        policy.allow_master_mute().is_ok()
-                            && policy
-                                .allow_direct_edit(strip, || self.active_drv().topology())
-                                .is_ok()
-                            && policy.allow_mute(strip).is_ok(),
-                        "Mute the destination first"
-                    );
+                    allow_destination_mute(&policy, strip, || self.active_drv().topology())?;
                 }
             }
             for row in &plan.rows {
                 let strip = admit(&row.key)?;
                 if row.changes(plan.tap) {
                     policy.allow_direct_edit(strip, || self.active_drv().topology())?;
-                    policy.allow_fader(strip, row.before.normalized)?;
                 }
             }
         } else {

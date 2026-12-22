@@ -325,14 +325,14 @@ mod tests {
 }
 
 /// Portable only within the owning provider's schema. No raw addresses or defaults.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FxPresetValues {
     pub algorithm: u32,
     pub parameters: std::collections::BTreeMap<String, f32>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FxFactoryPreset {
     pub id: String,

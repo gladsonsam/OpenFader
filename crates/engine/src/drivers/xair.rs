@@ -1,7 +1,7 @@
 //! X Air/M Air capability projection into the shared engine contracts.
 use super::*;
 use crate::engine::providers::xair_returns;
-use openfader_proto_xair::input_routing::InputRoute;
+use openfader_proto_xair::{input_routing::InputRoute, return_routing};
 
 mod input_link;
 mod prepared;
@@ -48,6 +48,16 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     async fn lock_endpoint(&self, _addr: &str) -> String {
         self.connected_peer().await
+    }
+
+    fn setup_actions(&self) -> Vec<openfader_core::setup_action::SetupAction> {
+        openfader_proto_xair::XAirDriver::setup_actions(self)
+    }
+    async fn read_setup(&self, action: &str) -> anyhow::Result<Vec<openfader_core::setup_action::SetupField>> {
+        openfader_proto_xair::XAirDriver::read_setup(self, action).await
+    }
+    async fn prepare_setup(self: Arc<Self>, action: &str, values: &openfader_core::setup_action::Values, check: openfader_core::setup_action::Check<'_>) -> anyhow::Result<Box<dyn openfader_core::setup_action::PreparedSetup>> {
+        openfader_proto_xair::XAirDriver::prepare_setup(self, action, values, check).await
     }
 
     // ---- Polling and readback proof ----
@@ -145,7 +155,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         if self.route_guarded_params().contains(&param) {
-            return xair_returns::write_trim(self, strip, value, expected, check).await;
+            return self.write_return_trim_guarded(strip, value, expected, check).await;
         }
         self.write_param_guarded_checked(strip, param, value, expected, check).await
     }
@@ -230,7 +240,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn live_preamp_guard(&self, param: &str) -> Option<&'static str> {
         if self.route_guarded_params().contains(&param) {
-            return Some(xair_returns::TRIM_SCOPE);
+            return Some(return_routing::TRIM_SCOPE);
         }
         self.preamp_guard_field(param)
     }
@@ -248,6 +258,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
 
     // ---- Channel processing ----
+    fn guarded_processor_targets(&self) -> Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>> {
+        Some(openfader_proto_xair::XAirDriver::guarded_processor_targets(self))
+    }
     fn processor_group_fields(&self) -> &'static [&'static str] {
         openfader_proto_xair::XAirDriver::processor_group_fields(self)
     }
@@ -499,11 +512,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     async fn set_solo_checked(&self, strip: StripId, soloed: bool, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         openfader_proto_xair::XAirDriver::set_solo_checked(self, strip, soloed, check).await
     }
-    /// Live solo bank in one query (connect-burst fan-out): 1 query, not 16.
-    async fn solo_bank(&self, channels: usize) -> anyhow::Result<Vec<bool>> {
-        let _ = channels;
-        openfader_proto_xair::XAirDriver::solo_bank(self).await
-    }
     async fn solo_states(&self, _channels: usize) -> anyhow::Result<Vec<(StripId, bool)>> {
         openfader_proto_xair::XAirDriver::solo_states(self).await
     }
@@ -540,6 +548,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn patch_clear(&self, _strip: StripId) -> anyhow::Result<()> {
         anyhow::bail!("xair: routing patch not supported (insrc is live-silent on FW 1.20)")
     }
+    fn output_destination_ids(&self) -> Vec<String> {
+        self.model_facts().map(openfader_proto_xair::output_routing::ids).unwrap_or_default()
+    }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         // Keep both dormant banks and the active selector independently
         // addressable. Input rows are enabled only with guarded dispatch.
@@ -564,7 +575,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         planes
     }
     async fn routing_source(&self, strip: StripId, target: &str) -> anyhow::Result<String> {
-        if xair_returns::is_strip(strip) || xair_returns::is_target(target) {
+        if return_routing::is_strip(strip) || xair_returns::is_target(target) {
             return xair_returns::source(self, strip, target).await;
         }
         self.input_route(strip).await?.pick(target)
@@ -589,12 +600,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn selector_change(&self, expected: crate::engine::selector_session::InputRouteSelectors, desired: crate::engine::selector_session::InputRouteSelectors) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
         crate::engine::providers::xair_routes::selector_change(expected, desired)
     }
-    fn selector_pair_valid(&self, left: u16) -> bool {
-        left < openfader_proto_xair::addrs::INPUT_CHANNELS && left.is_multiple_of(2)
-    }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
-        if xair_returns::is_strip(strip) {
-            return Ok(Some(xair_returns::guard(strip, self.return_review(strip).await?)));
+        if return_routing::is_strip(strip) {
+            return Ok(Some(return_routing::guard(strip, self.return_review(strip).await?)));
         }
         if self.known_model() {
             return Ok(Some(self.input_review(strip).await?.guard("bank")));
@@ -620,7 +628,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     async fn patch_target_guarded(&self, strip: StripId, target: &str, source: Option<(&str, u8)>, guard: Option<&serde_json::Value>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<RoutingPatch> {
         let guard = guard.ok_or_else(|| anyhow::anyhow!("xair: input routing requires a captured route"))?;
-        if xair_returns::is_strip(strip) || xair_returns::is_target(target) {
+        if return_routing::is_strip(strip) || xair_returns::is_target(target) {
             return xair_returns::patch(self, strip, target, source, guard, check).await;
         }
         let expected = InputRoute::from_json(guard, "xair: invalid captured input route")?;
@@ -746,21 +754,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         params: &BTreeMap<String, f32>,
     ) -> anyhow::Result<()> {
         self.apply_fx_row(slot, fx_type, params).await
-    }
-    async fn fx_push(
-        &self,
-        strip: u8,
-        param: &str,
-        value: &serde_json::Value,
-    ) -> anyhow::Result<()> {
-        let Some(idx) = parse_par_id(param) else {
-            anyhow::bail!("fx push id {param:?} has no xair mapping")
-        };
-        let serde_json::Value::Number(n) = value else {
-            anyhow::bail!("fx push value must be a number")
-        };
-        let value = n.as_f64().ok_or_else(|| anyhow::anyhow!("invalid FX push value"))? as f32;
-        self.set_fx_param_checked(strip, idx, value, None).await
     }
     fn fx_type_name(&self, type_index: u8) -> Option<&'static str> {
         openfader_proto_xair::fx::fx_effect_name(type_index)
@@ -948,7 +941,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.saved_param_inert(param, |tap| params.get(tap).and_then(serde_json::Value::as_f64))
     }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
-        (param == openfader_proto_xair::input::RETURN_TRIM_ID).then_some("input")
+        use openfader_proto_xair::mix::{AUX_SENDS, FX_SENDS};
+        if param == openfader_proto_xair::input::RETURN_TRIM_ID { return Some("input"); }
+        send_destinations::legacy_recall_group(param, AUX_SENDS.into(), FX_SENDS.into())
     }
     async fn fit_scene(
         &self,

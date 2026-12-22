@@ -36,6 +36,7 @@ pub mod output_meters;
 pub mod output_relationships;
 pub mod params;
 pub mod routing;
+pub mod setup_action;
 pub mod solo;
 pub mod soundcheck_selectors;
 pub use output_meters::{OutputMeterFrame, OutputMeterSnapshot};
@@ -641,8 +642,8 @@ pub trait MixerDriver: Send + Sync {
     }
 
     // ---- channel strips ----
-    /// Convert canonical send dB to the provider's normalized access-policy
-    /// scale. An unregistered law must never grant a capped send write.
+    /// Position of a send level on the fader scale, which places the main mix
+    /// limit of a role. Without a known law, limited fader writes are refused.
     fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {
         anyhow::bail!("send level conversion unavailable")
     }
@@ -1003,6 +1004,13 @@ pub trait MixerDriver: Send + Sync {
     /// Exact strips with independent IN/GR/OUT telemetry for at least one processor.
     /// None means coverage is undeclared, not that every strip is supported.
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        None
+    }
+
+    /// Input channels with a connector on this model, counted from the first.
+    /// The others stay in the topology because the mixer answers them. None
+    /// means every channel has one.
+    fn connected_inputs(&self) -> Option<usize> {
         None
     }
 

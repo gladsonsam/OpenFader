@@ -11,6 +11,7 @@ use openfader_proto_xair::{
     input::parse_source_label,
     input_routing::InputRoute,
     models::ModelFacts,
+    monitor_settings,
     output_routing, XAirDriver, XAIR_CAPABILITIES,
 };
 use serde_json::json;
@@ -81,17 +82,13 @@ fn preamp_missing(model: &ModelFacts, source: &str) -> Option<(&'static str, Opt
 }
 
 fn set_input_route(row: &mut StoredRoute, live: InputRoute) {
-    let (group, index) = match row.target.as_str() {
-        "analog" => match live.analog {
-            n @ 0..=15 => ("Mic", n + 1),
-            n @ 16..=17 => ("Aux", n - 15),
-            _ => ("", 0),
-        },
-        "usb" => ("USB", live.usb + 1),
-        _ => ("Bank", live.bank + 1),
-    };
+    let (group, index) = live
+        .source(&row.target)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     row.group = group.into();
-    row.index = index as u8;
+    row.index = index;
 }
 
 pub(crate) async fn fit(
@@ -119,7 +116,9 @@ pub(crate) async fn fit(
     let mut skipped = Skipped::default();
 
     scene.routing.retain(|row| {
-        let Some(label) = output_routing::missing_route(model, &row.target, &row.group) else {
+        let Some(label) =
+            output_routing::missing_route(model, &row.target, &row.group, row.index.into())
+        else {
             return true;
         };
         if routing {
@@ -133,8 +132,9 @@ pub(crate) async fn fit(
         .filter(|taps| taps.provider == provider)
     {
         taps.values.retain(|tap| {
-            let group = tap.source.split(' ').next().unwrap_or_default();
-            output_routing::missing_route(model, &tap.target, group).is_none()
+            let (group, number) = tap.source.split_once(' ').unwrap_or((&tap.source, ""));
+            let number = number.parse().unwrap_or(0);
+            output_routing::missing_route(model, &tap.target, group, number).is_none()
         });
     }
     if !model.usb_audio() {
@@ -144,6 +144,25 @@ pub(crate) async fn fit(
             .retain(|row| !xair_returns::is_target(&row.target));
         if routing && scene.routing.len() < saved {
             skipped.add("USB return sources", None);
+        }
+    }
+
+    let monitor = scope.is_none_or(|s| s.names_global("monitor"));
+    if let Some(saved) = scene.monitor.as_mut().filter(|m| monitor && m.provider == provider) {
+        let source = saved
+            .values
+            .iter_mut()
+            .find(|row| row.id == monitor_settings::SOURCE && monitor_settings::source_missing(model, row.value));
+        if let Some(row) = source {
+            // Keep what the mixer uses now.
+            let live = driver.read_monitor_snapshot().await?;
+            row.value = live
+                .iter()
+                .find(|c| c.id == row.id)
+                .and_then(|c| c.current.as_ref())
+                .ok_or_else(|| anyhow!("snapshot monitor source unavailable"))?
+                .value;
+            skipped.add("Monitor source", None);
         }
     }
 

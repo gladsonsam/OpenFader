@@ -1,4 +1,4 @@
-//! XR18 channel containers are the source of the reviewed values. Flatten
+//! Channel containers are the source of the reviewed values. Flatten
 //! them in wire order to also catch individual leaf edits during review.
 use super::*;
 use std::collections::BTreeMap;
@@ -57,7 +57,12 @@ impl Sample {
                 .map(|i| format!("{addr}/{i:02}"))
                 .collect(),
             _ if addr.starts_with("/routing/") => suffixes(&["src", "pos"]),
+            _ if addr.starts_with("/bus/") && addr.ends_with("/config") => {
+                suffixes(&["name", "color"])
+            }
             _ if addr.ends_with("/config") => suffixes(&["name", "color", "insrc", "rtnsrc"]),
+            _ if addr.starts_with("/bus/") && addr.ends_with("/eq") => suffixes(&["on", "mode"]),
+            _ if addr.ends_with("/geq") => suffixes(&fx::GEQ_BANDS),
             _ if addr.ends_with("/automix") => suffixes(&["group", "weight"]),
             _ => sync_decode::expand(&msg)
                 .into_iter()
@@ -176,6 +181,25 @@ pub(crate) fn input_rows(member: StripId, rows: &mut Vec<(String, &'static str)>
                 "fbi"
             },
         ));
+    }
+}
+
+/// Everything a stereo link can copy between two buses.
+pub(crate) fn bus_rows(bus: usize, rows: &mut Vec<(String, &'static str)>) {
+    for (suffix, shape) in [
+        ("config", "si"),
+        ("dyn", "biiififfffffib"),
+        ("dyn/filter", "bif"),
+        ("eq", "bi"),
+        ("geq", "fffffffffffffffffffffffffffffff"),
+        ("insert", "bi"),
+        ("mix", "bfbf"),
+        ("grp", "ii"),
+    ] {
+        rows.push((format!("/bus/{bus}/{suffix}"), shape));
+    }
+    for band in 1..=6 {
+        rows.push((format!("/bus/{bus}/eq/{band}"), "ifff"));
     }
 }
 

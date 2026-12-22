@@ -202,6 +202,7 @@ pub(super) struct Toggle {
     pub(super) noun: &'static str,
     /// Dispatch even when the requested value is already live.
     send_unchanged: bool,
+    read_only: bool,
 }
 pub(super) const SAFE_LEVELS: Toggle = Toggle {
     address: "/-prefs/ponmute",
@@ -212,6 +213,19 @@ pub(super) const SAFE_LEVELS: Toggle = Toggle {
     choices: ["Off", "On"],
     noun: "Safe Levels",
     send_unchanged: false,
+    read_only: false,
+};
+/// Shown only. The mixer keeps its own settings while this is on.
+pub(super) const AUTOSAVE: Toggle = Toggle {
+    address: "/-stat/autosave",
+    surface: "autosave",
+    description: "The mixer saves its settings every two minutes.",
+    id: "autosave",
+    label: "Autosave",
+    choices: ["Off", "On"],
+    noun: "Autosave",
+    send_unchanged: false,
+    read_only: true,
 };
 pub(super) const USB_INTERFACE: Toggle = Toggle {
     address: "/-prefs/usbifcmode",
@@ -222,6 +236,7 @@ pub(super) const USB_INTERFACE: Toggle = Toggle {
     choices: ["18 × 18", "2 × 2"],
     noun: "USB interface",
     send_unchanged: true,
+    read_only: false,
 };
 pub(super) const CLOCK_RATE: Toggle = Toggle {
     address: "/-prefs/clockrate",
@@ -232,6 +247,7 @@ pub(super) const CLOCK_RATE: Toggle = Toggle {
     choices: ["48 kHz", "44.1 kHz"],
     noun: "Clock rate",
     send_unchanged: true,
+    read_only: false,
 };
 
 const USB_FULL: i32 = 0;
@@ -329,7 +345,7 @@ impl XAirDriver {
         self.tasks.lock().unwrap().push(task);
     }
 
-    /// The locked cache, live generation and strip members for XR18
+    /// The locked cache, live generation and strip members for
     /// device-setup rows; `None` while no row may be served.
     pub(super) fn pref_rows<'a>(
         &self,
@@ -358,7 +374,7 @@ impl XAirDriver {
         let Some((generation, c, members)) = self.pref_rows(cache) else {
             return vec![];
         };
-        vec![pref_row(
+        let mut row = pref_row(
             &c,
             generation,
             members,
@@ -370,7 +386,9 @@ impl XAirDriver {
             spec.label,
             &spec.choices,
             |v| v as f32,
-        )]
+        );
+        row.read_only = spec.read_only;
+        vec![row]
     }
 
     /// Single toggle row from the current cache, if it verifies `value`.

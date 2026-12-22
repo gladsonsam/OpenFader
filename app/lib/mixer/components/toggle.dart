@@ -60,7 +60,13 @@ class MixerToggleCell extends StatelessWidget {
             label: !isMaster && controller.store.sendsOnFaders
                 ? 'Ch mute'
                 : 'Mute',
-            unavailableReason: ready & 2 != 0 ? null : 'Mute unavailable',
+            unavailableReason: ready & 2 != 0
+                ? null
+                : isMaster ||
+                      chIndex == null ||
+                      controller.store.surfaceMuteOffered(chIndex)
+                ? 'Mute unavailable'
+                : 'No send mute on this mixer',
             mutedBy: groupNote.value.mutedBy,
             visualHeight: visualHeight,
             fontSize: fontSize,

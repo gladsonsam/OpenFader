@@ -1,4 +1,4 @@
-//! XR18 bus and main PEQ/GEQ/TEQ selector and 31 graphic-EQ bands.
+//! Bus and main PEQ/GEQ/TEQ selector and 31 graphic-EQ bands.
 //! Readback uses the existing OSC session and no page-owned ticker.
 use super::*;
 use openfader_core::destinations::{
@@ -87,7 +87,7 @@ impl Drop for Pending<'_> {
     }
 }
 
-fn band_label(band: &str) -> String {
+pub(super) fn band_label(band: &str) -> String {
     match band.split_once('k') {
         Some((whole, "")) => format!("{whole} kHz"),
         Some((whole, part)) => format!("{whole}.{part} kHz"),

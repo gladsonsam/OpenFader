@@ -1,4 +1,4 @@
-//! Per-switch authority within the XR18's shared solo bank. A normal
+//! Per-switch authority within the mixer's shared solo bank. A normal
 //! release is valid only while this writer's activation remains observed.
 use super::*;
 use std::time::Instant;

@@ -316,6 +316,10 @@ mixin _AppStoreMixDrafts
       canRebase: idle && _canRebase(owner, draft),
       progress: _outcome,
       selected: _picked,
+      noInput: {
+        for (final strip in engine.strips)
+          if (!engine.hasConnector(strip.ch)) strip.key,
+      },
       blockedRows: _blockedDraftRows,
       message: _draftMessage,
       busy: !idle,
