@@ -513,14 +513,15 @@
     },
     "solo": {
       "state": "implemented",
-      "reason": "Solo control is implemented for supported strips. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Solo control is implemented for supported strips. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. The monitor source list leaves out Aux and USB 17/18 on models without those inputs.",
       "public_note": "Solo control is implemented for supported strips.",
       "references": [
         "crates/proto-xair/src/lib.rs",
         "crates/engine/src/drivers/xair.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "crates/proto-xair/src/monitor_settings.rs"
       ]
     },
     "meters": {

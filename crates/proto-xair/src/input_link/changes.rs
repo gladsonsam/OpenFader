@@ -75,6 +75,11 @@ pub(super) fn predict(
         let (field, label, from) = describe(driver, before, path, old)?;
         let (_, _, to) = describe(driver, before, path, &next)?;
         ensure!(from != to, "Cannot display change to {label}");
+        // The stored USB trim also copies, but does nothing without USB audio.
+        if field == "trim" && !driver.usb_audio() {
+            after.values.insert(path.to_owned(), next);
+            return Ok(());
+        }
         changes.push(Change {
             key: openfader_core::strip_key("ch", strip.0 + 1),
             field,

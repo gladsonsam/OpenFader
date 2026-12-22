@@ -11,6 +11,7 @@ use openfader_proto_xair::{
     input::parse_source_label,
     input_routing::InputRoute,
     models::ModelFacts,
+    monitor_settings,
     output_routing, XAirDriver, XAIR_CAPABILITIES,
 };
 use serde_json::json;
@@ -144,6 +145,25 @@ pub(crate) async fn fit(
             .retain(|row| !xair_returns::is_target(&row.target));
         if routing && scene.routing.len() < saved {
             skipped.add("USB return sources", None);
+        }
+    }
+
+    let monitor = scope.is_none_or(|s| s.names_global("monitor"));
+    if let Some(saved) = scene.monitor.as_mut().filter(|m| monitor && m.provider == provider) {
+        let source = saved
+            .values
+            .iter_mut()
+            .find(|row| row.id == monitor_settings::SOURCE && monitor_settings::source_missing(model, row.value));
+        if let Some(row) = source {
+            // Keep what the mixer uses now.
+            let live = driver.read_monitor_snapshot().await?;
+            row.value = live
+                .iter()
+                .find(|c| c.id == row.id)
+                .and_then(|c| c.current.as_ref())
+                .ok_or_else(|| anyhow!("snapshot monitor source unavailable"))?
+                .value;
+            skipped.add("Monitor source", None);
         }
     }
 

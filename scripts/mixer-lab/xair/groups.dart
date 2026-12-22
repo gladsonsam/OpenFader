@@ -794,7 +794,30 @@ extension XairGroups on XairProbe {
     });
     await check('Every monitor source', () async {
       final choices = row('monitor', 'output_monitor', 'source').choices;
-      require(choices.length == 15, 'Unexpected sources ${choices.length}');
+      final missing = [
+        for (final (value, name) in [(4.0, 'Aux'), (5.0, 'USB 17/18')])
+          if (!console.usbInterface) (value, name),
+      ];
+      require(
+        choices.length == 15 - missing.length &&
+            !choices.any((c) => missing.any((m) => m.$1 == c.value)),
+        'Offered ${choices.map((c) => c.label)}',
+      );
+      for (final (value, name) in missing) {
+        // Another app can still select it. Name it, but never offer it again.
+        await externalRow(
+          '/config/solo/source',
+          value.toInt(),
+          'monitor',
+          'output_monitor',
+          'source',
+          value,
+        );
+        require(
+          row('monitor', 'output_monitor', 'source').valueLabel == name,
+          'Source $name has no name',
+        );
+      }
       for (final choice in choices) {
         await changeRow(
           '/config/solo/source',

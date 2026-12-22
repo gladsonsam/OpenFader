@@ -76,7 +76,7 @@ mod meter_banks;
 mod midi_setup;
 mod mixer_name;
 mod monitor;
-mod monitor_settings;
+pub mod monitor_settings;
 mod mute_behavior;
 mod mute_group;
 pub use mute_group::{ReviewedMemberships, MEMBER_KINDS};
