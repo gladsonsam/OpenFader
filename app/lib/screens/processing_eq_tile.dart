@@ -23,6 +23,13 @@ class _TileScale {
   }
 }
 
+/// One drag of a value tile. [move] returns false once the drag has ended.
+typedef _TileDrag = ({
+  bool Function(double) move,
+  VoidCallback finish,
+  VoidCallback cancel,
+});
+
 /// A value tile: icon, centred value with unit, and a bar that shows the value
 /// within its range. A bipolar tile (gain) draws from zero outwards.
 class _EqValueTile extends StatefulWidget {
@@ -36,6 +43,10 @@ class _EqValueTile extends StatefulWidget {
   final double? resetValue;
   final VoidCallback? onFocus;
   final ValueChanged<double> onChanged;
+
+  /// Set where a drag cannot send every step on its own. The mixer refuses an
+  /// edit based on a value that an earlier step is still changing.
+  final _TileDrag? Function()? beginDrag;
   const _EqValueTile(
       {required this.icon,
       required this.label,
@@ -46,6 +57,7 @@ class _EqValueTile extends StatefulWidget {
       required this.max,
       required this.color,
       required this.onChanged,
+      this.beginDrag,
       this.bipolar = false,
       this.enabled = true,
       this.unavailableReason,
@@ -57,6 +69,20 @@ class _EqValueTile extends StatefulWidget {
 
 class _EqValueTileState extends State<_EqValueTile> {
   double? _drag;
+  _TileDrag? _motion;
+
+  void _end({bool cancel = false}) {
+    final motion = _motion;
+    _motion = null;
+    cancel ? motion?.cancel() : motion?.finish();
+    setState(() => _drag = null);
+  }
+
+  @override
+  void dispose() {
+    _motion?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -102,22 +128,29 @@ class _EqValueTileState extends State<_EqValueTile> {
                 onHorizontalDragStart: enabled
                     ? (_) {
                         widget.onFocus?.call();
+                        _motion = widget.beginDrag?.call();
                         setState(() => _drag = widget.value);
                       }
                     : null,
                 onHorizontalDragUpdate: enabled
                     ? (d) {
+                        final from = _drag;
+                        if (from == null) return;
                         final next = scale.fromUnit(
-                            scale.toUnit(_drag ?? widget.value) +
+                            scale.toUnit(from) +
                                 d.delta.dx / math.max(1, context.size?.width ?? 1));
+                        final motion = _motion;
+                        if (motion != null && !motion.move(next)) {
+                          return _end(cancel: true);
+                        }
                         setState(() => _drag = next);
-                        widget.onChanged(next);
+                        if (motion == null) widget.onChanged(next);
                       }
                     : null,
                 onHorizontalDragEnd:
-                    enabled ? (_) => setState(() => _drag = null) : null,
+                    enabled ? (_) => _end() : null,
                 onHorizontalDragCancel:
-                    enabled ? () => setState(() => _drag = null) : null,
+                    enabled ? () => _end(cancel: true) : null,
                 child: Opacity(
                     opacity: enabled ? 1 : .4,
                     child: SizedBox(

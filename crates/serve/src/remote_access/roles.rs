@@ -95,7 +95,8 @@ impl RemoteAccess {
             .iter()
             .map(|&id| {
                 let Client { grant, actors, .. } = &state.clients[id];
-                let stale = grant.stale(engine);
+                let hold = grant.hold(engine);
+                let stale = hold.is_some();
                 let role = if grant.is_full() {
                     "full"
                 } else if grant.selection().is_empty() || stale {
@@ -103,7 +104,7 @@ impl RemoteAccess {
                 } else {
                     "musician"
                 };
-                json!({"id":id, "role":role, "stale":stale, "connections":actors.len(),
+                json!({"id":id, "role":role, "stale":stale, "hold":hold, "connections":actors.len(),
                 "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })

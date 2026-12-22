@@ -15,6 +15,8 @@ pub(crate) const FIELDS: [&str; 4] = ["trim", "polarity", "hpf_on", "hpf_freq"];
 struct Stage {
     generation: u64,
     revision: u64,
+    /// Changes that can alter this channel's scope, shown to clients.
+    owners: u64,
     linked: bool,
     members: Vec<StripId>,
     routes: Vec<InputRoute>,
@@ -24,7 +26,7 @@ impl Stage {
     fn descriptor(&self) -> String {
         serde_json::json!({
             "generation": self.generation,
-            "revision": self.revision,
+            "revision": self.owners,
             "linked": self.linked,
             "fields": FIELDS,
             "members": self.members.iter().map(|ch| ch.0).collect::<Vec<_>>(),
@@ -128,6 +130,11 @@ impl XAirDriver {
     async fn read_input_stage(&self, strip: StripId) -> anyhow::Result<Stage> {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let revision = self.preamp_scope.changes.load(Ordering::Acquire);
+        let owners = self
+            .preamp_scope
+            .owners
+            .get(usize::from(strip.0))
+            .map_or(0, |revision| revision.load(Ordering::Acquire));
         anyhow::ensure!(
             self.known_model() && strip.0 < addrs::INPUT_CHANNELS,
             "xair: channel preamp unavailable"
@@ -137,6 +144,7 @@ impl XAirDriver {
         let mut stage = Stage {
             generation,
             revision,
+            owners,
             linked,
             members: vec![strip],
             routes: vec![route],

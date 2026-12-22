@@ -45,7 +45,7 @@ mod destinations;
 mod discovery;
 mod fx;
 mod host_access;
-pub use host_access::{ControlCatalogue, ControlTarget, HostGrant};
+pub use host_access::{ControlCatalogue, ControlTarget, GrantHold, HostGrant};
 mod group_updates;
 mod hydration;
 mod library_status;
@@ -106,7 +106,7 @@ use saved_mixers::*;
 type PollVisibleCache = Option<(String, Vec<u16>, Vec<(u16, &'static str)>)>;
 
 /// Numeric strip indices have meaning only on this connected desk.
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct LockScope {
     driver: String,
     identity: Option<openfader_core::MixerIdentity>,
@@ -166,6 +166,10 @@ pub struct Engine {
     // acquisition invalidates the review even if its holder already left.
     lock_acquisitions: RwLock<HashMap<u16, u64>>,
     lock_scope: std::sync::Mutex<Option<LockScope>>,
+    /// False while a dial may have replaced the session behind `lock_scope`.
+    lock_scope_known: AtomicBool,
+    /// The connection generation whose mixer was identified.
+    confirmed_session: AtomicU64,
     shows: RwLock<Vec<Show>>,
     /// Param-plane cache: channel -> catalogue id -> last broadcast
     /// engineering-unit JSON value. Provenance invariant (R2 preset-truth
@@ -471,6 +475,8 @@ impl Engine {
             locks: RwLock::new(HashMap::new()),
             lock_acquisitions: RwLock::new(HashMap::new()),
             lock_scope: Default::default(),
+            lock_scope_known: AtomicBool::new(false),
+            confirmed_session: AtomicU64::new(0),
             shows: RwLock::new(shows_lib),
             param_cache: RwLock::new(HashMap::new()),
             routing_dirty: AtomicBool::new(false),

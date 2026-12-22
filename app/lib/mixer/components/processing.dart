@@ -39,13 +39,8 @@ class MixerProcessingCell extends StatelessWidget {
     final phantomLabelSize = roomy
         ? AppDesign.caption
         : _compactPhantomLabelSize;
-    final phantom = showPhantom && controller.hasPhantomOf(channel)
-        ? switch (channel.params['phantom']) {
-            true || 1 => true,
-            false || 0 => false,
-            _ => null,
-          }
-        : null;
+    final preamp = controller.preampReadingOf(channel, phantom: showPhantom);
+    final phantom = preamp?.phantom;
     if (channel.master && controller.store.stripSendMaster) {
       return Center(
         child: Text(
@@ -79,7 +74,9 @@ class MixerProcessingCell extends StatelessWidget {
             channel: channel,
             controller: controller,
             previews: previews,
-            gainRange: controller.gainRangeOf(channel),
+            gainRange: preamp?.range,
+            gain: preamp?.gain,
+            waiting: preamp?.waiting == true,
             phantom: phantom,
             phantomLabelSize: phantomLabelSize,
             demo: controller.demo,
@@ -106,6 +103,10 @@ class MixerProcessingRack extends StatefulWidget {
   bool get showEq => previews.contains(StripPreview.eq);
   bool get showDynamics => previews.contains(StripPreview.dynamics);
   final List<double>? gainRange;
+  final num? gain;
+
+  /// The preamp values are the last ones known, and are being read again.
+  final bool waiting;
   final bool? phantom;
   final double phantomLabelSize;
   final bool releaseGain;
@@ -118,6 +119,8 @@ class MixerProcessingRack extends StatefulWidget {
     required this.controller,
     required this.previews,
     this.gainRange,
+    this.gain,
+    this.waiting = false,
     this.phantom,
     required this.phantomLabelSize,
     this.releaseGain = false,
@@ -147,7 +150,8 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       // Keep the row height shared across strips, even when it paints nothing.
       final gain = widget.releaseGain && _gainDrag != null
           ? _gainDrag!
-          : widget.channel.params['gain'];
+          : widget.gain;
+      final waiting = widget.waiting;
       final range = widget.gainRange;
       final hasGain =
           range != null &&
@@ -242,15 +246,20 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                     ? const SizedBox.shrink()
                     : Semantics(
                         label: '${channel.name} input',
-                        value: hasGain ? '$gain dB' : null,
+                        value: waiting
+                            ? 'Reading the preamp'
+                            : hasGain
+                            ? '$gain dB'
+                            : null,
                         slider: hasGain,
+                        enabled: hasGain ? !waiting : null,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
                           onTap: () => widget.onOpen(ChannelTab.input),
-                          onHorizontalDragStart: !hasGain
+                          onHorizontalDragStart: !hasGain || waiting
                               ? null
                               : (_) => _gainDrag = gain.toDouble(),
-                          onHorizontalDragUpdate: !hasGain
+                          onHorizontalDragUpdate: !hasGain || waiting
                               ? null
                               : (d) {
                                   final current = _gainDrag;
@@ -279,12 +288,19 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                               setState(() => _gainDrag = null),
                           child: Padding(
                             padding: const EdgeInsets.all(AppDesign.spaceXs),
-                            child: CustomPaint(
-                              painter: _GainPainter(
-                                palette,
-                                amount,
-                                widget.phantom,
-                                widget.phantomLabelSize,
+                            child: Tooltip(
+                              message: waiting ? 'Reading the preamp' : '',
+                              child: Opacity(
+                                opacity: waiting ? .4 : 1,
+                                child: CustomPaint(
+                                  painter: _GainPainter(
+                                    palette,
+                                    amount,
+                                    widget.phantom,
+                                    widget.phantomLabelSize,
+                                  ),
+                                  child: const SizedBox.expand(),
+                                ),
                               ),
                             ),
                           ),

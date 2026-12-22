@@ -7,15 +7,38 @@ use serde::Serialize;
 
 #[derive(Clone)]
 pub struct HostGrant {
-    policy: Policy,
+    full: bool,
+    main_faders: bool,
     selection: Vec<String>,
-    scope: Option<(String, u64)>,
+    scope: Option<GrantScope>,
+}
+
+/// The mixer whose strips the host chose.
+#[derive(Clone)]
+struct GrantScope {
+    driver: String,
+    epoch: u64,
+    /// `None` when the driver cannot tell which mixer it is.
+    mixer: Option<LockScope>,
+}
+
+/// Why a personal grant gives no access now.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GrantHold {
+    /// Access returns once the same mixer is confirmed.
+    Waiting,
+    /// Another mixer is connected.
+    Changed,
+    /// The driver cannot tell whether this is the same mixer.
+    Ended,
 }
 
 impl HostGrant {
     pub fn full() -> Self {
         Self {
-            policy: Policy::admin(),
+            full: true,
+            main_faders: true,
             selection: Vec::new(),
             scope: None,
         }
@@ -23,14 +46,15 @@ impl HostGrant {
 
     pub fn read_only() -> Self {
         Self {
-            policy: Policy::musician([]),
+            full: false,
+            main_faders: false,
             selection: Vec::new(),
             scope: None,
         }
     }
 
     pub fn is_full(&self) -> bool {
-        self.policy.role == Role::Admin
+        self.full
     }
 
     pub fn selection(&self) -> &[String] {
@@ -39,13 +63,24 @@ impl HostGrant {
 
     /// Whether this grant may move the main mix faders of its strips.
     pub fn main_faders(&self) -> bool {
-        self.policy.allow_main_faders
+        self.main_faders
     }
 
-    pub fn stale(&self, engine: &Engine) -> bool {
-        self.scope.as_ref().is_some_and(|(driver, epoch)| {
-            *epoch != engine.connection_generation() || *driver != engine.active_driver()
-        })
+    pub fn hold(&self, engine: &Engine) -> Option<GrantHold> {
+        let scope = self.scope.as_ref()?;
+        if scope.epoch == engine.connection_generation() && scope.driver == engine.active_driver() {
+            return None;
+        }
+        let Some(mixer) = &scope.mixer else {
+            return Some(GrantHold::Ended);
+        };
+        if scope.driver != engine.active_driver()
+            || engine.lock_scope.lock().unwrap().as_ref() != Some(mixer)
+        {
+            return Some(GrantHold::Changed);
+        }
+        (!engine.mixer_confirmed() || !engine.lock_scope_known.load(Ordering::Acquire))
+            .then_some(GrantHold::Waiting)
     }
 }
 
@@ -63,6 +98,8 @@ pub struct ControlCatalogue {
     pub driver: String,
     pub epoch: u64,
     pub targets: Vec<ControlTarget>,
+    #[serde(skip)]
+    mixer: Option<LockScope>,
 }
 
 impl Engine {
@@ -70,6 +107,11 @@ impl Engine {
     /// checks remain in force regardless of a musician's selection.
     pub fn control_catalogue(&self) -> ControlCatalogue {
         let _sync = self.sync_state.lock().unwrap();
+        self.current_catalogue()
+    }
+
+    /// The session barrier is held by the caller.
+    fn current_catalogue(&self) -> ControlCatalogue {
         let epoch = self.connection_generation();
         let driver = self.active_driver();
         let topology = self.driver_topology(&driver);
@@ -113,7 +155,21 @@ impl Engine {
                 });
             }
         }
+        let mixer = self
+            .lock_scope
+            .lock()
+            .unwrap()
+            .clone()
+            .filter(|scope| {
+                self.lock_scope_known.load(Ordering::Acquire)
+                    && scope.driver == driver
+                    && scope
+                        .identity
+                        .as_ref()
+                        .is_some_and(|id| !id.model.is_empty() && !id.firmware.is_empty())
+            });
         ControlCatalogue {
+            mixer,
             driver,
             epoch,
             targets,
@@ -151,22 +207,96 @@ impl Engine {
         }
         anyhow::ensure!(source, "Select an input or return.");
         Ok(HostGrant {
-            policy: Policy::musician(indices).with_main_faders(main_faders),
+            full: false,
+            main_faders,
             selection: keys,
-            scope: Some((driver.to_owned(), epoch)),
+            scope: Some(GrantScope {
+                driver: driver.to_owned(),
+                epoch,
+                mixer: catalogue.mixer,
+            }),
         })
     }
 
     /// Called under the host's authenticated-client lock, before the
-    /// inbound task starts. A stale or changed desk never reuses integer IDs.
+    /// inbound task starts. The grant stays with the client, so that access
+    /// can return with its mixer.
     pub fn set_host_grant(&self, id: &str, grant: &HostGrant) -> bool {
         let _sync = self.sync_state.lock().unwrap();
-        let policy = if grant.stale(self) {
-            Policy::musician([])
-        } else {
-            grant.policy.clone()
-        };
-        self.set_client_policy(id, policy)
+        let policy = self.grant_policy(grant);
+        if let Some(client) = self.clients.write().unwrap().get_mut(id) {
+            client.grant = Some(grant.clone());
+        }
+        self.replace_client_policy(id, policy.unwrap_or_else(|| Policy::musician([])))
+    }
+
+    /// What a grant allows now. Strip numbers always come from the keys and
+    /// the current layout. `None` while the mixer is not the confirmed one.
+    fn grant_policy(&self, grant: &HostGrant) -> Option<Policy> {
+        if grant.full {
+            return Some(Policy::admin());
+        }
+        if grant.selection.is_empty() {
+            return Some(Policy::musician([]));
+        }
+        if !self.mixer_confirmed() || grant.hold(self).is_some() {
+            return None;
+        }
+        let targets = self.current_catalogue().targets;
+        let strips = grant
+            .selection
+            .iter()
+            .map(|key| targets.iter().find(|t| t.key == *key).map(|t| t.index))
+            .collect::<Option<Vec<_>>>()?;
+        Some(Policy::musician(strips).with_main_faders(grant.main_faders))
+    }
+
+    /// Whether the link is up with the mixer that this session was opened
+    /// with. A local editor has no mixer to confirm.
+    fn mixer_confirmed(&self) -> bool {
+        !self.reads_suspended.load(Ordering::Acquire)
+            && (!self.active_drv().is_hardware()
+                || self.confirmed_session.load(Ordering::Acquire) == self.connection_generation()
+                    && self.link.read().unwrap().state == "connected")
+    }
+
+    /// The mixer of this session was just identified as the same one.
+    pub(super) fn confirm_session(&self, generation: u64) {
+        let _sync = self.sync_state.lock().unwrap();
+        if generation == self.connection_generation() {
+            self.confirmed_session.store(generation, Ordering::Release);
+            self.restore_personal_grants();
+        }
+    }
+
+    /// Give musicians their access back once their mixer is confirmed. The
+    /// session barrier is held here.
+    pub(super) fn restore_personal_grants(&self) {
+        if !self.mixer_confirmed() {
+            return;
+        }
+        let held: Vec<_> = self
+            .clients
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|(_, client)| {
+                client
+                    .policy
+                    .allowed_strips
+                    .as_ref()
+                    .is_some_and(|strips| strips.is_empty())
+            })
+            .filter_map(|(id, client)| {
+                let grant = client.grant.as_ref().filter(|g| !g.selection.is_empty())?;
+                Some((id.clone(), grant.clone()))
+            })
+            .collect();
+        for (id, grant) in held {
+            if let Some(policy) = self.grant_policy(&grant) {
+                self.replace_client_policy(&id, policy);
+            }
+        }
     }
 
     /// The role's fader limit, on the active mixer's scale.
@@ -187,8 +317,8 @@ impl Engine {
         }
     }
 
-    /// The connection barrier is held here. A fresh mixer session must
-    /// have its own reviewed set of strip keys.
+    /// The connection barrier is held here. Nobody keeps strip numbers
+    /// across sessions; see [`Self::restore_personal_grants`].
     pub(super) fn expire_personal_grants(&self) {
         let ids: Vec<_> = self
             .clients
@@ -206,7 +336,7 @@ impl Engine {
             .map(|(id, _)| id.clone())
             .collect();
         for id in ids {
-            self.set_client_policy(&id, Policy::musician([]));
+            self.replace_client_policy(&id, Policy::musician([]));
         }
     }
 }

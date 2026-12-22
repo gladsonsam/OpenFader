@@ -14,6 +14,7 @@ fn stalled_pair() -> (ClientEntry, ClientMailbox) {
         connected_at: Instant::now(),
         last_write: None,
         policy: Policy::admin(),
+        grant: None,
         binary_meters: false,
         taps: false,
         meter_batches: false,

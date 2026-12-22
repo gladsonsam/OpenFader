@@ -41,6 +41,14 @@ enum MixerDestination {
   debug,
 }
 
+/// The preamp values on a strip.
+typedef PreampReading = ({
+  List<double>? range,
+  num? gain,
+  bool? phantom,
+  bool waiting,
+});
+
 enum MixerReadoutControl { volume, pan, gain }
 
 /// A single live, relative fine gesture. A null result cancels the gesture.
@@ -1266,6 +1274,45 @@ class MixerController extends ChangeNotifier {
       store.canEditControl(ch.channel!, 'phantom') &&
       (!mixerProviderPolicy(store.engine.driver).requiresRoutedPreamp ||
           store.preampPhantomAvailableFor(ch.channel!) == true);
+
+  final _preampReadings = <String, PreampReading>{};
+  Object? _preampSession;
+
+  /// What a strip shows for its preamp. While the mixer is read again after a
+  /// source change this is the last reading, marked as [PreampReading.waiting].
+  PreampReading? preampReadingOf(MixerChannel ch, {required bool phantom}) {
+    final index = ch.channel;
+    final gain = ch.params['gain'];
+    final range = gainRangeOf(ch);
+    final live = (
+      range: gain is num && gain.isFinite ? range : null,
+      gain: gain is num && gain.isFinite && range != null ? gain : null,
+      phantom: phantom && hasPhantomOf(ch)
+          ? switch (ch.params['phantom']) {
+              true || 1 => true,
+              false || 0 => false,
+              _ => null,
+            }
+          : null,
+      waiting: false,
+    );
+    if (index == null || ch.master) return live;
+    final session = (store.engine.session, store.engine.syncEpoch);
+    if (_preampSession != session) {
+      _preampReadings.clear();
+      _preampSession = session;
+    }
+    final last = _preampReadings[ch.key];
+    if (last != null && store.preampReading(index)) {
+      return (
+        range: last.range,
+        gain: last.gain,
+        phantom: phantom ? last.phantom : null,
+        waiting: true,
+      );
+    }
+    return _preampReadings[ch.key] = live;
+  }
 
   void setGain(MixerChannel ch, double value, {Object? expected}) {
     final range = gainRangeOf(ch);

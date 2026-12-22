@@ -457,6 +457,20 @@ impl XAirDriver {
         Ok(linked)
     }
 
+    /// The telemetry loop keeps the links fresh. Read one here only when it
+    /// is unknown, as after a reconnect. Without an answer both strips stay
+    /// protected.
+    pub(super) async fn renew_channel_link(&self, strip: StripId, param: &str) {
+        if strip.0 >= 16 || param == "link" {
+            return;
+        }
+        let known = self.link_cache.lock().unwrap()[usize::from(strip.0 / 2)]
+            .is_some_and(|(at, _)| at.elapsed() <= std::time::Duration::from_secs(5));
+        if !known {
+            let _ = self.read_stereo_link(strip).await;
+        }
+    }
+
     pub(super) fn stereo_control_members(
         &self,
         strip: StripId,

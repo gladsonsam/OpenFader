@@ -93,8 +93,8 @@ class RemoteClientAccess extends StatelessWidget {
             enabled: !busy,
             title: Text(remoteClientCode(client.id)),
             subtitle: Text(
-              client.stale
-                  ? 'Read only · mixer changed'
+              client.hold != null
+                  ? 'Read only · ${client.hold!.label}'
                   : [
                       client.role.label,
                       if (client.connections == 0) 'Offline',
@@ -139,7 +139,7 @@ class _RoleEditorState extends State<_RoleEditor> {
     final musician = role == RemoteRole.musician;
     final changed =
         role != client.role ||
-        client.stale ||
+        client.hold != null ||
         musician &&
             (mainFaders != client.mainFaders ||
                 selected.length != client.stripKeys.length ||
