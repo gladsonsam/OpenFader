@@ -69,8 +69,10 @@ extension XairRouting on XairProbe {
         'USBPair' => console.usbInterface,
         _ => true,
       };
+      final present = group == 'Ch' ? console.inputs : count;
       for (var i = 1; i <= count; i++, wire++) {
-        if (offered) sources.add((group: group, index: i, wire: wire));
+        if (offered && i <= present)
+          sources.add((group: group, index: i, wire: wire));
       }
     }
     return sources;
@@ -362,6 +364,19 @@ extension XairRouting on XairProbe {
           'USB return sources offered without a USB interface',
         );
         require(trim.isEmpty, 'USB return trim offered: $trim');
+        for (final key in ['aux', for (var n = 1; n <= 4; n++) 'fxret/0$n']) {
+          await until(
+            () => (latest['routing']!['destinations'] as List).cast<Map>().any(
+              (r) =>
+                  r['key'] == key &&
+                  r['target'] == 'return_usb' &&
+                  r['destination'] == null &&
+                  r['guard']?['read_only'] == true &&
+                  r['guard']['return_bank'] == 0,
+            ),
+            'Read-only source of $key',
+          );
+        }
         final before = await native.read('/rtn/1/preamp/rtnsw');
         await command(
           _patch(

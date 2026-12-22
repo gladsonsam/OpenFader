@@ -1614,11 +1614,22 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? 'muted'
       : 'open';
 
+  /// "Bus 1-6" names the family and its range. Null without bus strips.
+  String? get _busFamilyLabel {
+    final label = engine.topology
+        .where((family) => family['kind'] == 'bus')
+        .firstOrNull?['label'];
+    if (label is! String) return null;
+    final word = label.replaceFirst(RegExp(r'\s*\d.*$'), '').trim();
+    return word.isEmpty ? null : word;
+  }
+
   @override
   List<MixerBusRow> get busRows {
     final cached = _busRowsCache;
     if (cached != null) return cached;
     final mainTarget = _primaryMainTarget;
+    final busLabel = _busFamilyLabel;
     final built = List<MixerBusRow>.unmodifiable([
       if (mainTarget.isNotEmpty)
         MixerBusRow(
@@ -1643,6 +1654,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               () => ValueNotifier(double.nan),
             ),
             role: MixerBusRole.aux,
+            roleLabel: busLabel,
           ),
       ..._stripMixRows,
       if (engine.capsReady)

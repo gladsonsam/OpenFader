@@ -9,7 +9,7 @@ use super::*;
 use crate::protocol::MonitorGroupCommand;
 use openfader_core::{
     mix_copy::Progress,
-    monitor_group::{Capabilities, Capture, Selection, Step},
+    monitor_group::{Capabilities, Capture, Selection},
     StripKind,
 };
 
@@ -212,24 +212,6 @@ fn verify_capture(
             "Invalid relative monitor step"
         );
         previous = step.offset_db;
-    }
-    Ok(())
-}
-
-fn permitted(
-    policy: &Policy,
-    strips: &[StripId],
-    step: &Step,
-    position: impl Fn(f32) -> anyhow::Result<f32>,
-) -> anyhow::Result<()> {
-    for (&strip, target) in strips.iter().zip(&step.targets) {
-        if let Some(target) = target {
-            policy.allow_fader(strip, target.normalized)?;
-            // Apply the same provider conversion and quantization ceiling as a direct send.
-            let level = position(target.db)?;
-            anyhow::ensure!((0.0..=1.0).contains(&level), "Unknown monitor level");
-            policy.allow_fader(strip, level)?;
-        }
     }
     Ok(())
 }
@@ -516,16 +498,11 @@ impl Engine {
                 let strips =
                     self.monitor_access(req, writer, &selection, Some(&capture), &locks)?;
                 let fields = self.monitor_fields(&req.driver, &capture, &strips)?;
-                let policy = self.policy_of(writer);
                 let mut offsets = vec![0.0];
                 offsets.extend(
                     capture
                         .steps
                         .iter()
-                        .filter(|step| {
-                            permitted(&policy, &strips, step, |db| driver.send_level_position(db))
-                                .is_ok()
-                        })
                         .map(|step| step.offset_db),
                 );
                 offsets.sort_by(f32::total_cmp);
@@ -621,9 +598,6 @@ impl Engine {
                     || -> anyhow::Result<Vec<StripId>> {
                         let strips =
                             self.monitor_access(req, writer, &selection, Some(&capture), &locks)?;
-                        permitted(&self.policy_of(writer), &strips, step, |db| {
-                            driver.send_level_position(db)
-                        })?;
                         check_policy()?;
                         // The provider may withdraw a send while an earlier one
                         // is being read back. Do not dispatch another write then.

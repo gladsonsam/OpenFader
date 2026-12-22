@@ -39,12 +39,11 @@ class _Recorder {
 
   Future<Map> devices() => _send('GET', 'devices');
 
-  Future<Map> attempt(String action, [Map args = const {}]) =>
-      _send('POST', 'command', {
-        'request_id': 'lab-${_requests++}',
-        'action': action,
-        'args': args,
-      });
+  Future<Map> attempt(String action, [Map args = const {}]) => _send(
+    'POST',
+    'command',
+    {'request_id': 'lab-${_requests++}', 'action': action, 'args': args},
+  );
 
   Future<void> run(String action, [Map args = const {}]) async {
     final reply = await attempt(action, args);
@@ -190,10 +189,13 @@ extension XairSoundcheck on XairProbe {
   };
 
   Future<void> _refused(_Recorder recorder) async {
+    final expected = console.usbInterface
+        ? 'not tested on this model'
+        : 'USB audio interface';
     final before = await _routing();
     await recorder.run('prepare_soundcheck');
     final state = await recorder.becomes(
-      (s) => '${s['soundcheck_reason']}'.contains('USB audio interface'),
+      (s) => '${s['soundcheck_reason']}'.contains(expected),
       'No reason for the missing soundcheck',
     );
     require(state['soundcheck_mapping'] == null, 'Offered a track mapping');
@@ -201,7 +203,7 @@ extension XairSoundcheck on XairProbe {
       'enter_soundcheck',
       _request(List.filled(_tracks, ''), List.generate(_tracks, (i) => i)),
     );
-    require(error.contains('USB audio interface'), 'Unclear refusal: $error');
+    require(error.contains(expected), 'Unclear refusal: $error');
     require(
       (await recorder.state())['input_mode'] == 'live',
       'Left live inputs after a refusal',

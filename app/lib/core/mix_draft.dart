@@ -54,6 +54,9 @@ class MixDraftState {
   final MixDraftProgress? progress;
   final Set<String> selected;
 
+  /// Inputs the connected mixer has no connector for.
+  final Set<String> noInput;
+
   /// If no input could be captured, preserve every individual reason.
   final List<MixDraftInput> blockedRows;
   final String? message;
@@ -75,6 +78,7 @@ class MixDraftState {
     this.progress,
     this.message,
     this.selected = const {},
+    this.noInput = const {},
     this.blockedRows = const [],
     this.busy = false,
     this.applying = false,
@@ -85,6 +89,13 @@ class MixDraftState {
     this.canApply = false,
     this.attached = false,
   });
+
+  /// Rows to list, each with its position in the draft. An edited row stays
+  /// listed so that no edit is hidden.
+  List<(int, MixDraftInput)> get listed => [
+    for (final (index, row) in (draft?.rows ?? blockedRows).indexed)
+      if (row.changed || !noInput.contains(row.key)) (index, row),
+  ];
 }
 
 String? _text(Object? value, {bool empty = false}) =>

@@ -99,6 +99,9 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
         send_destinations::legacy_send_destination(slot, 8, 4)
     }
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        send_destinations::legacy_recall_group(param, 8, 4)
+    }
 
     // ---- Groups ----
     fn group_assign_caps(&self) -> (bool, bool) {
