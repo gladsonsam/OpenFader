@@ -361,32 +361,17 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   }
 
   Widget _modeCell(RouteStrip strip, RouteSrcTile mode) {
-    final p = ConsolePalette.of(context);
     final selected = strip.isRoutedFrom(mode);
-    return TextButton(
-      style: TextButton.styleFrom(
-        minimumSize: const Size(0, AppDesign.touchTarget),
-        padding: const EdgeInsets.symmetric(horizontal: 4),
-        backgroundColor: selected ? p.accent.withValues(alpha: .14) : p.well,
-        foregroundColor: selected ? p.accent : p.textSecondary,
-      ),
-      onPressed: () => _choose(strip, mode),
-      child: Semantics(
+    return Semantics(
+      selected: selected,
+      label: '${strip.name}, ${mode.label}',
+      excludeSemantics: true,
+      child: ConsoleButton(
+        label: mode.label,
         selected: selected,
-        label: '${strip.name}, ${mode.label}',
-        excludeSemantics: true,
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            if (selected) ...[
-              const Icon(Icons.check, size: 16),
-              const SizedBox(width: 4),
-            ],
-            Flexible(
-              child: Text(mode.label, maxLines: 2, textAlign: TextAlign.center),
-            ),
-          ],
-        ),
+        icon: selected ? Icons.check : null,
+        padding: ConsoleButtonPadding.tight,
+        onPressed: () => _choose(strip, mode),
       ),
     );
   }
@@ -1273,46 +1258,18 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     width: _labelWidth,
     height: _row,
     child: Builder(
-      builder: (anchor) => TextButton(
-        style: TextButton.styleFrom(
-          disabledForegroundColor: ConsolePalette.of(context).text,
-          backgroundColor: active
-              ? ConsolePalette.of(context).selected
-              : ConsolePalette.of(context).page,
-        ),
+      builder: (anchor) => ConsoleButton(
+        label: strip.name,
+        subtitle: strip.sourceDetail,
+        variant: ConsoleButtonVariant.quiet,
+        selected: active,
+        alignment: MainAxisAlignment.start,
+        trailing: strip.hasOptions
+            ? const Icon(Icons.expand_more, size: 16)
+            : null,
         onPressed: strip.hasOptions
             ? () => _destinationOptions(anchor, strip)
             : null,
-        child: Align(
-          alignment: Alignment.centerLeft,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Flexible(
-                    child: Text(
-                      strip.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  if (strip.hasOptions) const Icon(Icons.expand_more, size: 16),
-                ],
-              ),
-              Text(
-                strip.sourceDetail,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: AppDesign.minorText,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     ),
   );
