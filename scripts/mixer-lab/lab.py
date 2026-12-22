@@ -226,7 +226,11 @@ def environment(model, directory, with_host=True):
             sock.bind(('127.0.0.1', 0))
             port = sock.getsockname()[1]
         hostlog = directory / 'host.log'
-        host = stack.enter_context(process([host_binary(), '--bind', '127.0.0.1', '--port', port], hostlog))
+        host_command = [host_binary(), '--bind', '127.0.0.1', '--port', port]
+        if simulated(model):
+            # X Air models of one run share a scene library, to recall across models.
+            host_command += ['--data-dir', directory.parent / 'library']
+        host = stack.enter_context(process(host_command, hostlog))
         wait_ready(host, lambda: http_ready(port), 'OpenFader host')
         yield emulator, port
         if emulator.poll() is not None or host.poll() is not None:
