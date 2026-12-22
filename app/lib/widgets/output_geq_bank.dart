@@ -152,28 +152,14 @@ class _OutputGeqBankState extends State<OutputGeqBank> {
         ),
         child: Column(
           children: [
-            TextButton(
-              style: TextButton.styleFrom(
-                backgroundColor: active
-                    ? palette.processingSelected
-                    : palette.well,
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                minimumSize: AppDesign.controlSize,
-                foregroundColor: color,
-              ),
+            ConsoleButton(
+              label: number,
+              size: ConsoleButtonSize.dense,
+              variant: ConsoleButtonVariant.quiet,
+              padding: ConsoleButtonPadding.none,
+              selected: active,
+              accent: color,
               onPressed: ready && move == null ? () => _enter(band) : null,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  number,
-                  semanticsLabel: '${band.label}, $number ${band.unit}',
-                  style: AppDesign.type(
-                    AppDesign.body,
-                    color: color,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ),
             ),
             Expanded(
               child: value == null
