@@ -293,17 +293,24 @@ class MixerMixPicker extends StatelessWidget {
         enabled: canPick,
         label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
         onTap: action,
-        child: LayoutBuilder(
-            // The word says more than the arrow where only one of them fits.
-            builder: (context, box) => ConsoleButton(
-                label: active ? 'Sends' : 'Mix',
-                selected: active,
-                padding: ConsoleButtonPadding.tight,
-                trailing: canPick &&
-                        box.maxWidth >= AppDesign.touchTarget * 1.5
-                    ? const Icon(Icons.expand_more, size: 18)
-                    : null,
-                onPressed: action)));
+        child: LayoutBuilder(builder: (context, box) {
+          final style = AppDesign.type(ConsoleButtonSize.compact.fontSize,
+              weight: FontWeight.w600);
+          final room = box.maxWidth - 2 * AppDesign.spaceSm;
+          bool fits(String word, [double beside = 0]) =>
+              consoleTextFits(context, word, style, room - beside);
+          const arrow = 18.0;
+          final word = active && fits('Sends') ? 'Sends' : 'Mix';
+          return ConsoleButton(
+              label: word,
+              selected: active,
+              padding: ConsoleButtonPadding.tight,
+              // The word says more than the arrow where only one of them fits.
+              trailing: canPick && fits(word, arrow + AppDesign.spaceSm)
+                  ? const Icon(Icons.expand_more, size: arrow)
+                  : null,
+              onPressed: action);
+        }));
   }
 }
 

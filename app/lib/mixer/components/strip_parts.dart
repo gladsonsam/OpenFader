@@ -70,13 +70,13 @@ class _Well extends StatelessWidget {
 Widget _line(
   BuildContext context,
   String text, {
+  List<String> short = const [],
   Color? color,
   bool bold = false,
-}) => Text(
-  text,
-  maxLines: 1,
-  softWrap: false,
-  overflow: TextOverflow.ellipsis,
+}) => ConsoleFitText(
+  [text, ...short],
+  leastSize: AppDesign.microText,
+  textAlign: TextAlign.start,
   style: AppDesign.type(
     AppDesign.caption,
     color: color ?? ConsolePalette.of(context).text,
@@ -211,7 +211,7 @@ class StripAutomixCell extends StatelessWidget {
       label: '${channel.name} automix, $reading',
       onTap: onTap,
       child: automix == null || !automix.on
-          ? _Named('Automix', automix?.group ?? '–')
+          ? _Named('Automix', automix?.group ?? '–', short: 'Auto')
           : Column(
               mainAxisAlignment: MainAxisAlignment.center,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -246,7 +246,8 @@ class StripAutomixCell extends StatelessWidget {
 /// Says what a row is while it has little to show.
 class _Named extends StatelessWidget {
   final String name, value;
-  const _Named(this.name, this.value);
+  final String? short;
+  const _Named(this.name, this.value, {this.short});
 
   @override
   Widget build(BuildContext context) {
@@ -255,7 +256,7 @@ class _Named extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          _line(context, name, color: p.mutedText),
+          _line(context, name, short: [?short], color: p.mutedText),
           _line(context, value, color: p.textSecondary, bold: true),
         ],
       ),
@@ -359,11 +360,13 @@ class _SendState extends State<_Send> {
           final editable =
               level != null && _store.canEditStripSend(_ch, widget.send.key);
           // Whole decibels leave room for the name of the mix.
-          final reading = level == null
-              ? '–'
-              : level.isFinite && level <= -10 && level > -90
+          String read(double level) =>
+              level.isFinite && level <= -10 && level > -90
               ? '${level.round()}'
               : fmtDb(dbToPos(level));
+          final reading = level == null ? '–' : read(level);
+          String after(double by) =>
+              '${read(posToDb((dbToPos(level!) + by).clamp(0.0, 1.0)))} dB';
           return Semantics(
             slider: true,
             enabled: editable,
@@ -371,6 +374,8 @@ class _SendState extends State<_Send> {
             label: '${widget.channel.name} send to ${widget.send.name}',
             value: level == null ? 'not reported' : '$reading dB',
             onTap: widget.onTap,
+            increasedValue: editable ? after(.02) : null,
+            decreasedValue: editable ? after(-.02) : null,
             onIncrease: editable ? () => _nudge(level, .02) : null,
             onDecrease: editable ? () => _nudge(level, -.02) : null,
             child: GestureDetector(
@@ -396,6 +401,11 @@ class _SendState extends State<_Send> {
                           child: _line(
                             context,
                             widget.send.name,
+                            short: [
+                              widget.send.short,
+                              // The number alone, on the narrowest strip.
+                              ?RegExp(r'\d+$').stringMatch(widget.send.short),
+                            ],
                             color: p.textSecondary,
                           ),
                         ),

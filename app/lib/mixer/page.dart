@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
@@ -60,6 +61,9 @@ class MixerPage extends StatefulWidget {
   @override
   State<MixerPage> createState() => _MixerPageState();
 }
+
+/// What a held strip is above. A page can have the channel already.
+enum _Over { strips, panel, page, itsPage }
 
 class _MixerPageState extends State<MixerPage> {
   late final ScrollController _scroll;
@@ -264,8 +268,8 @@ class _MixerPageState extends State<MixerPage> {
     required Offset at,
     required String slot,
     required Rect from,
-    required Widget Function(bool overPanel) picture,
-    required Object? Function(double middle, bool overPanel) target,
+    required Widget Function(_Over over) picture,
+    required Object? Function(double middle, _Over over, String? page) target,
     required VoidCallback? Function(Object? target) change,
     required double Function() settleLeft,
     bool scrolls = false,
@@ -282,22 +286,31 @@ class _MixerPageState extends State<MixerPage> {
     const tile = Size.square(AppDesign.touchTarget * 1.5);
     var last = at;
     Object? shown = const Object();
-    var overPanel = false;
+    var over = _Over.strips;
     // Built once each, so a move does not build the strip again.
-    late final onStrips = picture(false), onPanel = picture(true);
+    final pictures = <_Over, Widget>{};
     void ghost(Rect rect, {bool settling = false}) =>
         _gestures.ghost.value = LayoutGhost(
           slot,
           rect.shift(-origin),
-          overPanel ? onPanel : onStrips,
+          pictures[over] ??= picture(over),
           settling: settling,
         );
     final listLeft = strips.left + grid.before * grid.width;
     final listRight = strips.right - (grid.mainLeft ? 0 : grid.width);
     void move(Offset now) {
       last = now;
-      overPanel = _global(_panel).contains(now);
-      final rect = overPanel
+      final page = scrolls ? _pageUnder(now) : null;
+      over = page != null
+          ? widget.controller.edit.isOnPage(page, slot) &&
+                    shown != (page: page)
+                ? _Over.itsPage
+                : _Over.page
+          : _global(_panel).contains(now)
+          ? _Over.panel
+          : _Over.strips;
+      _gestures.page.value = page;
+      final rect = over != _Over.strips
           ? Rect.fromCenter(center: now, width: tile.width, height: tile.height)
           : Rect.fromLTWH(
               now.dx - grab.dx,
@@ -305,14 +318,15 @@ class _MixerPageState extends State<MixerPage> {
               grid.width,
               strips.height,
             );
-      final next = target(rect.center.dx, overPanel);
+      final next = target(rect.center.dx, over, page);
       ghost(rect);
       if (next != shown) {
         shown = next;
         widget.controller.edit.attempt(change(next));
       }
-      // Crossing the main strip on the way to the panel is not a scroll.
-      if (!scrolls || now.dx < listLeft || now.dx > listRight) {
+      // Only a finger over the strips scrolls them. Crossing the main strip or
+      // choosing a page tile does not.
+      if (over != _Over.strips || now.dx < listLeft || now.dx > listRight) {
         _edgeScroll?.stopAutoScroll();
       } else {
         _edgeScroll?.startAutoScrollIfNecessary(
@@ -337,7 +351,7 @@ class _MixerPageState extends State<MixerPage> {
       end: () {
         _edgeScroll?.stopAutoScroll();
         _edgeScroll = null;
-        if (overPanel || still || !mounted) {
+        if (over != _Over.strips || still || !mounted) {
           _gestures.ghost.value = null;
           return;
         }
@@ -366,8 +380,27 @@ class _MixerPageState extends State<MixerPage> {
     );
   }
 
-  Widget _carried(MixerChannel channel, bool overPanel) => overPanel
-      ? CarriedTile(channel, removes: true)
+  /// The page whose tile in the panel is at [at].
+  String? _pageUnder(Offset at) {
+    final hits = HitTestResult();
+    WidgetsBinding.instance.hitTestInView(hits, at, View.of(context).viewId);
+    for (final hit in hits.path) {
+      if (hit.target case RenderMetaData(metaData: PageDrop(:final key))) {
+        return key;
+      }
+    }
+    return null;
+  }
+
+  Widget _carried(MixerChannel channel, _Over over) => over != _Over.strips
+      ? CarriedTile(
+          channel,
+          icon: switch (over) {
+            _Over.page => Icons.add,
+            _Over.itsPage => Icons.check,
+            _ => Icons.visibility_off_outlined,
+          },
+        )
       : FittedBox(
           fit: BoxFit.fill,
           child: SizedBox.fromSize(
@@ -380,8 +413,9 @@ class _MixerPageState extends State<MixerPage> {
           ),
         );
 
-  /// A channel on its way to a place in the list. From the panel, the panel
-  /// means no change; from the strips it means off the page.
+  /// A channel on its way to a place in the list, or to a page in the panel.
+  /// From the panel, and beside those pages, the rest of the panel means no
+  /// change; from the strips it means off the page.
   LayoutDrag? _carryChannel(
     MixerChannel channel,
     Offset at, {
@@ -392,6 +426,7 @@ class _MixerPageState extends State<MixerPage> {
     final from = order.indexOf(channel.key);
     final count = order.length + (from < 0 ? 1 : 0);
     const off = 'off', same = 'same';
+    final keeps = fromPanel || widget.controller.edit.tab == EditTab.pages;
     return _carry(
       at: at,
       slot: channel.key,
@@ -404,11 +439,13 @@ class _MixerPageState extends State<MixerPage> {
               grid.width,
               _global(_strips).height,
             ),
-      picture: (overPanel) => overPanel && fromPanel
+      picture: (over) => over == _Over.panel && keeps
           ? CarriedTile(channel)
-          : _carried(channel, overPanel),
-      target: (middle, overPanel) {
-        if (overPanel) return fromPanel ? same : off;
+          : _carried(channel, over),
+      target: (middle, over, page) {
+        if (over == _Over.itsPage) return same;
+        if (page != null) return (page: page);
+        if (over == _Over.panel) return keeps ? same : off;
         final to = ((middle - _slotLeft(grid, grid.before)) / grid.width)
             .floor()
             .clamp(0, count - 1);
@@ -416,6 +453,10 @@ class _MixerPageState extends State<MixerPage> {
       },
       change: (target) => switch (target) {
         same => null,
+        (page: final String page) => () => widget.controller.edit.putOnPage(
+          page,
+          channel.key,
+        ),
         final int to => () => widget.controller.edit.placeChannel(
           order,
           channel.key,
@@ -450,8 +491,8 @@ class _MixerPageState extends State<MixerPage> {
         grid.width,
         strips.height,
       ),
-      picture: (overPanel) => _carried(channel, overPanel),
-      target: (middle, overPanel) => overPanel ? -1 : place(middle),
+      picture: (over) => _carried(channel, over),
+      target: (middle, over, _) => over == _Over.panel ? -1 : place(middle),
       change: (target) {
         if (target == from) return null;
         final pins = [...surface.pins]..remove(channel.key);
@@ -485,8 +526,8 @@ class _MixerPageState extends State<MixerPage> {
         width,
         strips.height,
       ),
-      picture: (_) => _carried(channel, false),
-      target: (middle, _) => middle < strips.center.dx,
+      picture: (_) => _carried(channel, _Over.strips),
+      target: (middle, _, _) => middle < strips.center.dx,
       change: (target) => target == surface.masterLeft
           ? null
           : () => widget.controller.edit.surface(

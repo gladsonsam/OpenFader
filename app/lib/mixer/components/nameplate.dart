@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/semantics.dart';
 import '../../palette.dart';
 import '../../design.dart';
+import '../../ui/text/console_fit_text.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
 import '../design.dart';
@@ -121,6 +122,8 @@ class MixerNameplate extends StatelessWidget {
                 MediaQuery.textScalerOf(context).scale(fontSize) *
                         wrappedLineHeight * 2 <=
                     nameHeight;
+            final nameStyle = mixerType(context, fontSize,
+                color: ink, weight: FontWeight.w600);
             return Stack(clipBehavior: Clip.none, children: [
               if (showNumber && !channel.master && members.isEmpty)
                 Positioned(
@@ -169,16 +172,12 @@ class MixerNameplate extends StatelessWidget {
                       color: tape,
                       child: Padding(
                           padding: EdgeInsets.symmetric(
-                              horizontal: allowNameWrap ? AppDesign.spaceXs : 0),
+                              horizontal: allowNameWrap ? AppDesign.spaceXs : 2),
                           child: Center(
-                              child: Text(channel.name,
-                                  maxLines: wrapName ? 2 : 1,
-                                  textAlign: TextAlign.center,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(context, fontSize,
-                                      color: ink,
-                                      weight: FontWeight.w600).copyWith(
-                                          height: wrapName ? wrappedLineHeight : null)))))),
+                              child: ConsoleFitText([channel.name],
+                                  style: nameStyle,
+                                  wrap: true,
+                                  wrapFirst: wrapName))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,

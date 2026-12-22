@@ -81,6 +81,17 @@ class LayoutGestures with WidgetsBindingObserver {
   int? _pointer;
   LayoutDrag? _drag;
 
+  /// How far a held strip or tile is drawn above its place, so a finger covers
+  /// neither what it holds nor where that will land.
+  double get raise => _touch ? AppDesign.touchTarget : 0;
+  bool _touch = false;
+
+  /// The page a held channel is over.
+  final page = ValueNotifier<String?>(null);
+
+  /// The row that was touched last. It has a handle for its height.
+  final chosen = ValueNotifier<LayoutStop?>(null);
+
   bool get dragging => _drag != null || _pinch != null;
 
   void dispose() {
@@ -93,6 +104,8 @@ class LayoutGestures with WidgetsBindingObserver {
     row.dispose();
     stop.dispose();
     ghost.dispose();
+    page.dispose();
+    chosen.dispose();
     shift.dispose();
   }
 
@@ -102,25 +115,31 @@ class LayoutGestures with WidgetsBindingObserver {
 
   /// Let [event] become a drag along [axis], or in any direction. Where touch
   /// also scrolls, a [patient] drag begins in any direction once a finger has
-  /// rested, and before that only along [axis] if there is one.
+  /// rested, and before that only along [axis] if there is one. A [handle]
+  /// answers sooner than a list that scrolls the same way.
   void press(
     BuildContext context,
     PointerDownEvent event,
     LayoutDrag? Function(Offset at) start, {
     Axis? axis,
     bool patient = false,
+    bool handle = false,
   }) {
     if (dragging || !_edit.active) return;
     final settings = MediaQuery.maybeGestureSettingsOf(context);
     final touch = event.kind != PointerDeviceKind.mouse;
-    void begin(Offset at) => _begin(event.pointer, at, start);
+    void begin(Offset at) {
+      _touch = touch;
+      _begin(event.pointer, at, start);
+    }
+
     final recognizers = <GestureRecognizer>[
       if (!(patient && touch && axis == null))
         switch (axis) {
           Axis.horizontal =>
-            _Horizontal()..onStart = (d) => begin(d.globalPosition),
+            _Horizontal(handle)..onStart = (d) => begin(d.globalPosition),
           Axis.vertical =>
-            _Vertical()..onStart = (d) => begin(d.globalPosition),
+            _Vertical(handle)..onStart = (d) => begin(d.globalPosition),
           null => _Free()..onStart = (d) => begin(d.globalPosition),
         },
       if (patient && touch)
@@ -213,6 +232,7 @@ class LayoutGestures with WidgetsBindingObserver {
     HardwareKeyboard.instance.removeHandler(_key);
     row.value = null;
     stop.value = null;
+    page.value = null;
     shift.value = 0;
     drag?.end?.call();
   }
@@ -305,24 +325,37 @@ class LayoutGestures with WidgetsBindingObserver {
 /// A mouse click may move this far and still be a click.
 const _mouseSlop = 6.0;
 
-bool _far(double moved, PointerDeviceKind kind, double? slop) =>
+bool _far(
+  double moved,
+  PointerDeviceKind kind,
+  double? slop, [
+  bool handle = false,
+]) =>
     moved.abs() >
-    (kind == PointerDeviceKind.mouse ? _mouseSlop : slop ?? kTouchSlop);
+    (kind == PointerDeviceKind.mouse
+        ? _mouseSlop
+        : (slop ?? kTouchSlop) * (handle ? .5 : 1));
 
 class _Horizontal extends HorizontalDragGestureRecognizer {
+  final bool handle;
+  _Horizontal(this.handle);
+
   @override
   bool hasSufficientGlobalDistanceToAccept(
     PointerDeviceKind kind,
     double? slop,
-  ) => _far(globalDistanceMoved, kind, slop);
+  ) => _far(globalDistanceMoved, kind, slop, handle);
 }
 
 class _Vertical extends VerticalDragGestureRecognizer {
+  final bool handle;
+  _Vertical(this.handle);
+
   @override
   bool hasSufficientGlobalDistanceToAccept(
     PointerDeviceKind kind,
     double? slop,
-  ) => _far(globalDistanceMoved, kind, slop);
+  ) => _far(globalDistanceMoved, kind, slop, handle);
 }
 
 class _Free extends PanGestureRecognizer {
@@ -448,6 +481,12 @@ class _EditStripSlotState extends State<EditStripSlot>
   );
 }
 
+/// Marks what takes a held channel for the page [key].
+class PageDrop {
+  final String key;
+  const PageDrop(this.key);
+}
+
 /// Where a held strip will land.
 class EmptySlot extends StatelessWidget {
   const EmptySlot({super.key});
@@ -459,27 +498,42 @@ class EmptySlot extends StatelessWidget {
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: palette.accent.withValues(alpha: .08),
+          color: palette.accent.withValues(alpha: .16),
           borderRadius: AppDesign.radius,
-          border: Border.all(color: palette.accent.withValues(alpha: .5)),
+          border: Border.all(color: palette.accent, width: 2),
         ),
       ),
     );
   }
 }
 
-/// Raised above the page while it is held.
+/// Raised above the page while it is held, a little smaller than its place so
+/// that stays in sight around it.
 class LiftedCard extends StatelessWidget {
   final Widget child;
   final bool raised;
-  const LiftedCard({super.key, required this.child, this.raised = true});
+
+  /// How far above its place it is drawn.
+  final double by;
+  const LiftedCard({
+    super.key,
+    required this.child,
+    this.raised = true,
+    this.by = 0,
+  });
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    return AnimatedScale(
-      scale: raised ? 1.03 : 1,
-      duration: ConsoleMotion.press,
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: raised ? 1 : 0),
+      duration: MediaQuery.disableAnimationsOf(context)
+          ? Duration.zero
+          : ConsoleMotion.state,
+      builder: (context, lift, child) => Transform.translate(
+        offset: Offset(0, -by * lift),
+        child: Transform.scale(scale: 1 - .08 * lift, child: child),
+      ),
       child: DecoratedBox(
         decoration: BoxDecoration(
           color: palette.panel,
@@ -523,6 +577,7 @@ class LayoutGhostLayer extends StatelessWidget {
                 },
                 child: LiftedCard(
                   raised: !ghost.settling,
+                  by: gestures.raise,
                   child: ClipRRect(
                     borderRadius: AppDesign.radius,
                     child: ghost.child,
