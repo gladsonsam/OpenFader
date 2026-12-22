@@ -39,7 +39,7 @@ import 'workspace_home.dart';
 import '../screens/channel.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
-import '../mixer/components/layout_panel.dart' 
+import '../mixer/components/layout_panel.dart'
     show cancelLayoutEdit, showMixerPages;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
