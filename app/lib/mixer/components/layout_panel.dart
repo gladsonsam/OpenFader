@@ -91,75 +91,79 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
     final palette = ConsolePalette.of(context);
     final edit = widget.controller.edit;
     final name = widget.controller.activeLayer.name;
-    return ConsoleControlBar(
-      verticalPadding: AppDesign.toolbarVerticalPadding,
-      minHeight: widget.compact
-          ? AppDesign.toolbarCompactHeight
-          : AppDesign.toolbarHeight,
-      horizontalPadding: AppDesign.spaceSm,
-      decoration: BoxDecoration(
-        color: palette.panel,
-        border: Border(bottom: BorderSide(color: palette.accent)),
-      ),
-      child: Row(
-        children: [
-          ConsoleIconButton(
-            label: 'Cancel',
-            onPressed: _saving
-                ? null
-                : () => cancelLayoutEdit(context, widget.controller),
-            child: const Icon(Icons.close),
-          ),
-          const SizedBox(width: AppDesign.spaceXs),
-          Semantics(
-            label: 'Controls locked',
-            child: Icon(
-              Icons.lock_outline,
-              size: AppDesign.iconSize,
-              color: palette.amber,
+    return ConsoleNoticeSlot(
+      child: ConsoleControlBar(
+        verticalPadding: AppDesign.toolbarVerticalPadding,
+        minHeight: widget.compact
+            ? AppDesign.toolbarCompactHeight
+            : AppDesign.toolbarHeight,
+        horizontalPadding: AppDesign.spaceSm,
+        decoration: BoxDecoration(
+          color: palette.panel,
+          border: Border(bottom: BorderSide(color: palette.accent)),
+        ),
+        child: Row(
+          children: [
+            ConsoleIconButton(
+              label: 'Cancel',
+              onPressed: _saving
+                  ? null
+                  : () => cancelLayoutEdit(context, widget.controller),
+              child: const Icon(Icons.close),
             ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          Expanded(
-            child: Semantics(
-              liveRegion: true,
-              child: ConsoleText(
-                _failed ? 'Could not save' : name,
-                role: ConsoleTextRole.controlLabel,
-                tone: _failed ? ConsoleTextTone.danger : ConsoleTextTone.normal,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
+            const SizedBox(width: AppDesign.spaceXs),
+            Semantics(
+              label: 'Controls locked',
+              child: Icon(
+                Icons.lock_outline,
+                size: AppDesign.iconSize,
+                color: palette.amber,
               ),
             ),
-          ),
-          ConsoleIconButton(
-            label: 'Undo',
-            onPressed: edit.canUndo && !_saving ? edit.undo : null,
-            child: Icon(
-              Icons.undo,
-              color: edit.canUndo
-                  ? null
-                  : palette.mutedText.withValues(alpha: .4),
+            const SizedBox(width: AppDesign.spaceSm),
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: ConsoleText(
+                  _failed ? 'Could not save' : name,
+                  role: ConsoleTextRole.controlLabel,
+                  tone: _failed
+                      ? ConsoleTextTone.danger
+                      : ConsoleTextTone.normal,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
-          ),
-          ConsoleIconButton(
-            label: 'Redo',
-            onPressed: edit.canRedo && !_saving ? edit.redo : null,
-            child: Icon(
-              Icons.redo,
-              color: edit.canRedo
-                  ? null
-                  : palette.mutedText.withValues(alpha: .4),
+            ConsoleIconButton(
+              label: 'Undo',
+              onPressed: edit.canUndo && !_saving ? edit.undo : null,
+              child: Icon(
+                Icons.undo,
+                color: edit.canUndo
+                    ? null
+                    : palette.mutedText.withValues(alpha: .4),
+              ),
             ),
-          ),
-          const SizedBox(width: AppDesign.spaceSm),
-          ConsoleButton(
-            label: 'Done',
-            variant: ConsoleButtonVariant.primary,
-            size: ConsoleButtonSize.regular,
-            onPressed: _saving ? null : _done,
-          ),
-        ],
+            ConsoleIconButton(
+              label: 'Redo',
+              onPressed: edit.canRedo && !_saving ? edit.redo : null,
+              child: Icon(
+                Icons.redo,
+                color: edit.canRedo
+                    ? null
+                    : palette.mutedText.withValues(alpha: .4),
+              ),
+            ),
+            const SizedBox(width: AppDesign.spaceSm),
+            ConsoleButton(
+              label: 'Done',
+              variant: ConsoleButtonVariant.primary,
+              size: ConsoleButtonSize.regular,
+              onPressed: _saving ? null : _done,
+            ),
+          ],
+        ),
       ),
     );
   }

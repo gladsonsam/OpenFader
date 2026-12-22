@@ -296,7 +296,7 @@ class MixerToolbar extends StatelessWidget {
                   ));
       },
     );
-    if (side) return _side(context);
+    if (side) return ConsoleNoticeSlot(child: _side(context));
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
@@ -397,37 +397,39 @@ class MixerBarFrame extends StatelessWidget {
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
-    return ConsoleControlBar(
-      verticalPadding: AppDesign.toolbarVerticalPadding,
-      minHeight: compact
-          ? AppDesign.toolbarCompactHeight
-          : AppDesign.toolbarHeight,
-      horizontalPadding: AppDesign.spaceSm,
-      decoration: BoxDecoration(
-        color: palette.background,
-        border: Border(bottom: BorderSide(color: palette.line)),
-      ),
-      child: Row(
-        children: [
-          _BrandButton(onHome: onHome, label: homeLabel),
-          gap,
-          Expanded(
-            child: Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+    return ConsoleNoticeSlot(
+      child: ConsoleControlBar(
+        verticalPadding: AppDesign.toolbarVerticalPadding,
+        minHeight: compact
+            ? AppDesign.toolbarCompactHeight
+            : AppDesign.toolbarHeight,
+        horizontalPadding: AppDesign.spaceSm,
+        decoration: BoxDecoration(
+          color: palette.background,
+          border: Border(bottom: BorderSide(color: palette.line)),
+        ),
+        child: Row(
+          children: [
+            _BrandButton(onHome: onHome, label: homeLabel),
+            gap,
+            Expanded(
+              child: Container(
+                padding: EdgeInsets.symmetric(
+                  horizontal: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+                ),
+                height: AppDesign.touchTarget,
+                decoration: BoxDecoration(
+                  color: palette.panel,
+                  borderRadius: AppDesign.radius,
+                  border: Border.all(color: palette.line),
+                ),
+                child: readout,
               ),
-              height: AppDesign.touchTarget,
-              decoration: BoxDecoration(
-                color: palette.panel,
-                borderRadius: AppDesign.radius,
-                border: Border.all(color: palette.line),
-              ),
-              child: readout,
             ),
-          ),
-          gap,
-          ...actions,
-        ],
+            gap,
+            ...actions,
+          ],
+        ),
       ),
     );
   }
