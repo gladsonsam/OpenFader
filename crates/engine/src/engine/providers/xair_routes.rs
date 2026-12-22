@@ -106,7 +106,7 @@ pub(crate) async fn reviewed_inputs(
     rows
 }
 
-/// Validate the complete XR18 input-selector set before capture/recall. Older
+/// Validate the complete input-selector set before capture/recall. Older
 /// scenes with no input-route rows retain their legacy behavior.
 pub(crate) fn scene_input_routes(
     driver: &openfader_proto_xair::XAirDriver,
@@ -227,7 +227,7 @@ pub(crate) fn scene_input_routes(
     Ok(Some(routes))
 }
 
-/// Compatibility selector mapping used by the XR18 adapter and its simulator fixture.
+/// Selector change shared by the X Air driver and the simulator.
 pub(crate) fn selector_change(
     expected: crate::engine::selector_session::InputRouteSelectors,
     desired: crate::engine::selector_session::InputRouteSelectors,

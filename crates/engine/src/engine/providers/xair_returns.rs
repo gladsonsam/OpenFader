@@ -1,4 +1,4 @@
-//! XR18 stereo return routing, including the dormant USB pair and local/USB
+//! Stereo return routing, including the dormant USB pair and local/USB
 //! selector. Both rows share a guard bound to the same physical return.
 use crate::drivers::{RoutingPatch, SceneRouteChange};
 use crate::engine::StoredRoute;
