@@ -195,6 +195,18 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       final palette = ConsolePalette.of(context);
       bool available(ChannelTab tab) =>
           widget.controller.hasProcessor(channel, tab);
+      // The main strip has no channels beside it to line up with, so what it
+      // has takes the whole block.
+      bool shows(StripPreview part) =>
+          widget.previews.contains(part) &&
+          (!channel.master ||
+              switch (part) {
+                StripPreview.gain => hasGain || widget.phantom != null,
+                StripPreview.eq => available(ChannelTab.eq),
+                StripPreview.gate => available(ChannelTab.gate),
+                StripPreview.comp => available(ChannelTab.comp),
+              });
+      if (!StripPreview.values.any(shows)) return const SizedBox.shrink();
       Widget reduction(ChannelTab tab) {
         final gate = tab == ChannelTab.gate;
         final measured = channel.params[gate ? 'gate_gr' : 'comp_gr'];
@@ -264,7 +276,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
             (StripPreview.gate, ChannelTab.gate),
             (StripPreview.comp, ChannelTab.comp),
           ])
-            if (widget.previews.contains(part))
+            if (shows(part))
               Expanded(
                 child: available(tab)
                     ? reduction(tab)
@@ -294,7 +306,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (widget.showGain)
+                    if (shows(StripPreview.gain))
                       Expanded(
                         child: Opacity(
                           opacity: waiting ? .4 : 1,
@@ -308,7 +320,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                           ),
                         ),
                       ),
-                    if (widget.showEq)
+                    if (shows(StripPreview.eq))
                       Expanded(
                         flex: 2,
                         child: available(ChannelTab.eq)
@@ -340,7 +352,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (widget.showGain)
+            if (shows(StripPreview.gain))
               Expanded(
                 child: !hasGain && widget.phantom == null
                     ? const SizedBox.shrink()
@@ -410,7 +422,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                         ),
                       ),
               ),
-            if (widget.showEq)
+            if (shows(StripPreview.eq))
               Expanded(
                 child: available(ChannelTab.eq)
                     ? MixerEqPreview(
@@ -427,7 +439,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
               (StripPreview.gate, ChannelTab.gate),
               (StripPreview.comp, ChannelTab.comp),
             ])
-              if (widget.previews.contains(part)) Expanded(child: meter(tab)),
+              if (shows(part)) Expanded(child: meter(tab)),
           ],
         ),
       );

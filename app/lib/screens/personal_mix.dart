@@ -32,13 +32,6 @@ class MixerEntry extends StatelessWidget {
 
   Future<void> _pick(BuildContext anchor) async {
     final selected = await showAnchoredMenu<MonitorChoice>(anchor, [
-      const PopupMenuItem(
-        enabled: false,
-        child: ConsoleText(
-          'Choose your monitor mix',
-          tone: ConsoleTextTone.muted,
-        ),
-      ),
       for (final choice in store.choices)
         PopupMenuItem(
           value: choice,

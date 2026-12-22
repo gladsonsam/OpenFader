@@ -17,7 +17,6 @@ import 'components/banks.dart';
 import 'components/bar_keys.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
-import 'components/nameplate.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
@@ -1170,17 +1169,13 @@ class _MixerPageState extends State<MixerPage> {
                                   ),
                           ),
                         ),
-                        // The system gesture area belongs to the selected mix.
-                        // Keep it outside the scrolling channel nameplates.
+                        // The system gesture area belongs to no channel.
                         if (bottomInset > 0)
                           SizedBox(
                             width: double.infinity,
                             height: bottomInset,
                             child: ColoredBox(
-                              color: mixerTapeColor(
-                                ConsolePalette.of(context),
-                                output,
-                              ),
+                              color: ConsolePalette.of(context).page,
                             ),
                           ),
                       ],
