@@ -10,7 +10,7 @@ use openfader_proto_x32::{routing, X32Driver};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// The preamp that a saved gain belongs to.
-fn saved_headamp(params: &HashMap<String, serde_json::Value>) -> Option<i64> {
+pub(crate) fn saved_headamp(params: &HashMap<String, serde_json::Value>) -> Option<i64> {
     let state: serde_json::Value =
         serde_json::from_str(params.get("x32:preamp_state")?.as_str()?).ok()?;
     state["headamp"].as_i64()

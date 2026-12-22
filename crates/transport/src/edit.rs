@@ -41,7 +41,8 @@ impl Silence {
             .get_or_insert_with(Instant::now);
     }
 
-    pub(crate) fn heard(&self) {
+    /// True when this packet ends a silence.
+    pub(crate) fn heard(&self) -> bool {
         let now = Instant::now();
         let mut gaps = self.0.lock().unwrap();
         if let Some(before) = gaps.heard.replace(now) {
@@ -49,9 +50,11 @@ impl Silence {
                 gaps.pause = Some((before, now));
             }
         }
-        if gaps.waiting.take().is_some_and(|at| now - at >= EDIT_LIMIT) {
+        let ended = gaps.waiting.take().is_some_and(|at| now - at >= EDIT_LIMIT);
+        if ended {
             gaps.ended = Some(now);
         }
+        ended
     }
 
     /// How long the oldest request has waited without any packet since.

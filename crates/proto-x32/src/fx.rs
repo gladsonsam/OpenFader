@@ -103,7 +103,7 @@ impl X32Driver {
             "x32: FX type index out of range for slot {slot}"
         );
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         let wanted = i32::from(index);
         let agrees = |reply: &rosc::OscMessage| {
@@ -165,7 +165,7 @@ impl X32Driver {
         };
         {
             let session = self.session()?;
-            let _guard = self.writes.lock().await;
+            let _guard = self.writes.write().await;
             self.ensure_current(&session)?;
             if self.send_and_read(&session, &addr, arg, &agrees).await?.is_none() {
                 return Ok(value);

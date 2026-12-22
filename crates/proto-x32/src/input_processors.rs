@@ -216,7 +216,7 @@ impl X32Driver {
     ) -> anyhow::Result<Value> {
         let session = self.session()?;
         let generation = crate::routing::generation_for_session(&session)?;
-        let _lane = self.writes.lock().await;
+        let _lane = self.writes.write().await;
         self.ensure_current(&session)?;
         check()?;
         let before = self

@@ -508,7 +508,6 @@ impl Engine {
         let driver = self.active_driver();
         let start = Instant::now();
         let mut deadline = start + LOAD_LIMIT;
-        let inflight = self.load_inflight(&driver);
         let drv = self.drv(&driver);
         let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
@@ -575,6 +574,8 @@ impl Engine {
             }
             // A write in progress goes first. Reads already sent still finish.
             let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
+            // Follows the round trip, which is known better after a while.
+            let inflight = self.load_inflight(&driver);
             if !yields && running.len() < inflight && !waiting.is_empty() {
                 // The next read is at the end. Sort again only for another
                 // page or a read that came back.

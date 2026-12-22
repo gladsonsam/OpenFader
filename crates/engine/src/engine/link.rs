@@ -252,11 +252,15 @@ impl Engine {
     /// answers again.
     pub(super) fn watch_silence(&self) {
         let _sync = self.sync_state.lock().unwrap();
-        let silent = !self.reads_suspended.load(Ordering::Acquire)
-            && self.active_drv().silent_for() >= SILENT_AFTER;
-        if self.silent.swap(silent, Ordering::AcqRel) != silent
-            && self.link.read().unwrap().state == "connected"
-        {
+        let suspended = self.reads_suspended.load(Ordering::Acquire);
+        let silent = !suspended && self.active_drv().silent_for() >= SILENT_AFTER;
+        let before = self.silent.swap(silent, Ordering::AcqRel);
+        if before && !silent && !suspended {
+            // Nobody told us what changed meanwhile. A new session reads
+            // everything anyway.
+            self.repair_dirty.store(true, Ordering::Release);
+        }
+        if before != silent && self.link.read().unwrap().state == "connected" {
             self.broadcast(self.link_message_cached());
         }
     }

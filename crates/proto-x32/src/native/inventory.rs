@@ -172,7 +172,7 @@ impl X32Driver {
         check: Check<'_>,
     ) -> anyhow::Result<Value> {
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(check(), "x32 native: session changed before refresh");
 

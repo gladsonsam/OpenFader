@@ -137,7 +137,7 @@ impl X32Driver {
         let mapping = link_mapping(strip)?;
         let members = self.stereo_link_members(strip)?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         let authorize = || {
             self.ensure_current(&session)?;
             check(&members)
