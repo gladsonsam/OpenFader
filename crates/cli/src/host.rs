@@ -7,6 +7,10 @@ use hyper_util::rt::TokioIo;
 use serde_json::{Value, json};
 use std::{
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use tokio::net::TcpStream;
@@ -388,6 +392,9 @@ impl Host {
     /// Invalid local commands and engine errors are events, not disconnects.
     pub async fn console(&self) -> Result<()> {
         let (mut sender, mut receiver) = self.socket().await?.split();
+        // Set before closing: the host's reply can arrive before the task ends.
+        let closing = Arc::new(AtomicBool::new(false));
+        let input_closing = closing.clone();
         let mut input = tokio::spawn(async move {
             let mut reader = tokio::io::BufReader::new(tokio::io::stdin());
             loop {
@@ -395,6 +402,7 @@ impl Host {
                     Failure::usage("Invalid or oversized console line (limit 160 MiB).")
                 })?
                 else {
+                    input_closing.store(true, Ordering::Release);
                     sender
                         .close()
                         .await
@@ -431,7 +439,7 @@ impl Host {
                         Some(Ok(Message::Binary(bytes))) => println!("{}",json!({"type":"binary_frame","encoding":"hex","data":bytes.iter().map(|b|format!("{b:02x}")).collect::<String>()})),
                         Some(Ok(Message::Close(_))) | None => {
                             input.abort();
-                            return if eof || input.is_finished() { Ok(()) } else { Err(Failure::unavailable("Console closed by host; session state is no longer held.")) };
+                            return if closing.load(Ordering::Acquire) { Ok(()) } else { Err(Failure::unavailable("Console closed by host; session state is no longer held.")) };
                         }
                         Some(Err(_)) => { input.abort(); return Err(Failure::unavailable("Console disconnected; session state is no longer held.")); }
                         _ => {}
