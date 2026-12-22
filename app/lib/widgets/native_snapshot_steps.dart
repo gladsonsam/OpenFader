@@ -278,13 +278,9 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
           ],
         ),
         if (row != null)
-          TextButton.icon(
-            icon: const Icon(Icons.tune, size: 18),
-            onPressed: _reviewing
+          ConsoleButton(label: 'Scope · $enabled/${mask!.length}', variant: ConsoleButtonVariant.quiet, onPressed: _reviewing
                 ? null
-                : () => _scope(context, view, row, readOnly: true),
-            label: Text('Scope · $enabled/${mask!.length}'),
-          ),
+                : () => _scope(context, view, row, readOnly: true), leading: const Icon(Icons.tune, size: 18)),
       ],
     );
   }
