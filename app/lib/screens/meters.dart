@@ -987,7 +987,7 @@ class _MonitorPositionState extends State<_MonitorPosition> {
                   child: Text(
                     label(position),
                     textAlign: TextAlign.center,
-                    style: AppDesign.type(22, weight: FontWeight.w600),
+                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
                 if (step != null)
