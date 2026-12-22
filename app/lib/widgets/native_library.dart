@@ -736,8 +736,10 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                           if (summary != null)
                             Text(summary, maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12,
-                                    color: issue ? palette.amber : palette.mutedText)),
+                                style: consoleTextStyle(
+                                        context, ConsoleTextRole.caption)
+                                    .copyWith(
+                                        color: issue ? palette.amber : palette.mutedText)),
                         ])),
                     if (hasSlots)
                       Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
@@ -1038,7 +1040,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
       childrenPadding: const EdgeInsets.only(bottom: 10, right: 8),
       minTileHeight: 48,
       title: Text('Unnamed · $range',
-          style: AppDesign.type(14, color: palette.mutedText)),
+          style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
       children: [
         _SlotNumbers(
           count: rows.length,
@@ -1058,8 +1060,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                 child: Center(
                   child: ExcludeSemantics(
                     child: Text('$number'.padLeft(2, '0'),
-                        style: AppDesign.type(15,
-                            color: enabled ? palette.text : palette.mutedText)),
+                        style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: enabled ? palette.text : palette.mutedText)),
                   ),
                 ),
               ),
