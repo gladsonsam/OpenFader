@@ -84,6 +84,13 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   /// Selected level destination, including distinct linked output members.
   String get mixerFaderDestination;
 
+  /// Called just before [mixerFaderDestination] changes, while a write still
+  /// goes to the old mix.
+  Set<void Function()> get beforeMixChange;
+
+  /// Says something about a control, over the toolbar.
+  void showControlNotice(String message);
+
   /// Descriptor-based membership of the current mixer surface. Independent
   /// of hydration, permissions, locks and whether a fader is currently ready.
   bool isMixerStripVisible(Strip strip);

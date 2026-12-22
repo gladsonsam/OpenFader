@@ -191,36 +191,56 @@ class _Held {
   final ButtonAction action;
   final bool to;
 
-  /// A mute belongs to the mix it was made in.
-  final Object mix;
+  /// A mute belongs to the mix it was made in, so it ends with that mix.
+  final bool _ofMix;
   final Listenable _changes;
-  Stopwatch? _late;
+  Timer? _patience;
+  bool _done = false;
 
   _Held(this.controller, this.action, this.to)
-    : mix = controller.store.mixerFaderDestination,
-      _changes = _ButtonNow.changes(controller, action);
-
-  static const _patience = Duration(seconds: 3);
+    : _ofMix = action.kind == ButtonKind.mute,
+      _changes = _ButtonNow.changes(controller, action) {
+    if (_ofMix) controller.store.beforeMixChange.add(_leaveMix);
+  }
 
   void release() {
-    if (_late != null) return;
-    _late = Stopwatch()..start();
+    if (_done || _patience != null) return;
+    _patience = Timer(const Duration(seconds: 3), _giveUp);
     _changes.addListener(_back);
     _back();
   }
 
+  void _leaveMix() {
+    release();
+    if (!_done) _giveUp();
+  }
+
   /// The mixer can report the first change after the finger is up.
   void _back() {
-    if (action.kind == ButtonKind.mute &&
-            controller.store.mixerFaderDestination != mix ||
-        _late!.elapsed > _patience) {
-      _changes.removeListener(_back);
-      return;
-    }
+    if (_done) return;
     final now = _ButtonNow.of(controller, action);
     if (!now.holds || now.on != to) return;
-    _changes.removeListener(_back);
+    _finish();
     now.act?.call();
+  }
+
+  void _giveUp() {
+    if (_done) return;
+    _finish();
+    if (_ButtonNow.of(controller, action).on == !to) return;
+    final name = action.kind == ButtonKind.muteGroup
+        ? 'Mute group ${action.name}'
+        : '${action.name} ${action.kind.label.toLowerCase()}';
+    controller.store.showControlNotice(
+      'Check $name. It may still be ${to ? 'on' : 'off'}.',
+    );
+  }
+
+  void _finish() {
+    _done = true;
+    _patience?.cancel();
+    _changes.removeListener(_back);
+    controller.store.beforeMixChange.remove(_leaveMix);
   }
 }
 
@@ -590,7 +610,9 @@ class _ActionListState extends State<_ActionList> {
   }) => ConsoleButton(
     label: label,
     variant: ConsoleButtonVariant.quiet,
-    alignment: MainAxisAlignment.start,
+    alignment: end == null
+        ? MainAxisAlignment.start
+        : MainAxisAlignment.spaceBetween,
     leading: icon == null ? null : Icon(icon),
     trailing: end,
     onPressed: onTap,

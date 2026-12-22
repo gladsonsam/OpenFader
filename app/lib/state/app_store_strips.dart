@@ -1579,6 +1579,12 @@ mixin _AppStoreStrips on _AppStoreContext {
   String get mixerFaderDestination => _busId;
 
   @override
+  final beforeMixChange = <void Function()>{};
+
+  @override
+  void showControlNotice(String message) => _reportControlNotice(message);
+
+  @override
   String get bank => _bank;
 
   bool _masterRowVisible(String id) {
@@ -2006,6 +2012,12 @@ mixin _AppStoreStrips on _AppStoreContext {
   void selectBus(String id) {
     if (!_mixViewAllowed(id)) return;
     if (_busId == id || !busRows.any((row) => row.id == id)) return;
+    if (beforeMixChange.isNotEmpty) {
+      for (final finish in beforeMixChange.toList()) {
+        finish();
+      }
+      _coalescer.flushAll();
+    }
     _panMotions.clear();
     _mixLayerRevision++;
     _busId = id;

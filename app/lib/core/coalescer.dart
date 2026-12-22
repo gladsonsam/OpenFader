@@ -81,6 +81,8 @@ class WriteCoalescer {
     send?.call();
   }
 
+  void flushAll() => _queued.keys.toList().forEach(flush);
+
   void cancel(String key) => _cancelLocked(key);
 
   void clear() {
