@@ -15,6 +15,9 @@ pub(crate) struct Cache {
     pub(crate) changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) gain_revisions:
         std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::INPUT_CHANNELS as usize]>,
+    /// Changes that could alter who shares each channel's preamp.
+    pub(crate) owners:
+        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::INPUT_CHANNELS as usize]>,
     /// Mic input each channel listens to right now, or -1.
     pub(crate) heads: Heads,
     // A preset can patch several independent rows from a single review.
@@ -28,6 +31,7 @@ struct Bank {
     model: Option<&'static ModelFacts>,
     generation: u64,
     revision: u64,
+    owners: Vec<u64>,
     routes: Vec<InputRoute>,
     links: [bool; 8],
     preamp_link: bool,
@@ -85,6 +89,7 @@ impl Independent {
             model: driver.model_facts(),
             generation,
             revision,
+            owners: driver.preamp_scope.owners(),
             routes,
             links,
             preamp_link: sample.int("/config/linkcfg/preamp")? == 1,
@@ -121,6 +126,23 @@ pub(crate) struct PhysicalDispatch<'a>(RefreshAfterWrite<'a>);
 impl PhysicalDispatch<'_> {
     pub(crate) fn confirmed(mut self, strip: StripId) {
         self.0.skip = Some(strip);
+    }
+}
+
+impl Cache {
+    fn owners(&self) -> Vec<u64> {
+        self.owners
+            .iter()
+            .map(|revision| revision.load(Ordering::Acquire))
+            .collect()
+    }
+
+    /// Something that any channel can depend on may have changed.
+    pub(crate) fn owners_changed(&self) {
+        for revision in self.owners.iter() {
+            revision.fetch_add(1, Ordering::AcqRel);
+        }
+        self.changes.fetch_add(1, Ordering::AcqRel);
     }
 }
 
@@ -216,7 +238,7 @@ impl Bank {
                 .all(|(i, route)| i == usize::from(strip.0) || route.analog != source.index);
         let state = serde_json::json!({
             "source": source.label(self.model), "channel": strip.0, "generation": self.generation,
-            "revision": self.revision,
+            "revision": self.owners[usize::from(strip.0)],
             "gain_independent": gain_independent,
             "gain_available": gain, "gain_min": headamp::GAIN_MIN_DB, "gain_max": target.max_db,
             "gain_reason": (!gain).then_some("Linked to an input without a preamp"),
@@ -351,7 +373,7 @@ impl XAirDriver {
     /// An interruption can hide a route change and its reversal. Reject
     /// every pre-interruption control even when the same values return.
     pub fn expire_preamp_guards(&self) {
-        self.preamp_scope.changes.fetch_add(1, Ordering::AcqRel);
+        self.preamp_scope.owners_changed();
         for revision in self.preamp_scope.routes.iter() {
             revision.fetch_add(1, Ordering::AcqRel);
         }
@@ -363,7 +385,7 @@ impl XAirDriver {
         if !self.known_model() {
             return;
         }
-        self.preamp_scope.changes.fetch_add(1, Ordering::AcqRel);
+        self.preamp_scope.owners_changed();
         let _ = self.update_tx.send(openfader_core::ParamUpdate {
             received_at: Instant::now(),
             strip: StripId(u16::MAX),
@@ -376,6 +398,7 @@ impl XAirDriver {
         let started = Instant::now();
         let generation = self.connection_generation.load(Ordering::Acquire);
         let revision = self.preamp_scope.changes.load(Ordering::Acquire);
+        let owners = self.preamp_scope.owners();
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut links = [false; 8];
         let (routes, pairs) = tokio::try_join!(
@@ -404,6 +427,7 @@ impl XAirDriver {
             model: self.model_facts(),
             generation,
             revision,
+            owners,
             routes,
             links,
             preamp_link,

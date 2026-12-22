@@ -383,10 +383,15 @@ class _InputTab extends StatelessWidget {
         (store.preampGainAvailable == false
             ? store.preampGainReason ?? 'Gain unavailable for this source'
             : null);
+    final reading =
+        store.capabilitiesReady &&
+        store.paramMetadata('gain')?['available'] == false &&
+        store.preampGainAvailable == null;
     // Dimmed controls say why; one reason that covers both is shown once.
     final preampReasons = {
       if (store.paramApplies('gain')) ?gainReason,
       if (store.paramApplies('phantom')) ?phantomReason,
+      if (reading) 'Reading the preamp',
     };
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
@@ -554,7 +559,11 @@ class _InputTab extends StatelessWidget {
           active: phantom == true,
           semanticsLabel:
               phantomReason ??
-              (phantom == true ? 'Turn off 48V' : 'Turn on 48V'),
+              (phantom == null
+                  ? 'Waiting for 48V'
+                  : phantom
+                  ? 'Turn off 48V'
+                  : 'Turn on 48V'),
           onTap: store.supports('phantom')
               ? () => _confirmPhantom(context)
               : null,
