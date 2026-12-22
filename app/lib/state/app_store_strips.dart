@@ -165,6 +165,15 @@ mixin _AppStoreStrips on _AppStoreContext {
                 engine.valueKnown(ch, field)));
   }
 
+  /// Whether the mix on the faders has its own mute. Some mixers have only a
+  /// level for each send.
+  bool surfaceMuteOffered(int ch) {
+    if (!sendsOnFaders) return true;
+    final level = _mixerSendLevel(ch);
+    return level == null ||
+        engine.supportedParams.contains(level.replaceFirst('_level', '_on'));
+  }
+
   int _controlReady(int ch) => ch < 0
       ? ((masterControlKnown('fader') ? 1 : 0) |
           (masterControlKnown('mute') ? 2 : 0) |
