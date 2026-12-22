@@ -47,8 +47,14 @@ class LastViewScreen extends StatelessWidget {
             excludeSemantics: true,
             child: ExcludeFocus(
               child: AbsorbPointer(
-                child: Opacity(
-                  opacity: AppDesign.lastKnownOpacity,
+                // A cover is cheaper on slow devices than a transparent page.
+                child: DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    color: ConsolePalette.of(context).background.withValues(
+                      alpha: 1 - AppDesign.lastKnownOpacity,
+                    ),
+                  ),
                   child: _LastMixer(view),
                 ),
               ),
