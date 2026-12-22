@@ -22,11 +22,9 @@ Future<void> showGainFaders(
   if (session == null || !store.gainFadersAvailable) return;
   store.setGainFadersActive(true);
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       useSafeArea: false,
       barrierDismissible: false,
-      animationStyle: AnimationStyle.noAnimation,
       builder: (context) => ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
@@ -247,9 +245,7 @@ class _GainLaneState extends State<_GainLane> {
     final readings = widget.readings;
     final step = edit.step;
     var db = edit.db;
-    final choice = await showDialog<double>(
-      context: context,
-      animationStyle: AnimationStyle.noAnimation,
+    final choice = await showConsoleDialog<double>(context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => ValueListenableBuilder(
           valueListenable: readings,

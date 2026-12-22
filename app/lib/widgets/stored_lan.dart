@@ -4,9 +4,7 @@ import '../core/stored_lan.dart';
 import '../ui/console.dart';
 
 Future<void> showStoredLan(BuildContext context, StoredLanStore store) =>
-    showDialog<void>(
-      context: context,
-      animationStyle: AnimationStyle.noAnimation,
+    showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _StoredLanDialog(store),
     );

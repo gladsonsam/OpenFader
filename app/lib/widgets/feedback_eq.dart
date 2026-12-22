@@ -1,11 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/feedback_eq.dart';
-import '../design.dart';
+import '../ui/console.dart';
 import '../engine.dart' show AudioSpectrumFrame;
-import '../palette.dart';
-import '../ui/controls/console_button.dart';
-import '../ui/controls/console_icon_button.dart';
 
 /// Existing workspace toolbar, with no reserved space when nothing is pending.
 class PendingFeedbackEqButton extends StatelessWidget {
@@ -45,9 +42,7 @@ Future<bool> showFeedbackEq(
 }) async {
   if (!store.openFeedbackReview(frame)) return false;
   try {
-    return await showDialog<bool>(
-          context: context,
-          animationStyle: AnimationStyle.noAnimation,
+    return await showConsoleDialog<bool>(context,
           builder: (dialog) => ValueListenableBuilder(
             valueListenable: store.feedbackReview,
             builder: (context, view, _) {

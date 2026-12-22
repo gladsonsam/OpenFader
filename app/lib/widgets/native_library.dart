@@ -115,9 +115,7 @@ mixin _SlotActions {
   }) {
     final optional = message != null;
     var draft = optional ? '' : initial;
-    return showDialog<String>(
-        context: context,
-        animationStyle: AnimationStyle.noAnimation,
+    return showConsoleDialog<String>(context,
         builder: (dialog) => StatefulBuilder(builder: (context, setState) {
           final error = limit != null && utf8.encode(draft).length > limit
               ? 'Use up to $limit UTF-8 bytes.'
@@ -163,9 +161,7 @@ mixin _SlotActions {
     final captured = store.nativeContext;
     final fields = view.scopeFields!;
     final draft = (slot['scope'] as String).split('');
-    final result = await showDialog<String>(
-      animationStyle: AnimationStyle.noAnimation,
-      context: context,
+    final result = await showConsoleDialog<String>(context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) {
           return ConsoleDialog(
@@ -549,8 +545,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Future<void> _details(BuildContext context) async {
     final view = store.nativeLibrary;
     final status = store.nativeStatus;
-    await showDialog<void>(
-        context: context,
+    await showConsoleDialog<void>(context,
         builder: (dialog) => ConsoleDialog(
           title: view?.label ?? 'Mixer snapshots',
           content: Column(
@@ -683,8 +678,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
       return (view: next, notice: notice);
     }
 
-    final invalid = await showDialog<bool>(
-        context: context,
+    final invalid = await showConsoleDialog<bool>(context,
         builder: (_) => _SlotBrowser(
             view: view,
             policy: policy,

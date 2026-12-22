@@ -3,16 +3,14 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/mix_draft.dart';
-import '../../design.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../design.dart';
 
 /// A draft is local. Only the selected rows of a fresh comparison can
 /// leave this editor and go to the mixer.
 Future<void> showMixDraft(BuildContext context, MixDraftStore store) async {
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _DraftView(store),
     );
@@ -53,8 +51,7 @@ class _DraftViewState extends State<_DraftView> {
     if (!discard && !state.canPull) return;
     final previous = state.draft;
     if (previous != null && (discard || previous.changes > 0)) {
-      final confirmed = await showDialog<bool>(
-        context: context,
+      final confirmed = await showConsoleDialog<bool>(context,
         builder: (context) => AlertDialog(
           title: Text(discard ? 'Discard draft?' : 'Replace draft?'),
           content: Text(
@@ -144,8 +141,7 @@ class _DraftViewState extends State<_DraftView> {
     String title,
   ) async {
     if (!identical(current.rebase, preview) || current.busy) return;
-    final accepted = await showDialog<bool>(
-      context: context,
+    final accepted = await showConsoleDialog<bool>(context,
       builder: (context) => AlertDialog(
         title: const Text('Discard this edit?'),
         content: Text(title),

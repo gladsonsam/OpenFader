@@ -15,8 +15,7 @@ Future<void> showSendTaps(BuildContext context, SendTapStore store, SendTapMenu 
 
   try {
     if (!store.sendTapsCurrent(menu)) return;
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _TapDialog(store, menu, adopt),
     );

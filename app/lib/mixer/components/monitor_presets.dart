@@ -11,8 +11,7 @@ Future<void> showMonitorPresets(
   BuildContext context,
   MonitorPresetStore store,
   MixCopyMenu menu,
-) => showDialog<void>(
-  context: context,
+) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _Presets(store, menu),
 );

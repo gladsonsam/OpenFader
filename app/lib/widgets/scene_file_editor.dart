@@ -134,8 +134,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         formats.every((f) => f.capture == null)) {
       return (formats: formats, capture: false);
     }
-    return showDialog<_OpenChoice>(
-      context: context,
+    return showConsoleDialog<_OpenChoice>(context,
       builder: (context) => SimpleDialog(
         title: const Text('Scenes & presets'),
         children: [
@@ -303,8 +302,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
 
   Future<void> _edit(SceneFileReport report, _Row field) async {
     if (_busy || !identical(report, _current)) return;
-    final next = await showDialog<Object>(
-      context: context,
+    final next = await showConsoleDialog<Object>(context,
       builder: (_) => _FieldDialog(field: field, strip: _strips[field['key']]!),
     );
     if (!mounted || next == null) return;
@@ -516,8 +514,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         'Layout · $summary',
         style: AppDesign.type(AppDesign.smallLabel, color: p.amber),
       ),
-      onPressed: () => showDialog<void>(
-        context: context,
+      onPressed: () => showConsoleDialog<void>(context,
         builder: (context) => ConsoleDialog(
           title: 'Compare layouts',
           content: Column(

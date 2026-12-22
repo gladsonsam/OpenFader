@@ -110,9 +110,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
     final db = frame.binsDb[frame.feedbackCandidateBin!].toStringAsFixed(1);
     final review = _review = ValueNotifier(true);
     try {
-      final select = await showDialog<bool>(
-        context: context,
-        animationStyle: AnimationStyle.noAnimation,
+      final select = await showConsoleDialog<bool>(context,
         builder: (dialog) => ValueListenableBuilder(
           valueListenable: review,
           builder: (context, current, _) => ConsoleDialog(

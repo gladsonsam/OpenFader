@@ -7,10 +7,8 @@ Future<void> _reviewGain(
 ) async {
   final opened = store.openGainReview(allMonitors: true);
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       barrierDismissible: false,
-      animationStyle: AnimationStyle.noAnimation,
       builder: (_) => opened
           ? ValueListenableBuilder<GainReview?>(
               valueListenable: store.gainReview,

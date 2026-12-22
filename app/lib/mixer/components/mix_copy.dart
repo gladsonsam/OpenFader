@@ -20,8 +20,7 @@ Future<void> showMixCopy(
   MixCopyStore store,
   MixCopyMenu menu, {
   MixPresetReview? preset,
-}) => showDialog<void>(
-  context: context,
+}) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _CopyDialog(store, menu, preset),
 );
