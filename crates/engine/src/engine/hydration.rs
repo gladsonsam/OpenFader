@@ -89,7 +89,9 @@ impl Engine {
         self.note_writer_activity(writer);
         // Paint-critical frames first: caps + cached link need no I/O at
         // all (the UI flips to online on caps).
+        let labels = self.active_drv().param_label_overrides();
         out.push(self.caps_message());
+        self.sync_state.lock().unwrap().caps_labels = Some((driver, labels));
         out.push(self.link_message_cached());
         // A mixer on the network answers after a round trip or more, and a
         // full state takes dozens. The load brings the same values sooner.
