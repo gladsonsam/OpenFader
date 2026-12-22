@@ -39,7 +39,9 @@ Future<void> _arrange(BuildContext context, MixerController controller) async {
 /// Which channels are on the page.
 class _ChannelsTab extends StatelessWidget {
   final MixerController controller;
-  const _ChannelsTab(this.controller);
+  final LayoutGestures gestures;
+  final LayoutDrag? Function(MixerChannel channel, Offset at) onCarry;
+  const _ChannelsTab(this.controller, this.gestures, this.onCarry);
 
   @override
   Widget build(BuildContext context) {
@@ -48,45 +50,88 @@ class _ChannelsTab extends StatelessWidget {
     final known = {for (final option in controller.layerChannels) option.key};
     final keys = edit.pageKeys;
     final shown = keys.toSet();
+    final missing = [
+      for (final key in keys)
+        if (!known.contains(key)) key,
+    ];
+    const least = AppDesign.touchTarget + AppDesign.spaceLg;
+    const height = AppDesign.controlHeight + AppDesign.spaceLg;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Actions([
-          _action(
-            'All channels',
-            Icons.select_all,
-            shown.containsAll(known) ? null : () => edit.showAllChannels(true),
-          ),
-          _action(
-            'No channels',
-            Icons.deselect,
-            keys.isEmpty ? null : () => edit.showAllChannels(false),
-          ),
-        ]),
-        const SizedBox(height: AppDesign.spaceXs),
-        _Tiles(
-          least: AppDesign.touchTarget + AppDesign.spaceLg,
-          children: [
-            for (final channel in options)
-              _ChannelTile(
-                channel,
-                on: shown.contains(channel.key),
-                onTap: () =>
-                    edit.showChannel(channel.key, !shown.contains(channel.key)),
-              ),
-            // Saved for a mixer with more channels, or limited here.
-            for (final key in keys)
-              if (!known.contains(key))
+        for (final kind in StripKind.values)
+          if ([
+                for (final channel in options)
+                  if (controller.stripKind(channel) == kind) channel,
+              ]
+              case final channels when channels.isNotEmpty) ...[
+            _Heading(
+              kind.label,
+              actions: [
+                for (final (label, on) in const [
+                  ('All', true),
+                  ('None', false),
+                ])
+                  ConsoleButton(
+                    label: label,
+                    size: ConsoleButtonSize.compact,
+                    variant: ConsoleButtonVariant.quiet,
+                    onPressed:
+                        channels.every(
+                          (channel) => shown.contains(channel.key) == on,
+                        )
+                        ? null
+                        : () => edit.showChannels([
+                            for (final channel in channels) channel.key,
+                          ], on),
+                  ),
+              ],
+            ),
+            _Tiles(
+              least: least,
+              children: [
+                for (final channel in channels)
+                  Builder(
+                    builder: (context) => Listener(
+                      onPointerDown: (event) => gestures.press(
+                        context,
+                        event,
+                        (at) => onCarry(channel, at),
+                        axis: event.kind == PointerDeviceKind.mouse
+                            ? null
+                            : Axis.horizontal,
+                        patient: true,
+                      ),
+                      child: _ChannelTile(
+                        channel,
+                        on: shown.contains(channel.key),
+                        onTap: () => edit.showChannel(
+                          channel.key,
+                          !shown.contains(channel.key),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        // Saved for a mixer with more channels, or limited here.
+        if (missing.isNotEmpty) ...[
+          const _Heading('Not on this mixer'),
+          _Tiles(
+            least: least,
+            children: [
+              for (final key in missing)
                 _Tile(
                   label: 'Remove $key, not available on this mixer',
-                  height: AppDesign.controlHeight + AppDesign.spaceLg,
+                  height: height,
                   caption: controller.musicianStripName(key),
-                  on: false,
                   onTap: () => edit.showChannel(key, false),
                   child: const Icon(Icons.link_off, size: AppDesign.iconSize),
                 ),
-          ],
-        ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -95,7 +140,8 @@ class _ChannelsTab extends StatelessWidget {
 /// Every page, and what can be done with the open one.
 class _PagesTab extends StatelessWidget {
   final MixerController controller;
-  const _PagesTab(this.controller);
+  final LayoutGestures gestures;
+  const _PagesTab(this.controller, this.gestures);
 
   LayoutEdit get edit => controller.edit;
 
@@ -120,6 +166,22 @@ class _PagesTab extends StatelessWidget {
     final page = controller.activeLayer;
     final own = !page.builtIn;
     final action = await showAnchoredMenu<VoidCallback>(anchor, [
+      if (page.builtIn)
+        PopupMenuItem(
+          enabled: edit.canRestore,
+          value: edit.restorePage,
+          child: const Text('Restore page'),
+        ),
+      PopupMenuItem(
+        enabled: edit.canMovePage(-1),
+        value: () => edit.movePage(-1),
+        child: const Text('Move back'),
+      ),
+      PopupMenuItem(
+        enabled: edit.canMovePage(1),
+        value: () => edit.movePage(1),
+        child: const Text('Move forward'),
+      ),
       if (own)
         PopupMenuItem(
           value: () => _arrange(context, controller),
@@ -198,67 +260,99 @@ class _PagesTab extends StatelessWidget {
     final page = controller.activeLayer;
     final palette = ConsolePalette.of(context);
     final endpoint = controller.layerEndpoint;
+    final pages = {for (final entry in controller.pages) entry.key: entry.page};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Actions([
-          _action('Rename page', Icons.edit_outlined, () => _rename(context)),
-          _action('Copy page', Icons.copy_outlined, edit.copyPage),
-          if (page.builtIn)
-            _action(
-              'Restore page',
-              Icons.restart_alt,
-              edit.canRestore ? edit.restorePage : null,
-            )
-          else ...[
-            _action(
-              'Move page back',
-              Icons.arrow_back,
-              edit.canMovePage(-1) ? () => edit.movePage(-1) : null,
-            ),
-            _action(
-              'Move page forward',
-              Icons.arrow_forward,
-              edit.canMovePage(1) ? () => edit.movePage(1) : null,
-            ),
-            _action('Delete page', Icons.delete_outline, edit.deletePage),
-          ],
-          Builder(
-            builder: (anchor) =>
-                _action('More', Icons.more_horiz, () => _more(anchor, context)),
-          ),
-        ]),
         const SizedBox(height: AppDesign.spaceXs),
-        _Tiles(
-          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+        // The open page and what can be done with it.
+        _Bar(
           children: [
-            for (final (:key, page: entry) in controller.pages)
-              _Tile(
-                label: entry.name,
-                caption: entry.name,
-                height: AppDesign.touchTarget * 2,
-                padding: const EdgeInsets.all(AppDesign.spaceSm),
-                on: key == controller.selectionKey ? true : null,
-                onTap: () => controller.openPage(key),
-                child: PagePicture(
-                  [
-                    for (final channel in controller.channelsOf(entry))
-                      mixerTapeColor(palette, channel),
-                  ],
-                  arranged: endpoint == null
-                      ? null
-                      : entry.arrangementFor(endpoint),
+            Expanded(
+              child: Semantics(
+                button: true,
+                excludeSemantics: true,
+                label: 'Rename ${page.name}',
+                onTap: () => _rename(context),
+                child: Tooltip(
+                  message: 'Rename page',
+                  child: InkWell(
+                    onTap: () => _rename(context),
+                    borderRadius: AppDesign.actionCorners,
+                    child: Container(
+                      height: AppDesign.touchTarget,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceSm,
+                      ),
+                      child: Row(
+                        spacing: AppDesign.spaceSm,
+                        children: [
+                          Flexible(
+                            child: ConsoleText(
+                              page.name,
+                              weight: FontWeight.w600,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          Icon(
+                            Icons.edit_outlined,
+                            size: AppDesign.removeIconSize,
+                            color: palette.mutedText,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ),
+            ),
+            _action('Copy page', Icons.copy_outlined, edit.copyPage),
+            if (!page.builtIn)
+              _action('Delete page', Icons.delete_outline, edit.deletePage),
             Builder(
-              builder: (anchor) => _Tile(
-                label: 'Add page',
-                height: AppDesign.touchTarget * 2,
-                onTap: () => _add(anchor),
-                child: const Icon(Icons.add, size: AppDesign.space2xl),
+              builder: (anchor) => _action(
+                'More',
+                Icons.more_horiz,
+                () => _more(anchor, context),
               ),
             ),
           ],
+        ),
+        _gap,
+        _SortTiles(
+          gestures: gestures,
+          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+          height: AppDesign.touchTarget * 2,
+          keys: pages.keys.toList(),
+          place: edit.placePage,
+          tile: (key) => _Tile(
+            label: pages[key]!.name,
+            caption: pages[key]!.name,
+            height: AppDesign.touchTarget * 2,
+            padding: const EdgeInsets.all(AppDesign.spaceSm),
+            selected: key == controller.selectionKey,
+            onTap: () => controller.openPage(key),
+            child: PagePicture(
+              [
+                for (final channel in controller.channelsOf(pages[key]!))
+                  mixerTapeColor(palette, channel),
+              ],
+              main: palette.bus,
+              arranged: endpoint == null
+                  ? null
+                  : pages[key]!.arrangementFor(endpoint),
+            ),
+          ),
+          last: Builder(
+            builder: (anchor) => _Tile(
+              label: 'New page',
+              caption: 'New page',
+              height: AppDesign.touchTarget * 2,
+              onTap: () => _add(anchor),
+              child: const Icon(Icons.add, size: AppDesign.space2xl),
+            ),
+          ),
         ),
       ],
     );
@@ -268,7 +362,8 @@ class _PagesTab extends StatelessWidget {
 /// What stays around the strips on this mixer.
 class _SidebarTab extends StatelessWidget {
   final MixerController controller;
-  const _SidebarTab(this.controller);
+  final LayoutGestures gestures;
+  const _SidebarTab(this.controller, this.gestures);
 
   Future<void> _pin(BuildContext anchor) async {
     final pins = controller.surface.pins;
@@ -336,87 +431,62 @@ class _SidebarTab extends StatelessWidget {
     };
     void unpin(String key) =>
         edit.surface(surface.copyWith(pins: [...surface.pins]..remove(key)));
-    final hasGroups = controller.muteGroupCount > 0;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: AppDesign.spaceXs),
-        _SurfacePicture(controller),
-        _gap,
-        Row(
-          spacing: AppDesign.spaceSm,
-          children: [
-            Expanded(
-              child: _Tile(
-                label: 'Mute groups',
-                caption: 'Mute groups',
-                height: AppDesign.touchTarget * 1.5,
-                reason: hasGroups ? null : 'This mixer has none',
-                on: hasGroups && surface.groups,
-                onTap: () =>
-                    edit.surface(surface.copyWith(groups: !surface.groups)),
-                child: const Icon(Icons.volume_off_outlined),
-              ),
-            ),
-            Expanded(
-              child: _Tile(
-                label: 'Output filters',
-                caption: 'Filters',
-                height: AppDesign.touchTarget * 1.5,
-                on: surface.filters,
-                onTap: () =>
-                    edit.surface(surface.copyWith(filters: !surface.filters)),
-                child: const Icon(Icons.filter_list),
-              ),
-            ),
-            Expanded(
-              child: _Tile(
-                label: 'My pages first',
-                caption: 'Mine first',
-                height: AppDesign.touchTarget * 1.5,
-                on: surface.layersFirst,
-                onTap: () => edit.surface(
-                  surface.copyWith(layersFirst: !surface.layersFirst),
-                ),
-                child: const Icon(Icons.vertical_align_top),
-              ),
-            ),
-          ],
+        _SurfacePicture(controller, gestures),
+        const _Heading('Sidebar'),
+        _SortTiles(
+          gestures: gestures,
+          least: double.maxFinite,
+          height: AppDesign.controlHeight,
+          keys: [for (final section in surface.sections) section.name],
+          place: (key, to) {
+            final now = controller.surface;
+            final section = RailSection.values.byName(key);
+            final order = [...now.sections]..remove(section);
+            edit.surface(now.copyWith(sections: order..insert(to, section)));
+          },
+          tile: (key) => _section(RailSection.values.byName(key), surface),
         ),
-        _gap,
-        const _Mark(Icons.push_pin_outlined, 'Pinned on every page'),
-        _Tiles(
+        const _Heading('Pinned on every page'),
+        _SortTiles(
+          gestures: gestures,
           least: AppDesign.touchTarget + AppDesign.spaceLg,
-          children: [
-            for (final key in surface.pins)
-              if (pinned[key] case final channel?)
-                _ChannelTile(
-                  channel,
-                  label: 'Unpin ${channel.name}',
-                  icon: Icons.push_pin,
-                  onTap: () => unpin(key),
-                )
-              else
-                _Tile(
-                  label: 'Unpin $key, not available on this mixer',
-                  height: AppDesign.controlHeight + AppDesign.spaceLg,
-                  caption: controller.musicianStripName(key),
-                  on: false,
-                  onTap: () => unpin(key),
-                  child: const Icon(Icons.push_pin),
-                ),
-            Builder(
-              builder: (anchor) => _Tile(
-                label: 'Pin a channel',
-                height: AppDesign.controlHeight + AppDesign.spaceLg,
-                onTap: () => _pin(anchor),
-                child: const Icon(Icons.add),
-              ),
+          height: AppDesign.controlHeight + AppDesign.spaceLg,
+          keys: surface.pins,
+          place: (key, to) {
+            final now = controller.surface;
+            final pins = [...now.pins]..remove(key);
+            edit.surface(now.copyWith(pins: pins..insert(to, key)));
+          },
+          tile: (key) => switch (pinned[key]) {
+            final channel? => _ChannelTile(
+              channel,
+              label: 'Unpin ${channel.name}',
+              icon: Icons.push_pin,
+              onTap: () => unpin(key),
             ),
-          ],
+            null => _Tile(
+              label: 'Unpin $key, not available on this mixer',
+              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              caption: controller.musicianStripName(key),
+              onTap: () => unpin(key),
+              child: const Icon(Icons.link_off),
+            ),
+          },
+          last: Builder(
+            builder: (anchor) => _Tile(
+              label: 'Pin a channel',
+              caption: 'Pin',
+              height: AppDesign.controlHeight + AppDesign.spaceLg,
+              onTap: () => _pin(anchor),
+              child: const Icon(Icons.add),
+            ),
+          ),
         ),
-        _gap,
-        const _Mark(Icons.bookmark_border, 'Saved layouts'),
+        const _Heading('Saved layouts'),
         _Tiles(
           least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
           children: [
@@ -432,6 +502,7 @@ class _SidebarTab extends StatelessWidget {
               ),
             _Tile(
               label: 'Save this layout',
+              caption: 'Save',
               height: AppDesign.controlHeight + AppDesign.spaceLg,
               onTap: () => _save(context),
               child: const Icon(Icons.add),
@@ -441,35 +512,118 @@ class _SidebarTab extends StatelessWidget {
       ],
     );
   }
+
+  /// One part of the sidebar: a tap shows or hides what can be hidden.
+  Widget _section(RailSection section, SurfaceLayout surface) {
+    final (on, reason, change) = switch (section) {
+      RailSection.groups => (
+        surface.groups,
+        controller.muteGroupCount > 0 ? null : 'This mixer has none',
+        () => edit.surface(surface.copyWith(groups: !surface.groups)),
+      ),
+      RailSection.pages => (null, null, null),
+      RailSection.outputs => (
+        surface.filters,
+        null,
+        () => edit.surface(surface.copyWith(filters: !surface.filters)),
+      ),
+    };
+    return _SectionTile(
+      section: section,
+      on: on,
+      reason: reason,
+      onChange: change,
+    );
+  }
 }
 
-class _Mark extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  const _Mark(this.icon, this.label);
+/// A part of the sidebar, to drag up or down.
+class _SectionTile extends StatelessWidget {
+  final RailSection section;
+  final bool? on;
+  final String? reason;
+  final VoidCallback? onChange;
+  const _SectionTile({
+    required this.section,
+    required this.on,
+    required this.reason,
+    required this.onChange,
+  });
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-    child: Row(
-      spacing: AppDesign.spaceSm,
-      children: [
-        Icon(
-          icon,
-          size: AppDesign.removeIconSize,
-          color: ConsolePalette.of(context).mutedText,
-        ),
-        ConsoleText(label, tone: ConsoleTextTone.muted),
-      ],
-    ),
-  );
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final outputs = section == RailSection.outputs;
+    final (name, icon) = outputs
+        ? ('Output filters', Icons.filter_list)
+        : (section.label, Icons.visibility_outlined);
+    return Material(
+      color: p.keyFill,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: AppDesign.actionCorners,
+        side: BorderSide(color: p.keyBorder),
+      ),
+      child: Row(
+        children: [
+          const SizedBox(width: AppDesign.spaceSm),
+          Icon(
+            Icons.drag_indicator,
+            size: AppDesign.iconSize,
+            color: p.mutedText,
+          ),
+          const SizedBox(width: AppDesign.spaceSm),
+          Expanded(
+            child: ConsoleText(
+              section.label,
+              weight: FontWeight.w600,
+              tone: reason == null
+                  ? ConsoleTextTone.normal
+                  : ConsoleTextTone.muted,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (on case final on?)
+            _action(
+              reason != null
+                  ? '$name. $reason'
+                  : on
+                  ? 'Hide ${name.toLowerCase()}'
+                  : 'Show ${name.toLowerCase()}',
+              on && reason == null
+                  ? icon
+                  : outputs
+                  ? Icons.filter_list_off
+                  : Icons.visibility_off_outlined,
+              reason == null ? onChange : null,
+            ),
+        ],
+      ),
+    );
+  }
 }
 
-/// The mixer screen in small. Tap the sidebar or the main strip to put it on
-/// the other side.
+/// The mixer screen in small. Tap the sidebar or the main strip, or drag it,
+/// to put it on the other side.
 class _SurfacePicture extends StatelessWidget {
   final MixerController controller;
-  const _SurfacePicture(this.controller);
+  final LayoutGestures gestures;
+  const _SurfacePicture(this.controller, this.gestures);
+
+  /// Follows the pointer to the other half of the picture.
+  LayoutDrag? _across(BuildContext context, void Function(bool left) put) {
+    final box = context.findRenderObject() as RenderBox;
+    bool? side;
+    return LayoutDrag(
+      move: (now) {
+        final left = box.globalToLocal(now).dx < box.size.width / 2;
+        if (left == side) return;
+        side = left;
+        controller.edit.attempt(() => put(left));
+      },
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -503,9 +657,15 @@ class _SurfacePicture extends StatelessWidget {
             edit.surface(surface.copyWith(railLeft: !surface.railLeft)),
         child: Column(
           children: [
-            if (groups) bars(2, palette.mute),
-            bars(4, palette.accent),
-            if (surface.filters) bars(1, palette.mutedText),
+            for (final section in surface.sections)
+              switch (section) {
+                RailSection.groups => bars(groups ? 2 : 0, palette.mute),
+                RailSection.pages => bars(2, palette.accent),
+                RailSection.outputs => bars(
+                  surface.filters ? 3 : 2,
+                  palette.mutedText,
+                ),
+              },
             const Spacer(),
             const Icon(Icons.swap_horiz, size: AppDesign.iconSize),
           ],
@@ -532,6 +692,20 @@ class _SurfacePicture extends StatelessWidget {
         ),
       ),
     );
+    void putSide(bool left) => edit.surface(surface.copyWith(railLeft: left));
+    void putMain(bool left) => edit.surface(surface.copyWith(masterLeft: left));
+    Widget movable(Widget child, void Function(bool) put, bool enabled) =>
+        Listener(
+          onPointerDown: !enabled
+              ? null
+              : (event) => gestures.press(
+                  context,
+                  event,
+                  (_) => _across(context, put),
+                  axis: Axis.horizontal,
+                ),
+          child: child,
+        );
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       decoration: BoxDecoration(
@@ -542,8 +716,8 @@ class _SurfacePicture extends StatelessWidget {
       child: Row(
         spacing: AppDesign.spaceXs,
         children: [
-          if (surface.railLeft) side,
-          if (surface.masterLeft) main,
+          if (surface.railLeft) movable(side, putSide, wide),
+          if (surface.masterLeft) movable(main, putMain, true),
           Expanded(
             child: SizedBox(
               height: AppDesign.touchTarget * 3,
@@ -553,8 +727,8 @@ class _SurfacePicture extends StatelessWidget {
               ]),
             ),
           ),
-          if (!surface.masterLeft) main,
-          if (!surface.railLeft) side,
+          if (!surface.masterLeft) movable(main, putMain, true),
+          if (!surface.railLeft) movable(side, putSide, wide),
         ],
       ),
     );

@@ -345,7 +345,14 @@ class MixerController extends ChangeNotifier {
       for (final page in setup.pagesFor(mixerScope))
         (key: '$_layerSelectionPrefix${page.id}', page: page),
     ];
-    return surface.layersFirst ? [...own, ...banks] : [...banks, ...own];
+    final all = surface.layersFirst
+        ? [...own, ...banks]
+        : [...banks, ...own];
+    final order = surface.pageOrder;
+    return [
+      for (final key in order) ...all.where((page) => page.key == key),
+      ...all.where((page) => !order.contains(page.key)),
+    ];
   }
 
   bool get isCustomLayerActive => _spill == null && !activeLayer.builtIn;
@@ -1258,6 +1265,7 @@ class MixerController extends ChangeNotifier {
 
   /// Show a page. Only the choice is saved; nothing is sent to the mixer.
   Future<void> openPage(String key) async {
+    if (edit.holding) return;
     endSpill();
     if (key == selectionKey || !pages.any((page) => page.key == key)) return;
     // Save first: the bank notifies listeners that read the selection.

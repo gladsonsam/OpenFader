@@ -13,6 +13,7 @@ import '../design.dart' show MixerStripMetrics, mixerType;
 import '../strip_layout.dart';
 import 'banks.dart';
 import 'fader.dart';
+import 'layout_gestures.dart';
 import 'nameplate.dart';
 import 'pan.dart';
 import 'processing.dart';
@@ -63,6 +64,22 @@ class UnavailableStrip extends StatelessWidget {
   }
 }
 
+/// Where a row is on a strip, and the heights it can be given.
+typedef StripRow = ({Rect rect, double least, double automatic, double most});
+
+/// What an edit puts over a strip. [room] is the height the fader can give up,
+/// and [scrolls] tells that the rows do not all fit.
+class StripEdit {
+  final LayoutGestures gestures;
+  final Widget Function(
+    Map<StripElement, StripRow> rows, {
+    required double room,
+    required bool scrolls,
+  })
+  overlay;
+  const StripEdit({required this.gestures, required this.overlay});
+}
+
 /// The same strip composition serves every layout. Only density and available
 /// space change; controls and callbacks never have a mobile/desktop fork.
 ///
@@ -82,9 +99,8 @@ class MixerStrip extends StatefulWidget {
   final bool compact;
   final bool Function()? personalMixValid;
 
-  /// Covers the strip during an edit, given where its rows are. The strip
-  /// then takes no input.
-  final Widget Function(Map<StripElement, Rect> rows)? overlay;
+  /// Set during an edit. The strip then takes no input.
+  final StripEdit? edit;
 
   const MixerStrip({
     super.key,
@@ -93,7 +109,7 @@ class MixerStrip extends StatefulWidget {
     this.onControlFocus,
     this.compact = false,
     this.personalMixValid,
-    this.overlay,
+    this.edit,
     required this.onOpen,
     this.onOpenProcessing,
     this.onOpenAt,
@@ -137,10 +153,7 @@ class _MixerStripState extends State<MixerStrip> {
 
   Widget _buildStrip(int ready) => LayoutBuilder(
     builder: (context, box) {
-      final g = MixerGeometry(
-        phone: compact,
-        height: box.maxHeight,
-      );
+      final g = MixerGeometry(phone: compact, height: box.maxHeight);
       final personal = widget.personalMixValid != null;
       final kind = controller.stripKind(channel);
       final saved = personal
@@ -320,7 +333,10 @@ class _MixerStripState extends State<MixerStrip> {
         );
         heights[StripElement.nameplate] = identityHeight + nameHeight;
       }
-      if (layout.sizes.isNotEmpty) {
+      final edit = widget.edit;
+      final limits =
+          <StripElement, ({double least, double automatic, double most})>{};
+      if (layout.sizes.isNotEmpty || edit != null) {
         final minIdentity = layout.showArtwork
             ? AppDesign.spaceXl
             : layout.showNumber
@@ -346,6 +362,13 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.mute: AppDesign.settingsRowHeight,
           StripElement.solo: AppDesign.settingsRowHeight,
         };
+        for (final MapEntry(key: el, value: height) in heights.entries) {
+          limits[el] = (
+            least: math.min(height, minimum[el]!),
+            automatic: height,
+            most: math.max(height, maximum[el]!),
+          );
+        }
         double adjust(StripElement el, double current, double lo, double hi) {
           final amount =
               (layout.adjustment(el) - layout.adjustment(StripElement.fader))
@@ -420,6 +443,7 @@ class _MixerStripState extends State<MixerStrip> {
         StripElement element,
         Widget child, {
         double leadingHitInset = 0,
+        double inset = AppDesign.spaceXs,
       }) {
         // Hidden rows must stay positioned children. A plain zero-size
         // child would be a non-positioned Stack child, and the Stack would
@@ -430,7 +454,22 @@ class _MixerStripState extends State<MixerStrip> {
         if (rect == null) {
           return const Positioned.fill(child: SizedBox.shrink());
         }
-        const inset = AppDesign.spaceXs;
+        if (edit != null) {
+          return EditRowSlot(
+            key: ValueKey(element),
+            gestures: edit.gestures,
+            kind: kind,
+            row: element,
+            lead: leadingHitInset,
+            rect: Rect.fromLTWH(
+              inset,
+              rect.top,
+              rect.width - 2 * inset,
+              rect.height,
+            ),
+            child: child,
+          );
+        }
         return Positioned(
           left: inset,
           right: inset,
@@ -452,6 +491,108 @@ class _MixerStripState extends State<MixerStrip> {
           : 0.0;
       final isMaster = ch.master;
       final chIndex = ch.channel;
+      final rows = <StripElement, Widget>{
+        StripElement.processing: place(
+          StripElement.processing,
+          IgnorePointer(
+            ignoring: personal,
+            child: ExcludeSemantics(
+              excluding: personal,
+              child: MixerProcessingCell(
+                channel: ch,
+                controller: controller,
+                previews: previews,
+                showPhantom: layout.showPhantom,
+                roomy: roomy,
+                onOpen: _openProcessing,
+              ),
+            ),
+          ),
+        ),
+        StripElement.pan: place(
+          StripElement.pan,
+          isMaster && !personal
+              ? MixerMixPicker(controller: controller)
+              : MixerPanCell(
+                  personalMixValid: widget.personalMixValid,
+                  channel: ch,
+                  controller: controller,
+                  ready: ready,
+                  faceHeight: panHeight,
+                  leadingHitInset: panOverhang,
+                  onMeterTap:
+                      !personal &&
+                          panOverhang > 0 &&
+                          controller.hasProcessor(ch, ChannelTab.comp)
+                      ? () => _openProcessing(ChannelTab.comp)
+                      : null,
+                  onControlFocus: onControlFocus,
+                ),
+          leadingHitInset: isMaster && !personal ? 0 : panOverhang,
+        ),
+        StripElement.mute: place(
+          StripElement.mute,
+          MixerToggleCell(
+            personalMixValid: widget.personalMixValid,
+            channel: ch,
+            controller: controller,
+            kind: MixerToggleKind.mute,
+            ready: ready,
+            visualHeight: faces[StripElement.mute]!,
+          ),
+        ),
+        StripElement.fader: place(
+          StripElement.fader,
+          MixerFaderCell(
+            personalMixValid: widget.personalMixValid,
+            channel: ch,
+            controller: controller,
+            ready: ready,
+            compact: compact,
+            showMeter: layout.showMeter,
+            showScale: layout.showScale,
+            onControlFocus: onControlFocus,
+          ),
+        ),
+        // Reserve the shared Solo row so the master scale stays aligned
+        // with inputs even when this output has no Solo control.
+        if (!isMaster || controller.store.showMasterSolo)
+          StripElement.solo: place(
+            StripElement.solo,
+            MixerToggleCell(
+              personalMixValid: widget.personalMixValid,
+              channel: ch,
+              controller: controller,
+              kind: MixerToggleKind.solo,
+              ready: personal ? 0 : ready,
+              visualHeight: faces[StripElement.solo]!,
+            ),
+          ),
+        StripElement.nameplate: place(
+          StripElement.nameplate,
+          inset: 0,
+          MixerNameplate(
+            channel: ch,
+            members: controller.linkedMembers(ch),
+            showArtwork: layout.showArtwork && ch.showsArtwork,
+            showNumber: layout.showNumber,
+            iconHeight: identityHeight,
+            artworkLift: artworkLift,
+            nameHeight: nameHeight,
+            nameOffset: identityHeight,
+            fontSize: nameFontSize,
+            allowNameWrap: layout.wrapName && roomy,
+            compact: compact,
+            onSelect: () => controller.select(ch),
+            onOpen: onOpen,
+            onOpenAt: onOpenAt,
+            readOnly: personal,
+            onRename: personal ? null : _nameplateRename(isMaster, chIndex),
+          ),
+        ),
+      };
+      final lift = edit?.gestures.row.value;
+      final lifted = lift?.kind == kind ? lift?.row : null;
       final content = ColoredBox(
         // The master strip sits on a lighter neutral surface; no hue.
         color: isMaster
@@ -474,115 +615,23 @@ class _MixerStripState extends State<MixerStrip> {
                   color: mixerTapeColor(ConsolePalette.of(context), ch),
                 ),
               ),
-              place(
-                StripElement.processing,
-                IgnorePointer(
-                  ignoring: personal,
-                  child: ExcludeSemantics(
-                    excluding: personal,
-                    child: MixerProcessingCell(
-                      channel: ch,
-                      controller: controller,
-                      previews: previews,
-                      showPhantom: layout.showPhantom,
-                      roomy: roomy,
-                      onOpen: _openProcessing,
-                    ),
+              for (final MapEntry(key: row, value: child) in rows.entries)
+                if (row != lifted) child,
+              // This is what tells a locked strip from a live one.
+              if (edit != null)
+                Positioned.fill(
+                  child: ColoredBox(
+                    color: ConsolePalette.of(context).background
+                        .withValues(alpha: .35),
                   ),
                 ),
-              ),
-              place(
-                StripElement.pan,
-                isMaster && !personal
-                    ? MixerMixPicker(controller: controller)
-                    : MixerPanCell(
-                  personalMixValid: widget.personalMixValid,
-                  channel: ch,
-                  controller: controller,
-                  ready: ready,
-                  faceHeight: panHeight,
-                  leadingHitInset: panOverhang,
-                  onMeterTap:
-                      !personal &&
-                          panOverhang > 0 &&
-                          controller.hasProcessor(ch, ChannelTab.comp)
-                      ? () => _openProcessing(ChannelTab.comp)
-                      : null,
-                  onControlFocus: onControlFocus,
-                ),
-                leadingHitInset: isMaster && !personal ? 0 : panOverhang,
-              ),
-              place(
-                StripElement.mute,
-                MixerToggleCell(
-                  personalMixValid: widget.personalMixValid,
-                  channel: ch,
-                  controller: controller,
-                  kind: MixerToggleKind.mute,
-                  ready: ready,
-                  visualHeight: faces[StripElement.mute]!,
-                ),
-              ),
-              place(
-                StripElement.fader,
-                MixerFaderCell(
-                  personalMixValid: widget.personalMixValid,
-                  channel: ch,
-                  controller: controller,
-                  ready: ready,
-                  compact: compact,
-                  showMeter: layout.showMeter,
-                  showScale: layout.showScale,
-                  onControlFocus: onControlFocus,
-                ),
-              ),
-              // Reserve the shared Solo row so the master scale stays aligned
-              // with inputs even when this output has no Solo control.
-              if (!isMaster || controller.store.showMasterSolo)
-                place(
-                  StripElement.solo,
-                  MixerToggleCell(
-                    personalMixValid: widget.personalMixValid,
-                    channel: ch,
-                    controller: controller,
-                    kind: MixerToggleKind.solo,
-                    ready: personal ? 0 : ready,
-                    visualHeight: faces[StripElement.solo]!,
-                  ),
-                ),
-              if (visible.contains(StripElement.nameplate))
-                Positioned(
-                  left: 0,
-                  right: 0,
-                  top: positions[StripElement.nameplate]?.top ?? 0,
-                  height: positions[StripElement.nameplate]?.height ?? 0,
-                  child: MixerNameplate(
-                    channel: ch,
-                    members: controller.linkedMembers(ch),
-                    showArtwork: layout.showArtwork && ch.showsArtwork,
-                    showNumber: layout.showNumber,
-                    iconHeight: identityHeight,
-                    artworkLift: artworkLift,
-                    nameHeight: nameHeight,
-                    nameOffset: identityHeight,
-                    fontSize: nameFontSize,
-                    allowNameWrap: layout.wrapName && roomy,
-                    compact: compact,
-                    onSelect: () => controller.select(ch),
-                    onOpen: onOpen,
-                    onOpenAt: onOpenAt,
-                    readOnly: personal,
-                    onRename: personal
-                        ? null
-                        : _nameplateRename(isMaster, chIndex),
-                  ),
-                ),
+              ?rows[lifted],
             ],
           ),
         ),
       );
-      final overlay = widget.overlay;
-      if (overlay != null) {
+      if (edit != null) {
+        final scrolls = contentHeight > box.maxHeight;
         final locked = Stack(
           children: [
             Positioned.fill(
@@ -590,10 +639,29 @@ class _MixerStripState extends State<MixerStrip> {
                 child: ExcludeSemantics(child: IgnorePointer(child: content)),
               ),
             ),
-            Positioned.fill(child: overlay(positions)),
+            Positioned.fill(
+              child: edit.overlay(
+                {
+                  for (final MapEntry(key: row, value: rect)
+                      in positions.entries)
+                    row: (
+                      rect: rect,
+                      least: limits[row]?.least ?? rect.height,
+                      automatic: limits[row]?.automatic ?? rect.height,
+                      most: limits[row]?.most ?? rect.height,
+                    ),
+                },
+                room: math.max(
+                  0,
+                  (positions[StripElement.fader]?.height ?? 0) -
+                      minimumFaderHeight,
+                ),
+                scrolls: scrolls,
+              ),
+            ),
           ],
         );
-        return contentHeight > box.maxHeight
+        return scrolls
             ? SingleChildScrollView(
                 child: SizedBox(height: contentHeight, child: locked),
               )

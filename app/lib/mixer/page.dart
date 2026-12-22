@@ -14,6 +14,7 @@ import 'mixer_layers.dart';
 import 'surface_layout.dart';
 import '../settings/prefs.dart';
 import 'components/banks.dart';
+import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
 import 'components/nameplate.dart';
 import 'components/rail.dart';
@@ -57,9 +58,12 @@ class _MixerPageState extends State<MixerPage> {
   late int _followRevision;
   (LogicalKeyboardKey, bool, Object)? _levelPress;
 
-  /// Width while a strip edge is dragged, with the part of a point the saved
-  /// width leaves out.
-  double? _dragWidth;
+  late final LayoutGestures _gestures;
+  final _body = GlobalKey(), _strips = GlobalKey(), _panel = GlobalKey();
+
+  /// How the strips were placed by the last build.
+  _StripGrid _grid = const _StripGrid();
+  EdgeDraggingAutoScroller? _edgeScroll;
 
   @override
   void initState() {
@@ -82,10 +86,14 @@ class _MixerPageState extends State<MixerPage> {
     _shownPage = widget.controller.selectionKey;
     _spillId = widget.controller.spill?.group.id;
     _followRevision = widget.controller.followRevision;
+    _gestures = LayoutGestures(widget.controller)
+      ..stopScroll = _stopScroll
+      ..onPinch = _pinch;
   }
 
   @override
   void dispose() {
+    _gestures.dispose();
     if (!widget.personalMix) {
       widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
     }
@@ -94,25 +102,338 @@ class _MixerPageState extends State<MixerPage> {
     super.dispose();
   }
 
-  /// The edge follows the pointer: the strips before it take the same change
-  /// in width, so the list scrolls by as much.
-  void _dragStrip(double dx, int? index, double width, double most) {
-    final from = _dragWidth ?? width;
-    final next = (from + dx).clamp(SurfaceLayout.minWidth.toDouble(), most);
-    final change = next.round() - from.round();
-    _dragWidth = next.toDouble();
-    if (change == 0) return;
-    final position = _scroll.positions.singleOrNull;
-    if (index != null && position != null && position.maxScrollExtent > 0) {
-      position.correctPixels(math.max(0, position.pixels + index * change));
-    }
-    widget.controller.edit.setWidth(next.round(), merge: 'width');
+  // --- drags of an edit -------------------------------------------------------
+
+  Rect _global(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject() as RenderBox?;
+    return box == null || !box.attached
+        ? Rect.zero
+        : box.localToGlobal(Offset.zero) & box.size;
   }
 
-  void _endDragStrip() {
-    _dragWidth = null;
-    widget.controller.edit.endStep();
+  ScrollPosition? get _viewport {
+    final position = _scroll.positions.singleOrNull;
+    return position != null && position.hasPixels ? position : null;
   }
+
+  void _stopScroll() {
+    final position = _viewport;
+    if (position != null) position.jumpTo(position.pixels);
+  }
+
+  /// Left edge of the strip in place [slot], counted from the first one beside
+  /// the panel. Only the ones in the list scroll.
+  double _slotLeft(_StripGrid grid, int slot) =>
+      _global(_strips).left +
+      slot * grid.width -
+      (slot < grid.before ? 0 : _viewport?.pixels ?? 0);
+
+  /// Draws all strips [width] wide with place [slot] at [left]. At the ends
+  /// of the list the strips are shifted, and slide back after the drag.
+  void _resize(_StripGrid grid, double width, {double? slot, double? left}) {
+    final next = width.clamp(grid.least, grid.most).round();
+    widget.controller.edit.attempt(
+      next == grid.width.round()
+          ? null
+          : () => widget.controller.edit.setWidth(next),
+    );
+    final position = _viewport;
+    if (position == null || slot == null || left == null) return;
+    final strips = _global(_strips);
+    final shown = next == grid.width.round() ? grid.width : next.toDouble();
+    final wanted = slot * shown - (left - strips.left);
+    final last = math.max(0.0, grid.count * shown - strips.width);
+    final scroll = wanted.clamp(0.0, last);
+    position.correctPixels(scroll);
+    _gestures.shift.value = scroll - wanted;
+  }
+
+  /// [slot] is the place of the strip whose edge is dragged. Null is the main
+  /// strip, which keeps to its side.
+  LayoutDrag? _dragWidth(Offset at, int? slot) {
+    final grid = _grid;
+    final left = slot == null ? 0.0 : _slotLeft(grid, slot);
+    return LayoutDrag(
+      move: (now) {
+        final by = now.dx - at.dx;
+        if (slot == null) {
+          _resize(grid, grid.width + (grid.mainLeft ? by : -by));
+        } else if (slot < grid.before) {
+          // The strips before it grow as well.
+          _resize(grid, grid.width + by / (slot + 1));
+        } else {
+          _resize(grid, grid.width + by, slot: slot.toDouble(), left: left);
+        }
+      },
+    );
+  }
+
+  void Function(double, Offset)? _pinch(Offset at) {
+    final grid = _grid;
+    if (grid.width == 0) return null;
+    final slot =
+        (at.dx - _global(_strips).left + (_viewport?.pixels ?? 0)) / grid.width;
+    return (scale, now) =>
+        _resize(grid, grid.width * scale, slot: slot, left: now.dx);
+  }
+
+  /// Scrolls the strips with the mouse, which drags rows and edges as well.
+  LayoutDrag? _dragScroll(Offset at) {
+    final position = _viewport;
+    if (position == null) return null;
+    Drag? drag = position.drag(DragStartDetails(globalPosition: at), () {});
+    var last = at.dx;
+    return LayoutDrag(
+      edits: false,
+      move: (now) {
+        final by = now.dx - last;
+        last = now.dx;
+        drag?.update(
+          DragUpdateDetails(
+            globalPosition: now,
+            delta: Offset(by, 0),
+            primaryDelta: by,
+          ),
+        );
+      },
+      end: () {
+        drag?.end(DragEndDetails(primaryVelocity: 0));
+        drag = null;
+      },
+    );
+  }
+
+  /// Moves a strip with the pointer. [preview] shows it over another place,
+  /// or over the panel for null, and tells which place that is now.
+  LayoutDrag _carry({
+    required Offset at,
+    required String slot,
+    required Rect from,
+    required Widget Function(bool overPanel) picture,
+    required Object? Function(double middle, bool overPanel) target,
+    required VoidCallback? Function(Object? target) change,
+    required double Function() settleLeft,
+    bool scrolls = false,
+  }) {
+    final grid = _grid;
+    final grab = Offset(
+      from.isEmpty ? grid.width / 2 : at.dx - from.left,
+      at.dy - from.top,
+    );
+    final origin = _global(_body).topLeft;
+    final strips = _global(_strips);
+    const tile = Size.square(AppDesign.touchTarget * 1.5);
+    var last = at;
+    Object? shown = const Object();
+    var overPanel = false;
+    // Built once each, so a move does not build the strip again.
+    late final onStrips = picture(false), onPanel = picture(true);
+    void ghost(Rect rect, {bool settling = false}) =>
+        _gestures.ghost.value = LayoutGhost(
+          slot,
+          rect.shift(-origin),
+          overPanel ? onPanel : onStrips,
+          settling: settling,
+        );
+    final listLeft = strips.left + grid.before * grid.width;
+    final listRight = strips.right - (grid.mainLeft ? 0 : grid.width);
+    void move(Offset now) {
+      last = now;
+      overPanel = _global(_panel).contains(now);
+      final rect = overPanel
+          ? Rect.fromCenter(center: now, width: tile.width, height: tile.height)
+          : Rect.fromLTWH(
+              now.dx - grab.dx,
+              from.isEmpty ? strips.top : now.dy - grab.dy,
+              grid.width,
+              strips.height,
+            );
+      final next = target(rect.center.dx, overPanel);
+      ghost(rect);
+      if (next != shown) {
+        shown = next;
+        widget.controller.edit.attempt(change(next));
+      }
+      // Crossing the main strip on the way to the panel is not a scroll.
+      if (!scrolls || now.dx < listLeft || now.dx > listRight) {
+        _edgeScroll?.stopAutoScroll();
+      } else {
+        _edgeScroll?.startAutoScrollIfNecessary(
+          Rect.fromLTWH(rect.left, strips.top, rect.width, 1),
+        );
+      }
+    }
+
+    final position = _viewport;
+    final list = position?.context.notificationContext;
+    _edgeScroll = !scrolls || list == null
+        ? null
+        : EdgeDraggingAutoScroller(
+            Scrollable.of(list),
+            velocityScalar: 20,
+            onScrollViewScrolled: () {
+              if (_gestures.dragging) move(last);
+            },
+          );
+    return LayoutDrag(
+      move: move,
+      end: () {
+        _edgeScroll?.stopAutoScroll();
+        _edgeScroll = null;
+        if (overPanel || MediaQuery.disableAnimationsOf(context)) {
+          _gestures.ghost.value = null;
+          return;
+        }
+        // Drop into the place left for it, after the list has settled there.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || _gestures.dragging) return;
+          if (!widget.controller.edit.active) {
+            _gestures.ghost.value = null;
+            return;
+          }
+          final at = _gestures.ghost.value;
+          final rect = Rect.fromLTWH(
+            settleLeft(),
+            strips.top,
+            _grid.width,
+            strips.height,
+          );
+          if (at == null ||
+              (at.rect.topLeft + origin - rect.topLeft).distance < 1) {
+            _gestures.ghost.value = null;
+          } else {
+            ghost(rect, settling: true);
+          }
+        });
+      },
+    );
+  }
+
+  Widget _carried(MixerChannel channel, bool overPanel) => overPanel
+      ? CarriedTile(channel, removes: true)
+      : MixerStrip(
+          channel: channel,
+          controller: widget.controller,
+          onOpen: () {},
+        );
+
+  /// A channel on its way to a place in the list. From the panel, the panel
+  /// means no change; from the strips it means off the page.
+  LayoutDrag? _carryChannel(
+    MixerChannel channel,
+    Offset at, {
+    required bool fromPanel,
+  }) {
+    final grid = _grid;
+    final order = grid.order;
+    final from = order.indexOf(channel.key);
+    final count = order.length + (from < 0 ? 1 : 0);
+    const off = 'off', same = 'same';
+    return _carry(
+      at: at,
+      slot: channel.key,
+      scrolls: true,
+      from: fromPanel
+          ? Rect.zero
+          : Rect.fromLTWH(
+              _slotLeft(grid, grid.before + from),
+              _global(_strips).top,
+              grid.width,
+              _global(_strips).height,
+            ),
+      picture: (overPanel) => overPanel && fromPanel
+          ? CarriedTile(channel)
+          : _carried(channel, overPanel),
+      target: (middle, overPanel) {
+        if (overPanel) return fromPanel ? same : off;
+        final to = ((middle - _slotLeft(grid, grid.before)) / grid.width)
+            .floor()
+            .clamp(0, count - 1);
+        return to == from ? same : to;
+      },
+      change: (target) => switch (target) {
+        same => null,
+        final int to => () => widget.controller.edit.placeChannel(
+          order,
+          channel.key,
+          to,
+        ),
+        _ => () => widget.controller.edit.showChannel(channel.key, false),
+      },
+      settleLeft: () => _slotLeft(
+        _grid,
+        _grid.before + math.max(0, _grid.order.indexOf(channel.key)),
+      ),
+    );
+  }
+
+  /// A pinned strip changes place among the pinned ones, or is unpinned over
+  /// the panel.
+  LayoutDrag? _carryPin(MixerChannel channel, Offset at) {
+    final grid = _grid;
+    final from = grid.pins.indexOf(channel.key);
+    final first = grid.before - grid.pins.length;
+    final surface = widget.controller.surface;
+    final strips = _global(_strips);
+    int place(double middle) => ((middle - strips.left) / grid.width - first)
+        .floor()
+        .clamp(0, grid.pins.length - 1);
+    return _carry(
+      at: at,
+      slot: 'pin:${channel.key}',
+      from: Rect.fromLTWH(
+        _slotLeft(grid, first + from),
+        strips.top,
+        grid.width,
+        strips.height,
+      ),
+      picture: (overPanel) => _carried(channel, overPanel),
+      target: (middle, overPanel) => overPanel ? -1 : place(middle),
+      change: (target) {
+        if (target == from) return null;
+        final pins = [...surface.pins]..remove(channel.key);
+        if (target case final int to when to >= 0) {
+          pins.insert(to.clamp(0, pins.length), channel.key);
+        }
+        return () =>
+            widget.controller.edit.surface(surface.copyWith(pins: pins));
+      },
+      settleLeft: () => _slotLeft(
+        _grid,
+        _grid.before -
+            _grid.pins.length +
+            math.max(0, _grid.pins.indexOf(channel.key)),
+      ),
+    );
+  }
+
+  /// The main strip goes to either side.
+  LayoutDrag? _carryMain(MixerChannel channel, Offset at) {
+    final surface = widget.controller.surface;
+    final strips = _global(_strips);
+    final width = _grid.width;
+    double left(bool onLeft) => onLeft ? strips.left : strips.right - width;
+    return _carry(
+      at: at,
+      slot: _mainSlot,
+      from: Rect.fromLTWH(
+        left(surface.masterLeft),
+        strips.top,
+        width,
+        strips.height,
+      ),
+      picture: (_) => _carried(channel, false),
+      target: (middle, _) => middle < strips.center.dx,
+      change: (target) => target == surface.masterLeft
+          ? null
+          : () => widget.controller.edit.surface(
+              surface.copyWith(masterLeft: target == true),
+            ),
+      settleLeft: () => left(widget.controller.surface.masterLeft),
+    );
+  }
+
+  static const _mainSlot = 'main strip';
 
   KeyEventResult _editShortcut(KeyEvent event) {
     final keyboard = HardwareKeyboard.instance;
@@ -254,6 +575,7 @@ class _MixerPageState extends State<MixerPage> {
 
   @override
   Widget build(BuildContext context) => Material(
+    key: _body,
     color: ConsolePalette.of(context).background,
     child: SafeArea(
       bottom: false,
@@ -335,7 +657,11 @@ class _MixerPageState extends State<MixerPage> {
                   ? page.width
                   : layout.width;
               final minWidth = SurfaceLayout.minWidth.toDouble();
-              final maxWidth = math.max(minWidth, usable / 2);
+              final gesture = _gestures.dragging;
+              final maxWidth = (usable / 2).clamp(
+                minWidth,
+                SurfaceLayout.maxWidth.toDouble(),
+              );
               final stripWidth =
                   (ownWidth == 0 ? fittedWidth : ownWidth.toDouble())
                       .clamp(minWidth, maxWidth)
@@ -353,10 +679,15 @@ class _MixerPageState extends State<MixerPage> {
                   : 0.0;
               // Reserve a scrollable channel and the master before pinning.
               // Extra pins stay in the list when this window is narrow.
-              final pinCount = math.max(
-                0,
-                ((constraints.maxWidth - sideWidth) / stripWidth).floor() - 2,
-              );
+              // A drag keeps the ones there are.
+              final pinCount = gesture && editing
+                  ? _grid.pins.length
+                  : math.max(
+                      0,
+                      ((constraints.maxWidth - sideWidth) / stripWidth)
+                              .floor() -
+                          2,
+                    );
               final pinned = pinCount == 0 || layout.pins.isEmpty
                   ? const <MixerChannel>[]
                   : widget.personalMix
@@ -391,6 +722,31 @@ class _MixerPageState extends State<MixerPage> {
                 }
               }
               final order = [for (final ch in channels) ch.key];
+              if (editing) {
+                _grid = _StripGrid(
+                  width: stripWidth,
+                  least: minWidth,
+                  // Every pinned strip needs its place beside the list.
+                  most: pinned.isEmpty
+                      ? maxWidth
+                      : math.max(
+                          minWidth,
+                          (constraints.maxWidth - sideWidth) /
+                              (pinned.length + 2),
+                        ),
+                  pins: [for (final ch in pinned) ch.key],
+                  order: order,
+                  mainLeft: layout.masterLeft,
+                );
+              }
+              Widget held(String slot, Widget strip) => !editing
+                  ? strip
+                  : ValueListenableBuilder(
+                      valueListenable: _gestures.ghost,
+                      child: strip,
+                      builder: (context, ghost, strip) =>
+                          ghost?.slot == slot ? const EmptySlot() : strip!,
+                    );
               Widget strip(MixerChannel ch, {int? index}) =>
                   ch.unavailable != null
                   ? UnavailableStrip(key: ValueKey(ch.key), channel: ch)
@@ -398,23 +754,43 @@ class _MixerPageState extends State<MixerPage> {
                       key: ValueKey(ch.key),
                       channel: ch,
                       controller: controller,
-                      overlay: !editing
+                      edit: !editing
                           ? null
-                          : (rows) => StripEditOverlay(
-                              controller: controller,
-                              channel: ch,
-                              rows: rows,
-                              index: index,
-                              order: order,
-                              onWidth: ch.master
-                                  ? null
-                                  : (dx) => _dragStrip(
-                                      dx,
-                                      index,
-                                      stripWidth,
-                                      maxWidth,
-                                    ),
-                              onWidthEnd: _endDragStrip,
+                          : StripEdit(
+                              gestures: _gestures,
+                              overlay:
+                                  (rows, {required room, required scrolls}) =>
+                                      StripEditOverlay(
+                                        controller: controller,
+                                        gestures: _gestures,
+                                        channel: ch,
+                                        rows: rows,
+                                        room: room,
+                                        scrolls: scrolls,
+                                        index: index,
+                                        order: order,
+                                        leftEdge:
+                                            ch.master && !layout.masterLeft,
+                                        onLift: (at) => ch.master
+                                            ? _carryMain(ch, at)
+                                            : index == null
+                                            ? _carryPin(ch, at)
+                                            : _carryChannel(
+                                                ch,
+                                                at,
+                                                fromPanel: false,
+                                              ),
+                                        onWidth: (at) => _dragWidth(
+                                          at,
+                                          ch.master
+                                              ? null
+                                              : index != null
+                                              ? _grid.before + index
+                                              : _grid.before -
+                                                    pinned.length +
+                                                    _grid.pins.indexOf(ch.key),
+                                        ),
+                                      ),
                             ),
                       personalMixValid: widget.personalMix
                           ? widget.personalMixValid
@@ -453,19 +829,6 @@ class _MixerPageState extends State<MixerPage> {
                         }
                       },
                     );
-              Widget editableStrips() => ReorderableListView.builder(
-                scrollDirection: Axis.horizontal,
-                scrollController: _scroll,
-                buildDefaultDragHandles: false,
-                itemExtent: stripWidth,
-                itemCount: channels.length,
-                onReorderItem: (from, to) =>
-                    controller.edit.moveChannel(order, from, to),
-                itemBuilder: (context, index) => KeyedSubtree(
-                  key: ValueKey(('edit', order[index])),
-                  child: strip(channels[index], index: index),
-                ),
-              );
               Widget emptyState() {
                 if (widget.personalMix) {
                   return const ConsoleStatus(label: 'No sources for this mix');
@@ -500,16 +863,94 @@ class _MixerPageState extends State<MixerPage> {
               Widget master() => SizedBox(
                 key: const ValueKey('fixed-master'),
                 width: stripWidth,
-                child: strip(output),
+                child: held(_mainSlot, strip(output)),
               );
+              LayoutDrag? carry(MixerChannel channel, Offset at) =>
+                  arrangement != null
+                  ? null
+                  : _carryChannel(channel, at, fromPanel: true);
               Widget rail() => SizedBox(
                 key: const ValueKey('mixer-sidebar'),
                 width: sideWidth,
                 child: editing
-                    ? LayoutPanel(controller: controller)
+                    ? LayoutPanel(
+                        key: _panel,
+                        controller: controller,
+                        gestures: _gestures,
+                        onCarry: carry,
+                      )
                     : MixerRail(controller: controller),
               );
               final showSide = editing ? sidePanel : sideRail;
+
+              Widget list() => ScrollConfiguration(
+                behavior: const MaterialScrollBehavior().copyWith(
+                  scrollbars: false,
+                  dragDevices: {
+                    PointerDeviceKind.touch,
+                    // An edit tells a click from a drag by itself.
+                    if (!editing) PointerDeviceKind.mouse,
+                    PointerDeviceKind.trackpad,
+                  },
+                ),
+                child: ClipRect(
+                  child: ValueListenableBuilder<double>(
+                    valueListenable: _gestures.shift,
+                    builder: (context, shift, child) =>
+                        TweenAnimationBuilder<double>(
+                          tween: Tween(end: shift),
+                          duration:
+                              _gestures.dragging ||
+                                  MediaQuery.disableAnimationsOf(context)
+                              ? Duration.zero
+                              : ConsoleMotion.page,
+                          curve: Curves.easeOutCubic,
+                          child: child,
+                          builder: (context, shift, child) =>
+                              Transform.translate(
+                                offset: Offset(shift, 0),
+                                child: child,
+                              ),
+                        ),
+                    // Keeps its place during an edit and while the mixer
+                    // reconnects.
+                    child: KeyedSubtree(
+                      key: PageStorageKey(('mixer-strips', widget.personalMix)),
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: controller.faderTouchActive,
+                        builder: (context, touched, _) => ListView.builder(
+                          physics: touched && !editing
+                              ? const NeverScrollableScrollPhysics()
+                              : null,
+                          controller: _scroll,
+                          scrollDirection: Axis.horizontal,
+                          itemExtent: stripWidth,
+                          itemCount: channels.length,
+                          findChildIndexCallback: !editing
+                              ? null
+                              : (key) {
+                                  final index = key is ValueKey<String>
+                                      ? order.indexOf(key.value)
+                                      : -1;
+                                  return index < 0 ? null : index;
+                                },
+                          itemBuilder: (context, i) => !editing
+                              ? strip(channels[i])
+                              : EditStripSlot(
+                                  key: ValueKey(order[i]),
+                                  index: i,
+                                  width: stripWidth,
+                                  child: held(
+                                    order[i],
+                                    strip(channels[i], index: i),
+                                  ),
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
 
               Widget withPanel(Widget strips) => !editing || sidePanel
                   ? strips
@@ -525,7 +966,10 @@ class _MixerPageState extends State<MixerPage> {
                             right: 0,
                             bottom: 0,
                             child: LayoutPanel(
+                              key: _panel,
                               controller: controller,
+                              gestures: _gestures,
+                              onCarry: carry,
                               overlay: true,
                               height:
                                   box.maxHeight * LayoutPanelMetrics.coverage,
@@ -553,140 +997,134 @@ class _MixerPageState extends State<MixerPage> {
                         stripWidth,
                         output.selected,
                       ),
-                child: Column(
+                child: Stack(
                   children: [
-                    if (!widget.embedded && !widget.personalMix)
-                      MixerToolbar(
-                        controller: controller,
-                        onNavigate: widget.onNavigate,
-                        onHome: widget.onHome,
-                        compact:
-                            constraints.maxWidth <
-                            AppDesign.compactToolbarBreakpoint,
-                        onOpenTools: widget.onHome,
-                      ),
-                    if (!widget.personalMix && controller.spill != null)
-                      MonitorSpillBar(controller, controller.spill!)
-                    else if (arrangement != null && !editing)
-                      _ArrangementBar(controller: controller),
-                    Expanded(
-                      child: withPanel(
-                        arrangement != null
-                            ? Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (sidePanel && layout.railLeft) rail(),
-                                  Expanded(
-                                    child: IgnorePointer(
-                                      ignoring: editing,
-                                      child: Opacity(
-                                        opacity: editing ? .6 : 1,
-                                        child: MusicianSurfaceView(
-                                          key: ObjectKey(arrangement),
-                                          controller: controller,
-                                          layout: arrangement,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  if (sidePanel && !layout.railLeft) rail(),
-                                ],
-                              )
-                            : !widget.personalMix &&
-                                  controller.store.engine.strips.isEmpty &&
-                                  !editing
-                            ? emptyState()
-                            : Row(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  if (showSide && layout.railLeft) rail(),
-                                  if (layout.masterLeft) master(),
-                                  for (final ch in pinned)
-                                    SizedBox(
-                                      key: ValueKey('pin:${ch.key}'),
-                                      width: stripWidth,
-                                      child: strip(ch),
-                                    ),
-                                  Expanded(
-                                    child:
-                                        (editing ? pageChannels : channels)
-                                                .isEmpty &&
-                                            (editing || pinned.isEmpty)
-                                        ? emptyState()
-                                        : ScrollConfiguration(
-                                            behavior:
-                                                const MaterialScrollBehavior()
-                                                    .copyWith(
-                                                      scrollbars: false,
-                                                      dragDevices: {
-                                                        PointerDeviceKind.touch,
-                                                        PointerDeviceKind.mouse,
-                                                        PointerDeviceKind
-                                                            .trackpad,
-                                                      },
-                                                    ),
-                                            // Keeps its place during an edit
-                                            // and while the mixer reconnects.
-                                            child: KeyedSubtree(
-                                              key: PageStorageKey((
-                                                'mixer-strips',
-                                                widget.personalMix,
-                                              )),
-                                              child: editing
-                                                  ? editableStrips()
-                                                  : ValueListenableBuilder<
-                                                      bool
-                                                    >(
-                                                      valueListenable:
-                                                          controller
-                                                              .faderTouchActive,
-                                                      builder:
-                                                          (
-                                                            context,
-                                                            held,
-                                                            _,
-                                                          ) => ListView.builder(
-                                                            physics: held
-                                                                ? const NeverScrollableScrollPhysics()
-                                                                : null,
-                                                            controller: _scroll,
-                                                            scrollDirection:
-                                                                Axis.horizontal,
-                                                            itemExtent:
-                                                                stripWidth,
-                                                            itemCount:
-                                                                channels.length,
-                                                            itemBuilder:
-                                                                (
-                                                                  context,
-                                                                  i,
-                                                                ) => strip(
-                                                                  channels[i],
-                                                                ),
-                                                          ),
-                                                    ),
+                    Column(
+                      children: [
+                        if (!widget.embedded && !widget.personalMix)
+                          MixerToolbar(
+                            controller: controller,
+                            onNavigate: widget.onNavigate,
+                            onHome: widget.onHome,
+                            compact:
+                                constraints.maxWidth <
+                                AppDesign.compactToolbarBreakpoint,
+                            onOpenTools: widget.onHome,
+                          ),
+                        if (!widget.personalMix && controller.spill != null)
+                          MonitorSpillBar(controller, controller.spill!)
+                        else if (arrangement != null && !editing)
+                          _ArrangementBar(controller: controller),
+                        Expanded(
+                          child: withPanel(
+                            arrangement != null
+                                ? Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (sidePanel && layout.railLeft) rail(),
+                                      Expanded(
+                                        child: IgnorePointer(
+                                          ignoring: editing,
+                                          child: Opacity(
+                                            opacity: editing ? .6 : 1,
+                                            child: MusicianSurfaceView(
+                                              key: ObjectKey(arrangement),
+                                              controller: controller,
+                                              layout: arrangement,
                                             ),
                                           ),
+                                        ),
+                                      ),
+                                      if (sidePanel && !layout.railLeft) rail(),
+                                    ],
+                                  )
+                                : !widget.personalMix &&
+                                      controller.store.engine.strips.isEmpty &&
+                                      !editing
+                                ? emptyState()
+                                : Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (showSide && layout.railLeft) rail(),
+                                      Expanded(
+                                        child: Listener(
+                                          key: _strips,
+                                          onPointerDown: !editing
+                                              ? null
+                                              : (event) {
+                                                  _gestures.finger(event);
+                                                  if (event.kind ==
+                                                      PointerDeviceKind.mouse) {
+                                                    _gestures.press(
+                                                      context,
+                                                      event,
+                                                      _dragScroll,
+                                                      axis: Axis.horizontal,
+                                                    );
+                                                  }
+                                                },
+                                          onPointerPanZoomUpdate: editing
+                                              ? _gestures.trackpad
+                                              : null,
+                                          onPointerPanZoomEnd: editing
+                                              ? _gestures.trackpadEnd
+                                              : null,
+                                          child: Row(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              if (layout.masterLeft) master(),
+                                              for (final ch in pinned)
+                                                SizedBox(
+                                                  key: ValueKey(
+                                                    'pin:${ch.key}',
+                                                  ),
+                                                  width: stripWidth,
+                                                  child: held(
+                                                    'pin:${ch.key}',
+                                                    strip(ch),
+                                                  ),
+                                                ),
+                                              Expanded(
+                                                child:
+                                                    (editing
+                                                                ? pageChannels
+                                                                : channels)
+                                                            .isEmpty &&
+                                                        (editing ||
+                                                            pinned.isEmpty)
+                                                    ? emptyState()
+                                                    : list(),
+                                              ),
+                                              if (!layout.masterLeft) master(),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                      if (showSide && !layout.railLeft) rail(),
+                                    ],
                                   ),
-                                  if (!layout.masterLeft) master(),
-                                  if (showSide && !layout.railLeft) rail(),
-                                ],
-                              ),
-                      ),
-                    ),
-                    // The system gesture area belongs to the selected mix.
-                    // Keep it outside the scrolling channel nameplates.
-                    if (bottomInset > 0)
-                      SizedBox(
-                        width: double.infinity,
-                        height: bottomInset,
-                        child: ColoredBox(
-                          color: mixerTapeColor(
-                            ConsolePalette.of(context),
-                            output,
                           ),
                         ),
-                      ),
+                        // The system gesture area belongs to the selected mix.
+                        // Keep it outside the scrolling channel nameplates.
+                        if (bottomInset > 0)
+                          SizedBox(
+                            width: double.infinity,
+                            height: bottomInset,
+                            child: ColoredBox(
+                              color: mixerTapeColor(
+                                ConsolePalette.of(context),
+                                output,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (editing)
+                      Positioned.fill(child: LayoutGhostLayer(_gestures)),
                   ],
                 ),
               );
@@ -696,6 +1134,26 @@ class _MixerPageState extends State<MixerPage> {
       ),
     ),
   );
+}
+
+/// The strips of an edit as they were last built. [order] scrolls between the
+/// main strip and the ones in [pins].
+class _StripGrid {
+  final double width, least, most;
+  final List<String> pins, order;
+  final bool mainLeft;
+  const _StripGrid({
+    this.width = 0,
+    this.least = 0,
+    this.most = 0,
+    this.pins = const [],
+    this.order = const [],
+    this.mainLeft = false,
+  });
+
+  /// Places before the list.
+  int get before => pins.length + (mainLeft ? 1 : 0);
+  int get count => pins.length + order.length + 1;
 }
 
 /// Active arranged layer: names the layer and its mix, with MIDI mapping.

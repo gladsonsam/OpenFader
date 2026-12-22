@@ -1,50 +1,55 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../strip_layout.dart';
+import 'layout_gestures.dart';
+import 'strip.dart';
 
 /// Edit targets on top of a strip. The strip below takes no input.
-class StripEditOverlay extends StatefulWidget {
+class StripEditOverlay extends StatelessWidget {
   final MixerController controller;
+  final LayoutGestures gestures;
   final MixerChannel channel;
 
-  /// Where each visible row is, in order from the top.
-  final Map<StripElement, Rect> rows;
+  /// Every visible row, in order from the top.
+  final Map<StripElement, StripRow> rows;
+  final double room;
+  final bool scrolls;
 
-  /// Position in the reorderable list. Null for a strip that stays in place.
+  /// Position in the list. Null for a strip that stays in place.
   final int? index;
   final List<String> order;
-  final ValueChanged<double>? onWidth;
-  final VoidCallback? onWidthEnd;
+
+  /// Begins a drag of the whole strip, or of its edge.
+  final LayoutDrag? Function(Offset at) onLift;
+  final LayoutDrag? Function(Offset at) onWidth;
+
+  /// The main strip beside the panel is sized by its left edge.
+  final bool leftEdge;
   const StripEditOverlay({
     super.key,
     required this.controller,
+    required this.gestures,
     required this.channel,
     required this.rows,
+    required this.room,
+    required this.scrolls,
     this.index,
     this.order = const [],
-    this.onWidth,
-    this.onWidthEnd,
+    required this.onLift,
+    required this.onWidth,
+    this.leftEdge = false,
   });
 
-  @override
-  State<StripEditOverlay> createState() => _StripEditOverlayState();
-}
-
-class _StripEditOverlayState extends State<StripEditOverlay> {
-  StripElement? _held;
-  double _travel = 0;
-
-  LayoutEdit get _edit => widget.controller.edit;
-  StripKind get _kind => widget.controller.stripKind(widget.channel);
+  LayoutEdit get _edit => controller.edit;
+  StripKind get _kind => controller.stripKind(channel);
 
   String _label(StripElement row) =>
-      row == StripElement.pan && widget.channel.master
-      ? 'Mix picker'
-      : row.label;
-
-  List<StripElement> get _rows => widget.rows.keys.toList();
+      row == StripElement.pan && channel.master ? 'Mix picker' : row.label;
 
   /// Changes start from the strip that was touched. A choice for one type
   /// moves to the type of this strip.
@@ -54,293 +59,473 @@ class _StripEditOverlayState extends State<StripEditOverlay> {
 
   void _place(StripElement row, StripElement other, {required bool after}) {
     if (row == other) return;
-    _aim();
-    final order = [...widget.controller.stripLayout(_kind).order]..remove(row);
+    final order = [...controller.stripLayout(_kind).order]..remove(row);
     order.insert(order.indexOf(other) + (after ? 1 : 0), row);
     _edit.strips((layout) => layout.withOrder(order));
   }
 
-  /// The row the held one would land next to, from the middle of its box.
-  ({StripElement row, bool after})? get _drop {
-    final held = _held;
-    final box = held == null ? null : widget.rows[held];
-    if (box == null) return null;
-    final from = _rows.indexOf(held!);
-    // The edge that leads the drag decides, so a short row can pass a tall one.
-    final y = _travel < 0 ? box.top + _travel : box.bottom + _travel;
-    var target = from;
-    for (final (index, row) in _rows.indexed) {
-      final middle = widget.rows[row]!.center.dy;
-      if (index < from && y < middle) {
-        target = index;
-        break;
-      }
-      if (index > from && y > middle) target = index;
-    }
-    return target == from ? null : (row: _rows[target], after: target > from);
-  }
-
-  /// Stays open, so a row can be moved or sized in a few quick taps.
-  Future<void> _tools(
-    BuildContext anchor,
-    StripElement row,
-  ) => showAnchoredPopover<void>(
-    anchor,
-    (context) => ListenableBuilder(
-      listenable: widget.controller,
-      builder: (context, _) {
-        final rows = widget.controller.stripLayout(_kind).visibleOrder;
-        final index = rows.indexOf(row);
-        final size = widget.controller.stripLayout(_kind).adjustment(row);
-        void resize(double by) {
-          _aim();
-          _edit.strips((layout) => layout.withSize(row, size + by));
-        }
-
-        Widget tool(String label, IconData icon, VoidCallback? onTap) =>
-            ConsoleIconButton(
-              label: label,
-              onPressed: onTap,
-              child: Opacity(
-                opacity: onTap == null ? .3 : 1,
-                child: Icon(icon),
-              ),
-            );
-        return Padding(
-          padding: const EdgeInsets.all(AppDesign.spaceXs),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              if (!row.mandatory)
-                tool('Hide ${_label(row)}', Icons.visibility_off_outlined, () {
-                  _aim();
-                  _edit.strips((layout) => layout.withVisibility(row, false));
-                  Navigator.pop(context);
-                }),
-              tool(
-                'Move up',
-                Icons.arrow_upward,
-                index > 0
-                    ? () => _place(row, rows[index - 1], after: false)
-                    : null,
-              ),
-              tool(
-                'Move down',
-                Icons.arrow_downward,
-                index >= 0 && index + 1 < rows.length
-                    ? () => _place(row, rows[index + 1], after: true)
-                    : null,
-              ),
-              tool(
-                'Smaller',
-                Icons.unfold_less,
-                size > -1 ? () => resize(-.25) : null,
-              ),
-              tool(
-                'Bigger',
-                Icons.unfold_more,
-                size < 1 ? () => resize(.25) : null,
-              ),
-            ],
-          ),
+  LayoutDrag? _liftRow(StripElement row, Offset at) {
+    _aim();
+    final kind = _kind;
+    final start = {
+      for (final entry in rows.entries) entry.key: entry.value.rect,
+    };
+    final held = start[row]!;
+    final others = [...start.keys]..remove(row);
+    final from = start.keys.toList().indexOf(row);
+    // Without the held row the ones after it close up.
+    final next = others.elementAtOrNull(from);
+    final closed = next == null ? 0.0 : start[next]!.top - held.top;
+    final middles = [
+      for (final (index, other) in others.indexed)
+        start[other]!.center.dy - (index < from ? 0 : closed),
+    ];
+    final most = start.values.last.bottom - held.height;
+    var place = from;
+    void lift(double top) =>
+        gestures.row.value = (kind: kind, row: row, top: top);
+    lift(held.top);
+    return LayoutDrag(
+      move: (now) {
+        final top = (held.top + now.dy - at.dy).clamp(
+          start.values.first.top,
+          most,
+        );
+        lift(top);
+        final to = middles.where((middle) => middle < top).length;
+        if (to == place) return;
+        place = to;
+        _edit.attempt(
+          to == from
+              ? null
+              : () => to > 0
+                    ? _place(row, others[to - 1], after: true)
+                    : _place(row, others.first, after: false),
         );
       },
-    ),
-    width: AppDesign.touchTarget * 5 + AppDesign.spaceLg,
-  );
+    );
+  }
 
-  Future<void> _channelTools(BuildContext anchor) => showAnchoredPopover<void>(
-    anchor,
-    (context) {
-      final index = widget.index;
-      final key = widget.channel.key;
-      final surface = widget.controller.surface;
-      final pinned = surface.pins.contains(key);
-      Widget tool(String label, IconData icon, VoidCallback? action) =>
-          ConsoleIconButton(
-            label: label,
-            onPressed: action == null
-                ? null
-                : () {
-                    Navigator.pop(context);
-                    action();
-                  },
-            child: Opacity(opacity: action == null ? .3 : 1, child: Icon(icon)),
-          );
-      return Padding(
-        padding: const EdgeInsets.all(AppDesign.spaceXs),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            if (index != null) ...[
-              tool(
-                'Move left',
-                Icons.arrow_back,
-                index > 0
-                    ? () => _edit.moveChannel(widget.order, index, index - 1)
-                    : null,
-              ),
-              tool(
-                'Move right',
-                Icons.arrow_forward,
-                index + 1 < widget.order.length
-                    ? () => _edit.moveChannel(widget.order, index, index + 1)
-                    : null,
-              ),
-            ],
-            tool(
-              pinned ? 'Unpin' : 'Pin on every page',
-              pinned ? Icons.push_pin : Icons.push_pin_outlined,
-              () => _edit.surface(
-                surface.copyWith(
-                  pins: pinned
-                      ? ([...surface.pins]..remove(key))
-                      : [...surface.pins, key],
+  /// The edge of a row that faces the fader moves; the fader gives or takes
+  /// the height.
+  LayoutDrag? _sizeRow(StripElement row, bool above, Offset at) {
+    _aim();
+    final (:rect, :least, :automatic, :most) = rows[row]!;
+    final layout = controller.stripLayout(_kind);
+    final fader = layout.adjustment(StripElement.fader);
+    final before = layout.adjustment(row);
+    final top = math.min(most, rect.height + room);
+    var value = before;
+    return LayoutDrag(
+      move: (now) {
+        final by = (now.dy - at.dy) * (above ? 1 : -1);
+        final height = (rect.height + by).clamp(least, math.max(least, top));
+        final span = height < automatic ? automatic - least : most - automatic;
+        var share = span <= 0 ? 0.0 : (height - automatic) / span;
+        // The automatic height is easy to hit again.
+        if ((height - automatic).abs() < AppDesign.spaceXs) share = 0;
+        final next = by.abs() < 1
+            ? before
+            : ((share + fader) / _sizeStep).round() * _sizeStep;
+        if (next == value) return;
+        value = next;
+        _edit.attempt(
+          next == before
+              ? null
+              : () => _edit.strips((layout) => layout.withSize(row, next)),
+        );
+      },
+    );
+  }
+
+  static const _sizeStep = .025;
+
+  /// Stays open, so a row can be moved or sized in a few quick taps.
+  Future<void> _tools(BuildContext anchor, StripElement row) async =>
+      gestures.dragging
+      ? null
+      : showAnchoredPopover<void>(
+          anchor,
+          (context) => ListenableBuilder(
+            listenable: controller,
+            builder: (context, _) {
+              final rows = controller.stripLayout(_kind).visibleOrder;
+              final index = rows.indexOf(row);
+              final size = controller.stripLayout(_kind).adjustment(row);
+              void resize(double by) {
+                _aim();
+                _edit.strips((layout) => layout.withSize(row, size + by));
+              }
+
+              Widget tool(String label, IconData icon, VoidCallback? onTap) =>
+                  ConsoleIconButton(
+                    label: label,
+                    onPressed: onTap,
+                    child: Opacity(
+                      opacity: onTap == null ? .3 : 1,
+                      child: Icon(icon),
+                    ),
+                  );
+              return Padding(
+                padding: const EdgeInsets.all(AppDesign.spaceXs),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    if (!row.mandatory)
+                      tool(
+                        'Hide ${_label(row)}',
+                        Icons.visibility_off_outlined,
+                        () {
+                          _aim();
+                          _edit.strips(
+                            (layout) => layout.withVisibility(row, false),
+                          );
+                          Navigator.pop(context);
+                        },
+                      ),
+                    tool(
+                      'Move up',
+                      Icons.arrow_upward,
+                      index > 0
+                          ? () {
+                              _aim();
+                              _place(row, rows[index - 1], after: false);
+                            }
+                          : null,
+                    ),
+                    tool(
+                      'Move down',
+                      Icons.arrow_downward,
+                      index >= 0 && index + 1 < rows.length
+                          ? () {
+                              _aim();
+                              _place(row, rows[index + 1], after: true);
+                            }
+                          : null,
+                    ),
+                    tool(
+                      'Smaller',
+                      Icons.unfold_less,
+                      size > -1 ? () => resize(-.25) : null,
+                    ),
+                    tool(
+                      'Bigger',
+                      Icons.unfold_more,
+                      size < 1 ? () => resize(.25) : null,
+                    ),
+                  ],
                 ),
+              );
+            },
+          ),
+          width: AppDesign.touchTarget * 5 + AppDesign.spaceLg,
+        );
+
+  Future<void> _channelTools(BuildContext anchor) async => gestures.dragging
+      ? null
+      : showAnchoredPopover<void>(
+          anchor,
+          (context) {
+            final key = channel.key;
+            final surface = controller.surface;
+            final pinned = surface.pins.contains(key);
+            Widget tool(String label, IconData icon, VoidCallback? action) =>
+                ConsoleIconButton(
+                  label: label,
+                  onPressed: action == null
+                      ? null
+                      : () {
+                          Navigator.pop(context);
+                          action();
+                        },
+                  child: Opacity(
+                    opacity: action == null ? .3 : 1,
+                    child: Icon(icon),
+                  ),
+                );
+            return Padding(
+              padding: const EdgeInsets.all(AppDesign.spaceXs),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  if (index case final index?) ...[
+                    tool(
+                      'Move left',
+                      Icons.arrow_back,
+                      index > 0
+                          ? () => _edit.moveChannel(order, index, index - 1)
+                          : null,
+                    ),
+                    tool(
+                      'Move right',
+                      Icons.arrow_forward,
+                      index + 1 < order.length
+                          ? () => _edit.moveChannel(order, index, index + 1)
+                          : null,
+                    ),
+                  ],
+                  tool(
+                    pinned ? 'Unpin' : 'Pin on every page',
+                    pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                    () => _edit.surface(
+                      surface.copyWith(
+                        pins: pinned
+                            ? ([...surface.pins]..remove(key))
+                            : [...surface.pins, key],
+                      ),
+                    ),
+                  ),
+                  if (index != null)
+                    tool(
+                      'Remove from page',
+                      Icons.visibility_off_outlined,
+                      () => _edit.showChannel(key, false),
+                    ),
+                ],
               ),
-            ),
-            if (index != null)
-              tool(
-                'Remove from page',
-                Icons.visibility_off_outlined,
-                () => _edit.showChannel(key, false),
-              ),
-          ],
-        ),
-      );
-    },
-    width: widget.index == null
-        ? AppDesign.touchTarget + AppDesign.spaceSm
-        : AppDesign.touchTarget * 4 + AppDesign.spaceLg,
-  );
+            );
+          },
+          width: index == null
+              ? AppDesign.touchTarget + AppDesign.spaceSm
+              : AppDesign.touchTarget * 4 + AppDesign.spaceLg,
+        );
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    final drop = _drop;
-    final fader = widget.rows[StripElement.fader];
+    final shown = rows.keys.toList();
+    final faderAt = shown.indexOf(StripElement.fader);
+    final fader = rows[StripElement.fader]!.rect;
+    final held = gestures.row.value;
+    Widget slot(StripElement row) => EditRowSlot(
+      key: ValueKey(row),
+      gestures: gestures,
+      kind: _kind,
+      row: row,
+      rect: Rect.fromLTRB(
+        AppDesign.spaceXs,
+        rows[row]!.rect.top,
+        rows[row]!.rect.right - AppDesign.spaceXs,
+        rows[row]!.rect.bottom,
+      ),
+      child: row == StripElement.nameplate
+          ? _name(context, palette)
+          : _row(context, palette, row),
+    );
     return Stack(
       children: [
-        // The veil is what tells a locked strip from a live one.
-        Positioned.fill(
-          child: ColoredBox(color: palette.background.withValues(alpha: .4)),
-        ),
-        for (final MapEntry(key: row, value: rect) in widget.rows.entries)
+        for (final row in shown)
+          if (row != held?.row && _edit.hasRow(channel, row)) slot(row),
+        if (held == null)
+          for (final (at, row) in shown.indexed)
+            if (at != faderAt &&
+                rows[row]!.most > rows[row]!.least &&
+                _edit.hasRow(channel, row))
+              _heightGrip(context, palette, shown, at, above: at < faderAt),
+        if (held == null)
           Positioned(
-            left: AppDesign.spaceXs,
-            right: AppDesign.spaceXs,
-            top: rect.top + (row == _held ? _travel : 0),
-            height: rect.height,
-            child: row == StripElement.nameplate
-                ? _name(palette)
-                : _row(palette, row),
-          ),
-        if (drop != null)
-          Positioned(
-            left: 0,
-            right: 0,
-            top:
-                (drop.after
-                    ? widget.rows[drop.row]!.bottom
-                    : widget.rows[drop.row]!.top) -
-                AppDesign.spaceXs / 2,
-            height: AppDesign.spaceXs,
-            child: ColoredBox(color: palette.accent),
-          ),
-        if (widget.onWidth case final onWidth? when fader != null)
-          Positioned(
-            right: 0,
-            width: AppDesign.touchTarget / 2,
-            top: fader.top,
-            height: fader.height,
-            child: Semantics(
+            left: leftEdge ? 0 : null,
+            right: leftEdge ? null : 0,
+            width: AppDesign.touchTarget,
+            top: fader.center.dy - AppDesign.touchTarget,
+            height: AppDesign.touchTarget * 2,
+            child: _Grip(
               label: 'Strip width',
-              child: MouseRegion(
-                cursor: SystemMouseCursors.resizeColumn,
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onHorizontalDragUpdate: (d) => onWidth(d.delta.dx),
-                  onHorizontalDragEnd: (_) => widget.onWidthEnd?.call(),
-                  onHorizontalDragCancel: widget.onWidthEnd,
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Container(
-                      width: AppDesign.spaceXs,
-                      height: AppDesign.touchTarget,
-                      margin: const EdgeInsets.only(right: AppDesign.spaceXs),
-                      decoration: BoxDecoration(
-                        color: palette.mutedText,
-                        borderRadius: AppDesign.radius,
-                      ),
-                    ),
+              cursor: SystemMouseCursors.resizeColumn,
+              alignment: leftEdge
+                  ? Alignment.centerLeft
+                  : Alignment.centerRight,
+              onPress: (event) => gestures.press(
+                context,
+                event,
+                onWidth,
+                axis: Axis.horizontal,
+              ),
+            ),
+          ),
+        if (held != null && shown.contains(held.row)) slot(held.row),
+      ],
+    );
+  }
+
+  /// Reaches into the rows on both sides as far as they can spare it, so a
+  /// small row can still be picked up.
+  Widget _heightGrip(
+    BuildContext context,
+    ConsolePalette palette,
+    List<StripElement> shown,
+    int at, {
+    required bool above,
+  }) {
+    final row = shown[at];
+    final rect = rows[row]!.rect;
+    final beside = rows[shown[at + (above ? 1 : -1)]]!.rect;
+    const least = AppDesign.spaceSm;
+    double spare(Rect rect) => (rect.height - AppDesign.touchTarget).clamp(
+      least,
+      AppDesign.touchTarget - least,
+    );
+    final outer = spare(beside);
+    final inner = math.min(spare(rect), AppDesign.touchTarget - outer);
+    final edge = above ? rect.bottom : rect.top;
+    return Positioned(
+      key: ValueKey(('height', row)),
+      left: 0,
+      right: 0,
+      top: edge - (above ? inner : outer),
+      height: inner + outer,
+      child: _Grip(
+        label: '${_label(row)} height',
+        cursor: SystemMouseCursors.resizeRow,
+        // On the edge itself, wherever that is in the target.
+        alignment: Alignment(
+          0,
+          ((above ? inner : outer) / (inner + outer)) * 2 - 1,
+        ),
+        flat: true,
+        onPress: (event) => gestures.press(
+          context,
+          event,
+          (at) => _sizeRow(row, above, at),
+          axis: Axis.vertical,
+        ),
+      ),
+    );
+  }
+
+  /// Only what can be edited gets a line, inside the gaps between the rows.
+  Widget _face(ConsolePalette palette, StripElement row, {Widget? child}) {
+    final held =
+        gestures.row.value?.row == row && gestures.row.value?.kind == _kind;
+    final tight =
+        row == StripElement.pan ||
+        row == StripElement.mute ||
+        row == StripElement.solo;
+    return Padding(
+      padding: EdgeInsets.symmetric(
+        vertical: tight ? AppDesign.spaceXs / 2 : 0,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: AppDesign.radius,
+          border: Border.all(
+            color: held
+                ? palette.accent
+                : palette.mutedText.withValues(alpha: .3),
+            width: held ? 2 : 1,
+          ),
+        ),
+        child: child ?? const SizedBox.expand(),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, ConsolePalette palette, StripElement row) =>
+      Builder(
+        builder: (anchor) => Semantics(
+          button: true,
+          label: 'Edit ${_label(row)} row',
+          child: MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Listener(
+              onPointerDown: (event) => gestures.press(
+                context,
+                event,
+                (at) => _liftRow(row, at),
+                axis: scrolls && event.kind != PointerDeviceKind.mouse
+                    ? null
+                    : Axis.vertical,
+                patient: scrolls,
+              ),
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _tools(anchor, row),
+                child: _face(palette, row),
+              ),
+            ),
+          ),
+        ),
+      );
+
+  Widget _name(BuildContext context, ConsolePalette palette) {
+    final fixed = channel.master;
+    return Builder(
+      builder: (anchor) => Semantics(
+        button: !fixed,
+        label: fixed
+            ? 'Move ${channel.name}'
+            : 'Move, pin or remove ${channel.name}',
+        child: MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: Listener(
+            onPointerDown: (event) => gestures.press(context, event, onLift),
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: fixed ? null : () => _channelTools(anchor),
+              child: _face(
+                palette,
+                StripElement.nameplate,
+                child: Align(
+                  alignment: Alignment.topRight,
+                  child: Icon(
+                    index == null && !fixed
+                        ? Icons.push_pin
+                        : Icons.drag_indicator,
+                    size: AppDesign.iconSize,
+                    color: palette.text,
                   ),
                 ),
               ),
             ),
           ),
-      ],
-    );
-  }
-
-  BoxDecoration _outline(ConsolePalette palette, bool held) => BoxDecoration(
-    color: held ? palette.accent.withValues(alpha: .25) : null,
-    borderRadius: AppDesign.radius,
-    border: Border.all(color: held ? palette.accent : palette.control),
-  );
-
-  Widget _row(ConsolePalette palette, StripElement row) => Builder(
-    builder: (anchor) => Semantics(
-      button: true,
-      label: 'Edit ${_label(row)} row',
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: () => _tools(anchor, row),
-        onVerticalDragStart: (_) => setState(() {
-          _held = row;
-          _travel = 0;
-        }),
-        onVerticalDragUpdate: (d) => setState(() => _travel += d.delta.dy),
-        onVerticalDragCancel: () => setState(() => _held = null),
-        onVerticalDragEnd: (_) {
-          final drop = _drop;
-          setState(() => _held = null);
-          if (drop != null) _place(row, drop.row, after: drop.after);
-        },
-        child: DecoratedBox(decoration: _outline(palette, row == _held)),
-      ),
-    ),
-  );
-
-  Widget _name(ConsolePalette palette) {
-    final index = widget.index;
-    final fixed = widget.channel.master;
-    final target = Builder(
-      builder: (anchor) => Semantics(
-        button: !fixed,
-        label: fixed
-            ? widget.channel.name
-            : 'Move, pin or remove ${widget.channel.name}',
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: fixed ? null : () => _channelTools(anchor),
-          child: fixed
-              ? const SizedBox.expand()
-              : DecoratedBox(
-                  decoration: _outline(palette, false),
-                  child: Align(
-                    alignment: Alignment.topRight,
-                    child: Icon(
-                      index == null ? Icons.push_pin : Icons.drag_indicator,
-                      size: AppDesign.iconSize,
-                      color: palette.text,
-                    ),
-                  ),
-                ),
         ),
       ),
     );
-    return index == null
-        ? target
-        : ReorderableDragStartListener(index: index, child: target);
   }
+}
+
+/// An edge to drag. Taps go to what is below it.
+class _Grip extends StatelessWidget {
+  final String label;
+  final MouseCursor cursor;
+  final Alignment alignment;
+  final bool flat;
+  final ValueChanged<PointerDownEvent> onPress;
+  const _Grip({
+    required this.label,
+    required this.cursor,
+    required this.alignment,
+    this.flat = false,
+    required this.onPress,
+  });
+
+  @override
+  Widget build(BuildContext context) => MouseRegion(
+    opaque: false,
+    hitTestBehavior: HitTestBehavior.translucent,
+    cursor: cursor,
+    child: Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: onPress,
+      child: IgnorePointer(
+        child: Semantics(
+          label: label,
+          child: Align(
+            alignment: alignment,
+            child: Container(
+              width: flat ? AppDesign.spaceXl : AppDesign.spaceXs,
+              height: flat ? AppDesign.keyEdgeBand : AppDesign.touchTarget,
+              margin: flat
+                  ? null
+                  : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+              decoration: BoxDecoration(
+                color: ConsolePalette.of(context).mutedText,
+                borderRadius: AppDesign.radius,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

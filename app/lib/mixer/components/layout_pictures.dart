@@ -5,23 +5,54 @@ import '../../ui/console.dart';
 import '../musician_layout.dart';
 import '../strip_layout.dart';
 
-/// Parts of a strip that can be shown or hidden, each with its own drawing.
+/// Parts of a strip that can be shown or hidden. A new one needs an entry
+/// here and a drawing below; the panel and its reasons follow from it.
 enum StripPart {
-  gain('Gain'),
-  eq('EQ'),
-  dynamics('Dynamics'),
-  pan('Pan'),
-  mute('Mute'),
-  solo('Solo'),
-  meter('Meter'),
-  scale('Fader scale'),
-  icon('Channel icon'),
-  number('Channel number'),
-  phantom('Phantom indicator'),
-  wrap('Two-line names');
+  gain('Gain', preview: StripPreview.gain),
+  eq('EQ', preview: StripPreview.eq),
+  dynamics('Dynamics', preview: StripPreview.dynamics),
+  pan('Pan', row: StripElement.pan),
+  mute('Mute', row: StripElement.mute),
+  solo('Solo', row: StripElement.solo),
+  meter('Meter', row: StripElement.meter),
+  scale('Scale'),
+  icon('Icon'),
+  number('Number'),
+  phantom('48V'),
+  wrap('2 lines');
 
   final String label;
-  const StripPart(this.label);
+  final StripElement? row;
+  final StripPreview? preview;
+  const StripPart(this.label, {this.row, this.preview});
+
+  bool shownIn(StripLayout layout) => switch (this) {
+    StripPart(:final preview?) =>
+      layout.shows(StripElement.processing) &&
+          layout.previews.contains(preview),
+    StripPart(:final row?) => layout.shows(row),
+    scale => layout.showScale,
+    icon => layout.showArtwork,
+    number => layout.showNumber,
+    phantom => layout.showPhantom,
+    _ => layout.wrapName,
+  };
+
+  StripLayout change(StripLayout layout, bool on) => switch (this) {
+    // The first part turns the row back on by itself.
+    StripPart(:final preview?)
+        when on && !layout.shows(StripElement.processing) =>
+      layout
+          .copyWith(previews: {preview})
+          .withVisibility(StripElement.processing, true),
+    StripPart(:final preview?) => layout.withPreview(preview, on),
+    StripPart(:final row?) => layout.withVisibility(row, on),
+    scale => layout.copyWith(showScale: on),
+    icon => layout.copyWith(showArtwork: on),
+    number => layout.copyWith(showNumber: on),
+    phantom => layout.copyWith(showPhantom: on),
+    _ => layout.copyWith(wrapName: on),
+  };
 }
 
 class StripPartPicture extends StatelessWidget {
@@ -257,20 +288,24 @@ class _StripPainter extends CustomPainter {
 class PagePicture extends StatelessWidget {
   final List<Color> channels;
   final MusicianLayout? arranged;
-  const PagePicture(this.channels, {super.key, this.arranged});
+
+  /// Colour of the main strip at the end. Without one it is not drawn.
+  final Color? main;
+  const PagePicture(this.channels, {super.key, this.arranged, this.main});
 
   @override
   Widget build(BuildContext context) => CustomPaint(
     size: Size.infinite,
-    painter: _PagePainter(channels, arranged, ConsolePalette.of(context)),
+    painter: _PagePainter(channels, arranged, main, ConsolePalette.of(context)),
   );
 }
 
 class _PagePainter extends CustomPainter {
   final List<Color> channels;
   final MusicianLayout? arranged;
+  final Color? main;
   final ConsolePalette p;
-  const _PagePainter(this.channels, this.arranged, this.p);
+  const _PagePainter(this.channels, this.arranged, this.main, this.p);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -296,22 +331,41 @@ class _PagePainter extends CustomPainter {
       }
       return;
     }
-    const most = 12;
+    const most = 12, least = 6;
     final shown = channels.take(most).toList();
-    final step = size.width / shown.length.clamp(6, most);
-    for (final (i, color) in shown.indexed) {
-      final x = i * step;
-      final foot = size.height * .18;
-      box(Rect.fromLTWH(x + 1, 0, step - 2, size.height - foot - 2), p.well);
+    final places = shown.length.clamp(least, most) + (main == null ? 0 : 1);
+    final step = size.width / places;
+    final foot = size.height * .18;
+    for (var i = 0; i < places; i++) {
+      final color = main != null && i == places - 1
+          ? main
+          : shown.elementAtOrNull(i);
+      final strip = Rect.fromLTWH(i * step + 1, 0, step - 2, size.height);
+      if (color == null) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(strip.deflate(.5), const Radius.circular(2)),
+          Paint()
+            ..color = p.line
+            ..style = PaintingStyle.stroke,
+        );
+        continue;
+      }
+      box(
+        Rect.fromLTWH(strip.left, 0, strip.width, size.height - foot - 2),
+        p.well,
+      );
       box(
         Rect.fromCenter(
-          center: Offset(x + step / 2, size.height * .45),
+          center: Offset(strip.center.dx, size.height * .45),
           width: step - 3,
           height: 4,
         ),
         p.knob,
       );
-      box(Rect.fromLTWH(x + 1, size.height - foot, step - 2, foot), color);
+      box(
+        Rect.fromLTWH(strip.left, size.height - foot, strip.width, foot),
+        color,
+      );
     }
   }
 
@@ -319,5 +373,6 @@ class _PagePainter extends CustomPainter {
   bool shouldRepaint(_PagePainter old) =>
       !listEquals(old.channels, channels) ||
       old.arranged != arranged ||
+      old.main != main ||
       old.p != p;
 }

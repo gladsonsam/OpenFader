@@ -1,0 +1,515 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../ui/console.dart';
+import '../controller.dart';
+import '../strip_layout.dart';
+
+/// What one pointer does from the moment it counts as a drag. Positions are
+/// global.
+class LayoutDrag {
+  final ValueChanged<Offset> move;
+
+  /// Called just before the change is kept.
+  final VoidCallback? drop;
+
+  /// Called last, whether the change was kept or put back.
+  final VoidCallback? end;
+
+  /// False for a drag that only scrolls.
+  final bool edits;
+  const LayoutDrag({
+    required this.move,
+    this.drop,
+    this.end,
+    this.edits = true,
+  });
+}
+
+/// A row that follows the pointer, on every strip of its type.
+typedef RowLift = ({StripKind kind, StripElement row, double top});
+
+/// A strip or tile that follows the pointer over the whole page.
+class LayoutGhost {
+  /// Which strip left its place for it.
+  final String slot;
+
+  /// In the coordinates of the page.
+  final Rect rect;
+  final Widget child;
+
+  /// On the way to its place after the drop.
+  final bool settling;
+  const LayoutGhost(this.slot, this.rect, this.child, {this.settling = false});
+}
+
+/// Every drag of an edit. One at a time: a second finger neither starts
+/// another one nor disturbs the first. The pointer is followed here and not in
+/// the strip or tile, which a drag can scroll away or rebuild.
+class LayoutGestures with WidgetsBindingObserver {
+  final MixerController controller;
+  LayoutGestures(this.controller);
+
+  LayoutEdit get _edit => controller.edit;
+
+  final row = ValueNotifier<RowLift?>(null);
+  final ghost = ValueNotifier<LayoutGhost?>(null);
+
+  /// How far the strips are drawn from where the scroll position puts them,
+  /// so the strip being sized stays under the pointer at either end.
+  final shift = ValueNotifier<double>(0);
+
+  int? _pointer;
+  LayoutDrag? _drag;
+
+  bool get dragging => _drag != null || _pinch != null;
+
+  void dispose() {
+    if (dragging) _edit.revert();
+    _finish();
+    for (final presses in _presses.values.toList()) {
+      presses();
+    }
+    _claim.dispose();
+    row.dispose();
+    ghost.dispose();
+    shift.dispose();
+  }
+
+  // --- one pointer ------------------------------------------------------------
+
+  final _presses = <int, VoidCallback>{};
+
+  /// Let [event] become a drag along [axis], or in any direction. Where touch
+  /// also scrolls, a [patient] drag begins in any direction once a finger has
+  /// rested, and before that only along [axis] if there is one.
+  void press(
+    BuildContext context,
+    PointerDownEvent event,
+    LayoutDrag? Function(Offset at) start, {
+    Axis? axis,
+    bool patient = false,
+  }) {
+    if (dragging || !_edit.active) return;
+    final settings = MediaQuery.maybeGestureSettingsOf(context);
+    final touch = event.kind != PointerDeviceKind.mouse;
+    void begin(Offset at) => _begin(event.pointer, at, start);
+    final recognizers = <GestureRecognizer>[
+      if (!(patient && touch && axis == null))
+        switch (axis) {
+          Axis.horizontal =>
+            _Horizontal()..onStart = (d) => begin(d.globalPosition),
+          Axis.vertical =>
+            _Vertical()..onStart = (d) => begin(d.globalPosition),
+          null => _Free()..onStart = (d) => begin(d.globalPosition),
+        },
+      if (patient && touch)
+        DelayedMultiDragGestureRecognizer(delay: _rest)
+          ..onStart = (at) {
+            unawaited(HapticFeedback.selectionClick());
+            begin(at);
+            return null;
+          },
+    ];
+    for (final recognizer in recognizers) {
+      recognizer
+        ..gestureSettings = settings
+        ..addPointer(event);
+    }
+    final previous = _presses[event.pointer];
+    _presses[event.pointer] = () {
+      previous?.call();
+      for (final recognizer in recognizers) {
+        recognizer.dispose();
+      }
+    };
+    if (previous == null) {
+      GestureBinding.instance.pointerRouter.addRoute(event.pointer, _route);
+    }
+  }
+
+  static const _rest = Duration(milliseconds: 300);
+
+  void _route(PointerEvent event) {
+    if (event.pointer == _pointer) {
+      switch (event) {
+        case PointerMoveEvent():
+          _drag?.move(event.position);
+        case PointerUpEvent():
+          _drag?.move(event.position);
+          _drag?.drop?.call();
+          _drag?.edits == false ? _finish() : _edit.release();
+        case PointerCancelEvent():
+          putBack();
+      }
+    }
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      GestureBinding.instance.pointerRouter.removeRoute(event.pointer, _route);
+      final release = _presses.remove(event.pointer);
+      // The recognizers still handle this event.
+      if (release != null) scheduleMicrotask(release);
+    }
+  }
+
+  void _begin(int pointer, Offset at, LayoutDrag? Function(Offset) start) {
+    if (dragging || !_edit.active || !_presses.containsKey(pointer)) return;
+    ghost.value = null;
+    final drag = start(at);
+    if (drag == null || drag.edits && !_edit.hold(_finish)) return;
+    _pointer = pointer;
+    _drag = drag;
+    _watch();
+    // Draws the strips once with what is held above the rest.
+    if (drag.edits) _edit.attempt();
+    drag.move(at);
+  }
+
+  /// End the drag as if it never began.
+  void putBack() {
+    if (_drag?.edits == false) {
+      _finish();
+    } else {
+      _edit.revert();
+    }
+  }
+
+  void _watch() {
+    WidgetsBinding.instance.addObserver(this);
+    HardwareKeyboard.instance.addHandler(_key);
+  }
+
+  void _finish() {
+    final drag = _drag;
+    if (!dragging) return;
+    _drag = null;
+    _pointer = null;
+    _pinch = null;
+    WidgetsBinding.instance.removeObserver(this);
+    HardwareKeyboard.instance.removeHandler(_key);
+    row.value = null;
+    shift.value = 0;
+    drag?.end?.call();
+  }
+
+  bool _key(KeyEvent event) {
+    if (event.logicalKey != LogicalKeyboardKey.escape) return false;
+    if (event is KeyDownEvent) putBack();
+    return true;
+  }
+
+  @override
+  void didChangeMetrics() => putBack();
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) putBack();
+  }
+
+  // --- two fingers --------------------------------------------------------------
+
+  /// Starts a change of width around a global position, and returns what
+  /// applies a scale and the new position.
+  void Function(double scale, Offset at)? Function(Offset at)? onPinch;
+
+  /// Stops a scroll that the first finger already began.
+  VoidCallback? stopScroll;
+
+  final _fingers = <int, Offset>{};
+  final _claim = _Claim();
+  ({double spread, void Function(double, Offset) apply})? _pinch;
+
+  static const _leastSpread = AppDesign.touchTarget;
+
+  void finger(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.touch || !_edit.active) return;
+    _fingers[event.pointer] = event.position;
+    GestureBinding.instance.pointerRouter.addRoute(event.pointer, _follow);
+    _claim.addPointer(event);
+    if (_fingers.length != 2 || dragging) return;
+    _claim.take();
+    _startPinch(_middle, _spread);
+  }
+
+  Offset get _middle => _fingers.values.reduce((a, b) => a + b) / 2;
+  double get _spread => math.max(
+    _leastSpread,
+    (_fingers.values.first - _fingers.values.last).distance,
+  );
+
+  void _startPinch(Offset at, double spread) {
+    ghost.value = null;
+    stopScroll?.call();
+    final apply = onPinch?.call(at);
+    if (apply == null || !_edit.hold(_finish)) return;
+    _pinch = (spread: spread, apply: apply);
+    _watch();
+  }
+
+  void _follow(PointerEvent event) {
+    final pinch = _pinch;
+    if (event is PointerMoveEvent) {
+      _fingers[event.pointer] = event.position;
+      if (pinch != null && _fingers.length == 2) {
+        pinch.apply(_spread / pinch.spread, _middle);
+      }
+    } else if (event is PointerUpEvent || event is PointerCancelEvent) {
+      GestureBinding.instance.pointerRouter.removeRoute(event.pointer, _follow);
+      _fingers.remove(event.pointer);
+      if (pinch != null) {
+        event is PointerUpEvent ? _edit.release() : _edit.revert();
+      }
+    }
+  }
+
+  static const _leastScale = .04;
+
+  void trackpad(PointerPanZoomUpdateEvent event) {
+    if (!_edit.active) return;
+    if (!dragging && (event.scale - 1).abs() > _leastScale) {
+      _startPinch(event.position, 1);
+    }
+    if (_drag == null) _pinch?.apply(event.scale, event.position);
+  }
+
+  void trackpadEnd(PointerPanZoomEndEvent event) {
+    if (_pinch != null) _edit.release();
+  }
+}
+
+/// A mouse click may move this far and still be a click.
+const _mouseSlop = 6.0;
+
+bool _far(double moved, PointerDeviceKind kind, double? slop) =>
+    moved.abs() >
+    (kind == PointerDeviceKind.mouse ? _mouseSlop : slop ?? kTouchSlop);
+
+class _Horizontal extends HorizontalDragGestureRecognizer {
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind kind,
+    double? slop,
+  ) => _far(globalDistanceMoved, kind, slop);
+}
+
+class _Vertical extends VerticalDragGestureRecognizer {
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind kind,
+    double? slop,
+  ) => _far(globalDistanceMoved, kind, slop);
+}
+
+class _Free extends PanGestureRecognizer {
+  @override
+  bool hasSufficientGlobalDistanceToAccept(
+    PointerDeviceKind kind,
+    double? slop,
+  ) => _far(globalDistanceMoved, kind, slop);
+}
+
+/// Waits beside the other recognizers and takes both fingers of a pinch from
+/// them, so neither ends as a tap or a drag.
+class _Claim extends OneSequenceGestureRecognizer {
+  void take() => resolve(GestureDisposition.accepted);
+
+  @override
+  void handleEvent(PointerEvent event) =>
+      stopTrackingIfPointerNoLongerDown(event);
+
+  @override
+  void didStopTrackingLastPointer(int pointer) =>
+      resolve(GestureDisposition.rejected);
+
+  @override
+  String get debugDescription => 'pinch';
+}
+
+/// A row in its place on a strip being edited. It slides when the order
+/// changes, and follows the pointer while it is the one held.
+class EditRowSlot extends StatelessWidget {
+  final LayoutGestures gestures;
+  final StripKind kind;
+  final StripElement row;
+  final Rect rect;
+
+  /// How far [child] reaches above its row.
+  final double lead;
+  final Widget child;
+  const EditRowSlot({
+    super.key,
+    required this.gestures,
+    required this.kind,
+    required this.row,
+    required this.rect,
+    this.lead = 0,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder<RowLift?>(
+    valueListenable: gestures.row,
+    child: child,
+    builder: (context, lift, child) {
+      final held = lift?.kind == kind && lift?.row == row;
+      // A size follows the pointer at once; only a new order slides.
+      final still =
+          held ||
+          lift == null && gestures.dragging ||
+          MediaQuery.disableAnimationsOf(context);
+      return AnimatedPositioned(
+        duration: still ? Duration.zero : ConsoleMotion.page,
+        curve: Curves.easeOutCubic,
+        left: rect.left,
+        width: rect.width,
+        top: (held ? lift!.top : rect.top) - lead,
+        height: rect.height + lead,
+        child: child!,
+      );
+    },
+  );
+}
+
+/// A strip in the list. It slides to a new place when the order changes.
+class EditStripSlot extends StatefulWidget {
+  final int index;
+  final double width;
+  final Widget child;
+  const EditStripSlot({
+    super.key,
+    required this.index,
+    required this.width,
+    required this.child,
+  });
+
+  @override
+  State<EditStripSlot> createState() => _EditStripSlotState();
+}
+
+class _EditStripSlotState extends State<EditStripSlot>
+    with SingleTickerProviderStateMixin {
+  late final _slide = AnimationController(
+    vsync: this,
+    duration: ConsoleMotion.page,
+    value: 1,
+  );
+  double _from = 0;
+
+  double get _offset =>
+      _from * (1 - Curves.easeOutCubic.transform(_slide.value));
+
+  @override
+  void didUpdateWidget(EditStripSlot old) {
+    super.didUpdateWidget(old);
+    if (old.index == widget.index || MediaQuery.disableAnimationsOf(context)) {
+      return;
+    }
+    _from = _offset + (old.index - widget.index) * widget.width;
+    _slide.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _slide.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _slide,
+    child: widget.child,
+    builder: (context, child) =>
+        Transform.translate(offset: Offset(_offset, 0), child: child),
+  );
+}
+
+/// Where a held strip will land.
+class EmptySlot extends StatelessWidget {
+  const EmptySlot({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.all(AppDesign.spaceXs),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.accent.withValues(alpha: .08),
+          borderRadius: AppDesign.radius,
+          border: Border.all(color: palette.accent.withValues(alpha: .5)),
+        ),
+      ),
+    );
+  }
+}
+
+/// Raised above the page while it is held.
+class LiftedCard extends StatelessWidget {
+  final Widget child;
+  final bool raised;
+  const LiftedCard({super.key, required this.child, this.raised = true});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return AnimatedScale(
+      scale: raised ? 1.03 : 1,
+      duration: ConsoleMotion.press,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.panel,
+          borderRadius: AppDesign.radius,
+          boxShadow: raised ? kElevationToShadow[8] : null,
+        ),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: AppDesign.radius,
+            border: Border.all(color: palette.accent, width: raised ? 2 : 1),
+          ),
+          child: child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Draws the strip or tile that is under the pointer.
+class LayoutGhostLayer extends StatelessWidget {
+  final LayoutGestures gestures;
+  const LayoutGhostLayer(this.gestures, {super.key});
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+    child: ExcludeSemantics(
+      child: ValueListenableBuilder<LayoutGhost?>(
+        valueListenable: gestures.ghost,
+        builder: (context, ghost, _) => Stack(
+          children: [
+            if (ghost != null)
+              AnimatedPositioned.fromRect(
+                rect: ghost.rect,
+                duration: ghost.settling ? ConsoleMotion.page : Duration.zero,
+                curve: Curves.easeOutCubic,
+                onEnd: () {
+                  if (gestures.ghost.value?.settling == true) {
+                    gestures.ghost.value = null;
+                  }
+                },
+                child: LiftedCard(
+                  raised: !ghost.settling,
+                  child: ClipRRect(
+                    borderRadius: AppDesign.radius,
+                    child: ghost.child,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
+}

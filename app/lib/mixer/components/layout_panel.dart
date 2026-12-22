@@ -1,3 +1,6 @@
+import 'dart:math' as math;
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -9,6 +12,7 @@ import '../mixer_layers.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'arrange_musician.dart';
+import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
 
@@ -137,11 +141,17 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
 /// form for a narrow window, where a tab opens and closes it.
 class LayoutPanel extends StatelessWidget {
   final MixerController controller;
+  final LayoutGestures gestures;
+
+  /// Begins to carry a channel from the panel to the strips.
+  final LayoutDrag? Function(MixerChannel channel, Offset at) onCarry;
   final bool overlay;
   final double? height;
   const LayoutPanel({
     super.key,
     required this.controller,
+    required this.gestures,
+    required this.onCarry,
     this.overlay = false,
     this.height,
   });
@@ -163,7 +173,7 @@ class LayoutPanel extends StatelessWidget {
                 label: option.label,
                 height: AppDesign.controlHeight,
                 caption: option.label,
-                on: option == tab,
+                selected: option == tab,
                 onTap: () =>
                     edit.open(overlay && option == tab ? null : option),
                 child: Icon(switch (option) {
@@ -192,9 +202,9 @@ class LayoutPanel extends StatelessWidget {
               ),
               child: switch (tab) {
                 EditTab.strips => _StripsTab(controller),
-                EditTab.channels => _ChannelsTab(controller),
-                EditTab.pages => _PagesTab(controller),
-                EditTab.sidebar => _SidebarTab(controller),
+                EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
+                EditTab.pages => _PagesTab(controller, gestures),
+                EditTab.sidebar => _SidebarTab(controller, gestures),
               },
             ),
           );
@@ -215,11 +225,13 @@ class LayoutPanel extends StatelessWidget {
   }
 }
 
-/// A picture to tap. Lit while [on], dimmed while off, and plain when it is
-/// only an action. [label] is spoken and shown on hold.
+/// A picture to tap. The accent marks the one choice of a group that is
+/// [selected]. A part that can be [on] or off is plain while on; off, it is
+/// dimmed and struck through. [label] is spoken, and shown on hold.
 class _Tile extends StatelessWidget {
   final String label;
   final Widget child;
+  final bool selected;
   final bool? on;
   final String? caption;
   final String? reason;
@@ -231,6 +243,7 @@ class _Tile extends StatelessWidget {
     required this.label,
     required this.child,
     required this.onTap,
+    this.selected = false,
     this.on,
     this.caption,
     this.reason,
@@ -242,74 +255,57 @@ class _Tile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
-    final lit = on ?? false;
     final enabled = onTap != null && reason == null;
     final name = reason == null ? label : '$label. $reason';
-    final color = lit ? p.accent : p.text;
+    final off = on == false;
+    final color = selected ? p.accent : p.text;
     return Semantics(
       button: true,
       excludeSemantics: true,
       enabled: enabled,
+      selected: selected,
       toggled: on,
       label: name,
       onTap: enabled ? onTap : null,
       child: Tooltip(
         message: name,
         child: Material(
-          color: lit ? p.processingSelected : p.panel,
+          color: selected
+              ? p.processingSelected
+              : off || !enabled
+              ? Colors.transparent
+              : p.keyFill,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(
             borderRadius: AppDesign.actionCorners,
             side: BorderSide(
-              color: lit ? p.accent : p.line,
-              width: lit ? 1.5 : 1,
+              color: selected ? p.accent : p.keyBorder,
+              width: selected ? 1.5 : 1,
             ),
           ),
           child: InkWell(
             onTap: enabled ? onTap : null,
             child: SizedBox(
               height: height,
-              child: Opacity(
-                opacity: !enabled
-                    ? .25
-                    : on == false
-                    ? .5
-                    : 1,
-                child: Column(
-                  children: [
-                    Expanded(
-                      child: Padding(
-                        padding: padding,
-                        child: IconTheme.merge(
-                          data: IconThemeData(color: color),
-                          child: Center(child: child),
-                        ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Opacity(
+                      opacity: !enabled || off ? .4 : 1,
+                      child: _face(p, color),
+                    ),
+                  ),
+                  if (off && enabled)
+                    Positioned(
+                      top: AppDesign.spaceXs / 2,
+                      right: AppDesign.spaceXs / 2,
+                      child: Icon(
+                        Icons.visibility_off,
+                        size: AppDesign.caption,
+                        color: p.mutedText,
                       ),
                     ),
-                    if (caption case final caption?)
-                      Container(
-                        width: double.infinity,
-                        color: foot,
-                        padding: const EdgeInsets.fromLTRB(
-                          AppDesign.spaceXs,
-                          1,
-                          AppDesign.spaceXs,
-                          AppDesign.spaceXs,
-                        ),
-                        child: Text(
-                          caption,
-                          maxLines: 1,
-                          textAlign: TextAlign.center,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppDesign.type(
-                            AppDesign.caption,
-                            weight: FontWeight.w600,
-                            color: foot == null ? color : p.inkOn(foot!),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
+                ],
               ),
             ),
           ),
@@ -317,6 +313,56 @@ class _Tile extends StatelessWidget {
       ),
     );
   }
+
+  Widget _face(ConsolePalette p, Color color) => Column(
+    children: [
+      Expanded(
+        child: Padding(
+          padding: padding,
+          child: IconTheme.merge(
+            data: IconThemeData(color: color),
+            child: Center(child: child),
+          ),
+        ),
+      ),
+      if (caption case final caption?)
+        Container(
+          width: double.infinity,
+          color: foot,
+          padding: const EdgeInsets.fromLTRB(
+            AppDesign.spaceXs,
+            1,
+            AppDesign.spaceXs,
+            AppDesign.spaceXs,
+          ),
+          child: Text(
+            caption,
+            maxLines: 1,
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+            style: AppDesign.type(
+              AppDesign.caption,
+              weight: FontWeight.w600,
+              color: foot == null ? color : p.inkOn(foot!),
+            ),
+          ),
+        ),
+    ],
+  );
+}
+
+const _tileGap = AppDesign.spaceSm;
+
+/// How many tiles of at least [least] points fit in a row, and their width.
+(int, double) _columns(double width, double least) {
+  final columns = ((width + _tileGap) / (least + _tileGap)).floor().clamp(
+    1,
+    99,
+  );
+  return (
+    columns,
+    ((width - _tileGap * (columns - 1)) / columns).floorToDouble(),
+  );
 }
 
 /// Equal tiles, as many in a row as fit at [least] points each.
@@ -328,21 +374,176 @@ class _Tiles extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      const gap = AppDesign.spaceSm;
-      final columns = ((box.maxWidth + gap) / (least + gap)).floor().clamp(
-        1,
-        99,
-      );
-      final width = (box.maxWidth - gap * (columns - 1)) / columns;
+      final (_, width) = _columns(box.maxWidth, least);
       return Wrap(
-        spacing: gap,
-        runSpacing: gap,
+        spacing: _tileGap,
+        runSpacing: _tileGap,
         children: [
-          for (final child in children)
-            SizedBox(width: width.floorToDouble(), child: child),
+          for (final child in children) SizedBox(width: width, child: child),
         ],
       );
     },
+  );
+}
+
+/// Equal tiles to drag into another order. The others make room at once.
+class _SortTiles extends StatefulWidget {
+  final LayoutGestures gestures;
+  final double least, height;
+  final List<String> keys;
+  final Widget Function(String key) tile;
+
+  /// Puts a tile at a place in the order from before the drag.
+  final void Function(String key, int to) place;
+
+  /// Stays behind the others.
+  final Widget? last;
+  const _SortTiles({
+    required this.gestures,
+    required this.least,
+    required this.height,
+    required this.keys,
+    required this.tile,
+    required this.place,
+    this.last,
+  });
+
+  @override
+  State<_SortTiles> createState() => _SortTilesState();
+}
+
+class _SortTilesState extends State<_SortTiles> {
+  String? _held;
+  Offset _at = Offset.zero;
+  int _across = 1;
+  double _width = 0;
+
+  Offset _place(int index) => Offset(
+    index % _across * (_width + _tileGap),
+    index ~/ _across * (widget.height + _tileGap),
+  );
+
+  LayoutDrag? _lift(String key, Offset at) {
+    final box = context.findRenderObject() as RenderBox;
+    final from = widget.keys.indexOf(key);
+    final last = widget.keys.length - 1;
+    final grab = box.globalToLocal(at) - _place(from);
+    final edit = widget.gestures.controller.edit;
+    var to = from;
+    late final EdgeDraggingAutoScroller scroll;
+    var pointer = at;
+    void move(Offset now) {
+      if (!mounted) return;
+      pointer = now;
+      setState(() => _at = box.globalToLocal(now) - grab);
+      final column = ((_at.dx + _width / 2) / (_width + _tileGap)).floor();
+      final row = ((_at.dy + widget.height / 2) / (widget.height + _tileGap))
+          .floor()
+          .clamp(0, last ~/ _across);
+      final next = (row * _across + column.clamp(0, _across - 1)).clamp(
+        0,
+        last,
+      );
+      if (next != to) {
+        to = next;
+        edit.attempt(next == from ? null : () => widget.place(key, next));
+      }
+      scroll.startAutoScrollIfNecessary(
+        box.localToGlobal(_at) & Size(_width, widget.height),
+      );
+    }
+
+    scroll = EdgeDraggingAutoScroller(
+      Scrollable.of(context),
+      velocityScalar: 20,
+      onScrollViewScrolled: () {
+        if (_held != null) move(pointer);
+      },
+    );
+    _held = key;
+    return LayoutDrag(
+      move: move,
+      end: () {
+        scroll.stopAutoScroll();
+        if (mounted) setState(() => _held = null);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final (across, width) = _columns(box.maxWidth, widget.least);
+      _across = across;
+      _width = width;
+      final count = widget.keys.length + (widget.last == null ? 0 : 1);
+      final rows = (count / _across).ceil();
+      final still = MediaQuery.disableAnimationsOf(context);
+      Widget slot(int index, String key) {
+        final held = key == _held;
+        final at = held ? _at : _place(index);
+        return AnimatedPositioned(
+          key: ValueKey(key),
+          duration: held || still ? Duration.zero : ConsoleMotion.page,
+          curve: Curves.easeOutCubic,
+          left: at.dx,
+          top: at.dy,
+          width: _width,
+          height: widget.height,
+          child: Listener(
+            onPointerDown: (event) => widget.gestures.press(
+              context,
+              event,
+              (at) => _lift(key, at),
+              // One column sorts up and down, which is also how it scrolls.
+              axis: event.kind == PointerDeviceKind.mouse || _across == 1
+                  ? null
+                  : Axis.horizontal,
+              patient: true,
+            ),
+            child: held
+                ? LiftedCard(child: widget.tile(key))
+                : widget.tile(key),
+          ),
+        );
+      }
+
+      return SizedBox(
+        height: math.max(0, rows * (widget.height + _tileGap) - _tileGap),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final (index, key) in widget.keys.indexed)
+              if (key != _held) slot(index, key),
+            if (widget.last case final last?)
+              Positioned(
+                left: _place(count - 1).dx,
+                top: _place(count - 1).dy,
+                width: _width,
+                height: widget.height,
+                child: last,
+              ),
+            if (widget.keys.indexOf(_held ?? '') case final index
+                when index >= 0)
+              slot(index, _held!),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// A channel under the pointer while it is over the panel.
+class CarriedTile extends StatelessWidget {
+  final MixerChannel channel;
+  final bool removes;
+  const CarriedTile(this.channel, {super.key, this.removes = false});
+
+  @override
+  Widget build(BuildContext context) => _ChannelTile(
+    channel,
+    icon: removes ? Icons.visibility_off_outlined : null,
+    onTap: () {},
   );
 }
 
@@ -385,25 +586,54 @@ class _ChannelTile extends StatelessWidget {
   );
 }
 
-/// Icon buttons in one row, spread over the width.
-class _Actions extends StatelessWidget {
-  final List<Widget> children;
-  const _Actions(this.children);
+/// A name for what follows, with actions on it at the end.
+class _Heading extends StatelessWidget {
+  final String label;
+  final List<Widget> actions;
+  const _Heading(this.label, {this.actions = const []});
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
+  Widget build(BuildContext context) => SizedBox(
+    height: actions.isEmpty ? AppDesign.space2xl : AppDesign.touchTarget,
     child: Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-      children: children,
+      children: [
+        Expanded(
+          child: ConsoleText(
+            label,
+            tone: ConsoleTextTone.muted,
+            weight: FontWeight.w600,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        ...actions,
+      ],
     ),
   );
+}
+
+/// Buttons that belong together, joined in one frame.
+class _Bar extends StatelessWidget {
+  final List<Widget> children;
+  const _Bar({required this.children});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: p.keyFill,
+        borderRadius: AppDesign.actionCorners,
+        border: Border.all(color: p.keyBorder),
+      ),
+      child: Row(children: children),
+    );
+  }
 }
 
 Widget _action(String label, IconData icon, VoidCallback? onTap) =>
     ConsoleIconButton(
       label: label,
-      filled: true,
       onPressed: onTap,
       child: Opacity(
         opacity: onTap == null ? .3 : 1,
@@ -411,4 +641,4 @@ Widget _action(String label, IconData icon, VoidCallback? onTap) =>
       ),
     );
 
-const _gap = SizedBox(height: AppDesign.spaceLg);
+const _gap = SizedBox(height: AppDesign.spaceMd);

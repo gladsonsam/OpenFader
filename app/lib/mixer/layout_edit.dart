@@ -25,7 +25,6 @@ class LayoutEdit {
   int _at = 0;
   String? _scope;
   bool _active = false;
-  Object? _merge;
   static const _limit = 200;
 
   ({List<_EditState> states, int at, String page})? _start;
@@ -38,12 +37,66 @@ class LayoutEdit {
   StripKind? kind;
 
   bool get active => _active;
-  bool get canUndo => _active && _at > 0;
-  bool get canRedo => _active && _at + 1 < _states.length;
+  bool get canUndo => _active && (holding || _at > 0);
+  bool get canRedo => _active && !holding && _at + 1 < _states.length;
   MixerSetup? get _draft => _active ? _states[_at].setup : null;
 
   MixerSetup get _setup => _states[_at].setup;
   MixerLayer get page => _mixer.activeLayer;
+
+  ({List<_EditState> states, int at, VoidCallback ended})? _held;
+  bool _trying = false;
+
+  /// Whether a drag is changing the layout now.
+  bool get holding => _held != null;
+
+  /// Begin a drag. Until [release] or [revert], only [attempt] can change the
+  /// layout, and all of it is one step. [ended] is called however it ends.
+  bool hold(VoidCallback ended) {
+    if (!_active || holding) return false;
+    _held = (states: _states, at: _at, ended: ended);
+    return true;
+  }
+
+  /// Show [change] as made to the layout from before the drag. Without one,
+  /// show that layout.
+  void attempt([VoidCallback? change]) {
+    final held = _held;
+    if (held == null) return;
+    _states = held.states;
+    _at = held.at;
+    _trying = true;
+    change?.call();
+    _trying = false;
+    _mixer._layersChanged();
+  }
+
+  /// Keep what the last attempt shows.
+  void release() {
+    final held = _held;
+    if (held == null) return;
+    if (_setup.encode() == held.states[held.at].setup.encode()) {
+      _states = held.states;
+      _at = held.at;
+    }
+    _endHold();
+  }
+
+  /// Put the layout back as it was before the drag.
+  void revert() {
+    final held = _held;
+    if (held == null) return;
+    _states = held.states;
+    _at = held.at;
+    _endHold();
+  }
+
+  void _endHold() {
+    final held = _held;
+    _held = null;
+    held?.ended();
+    if (held != null) _mixer._layersChanged();
+  }
 
   /// Without a tab a narrow window starts with only the strips.
   void begin([EditTab? open]) {
@@ -62,7 +115,6 @@ class LayoutEdit {
     _scope = scope;
     _start = (states: _states, at: _at, page: _mixer.selectionKey);
     tab = open;
-    _merge = null;
     _active = true;
     _mixer._layersChanged();
   }
@@ -79,6 +131,7 @@ class LayoutEdit {
   }
 
   Future<void> done() async {
+    release();
     if (!_active) return;
     final start = _start!;
     if (!identical(_setup, start.states[start.at].setup)) {
@@ -90,6 +143,7 @@ class LayoutEdit {
   }
 
   void cancel() {
+    revert();
     final start = _start;
     if (!_active || start == null) return;
     _states = start.states;
@@ -101,10 +155,13 @@ class LayoutEdit {
   }
 
   void _clear() {
+    final held = _held;
+    _held = null;
     _states = const [];
     _at = 0;
     _start = null;
     _active = false;
+    held?.ended();
   }
 
   /// Another mixer has its own pages. Leave the edit instead of applying it.
@@ -115,29 +172,24 @@ class LayoutEdit {
     }
   }
 
-  /// Changes with the same [merge] in a row are one step, such as one drag.
-  void _apply(MixerSetup next, {Object? merge, String? page}) {
-    if (!_active) return;
+  void _apply(MixerSetup next, {String? page}) {
+    if (!_active || holding && !_trying) return;
     final from = _mixer.selectionKey;
-    final state = (setup: next, from: from, page: page ?? from);
-    final joined = merge != null && merge == _merge && _at > 0;
-    _merge = merge;
-    final states = [..._states.take(joined ? _at : _at + 1), state];
+    final held = _held;
+    final before = (held?.states ?? _states).take((held?.at ?? _at) + 1);
+    final states = [...before, (setup: next, from: from, page: page ?? from)];
     if (states.length > _limit) states.removeAt(0);
     _states = states;
     _at = states.length - 1;
     if (page != null) _show(page);
-    _mixer._layersChanged();
+    if (!_trying) _mixer._layersChanged();
   }
-
-  /// Ends a drag, so the next one is its own step.
-  void endStep() => _merge = null;
 
   void undo() {
     if (!canUndo) return;
+    if (holding) return revert();
     final page = _states[_at].from;
     _at--;
-    _merge = null;
     _show(page);
     _mixer._layersChanged();
   }
@@ -145,7 +197,6 @@ class LayoutEdit {
   void redo() {
     if (!canRedo) return;
     _at++;
-    _merge = null;
     _show(_states[_at].page);
     _mixer._layersChanged();
   }
@@ -170,16 +221,13 @@ class LayoutEdit {
   /// Whether the chosen types do not all look the same now.
   bool get mixed => _kinds.any((kind) => _mixer.stripLayout(kind) != layout);
 
-  void strips(StripLayout Function(StripLayout) change, {Object? merge}) {
+  void strips(StripLayout Function(StripLayout) change) {
     final changed = {
       for (final kind in _kinds) kind: change(_mixer.stripLayout(kind)),
     };
     final page = this.page;
     if (pageOnly) {
-      _putPage(
-        page.copyWith(strips: {...page.strips, ...changed}),
-        merge: merge,
-      );
+      _putPage(page.copyWith(strips: {...page.strips, ...changed}));
       return;
     }
     _putPage(
@@ -188,7 +236,6 @@ class LayoutEdit {
           ..removeWhere((kind, _) => changed.containsKey(kind)),
       ),
       from: _setup.copyWith(strips: {..._setup.strips, ...changed}),
-      merge: merge,
     );
   }
 
@@ -210,29 +257,49 @@ class LayoutEdit {
   void clearPageStrips() => _putPage(page.copyWith(strips: const {}, width: 0));
 
   /// Width in points. 0 is automatic.
-  void setWidth(int width, {Object? merge}) {
+  void setWidth(int width) {
     if (pageOnly) {
-      _putPage(page.copyWith(width: width), merge: merge);
+      _putPage(page.copyWith(width: width));
     } else {
       final scope = _mixer.mixerScope;
       _putPage(
         page.copyWith(width: 0),
         from: _setup.withSurface(scope, _mixer.surface.copyWith(width: width)),
-        merge: merge,
       );
     }
   }
 
   void automaticSizes() {
-    setWidth(0, merge: 'sizes');
-    strips(
-      (layout) => layout.copyWith(
-        sizes: const {},
-        faderWeight: StripLayout.defaultFaderWeight,
+    if (!hold(() {})) return;
+    attempt(() {
+      setWidth(0);
+      strips(
+        (layout) => layout.copyWith(
+          sizes: const {},
+          faderWeight: StripLayout.defaultFaderWeight,
+        ),
+      );
+    });
+    release();
+  }
+
+  /// Whether [channel] has anything to show in [row].
+  bool hasRow(MixerChannel channel, StripElement row) {
+    final kind = _mixer.stripKind(channel);
+    final ch = channel.channel;
+    if (kind == StripKind.main || ch == null) {
+      return _rowReason(row, kind) == null;
+    }
+    final store = _mixer.store;
+    return switch (row) {
+      StripElement.processing => StripPreview.values.any(
+        (part) => _offersPreview(part, kind, ch),
       ),
-      merge: 'sizes',
-    );
-    endStep();
+      StripElement.pan => store.stripOffers(ch, 'pan'),
+      StripElement.mute => store.stripOffers(ch, 'mute'),
+      StripElement.solo => store.stripOffers(ch, 'solo'),
+      _ => true,
+    };
   }
 
   /// Why this mixer cannot show [row] on the chosen strips.
@@ -291,25 +358,25 @@ class LayoutEdit {
     };
   }
 
-  String? _previewReason(StripPreview part, StripKind kind) {
+  String? _previewReason(StripPreview part, StripKind kind) =>
+      _reason(kind, (ch) => _offersPreview(part, kind, ch));
+
+  bool _offersPreview(StripPreview part, StripKind kind, int ch) {
     final store = _mixer.store;
-    bool processor(int ch, ChannelTab tab) => kind == StripKind.main
+    bool processor(ChannelTab tab) => kind == StripKind.main
         ? _mixer.hasProcessor(_mixer.master, tab)
         : store.stripHasProcessor(ch, tab);
-    return _reason(
-      kind,
-      (ch) => switch (part) {
-        StripPreview.gain => store.stripOffers(ch, 'gain'),
-        StripPreview.eq => processor(ch, ChannelTab.eq),
-        StripPreview.dynamics =>
-          processor(ch, ChannelTab.gate) || processor(ch, ChannelTab.comp),
-      },
-    );
+    return switch (part) {
+      StripPreview.gain => store.stripOffers(ch, 'gain'),
+      StripPreview.eq => processor(ChannelTab.eq),
+      StripPreview.dynamics =>
+        processor(ChannelTab.gate) || processor(ChannelTab.comp),
+    };
   }
 
   // --- pages ----------------------------------------------------------------
 
-  void _putPage(MixerLayer next, {MixerSetup? from, Object? merge}) {
+  void _putPage(MixerLayer next, {MixerSetup? from}) {
     final setup = from ?? _setup;
     // A built-in page without changes needs no entry.
     final plain =
@@ -318,10 +385,7 @@ class LayoutEdit {
         next.width == 0 &&
         next.strips.isEmpty &&
         !_renamed(next);
-    _apply(
-      plain ? setup.withoutPage(next) : setup.withPage(next),
-      merge: merge,
-    );
+    _apply(plain ? setup.withoutPage(next) : setup.withPage(next));
   }
 
   bool _renamed(MixerLayer page) => _mixer.store.banks.any(
@@ -359,14 +423,30 @@ class LayoutEdit {
     _putKeys(on ? [...keys, ...group] : keys);
   }
 
-  void showAllChannels(bool on) => _putKeys(
-    on
-        ? {
-            ...pageKeys,
-            for (final row in _mixer.layerChannels) row.key,
-          }.toList()
-        : const [],
-  );
+  /// Show or hide every one of [channels].
+  void showChannels(Iterable<String> channels, bool on) {
+    final group = {for (final key in channels) ..._withPeer(key)};
+    final keys = pageKeys;
+    _putKeys(
+      on
+          ? {...keys, ...group}.toList()
+          : ([...keys]..removeWhere(group.contains)),
+    );
+  }
+
+  /// Put [key] at [index] among the channels on screen, or take it off the
+  /// page without one.
+  void placeChannel(List<String> visible, String key, int? index) {
+    if (index == null) return showChannel(key, false);
+    final from = visible.indexOf(key);
+    if (from >= 0) return moveChannel(visible, from, index);
+    final group = _withPeer(key);
+    final keys = [...pageKeys]..removeWhere(group.contains);
+    final next = visible.elementAtOrNull(index);
+    // Linked channels stay together, so go before the first of the pair.
+    final at = next == null ? -1 : keys.indexWhere(_withPeer(next).contains);
+    _putKeys(keys..insertAll(at < 0 ? keys.length : at, group));
+  }
 
   /// Move a channel among the ones on screen. Linked channels move together,
   /// and channels this mixer does not show keep their place.
@@ -445,21 +525,22 @@ class LayoutEdit {
     if (!page.builtIn) _apply(_setup.withoutPage(page), page: 'view:all');
   }
 
-  void movePage(int delta) {
-    final own = _ownPages;
-    final index = own.indexWhere((other) => other == page);
-    final other = index < 0 ? null : own.elementAtOrNull(index + delta);
-    if (other == null || index + delta < 0) return;
-    final pages = [..._setup.pages];
-    final a = pages.indexOf(page), b = pages.indexOf(other);
-    pages[a] = other;
-    pages[b] = page;
-    _apply(_setup.copyWith(pages: pages));
+  /// Put a page at [index] in the order of the sidebar.
+  void placePage(String key, int index) {
+    final order = [for (final page in _mixer.pages) page.key];
+    if (!order.remove(key)) return;
+    order.insert(index.clamp(0, order.length), key);
+    surface(_mixer.surface.copyWith(pageOrder: order));
   }
 
-  bool canMovePage(int delta) {
-    final index = _ownPages.indexWhere((other) => other == page);
-    return index >= 0 && index + delta >= 0 && index + delta < _ownPages.length;
+  int get _pageIndex =>
+      _mixer.pages.indexWhere((page) => page.key == _mixer.selectionKey);
+  bool canMovePage(int delta) =>
+      _pageIndex >= 0 &&
+      _pageIndex + delta >= 0 &&
+      _pageIndex + delta < _mixer.pages.length;
+  void movePage(int delta) {
+    if (canMovePage(delta)) placePage(_mixer.selectionKey, _pageIndex + delta);
   }
 
   /// Show an own page on every mixer, or on this one only.

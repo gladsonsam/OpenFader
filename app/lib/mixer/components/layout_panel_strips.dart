@@ -13,60 +13,11 @@ class _StripsTab extends StatelessWidget {
     ('Phone', StripLayout.phone),
   ];
 
-  bool _shows(StripLayout layout, StripPart part) => switch (part) {
-    StripPart.gain => _preview(layout, StripPreview.gain),
-    StripPart.eq => _preview(layout, StripPreview.eq),
-    StripPart.dynamics => _preview(layout, StripPreview.dynamics),
-    StripPart.pan => layout.shows(StripElement.pan),
-    StripPart.mute => layout.shows(StripElement.mute),
-    StripPart.solo => layout.shows(StripElement.solo),
-    StripPart.meter => layout.shows(StripElement.meter),
-    StripPart.scale => layout.showScale,
-    StripPart.icon => layout.showArtwork,
-    StripPart.number => layout.showNumber,
-    StripPart.phantom => layout.showPhantom,
-    StripPart.wrap => layout.wrapName,
+  String? _reason(StripPart part) => switch (part) {
+    StripPart(:final preview?) => controller.edit.previewUnavailable(preview),
+    StripPart(:final row?) => controller.edit.unavailable(row),
+    _ => null,
   };
-
-  bool _preview(StripLayout layout, StripPreview part) =>
-      layout.shows(StripElement.processing) && layout.previews.contains(part);
-
-  StripLayout _change(StripLayout l, StripPart part, bool on) {
-    StripLayout preview(StripPreview part) =>
-        // The first part turns the row back on by itself.
-        on && !l.shows(StripElement.processing)
-        ? l
-              .copyWith(previews: {part})
-              .withVisibility(StripElement.processing, true)
-        : l.withPreview(part, on);
-    return switch (part) {
-      StripPart.gain => preview(StripPreview.gain),
-      StripPart.eq => preview(StripPreview.eq),
-      StripPart.dynamics => preview(StripPreview.dynamics),
-      StripPart.pan => l.withVisibility(StripElement.pan, on),
-      StripPart.mute => l.withVisibility(StripElement.mute, on),
-      StripPart.solo => l.withVisibility(StripElement.solo, on),
-      StripPart.meter => l.withVisibility(StripElement.meter, on),
-      StripPart.scale => l.copyWith(showScale: on),
-      StripPart.icon => l.copyWith(showArtwork: on),
-      StripPart.number => l.copyWith(showNumber: on),
-      StripPart.phantom => l.copyWith(showPhantom: on),
-      StripPart.wrap => l.copyWith(wrapName: on),
-    };
-  }
-
-  String? _reason(StripPart part) {
-    final edit = controller.edit;
-    return switch (part) {
-      StripPart.gain => edit.previewUnavailable(StripPreview.gain),
-      StripPart.eq => edit.previewUnavailable(StripPreview.eq),
-      StripPart.dynamics => edit.previewUnavailable(StripPreview.dynamics),
-      StripPart.pan => edit.unavailable(StripElement.pan),
-      StripPart.mute => edit.unavailable(StripElement.mute),
-      StripPart.solo => edit.unavailable(StripElement.solo),
-      _ => null,
-    };
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -107,7 +58,7 @@ class _StripsTab extends StatelessWidget {
                 child: _Tile(
                   label: label,
                   caption: label,
-                  on: edit.pageOnly == only,
+                  selected: edit.pageOnly == only,
                   onTap: () => edit.target(pageOnly: only, kind: edit.kind),
                   child: Icon(icon, size: AppDesign.iconSize),
                 ),
@@ -118,49 +69,59 @@ class _StripsTab extends StatelessWidget {
         Row(
           spacing: AppDesign.spaceSm,
           children: [
-            for (final kind in StripKind.values)
+            for (final kind in <StripKind?>[null, ...StripKind.values])
               Expanded(
                 child: _Tile(
-                  label: kind.label,
-                  caption: kind.label,
-                  height: AppDesign.touchTarget * 3,
-                  on: edit.kind == null || edit.kind == kind,
-                  // A second tap goes back to all of them.
-                  onTap: () =>
-                      edit.target(kind: edit.kind == kind ? null : kind),
-                  child: SizedBox(
-                    width: AppDesign.space2xl,
-                    child: StripPicture(
-                      controller.stripLayout(kind),
-                      color: color(kind),
-                    ),
+                  label: kind == null ? 'All strips' : kind.label,
+                  caption: kind == null ? 'All' : kind.label,
+                  height: AppDesign.touchTarget * 2.5,
+                  selected: edit.kind == kind,
+                  onTap: () => edit.target(kind: kind),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    spacing: AppDesign.spaceXs / 2,
+                    children: [
+                      for (final shown
+                          in kind == null ? StripKind.values : [kind])
+                        SizedBox(
+                          width: kind == null
+                              ? AppDesign.spaceLg
+                              : AppDesign.spaceXl,
+                          child: StripPicture(
+                            controller.stripLayout(shown),
+                            color: color(shown),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
               ),
           ],
         ),
-        _gap,
+        const _Heading('Show'),
         _Tiles(
-          least: AppDesign.touchTarget + AppDesign.spaceLg,
+          least: AppDesign.touchTarget + AppDesign.spaceMd,
           children: [
             for (final part in StripPart.values)
               Builder(
                 builder: (context) {
                   final reason = _reason(part);
-                  final on = reason == null && _shows(layout, part);
+                  final on = reason == null && part.shownIn(layout);
                   return _Tile(
                     label: part.label,
+                    caption: part.label,
                     reason: reason,
                     on: on,
+                    height: _partHeight,
                     onTap: () =>
-                        edit.strips((layout) => _change(layout, part, !on)),
+                        edit.strips((layout) => part.change(layout, !on)),
                     child: StripPartPicture(part),
                   );
                 },
               ),
           ],
         ),
-        _gap,
+        const _Heading('Start from'),
         Row(
           spacing: AppDesign.spaceSm,
           children: [
@@ -168,6 +129,7 @@ class _StripsTab extends StatelessWidget {
               Expanded(
                 child: _Tile(
                   label: '$label strip',
+                  caption: label,
                   height: AppDesign.touchTarget * 2,
                   onTap: () => edit.strips((_) => preset),
                   child: SizedBox(
@@ -178,25 +140,44 @@ class _StripsTab extends StatelessWidget {
               ),
           ],
         ),
-        const SizedBox(height: AppDesign.spaceSm),
-        _Actions([
-          _action(
-            'Automatic sizes',
-            Icons.fit_screen_outlined,
-            () => edit.automaticSizes(),
-          ),
-          _action(
-            'Use these strips everywhere',
-            Icons.copy_all,
-            custom ? edit.useEverywhere : null,
-          ),
-          _action(
-            'Back to the shared strips',
-            Icons.restart_alt,
-            custom ? edit.clearPageStrips : null,
-          ),
-        ]),
+        _gap,
+        Row(
+          spacing: AppDesign.spaceSm,
+          children: [
+            for (final (label, caption, icon, action) in [
+              (
+                'Automatic sizes',
+                'Auto size',
+                Icons.height,
+                edit.automaticSizes,
+              ),
+              (
+                'Use these strips on every page',
+                'Everywhere',
+                Icons.filter_none,
+                custom ? edit.useEverywhere : null,
+              ),
+              (
+                'Same strips as other pages',
+                'Reset page',
+                Icons.restart_alt,
+                custom ? edit.clearPageStrips : null,
+              ),
+            ])
+              Expanded(
+                child: _Tile(
+                  label: label,
+                  caption: caption,
+                  height: _partHeight,
+                  onTap: action,
+                  child: Icon(icon, size: AppDesign.iconSize),
+                ),
+              ),
+          ],
+        ),
       ],
     );
   }
+
+  static const _partHeight = AppDesign.controlHeight + AppDesign.spaceSm;
 }

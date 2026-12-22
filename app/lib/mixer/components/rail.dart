@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../store.dart';
+import '../surface_layout.dart';
 import 'banks.dart';
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
@@ -146,7 +147,9 @@ class _MixerRailState extends State<MixerRail> {
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (groups > 0) ...[
+                for (final section in layout.sections) ...switch (section) {
+                RailSection.groups => [
+                  if (groups > 0) ...[
                   heading('Mute'),
                   grid([
                     for (var g = 0; g < shownGroups; g++)
@@ -162,6 +165,8 @@ class _MixerRailState extends State<MixerRail> {
                               () => showMixerMuteGroups(anchor, controller))),
                   ], groupCols),
                 ],
+                ],
+                RailSection.pages => [
                 if (pages.isNotEmpty) heading('Pages'),
                 grid([
                   for (var i = 0; i < shownPages; i++)
@@ -175,6 +180,8 @@ class _MixerRailState extends State<MixerRail> {
                         builder: (anchor) => key('More',
                             () => showMixerPages(anchor, controller))),
                 ], pageCols),
+                ],
+                RailSection.outputs => [
                 heading('Outputs'),
                 if (showFilter)
                   grid([
@@ -200,6 +207,8 @@ class _MixerRailState extends State<MixerRail> {
                             toggle: true,
                             semanticLabel: 'Output ${output.name}'),
                     ])),
+                ],
+                },
                 if (hasSolo)
                   Padding(
                       padding: const EdgeInsets.symmetric(
