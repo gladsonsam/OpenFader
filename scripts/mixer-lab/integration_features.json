@@ -802,6 +802,7 @@
       "engine_contracts": [
         "capture_param_applicable",
         "capture_param_override",
+        "fit_scene",
         "param_recall_group",
         "recall",
         "scene_input_route_target",
