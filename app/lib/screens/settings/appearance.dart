@@ -76,6 +76,7 @@ class _DisplayPreferences extends StatelessWidget {
           ),
           _PrefRow(
             label: 'Interface size',
+            desc: 'Button spacing',
             trailing: _Select(
               label: 'Interface size',
               value: prefs.interfaceSize,
@@ -106,6 +107,7 @@ class _DisplayPreferences extends StatelessWidget {
         children: [
           _PrefRow(
             label: 'Refresh rate',
+            desc: 'Lower saves battery',
             trailing: _Select(
               label: 'Refresh rate',
               value: '${prefs.meterRate}',
@@ -117,6 +119,7 @@ class _DisplayPreferences extends StatelessWidget {
           ),
           _PrefRow(
             label: 'Peak hold',
+            desc: 'How long peaks stay',
             trailing: _Select(
               label: 'Peak hold',
               value: '${prefs.peakHold}',
@@ -132,6 +135,7 @@ class _DisplayPreferences extends StatelessWidget {
           ),
           _PrefRow(
             label: 'Hold clip indicators',
+            desc: 'Stay lit as long as the peak',
             trailing: _Toggle(
               label: 'Hold clip indicators',
               value: prefs.holdClips,
@@ -179,6 +183,7 @@ class _DisplayPreferences extends StatelessWidget {
         children: [
           _PrefRow(
             label: 'Larger fader touch targets',
+            desc: 'Also larger keys on the mixer',
             trailing: _Toggle(
               label: 'Larger fader touch targets',
               value: prefs.largeTargets,
@@ -189,6 +194,7 @@ class _DisplayPreferences extends StatelessWidget {
           ),
           _PrefRow(
             label: 'Select on fader touch',
+            desc: 'Selects the channel you move',
             trailing: _Toggle(
               label: 'Select on fader touch',
               value: prefs.selectOnFaderTouch,
@@ -197,6 +203,7 @@ class _DisplayPreferences extends StatelessWidget {
           ),
           _PrefRow(
             label: 'Follow last solo',
+            desc: 'Selects the channel you solo',
             trailing: _Toggle(
               label: 'Follow last solo',
               value: prefs.followLastSolo,
@@ -206,7 +213,7 @@ class _DisplayPreferences extends StatelessWidget {
           if (soloScope != null)
             _PrefRow(
               label: 'Exclusive solo',
-              desc: 'Unlinked inputs and returns on this mixer',
+              desc: 'Unlinked inputs and returns',
               trailing: _Toggle(
                 label: 'Exclusive solo',
                 value: prefs.exclusiveSolo(soloScope),
@@ -243,6 +250,7 @@ class _DesktopBehaviorState extends State<_DesktopBehavior> {
         children: [
           _PrefRow(
             label: 'Close to tray',
+            desc: 'Keeps running when closed',
             trailing: _Toggle(
               label: 'Close to tray',
               value: widget.desktop.closeToTray,

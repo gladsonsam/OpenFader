@@ -26,7 +26,7 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
           height: 48,
           value: onLock,
           child: Text(locked ? 'Unlock channel' : 'Lock channel')),
-    for (final (:key, :page) in controller.pages)
+    for (final (:key, :page) in controller.shownPages)
       PopupMenuItem(
           height: 48,
           value: () => controller.openPage(key),

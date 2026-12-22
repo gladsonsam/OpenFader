@@ -92,6 +92,17 @@ class LayoutGestures with WidgetsBindingObserver {
   /// The row that was touched last. It has a handle for its height.
   final chosen = ValueNotifier<LayoutStop?>(null);
 
+  /// The strip whose menu is open.
+  final menuOf = ValueNotifier<String?>(null);
+  var _menus = 0;
+  Future<void> showMenuOf(String strip, Future<void> Function() show) async {
+    final menu = ++_menus;
+    menuOf.value = strip;
+    await show();
+    // The menu can open another one, or the mixer can be gone.
+    if (menu == _menus) menuOf.value = null;
+  }
+
   bool get dragging => _drag != null || _pinch != null;
 
   void dispose() {
@@ -106,6 +117,8 @@ class LayoutGestures with WidgetsBindingObserver {
     ghost.dispose();
     page.dispose();
     chosen.dispose();
+    _menus++;
+    menuOf.dispose();
     shift.dispose();
   }
 
@@ -136,10 +149,12 @@ class LayoutGestures with WidgetsBindingObserver {
     final recognizers = <GestureRecognizer>[
       if (!(patient && touch && axis == null))
         switch (axis) {
-          Axis.horizontal =>
-            _Horizontal(handle)..onStart = (d) => begin(d.globalPosition),
-          Axis.vertical =>
-            _Vertical(handle)..onStart = (d) => begin(d.globalPosition),
+          Axis.horizontal => _Horizontal(
+            handle,
+          )..onStart = (d) => begin(d.globalPosition),
+          Axis.vertical => _Vertical(
+            handle,
+          )..onStart = (d) => begin(d.globalPosition),
           null => _Free()..onStart = (d) => begin(d.globalPosition),
         },
       if (patient && touch)

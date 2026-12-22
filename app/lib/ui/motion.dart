@@ -24,6 +24,8 @@ class _ConsolePressFeedbackState extends State<ConsolePressFeedback> {
   final Set<int> _pointers = {};
 
   void _pointer(int pointer, bool down) {
+    // What a press opens can take the key away before the finger is up.
+    if (!mounted) return;
     setState(() {
       if (down) {
         _pointers.add(pointer);

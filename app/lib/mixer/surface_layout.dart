@@ -99,6 +99,9 @@ class SurfaceLayout {
 
   /// Buttons in the sidebar, on every page.
   final List<CustomButton> buttons;
+
+  /// Channels a musician does not see, for each mix. New ones show up.
+  final Map<String, List<String>> unseen;
   static const defaultToolbar = [
     BarItem.effects,
     BarItem.settings,
@@ -124,6 +127,7 @@ class SurfaceLayout {
     this.toolbar = defaultToolbar,
     this.sidebar = defaultSidebar,
     this.buttons = const [],
+    this.unseen = const {},
   });
 
   SurfaceLayout copyWith({
@@ -139,6 +143,7 @@ class SurfaceLayout {
     List<BarItem>? toolbar,
     List<BarItem>? sidebar,
     List<CustomButton>? buttons,
+    Map<String, List<String>>? unseen,
   }) => SurfaceLayout(
     width: width ?? this.width,
     pins: pins ?? this.pins,
@@ -153,6 +158,7 @@ class SurfaceLayout {
     toolbar: toolbar ?? this.toolbar,
     sidebar: sidebar ?? this.sidebar,
     buttons: buttons ?? this.buttons,
+    unseen: unseen ?? this.unseen,
   );
 
   Map<String, Object> toJson() => {
@@ -170,6 +176,7 @@ class SurfaceLayout {
     'sidebar': [for (final item in sidebar) item.name],
     if (buttons.isNotEmpty)
       'buttons': [for (final button in buttons) button.toJson()],
+    if (unseen.isNotEmpty) 'unseen': unseen,
   };
 
   factory SurfaceLayout.fromJson(Map data) {
@@ -213,6 +220,12 @@ class SurfaceLayout {
       toolbar: List.unmodifiable(toolbar),
       sidebar: List.unmodifiable(sidebar),
       buttons: CustomButton.decodeAll(data['buttons']),
+      unseen: {
+        if (data['unseen'] case final Map unseen)
+          for (final MapEntry(:key, :value) in unseen.entries)
+            if (key is String && value is List)
+              key: List.unmodifiable(value.whereType<String>().toSet()),
+      },
     );
   }
 

@@ -16,6 +16,17 @@ typedef LayerChannelOption = ({
   String? unavailable,
 });
 
+/// Keys of the empty places on a page, beside those of its channels.
+const _spacePrefix = 'space:';
+bool isSpace(String key) => key.startsWith(_spacePrefix);
+String freeSpace(Iterable<String> keys) {
+  var n = 1;
+  while (keys.contains('$_spacePrefix$n')) {
+    n++;
+  }
+  return '$_spacePrefix$n';
+}
+
 const noInputReason = 'No input on this mixer';
 
 /// Use the mixer's strip families for display only. Saved layouts and
@@ -109,6 +120,12 @@ class MixerLayer {
 
   final PageButtons buttons;
 
+  /// Left out where pages are chosen, except while it is open.
+  final bool hidden;
+
+  /// One of the tape colours. Null is none.
+  final int? color;
+
   const MixerLayer({
     required this.id,
     required this.name,
@@ -122,6 +139,8 @@ class MixerLayer {
     this.width = 0,
     this.strips = const {},
     this.buttons = const {},
+    this.hidden = false,
+    this.color,
   });
 
   /// A page that comes with the mixer, before anyone changes it.
@@ -134,7 +153,9 @@ class MixerLayer {
         arrangements = const {},
         width = 0,
         strips = const {},
-        buttons = const {};
+        buttons = const {},
+        hidden = false,
+        color = null;
 
   /// Driver and model, without the part that names one mixer.
   static String? _modelOf(String? endpoint) {
@@ -188,6 +209,9 @@ class MixerLayer {
     int? width,
     Map<StripKind, StripLayout>? strips,
     PageButtons? buttons,
+    bool? hidden,
+    int? color,
+    bool clearColor = false,
     bool clearScope = false,
   }) =>
       MixerLayer(
@@ -203,6 +227,8 @@ class MixerLayer {
         width: width ?? this.width,
         strips: strips ?? this.strips,
         buttons: buttons ?? this.buttons,
+        hidden: hidden ?? this.hidden,
+        color: clearColor ? null : color ?? this.color,
       );
 
   Map<String, Object?> toJson() => {
@@ -219,6 +245,8 @@ class MixerLayer {
         if (width != 0) 'width': width,
         if (strips.isNotEmpty) 'strips': stripsToJson(strips),
         if (buttons.isNotEmpty) 'buttons': buttons,
+        if (hidden) 'hidden': true,
+        if (color != null) 'color': color,
       };
 
   factory MixerLayer.fromJson(Map<dynamic, dynamic> json) {
@@ -276,6 +304,11 @@ class MixerLayer {
       width: SurfaceLayout.cleanWidth(json['width']),
       strips: stripsFromJson(json['strips']),
       buttons: pageButtonsFromJson(json['buttons']),
+      hidden: json['hidden'] == true,
+      color: switch (json['color']) {
+        final int color when color >= 0 => color,
+        _ => null,
+      },
     );
   }
 
@@ -314,6 +347,8 @@ class MixerLayer {
       stripsPerPage == shared.stripsPerPage &&
       deviceHint == shared.deviceHint &&
       width == shared.width &&
+      hidden == shared.hidden &&
+      color == shared.color &&
       mapEquals(strips, shared.strips) &&
       jsonEncode(buttons) == jsonEncode(shared.buttons) &&
       shared.arrangements.entries.every((entry) =>
@@ -330,6 +365,8 @@ class MixerLayer {
       builtIn == other.builtIn &&
       followsBank == other.followsBank &&
       width == other.width &&
+      hidden == other.hidden &&
+      color == other.color &&
       mapEquals(strips, other.strips) &&
       jsonEncode(buttons) == jsonEncode(other.buttons) &&
       listEquals(channelKeys, other.channelKeys) &&

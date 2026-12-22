@@ -198,7 +198,9 @@ class ShellLayoutFileStore implements LayoutFileStore {
     MixerLayer page(MixerLayer page) {
       final keys = <String>[];
       for (final key in page.channelKeys) {
-        key == 'main' || known.contains(key) ? keys.add(key) : strips.add(key);
+        key == 'main' || isSpace(key) || known.contains(key)
+            ? keys.add(key)
+            : strips.add(key);
       }
       final fit = {
         for (final MapEntry(:key, :value) in page.buttons.entries)
