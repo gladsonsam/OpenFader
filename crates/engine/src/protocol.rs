@@ -447,6 +447,11 @@ pub enum Cmd {
         ch: Option<u16>,
         chs: Option<Vec<serde_json::Value>>,
     },
+    /// The values behind the faders on screen, such as the send levels of one
+    /// mix. Every load reads them right after the levels of the strips.
+    ReadFirst {
+        fields: Vec<String>,
+    },
     Lock {
         ch: u16,
         /// Stable strip key (see [`Cmd::Fader`]).
@@ -866,6 +871,7 @@ impl Cmd {
             "param_guarded",
             "input_processor",
             "focus",
+            "read_first",
             "spectrum_target",
             "lock",
             "unlock",
