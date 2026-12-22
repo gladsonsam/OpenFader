@@ -160,6 +160,11 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             .collect()
     }
     fn routing_control(&self, _target: &str) -> &str { "source" }
+    fn output_destination_ids(&self) -> Vec<String> {
+        // Every output exists on every model this driver serves.
+        static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        IDS.get_or_init(|| crate::drivers::routing::output_ids(DynDriver::routing_planes(self))).clone()
+    }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
         let groups: Vec<RoutingGroupCaps> = self

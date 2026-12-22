@@ -146,7 +146,7 @@ mixin _AppStorePoll on _AppStoreContext {
       }
       dirty = true;
     }
-    var controlsTouched = false;
+    var controlsTouched = false, allTouched = false;
     if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
       try {
@@ -165,6 +165,8 @@ mixin _AppStorePoll on _AppStoreContext {
           case 'output_meters':
           case 'dynamics_meters':
           case 'automix_gain':
+          case 'gr_batch':
+          case 'automix_gain_batch':
           case 'spectrum':
           case 'audio_spectrum':
             engine.applyFrame(e);
@@ -341,7 +343,10 @@ mixin _AppStorePoll on _AppStoreContext {
             }
           }
         }
-        if (controlOnly) {
+        if (e['type'] == 'state' && !frameDirty) {
+          _busRowsCache = null;
+          controlsTouched = allTouched = true;
+        } else if (controlOnly) {
           // Control echo (strip/send/main/bus): the strip
           // notifiers pick it up below, no global rebuild.
           controlsTouched = true;
@@ -394,7 +399,7 @@ mixin _AppStorePoll on _AppStoreContext {
       }
     }
     if (controlsTouched || dirty) {
-      _syncControlNotes(channels: dirty ? null : touchedStrips);
+      _syncControlNotes(channels: dirty || allTouched ? null : touchedStrips);
     }
     if (dirty) notifyListeners();
   }

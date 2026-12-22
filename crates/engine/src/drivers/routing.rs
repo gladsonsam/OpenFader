@@ -52,6 +52,15 @@ pub fn input_planes<D: DynDriver + ?Sized>(drv: &D) -> Vec<RoutingPlaneCaps> {
         .collect()
 }
 
+pub fn output_ids(planes: Vec<RoutingPlaneCaps>) -> Vec<String> {
+    planes
+        .into_iter()
+        .flat_map(|plane| plane.destinations)
+        .filter(|destination| destination.output)
+        .map(|destination| destination.id)
+        .collect()
+}
+
 /// Non-strip destination IDs are never resolved through strip topology.
 pub fn output_planes(planes: Vec<openfader_core::routing::OutputPlane>) -> Vec<RoutingPlaneCaps> {
     planes

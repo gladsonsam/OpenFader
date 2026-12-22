@@ -43,18 +43,18 @@ impl Engine {
         Ok(patch)
     }
     /// Sample native revisions on the existing shell/control cadence. No new ticker.
-    pub(super) fn output_routing_fingerprint(&self, driver: &str) -> Value {
+    pub(super) fn output_routing_fingerprint(
+        &self,
+        driver: &str,
+    ) -> Vec<(String, Option<openfader_core::routing::RouteState>)> {
         let drv = self.drv(driver);
-        json!(drv
-            .routing_planes()
+        drv.output_destination_ids()
             .into_iter()
-            .flat_map(|p| p.destinations)
-            .filter(|d| d.output)
-            .map(|d| {
-                let state = drv.output_route(&d.id).ok().map(|s| route_guard(&s));
-                json!([d.id, state])
+            .map(|id| {
+                let state = drv.output_route(&id).ok();
+                (id, state)
             })
-            .collect::<Vec<_>>())
+            .collect()
     }
 
     /// Resolve only provider-owned stable IDs. Positional routing remains a
