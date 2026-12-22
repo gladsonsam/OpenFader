@@ -93,15 +93,15 @@ mixin _AppStoreAppearance on _AppStoreContext {
 
   @override
   String? nameEditError(ChannelNameTarget target) {
+    if (!engine.connected || engine.session != target.session) {
+      return 'Connection changed or lost. Reopen this editor.';
+    }
     if (target.accessEpoch != null &&
         target.accessEpoch != controlAccessEpoch) {
       return 'Local access changed. Reopen this editor.';
     }
     if (!_accessParamAllowed(target.channel, 'name')) {
       return 'Channel identity is limited on this device.';
-    }
-    if (!engine.connected || engine.session != target.session) {
-      return 'Connection changed or lost. Reopen the name editor.';
     }
     final holder = engine.locks[target.channel];
     if (holder != null && holder != engine.clientId) {
@@ -251,6 +251,9 @@ mixin _AppStoreAppearance on _AppStoreContext {
       return 'Icon storage is unavailable on this device.';
     }
     if (repository.error != null) return repository.error;
+    if (!engine.connected || engine.session != target.session) {
+      return 'Connection changed or lost. Reopen this editor.';
+    }
     if (target.accessEpoch != null &&
         target.accessEpoch != controlAccessEpoch) {
       return 'Local access changed. Reopen this editor.';
@@ -304,6 +307,9 @@ mixin _AppStoreAppearance on _AppStoreContext {
 
   @override
   String? _appearanceEditError(ChannelNameTarget target, String field) {
+    if (!engine.connected || engine.session != target.session) {
+      return 'Connection changed or lost. Reopen this editor.';
+    }
     if (target.accessEpoch != null &&
         target.accessEpoch != controlAccessEpoch) {
       return 'Local access changed. Reopen this editor.';
