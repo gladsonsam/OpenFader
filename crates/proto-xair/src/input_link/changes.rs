@@ -75,6 +75,11 @@ pub(super) fn predict(
         let (field, label, from) = describe(driver, before, path, old)?;
         let (_, _, to) = describe(driver, before, path, &next)?;
         ensure!(from != to, "Cannot display change to {label}");
+        // The stored USB trim also copies, but does nothing without USB audio.
+        if field == "trim" && !driver.usb_audio() {
+            after.values.insert(path.to_owned(), next);
+            return Ok(());
+        }
         changes.push(Change {
             key: openfader_core::strip_key("ch", strip.0 + 1),
             field,
@@ -115,7 +120,16 @@ pub(super) fn predict(
     Ok((after, changes))
 }
 
-fn number(value: f32, unit: &str) -> String {
+/// Faders and sends are silent at the bottom of their travel.
+fn level(db: f32) -> String {
+    if db <= -90. {
+        "−∞ dB".into()
+    } else {
+        number(db, "dB")
+    }
+}
+
+pub(crate) fn number(value: f32, unit: &str) -> String {
     let digits = format!("{value:.3}");
     format!(
         "{} {unit}",
@@ -125,7 +139,7 @@ fn number(value: f32, unit: &str) -> String {
     .to_owned()
 }
 
-fn describe(
+pub(crate) fn describe(
     driver: &XAirDriver,
     sample: &Sample,
     path: &str,
@@ -232,7 +246,8 @@ fn describe(
     };
     let text = match pv {
         ParamValue::Bool(on) => if on { "On" } else { "Off" }.into(),
-        ParamValue::Float(v) if id == "fader" => number(mix::wire_to_send_db(v)?, "dB"),
+        ParamValue::Float(v) if id == "fader" => level(mix::wire_to_send_db(v)?),
+        ParamValue::Float(v) if id.starts_with("send") && id.ends_with("_level") => level(v),
         ParamValue::Float(v) if id == "automix_weight" => number(24. * v - 12., "dB"),
         ParamValue::Float(v) if id == "pan" || id.ends_with("_pan") => {
             if v == 0. {

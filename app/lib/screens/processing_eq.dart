@@ -67,7 +67,8 @@ class _EqTabState extends State<_EqTab> {
       StatefulBuilder(
         builder: (context, refresh) {
           Widget choice(String label, int current, List<int> values,
-                  ValueChanged<int> change) =>
+                  ValueChanged<int> change,
+                  {String Function(int)? show}) =>
               PopupMenuButton<int>(
                 popUpAnimationStyle: AnimationStyle.noAnimation,
                 initialValue: current,
@@ -80,16 +81,28 @@ class _EqTabState extends State<_EqTab> {
                 },
                 itemBuilder: (_) => [
                   for (final v in values)
-                    PopupMenuItem(value: v, child: Text('$v dB')),
+                    PopupMenuItem(
+                        value: v, child: Text(show?.call(v) ?? '$v dB')),
                 ],
                 child: _ProcessingButton(
-                    label: '$label  $current dB', enabled: true),
+                    label: '$label  ${show?.call(current) ?? '$current dB'}',
+                    enabled: true),
               );
           return ConsoleActionGroup(children: [
             choice('Range', _rangeDb, const [30, 60, 90],
                 (v) => _rangeDb = v),
             choice('Display gain', _displayGain, const [-12, 0, 12, 24],
                 (v) => _displayGain = v),
+            choice(
+                'Peak hold',
+                widget.store.spectrumPeakHold,
+                AudioSpectrumPeaks.holdSeconds,
+                widget.store.setSpectrumPeakHold,
+                show: (v) => switch (v) {
+                      0 => 'Off',
+                      AudioSpectrumPeaks.untilReset => 'Until reset',
+                      _ => '$v s',
+                    }),
           ]);
         },
       );

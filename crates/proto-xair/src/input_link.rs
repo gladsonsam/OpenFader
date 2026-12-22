@@ -8,7 +8,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-mod changes;
+pub(crate) mod changes;
 pub(crate) mod sample;
 use sample::{capture, Sample};
 

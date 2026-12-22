@@ -15,6 +15,16 @@ pub enum UsbPort {
     Storage,
 }
 
+/// What the console does with a new date and time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Calendar {
+    /// Dates the files on a USB stick.
+    Used,
+    Ignored,
+    /// No evidence for this model.
+    Unknown,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelFacts {
     pub name: &'static str,
@@ -29,9 +39,10 @@ pub struct ModelFacts {
     /// OpenFader may switch USB routing for virtual soundcheck. Set it only
     /// after a review of that model, never because a sibling has it.
     pub soundcheck_routing: bool,
+    pub(crate) calendar: Calendar,
 }
 
-const fn full(name: &'static str, soundcheck_routing: bool) -> ModelFacts {
+const fn full(name: &'static str, soundcheck_routing: bool, calendar: Calendar) -> ModelFacts {
     ModelFacts {
         name,
         inputs: 16,
@@ -40,6 +51,7 @@ const fn full(name: &'static str, soundcheck_routing: bool) -> ModelFacts {
         ultranet: true,
         usb: UsbPort::Interface,
         soundcheck_routing,
+        calendar,
     }
 }
 
@@ -52,12 +64,13 @@ const fn twelve(name: &'static str) -> ModelFacts {
         ultranet: false,
         usb: UsbPort::Storage,
         soundcheck_routing: false,
+        calendar: Calendar::Used,
     }
 }
 
-static XR18: ModelFacts = full("XR18", true);
-static X18: ModelFacts = full("X18", false);
-static MR18: ModelFacts = full("MR18", true);
+static XR18: ModelFacts = full("XR18", true, Calendar::Ignored);
+static X18: ModelFacts = full("X18", false, Calendar::Ignored);
+static MR18: ModelFacts = full("MR18", true, Calendar::Unknown);
 static XR16: ModelFacts = ModelFacts {
     name: "XR16",
     inputs: 16,
@@ -66,6 +79,7 @@ static XR16: ModelFacts = ModelFacts {
     ultranet: false,
     usb: UsbPort::Storage,
     soundcheck_routing: false,
+    calendar: Calendar::Used,
 };
 static XR12: ModelFacts = twelve("XR12");
 static MR12: ModelFacts = twelve("MR12");
@@ -170,4 +184,67 @@ pub(crate) fn meter_layout(firmware: &str) -> Option<MeterLayout> {
 /// form is unmeasured elsewhere, so other firmware gets the two documented leaves.
 pub(crate) fn combined_rta_write(firmware: &str) -> bool {
     firmware == "1.20"
+}
+
+/// When switching a bus link on copies a setting from the odd to the even bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkCopy {
+    Never,
+    Always,
+    /// With the EQ, dynamics or fader and mute link preference.
+    Eq,
+    Dynamics,
+    Fader,
+}
+
+/// The bus settings that firmware versions treat differently. Everything else
+/// is the same in both and stands in `bus_link`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BusLinkRules {
+    pub key_source: LinkCopy,
+    pub key_filter: LinkCopy,
+    pub insert_on: LinkCopy,
+    /// LR assign, DCA and mute groups.
+    pub assignments: LinkCopy,
+    /// Sends of the aux and FX returns. Channel sends are always copied.
+    pub return_sends: LinkCopy,
+    /// What the review says stays separate.
+    pub separate: &'static str,
+}
+
+/// Measured on an XR18 with firmware 1.20 on 2026-12-22. Solo was
+/// not measured.
+static BUS_LINK_120: BusLinkRules = BusLinkRules {
+    key_source: LinkCopy::Never,
+    key_filter: LinkCopy::Always,
+    insert_on: LinkCopy::Dynamics,
+    assignments: LinkCopy::Fader,
+    return_sends: LinkCopy::Never,
+    separate: "Names, insert slots, key sources and return sends stay separate.",
+};
+
+/// From a simulator that was measured on a 1.26 desk. Its project reports the
+/// sends from a user and did not measure the key source, key filter or insert
+/// of a bus.
+static BUS_LINK_126: BusLinkRules = BusLinkRules {
+    key_source: LinkCopy::Dynamics,
+    key_filter: LinkCopy::Dynamics,
+    insert_on: LinkCopy::Never,
+    assignments: LinkCopy::Always,
+    return_sends: LinkCopy::Always,
+    separate: "Names and inserts stay separate.",
+};
+
+/// Other firmware is unmeasured. Its link is switched without a review.
+pub(crate) fn bus_link_rules(firmware: &str) -> Option<&'static BusLinkRules> {
+    match firmware {
+        "1.20" => Some(&BUS_LINK_120),
+        "1.26" => Some(&BUS_LINK_126),
+        _ => None,
+    }
+}
+
+/// What a full reset changes is known. The evidence is the 1.26 simulator.
+pub(crate) fn known_reset(firmware: &str) -> bool {
+    firmware == "1.26"
 }

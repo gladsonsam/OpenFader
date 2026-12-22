@@ -93,6 +93,7 @@ impl XAirDriver {
             (self.known_model() && strings.len() == 4 && reply.args.len() == 4)
                 .then(|| models::fader_grid(&strings[3]))
                 .flatten();
+        *self.firmware.write().unwrap() = strings.get(3).cloned().unwrap_or_default();
         if self.known_model() {
             self.native.lock().unwrap().observe(&session)?;
         }
@@ -115,11 +116,13 @@ impl XAirDriver {
         *self.link_policy_cache.lock().unwrap() = [(0, None); 4];
         *self.usb_interface.lock().unwrap() = Default::default();
         *self.safe_levels.lock().unwrap() = Default::default();
+        *self.autosave.lock().unwrap() = Default::default();
         *self.clock_rate.lock().unwrap() = Default::default();
         *self.midi_setup.lock().unwrap() = Default::default();
         *self.mute_behavior.lock().unwrap() = Default::default();
         self.usb_interface.lock().unwrap().generation = connection;
         self.safe_levels.lock().unwrap().generation = connection;
+        self.autosave.lock().unwrap().generation = connection;
         {
             let mut cache = self.fx_insert.lock().unwrap();
             *cache = Default::default();
@@ -155,6 +158,7 @@ impl XAirDriver {
         let link_cache = self.link_cache.clone();
         let usb_interface = self.usb_interface.clone();
         let safe_levels = self.safe_levels.clone();
+        let autosave = self.autosave.clone();
         let fx_insert = self.fx_insert.clone();
         let exclusive_solo = self.exclusive_solo.clone();
         let mute_group = self.mute_group.clone();
@@ -272,6 +276,7 @@ impl XAirDriver {
                         for (cache, spec) in [
                             (&usb_interface, &super::prefs::USB_INTERFACE),
                             (&safe_levels, &super::prefs::SAFE_LEVELS),
+                            (&autosave, &super::prefs::AUTOSAVE),
                             (&clock_rate, &super::prefs::CLOCK_RATE),
                         ] {
                             super::prefs::record(
@@ -580,7 +585,13 @@ impl XAirDriver {
                                 value: ParamValue::Bool(true),
                             });
                         }
-                        for cache in [&usb_interface, &safe_levels, &clock_rate, &midi_setup] {
+                        for cache in [
+                            &usb_interface,
+                            &safe_levels,
+                            &autosave,
+                            &clock_rate,
+                            &midi_setup,
+                        ] {
                             super::prefs::invalidate(cache, connection);
                         }
                         super::prefs::invalidate_rows(&mute_behavior, connection);
@@ -739,6 +750,7 @@ impl XAirDriver {
         self.refresh_link_policies(session.clone(), connection);
         self.refresh_pref(session.clone(), super::prefs::USB_INTERFACE.address);
         self.refresh_pref(session.clone(), super::prefs::SAFE_LEVELS.address);
+        self.refresh_pref(session.clone(), super::prefs::AUTOSAVE.address);
         self.refresh_target_solo(session.clone());
         if self.known_model() {
             let _ = session.send(super::key_listen::ADDRESS, vec![]).await;
@@ -778,6 +790,7 @@ impl XAirDriver {
         *self.fx_insert.lock().unwrap() = Default::default();
         *self.usb_interface.lock().unwrap() = Default::default();
         *self.safe_levels.lock().unwrap() = Default::default();
+        *self.autosave.lock().unwrap() = Default::default();
         *self.clock_rate.lock().unwrap() = Default::default();
         *self.midi_setup.lock().unwrap() = Default::default();
         *self.mute_behavior.lock().unwrap() = Default::default();
@@ -814,6 +827,7 @@ impl XAirDriver {
         self.peer.lock().await.clear();
         *self.meter_banks.lock().unwrap() = Default::default();
         *self.fader_grid.write().unwrap() = None;
+        self.firmware.write().unwrap().clear();
         *self.facts.write().unwrap() = Some(models::offline());
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;
