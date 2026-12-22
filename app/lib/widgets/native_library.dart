@@ -753,15 +753,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                       Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
                   ]))))),
       if (view != null || issue)
-        IconButton(
-            tooltip: 'Snapshot details',
-            icon: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
-                size: 20, color: issue ? palette.amber : palette.mutedText),
-            onPressed: () => _details(context)),
-      IconButton(
-          tooltip: busy ? 'Cancel waiting' : 'Refresh snapshots',
-          onPressed: busy ? store.cancelNativeAction : () => _load(context),
-          icon: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
+        ConsoleIconButton(label: 'Snapshot details', onPressed: () => _details(context), child: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
+                size: 20, color: issue ? palette.amber : palette.mutedText)),
+      ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
     ]);
   }
 
@@ -1106,12 +1100,8 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleMedium))),
                     if (view.readOnlyRefresh)
-                      IconButton(
-                          tooltip: 'Refresh snapshots',
-                          icon: const Icon(Icons.refresh),
-                          onPressed: _busy ? null : _refresh),
-                    IconButton(tooltip: 'Close', icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context)),
+                      ConsoleIconButton(label: 'Refresh snapshots', onPressed: _busy ? null : _refresh, child: const Icon(Icons.refresh)),
+                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                   ]),
                   if (view.displaySlots.length > 8)
                     Padding(
