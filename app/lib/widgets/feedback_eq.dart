@@ -129,7 +129,7 @@ class _FeedbackDialog extends StatelessWidget {
           Text(cut == null ? view.strip : '${view.strip} · Band ${cut.band}'),
           Text(
             cut == null ? range : '${cut.frequency.round()} Hz · $range',
-            style: AppDesign.type(14, color: palette.mutedText),
+            style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText),
           ),
           if (cut != null) ...[
             const SizedBox(height: AppDesign.spaceSm),
@@ -143,16 +143,12 @@ class _FeedbackDialog extends StatelessWidget {
                 children: [
                   Text(
                     _db(cut.before),
-                    style: AppDesign.type(22, color: palette.mutedText),
+                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(color: palette.mutedText),
                   ),
                   Icon(Icons.arrow_forward, color: palette.mutedText, size: 18),
                   Text(
                     '${_db(cut.after)} dB',
-                    style: AppDesign.type(
-                      22,
-                      weight: FontWeight.w600,
-                      color: palette.amber,
-                    ),
+                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(color: palette.amber, fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -165,7 +161,7 @@ class _FeedbackDialog extends StatelessWidget {
             const SizedBox(height: AppDesign.spaceSm),
             Text(
               view.message ?? 'A steady note can look similar.',
-              style: AppDesign.type(14, color: palette.mutedText),
+              style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText),
             ),
           ],
         ],
