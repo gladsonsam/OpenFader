@@ -119,6 +119,7 @@ class Cmds {
     'cmd': 'hello',
     'binary_meters': binaryMeters,
     'meter_batches': true,
+    'strip_params': true,
     'taps': ?taps,
   });
   static String fader(

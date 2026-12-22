@@ -328,7 +328,7 @@ impl Engine {
             key: self.active_strip_key(ch),
             authority,
         });
-        self.push_state_after_strip(ch, writer, out).await;
+        self.push_state_after_strip(ch, field, writer, out).await;
         Ok(None)
     }
 
@@ -950,7 +950,7 @@ impl Engine {
                 self.project_param_dependents(ch, &field, writer, out).await;
                 // The state holds names, faders and mutes only.
                 if matches!(field.as_str(), "name" | "fader" | "mute") {
-                    self.push_state_after_strip(ch, writer, out).await;
+                    self.push_state_after_strip(ch, &field, writer, out).await;
                 }
                 Ok(None)
             }

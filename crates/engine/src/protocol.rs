@@ -691,12 +691,17 @@ pub enum Cmd {
     /// `"meter_batches":true` replaces the per-channel `gr` and
     /// `automix_gain` frames with one `gr_batch` and one
     /// `automix_gain_batch` per meter tick.
+    /// `"strip_params":true`: the client follows `param` and `params` for
+    /// strip names, faders and mutes, so it needs no full `state` after such
+    /// a write. Every other `state` still arrives.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
         taps: Option<bool>,
         #[serde(default)]
         meter_batches: Option<bool>,
+        #[serde(default)]
+        strip_params: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -1438,6 +1443,10 @@ pub enum Event {
         output_meter_targets: Vec<String>,
         #[serde(skip_serializing_if = "Option::is_none", default)]
         by: Option<String>,
+        /// Holds nothing that `param` and `params` did not already report.
+        /// Internal: clients with `strip_params` are not sent these.
+        #[serde(skip)]
+        repeats_params: bool,
     },
     Param {
         ch: u16,
@@ -2076,6 +2085,8 @@ pub enum Event {
         taps: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         meter_batches: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        strip_params: bool,
     },
 }
 
