@@ -99,8 +99,15 @@ class MixerNameplate extends StatelessWidget {
                   : (compact ? 20 : 26) * sx,
             );
             final tabHeight = math.min(identityHeight, (compact ? 18 : 26) * sx);
-            final artworkSize = math.min((compact ? 48 : 86) * sx,
-                math.max(0.0, identityHeight - AppDesign.spaceXs * 2));
+            // Two linked numbers leave the middle to the icon, where it fits.
+            final paired = members.length > 1;
+            final middle = paired && showArtwork &&
+                    box.maxWidth >= AppDesign.touchTarget * 1.5
+                ? box.maxWidth / 3
+                : 0.0;
+            final artworkSize = math.min((compact ? 48 : 86) * sx, math.min(
+                paired ? middle : double.infinity,
+                math.max(0.0, identityHeight - AppDesign.spaceXs * 2)));
             const wrappedLineHeight = 1.1;
             final wrapName = allowNameWrap &&
                 MediaQuery.textScalerOf(context).scale(fontSize) *
@@ -144,7 +151,7 @@ class MixerNameplate extends StatelessWidget {
                     right: 1,
                     top: 0,
                     height: numberHeight,
-                    child: _MemberNumbers(members)),
+                    child: _MemberNumbers(members, middle: middle)),
               Positioned(
                   left: 0,
                   right: 0,
@@ -194,12 +201,17 @@ class MixerNameplate extends StatelessWidget {
 
 class _MemberNumbers extends StatelessWidget {
   final List<MixerMember> members;
-  const _MemberNumbers(this.members);
+  final double middle;
+  const _MemberNumbers(this.members, {this.middle = 0});
 
-  Widget _number(BuildContext context, MixerMember member) {
+  Widget _number(BuildContext context, MixerMember member, {bool first = false}) {
     final p = ConsolePalette.of(context);
     final badge = Container(
-        margin: const EdgeInsets.symmetric(horizontal: 5),
+        margin: middle == 0
+            ? const EdgeInsets.symmetric(horizontal: 5)
+            : EdgeInsets.only(
+                left: first ? AppDesign.spaceXs : middle / 2,
+                right: first ? middle / 2 : AppDesign.spaceXs),
         height: 23,
         decoration: BoxDecoration(
             color: member.active ? p.selectionFill : p.well,
@@ -243,9 +255,10 @@ class _MemberNumbers extends StatelessWidget {
     }
     return Stack(children: [
       Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        for (final member in members) _number(context, member),
+        for (final member in members)
+          _number(context, member, first: member == members.first),
       ]),
-      IgnorePointer(
+      if (middle == 0) IgnorePointer(
           child: Center(
               child: Icon(Icons.link, size: 12, color: palette.mutedText))),
     ]);

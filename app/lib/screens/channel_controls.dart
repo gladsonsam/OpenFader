@@ -6,7 +6,10 @@ class _LinkedEditIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
       message: 'Edits the linked pair',
-      child: Icon(Icons.link, size: 18, color: ConsolePalette.of(context).accent));
+      child: Padding(
+          padding: const EdgeInsets.only(left: AppDesign.spaceXs),
+          child: Icon(Icons.link,
+              size: 18, color: ConsolePalette.of(context).accent)));
 }
 
 List<double>? _controlRange(ChannelStore store, String leaf) {
