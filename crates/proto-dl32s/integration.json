@@ -288,7 +288,7 @@
     },
     "meters": {
       "state": "partial",
-      "reason": "Input CH1\u201332 dynamics and Return1/2 compressor IN/GR/OUT telemetry are wired through independently nullable fields. Return gates and FX-return dynamics are unavailable. The 307-word request preserves the prior 301-word prefix and appends verified Return compressor addresses259\u2013261 and263\u2013265; shorter shapes withdraw absent telemetry. Native compressor enable/threshold response corroborates Return measurements without acoustic calibration. EQ analyzer ownership/following is implemented; failure/reconnect, partial-frame runtime and complete exact-family acceptance remain Testing needed. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged.",
+      "reason": "Input CH1\u201332 dynamics and Return1/2 compressor IN/GR/OUT telemetry are wired through independently nullable fields. Return gates and FX-return dynamics are unavailable. The 307-word request preserves the prior 301-word prefix and appends verified Return compressor addresses259\u2013261 and263\u2013265; shorter shapes withdraw absent telemetry. Native compressor enable/threshold response corroborates Return measurements without acoustic calibration. EQ analyzer ownership/following is implemented; failure/reconnect, partial-frame runtime and complete exact-family acceptance remain Testing needed. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged. The Companion module shows input, Return, FX return and output levels by strip key. Input meters are before the mute; whether Return meters are too is not confirmed on hardware.",
       "public_note": "Channel levels and input/Return analyzer following are integrated. Return dynamics meters are unavailable.",
       "references": [
         "crates/proto-dl32s/src/driver.rs",
@@ -312,7 +312,8 @@
         "app/lib/core/channel_views.dart",
         "crates/proto-dl32s/src/native_refresh.rs",
         "crates/transport/src/mackie/session/values.rs",
-        "crates/transport/src/mackie/session/receive.rs"
+        "crates/transport/src/mackie/session/receive.rs",
+        "crates/cli/src/companion/levels.rs"
       ],
       "acceptance": {
         "shared_rta": "On physical DL32S verify automatic input/Return 1\u20132 following, enable, independent readback, source/enable cache invalidation, unknown states, ownership across client/page/channel changes, RTA On/Off, peer and ABA changes, disconnect/reconnect, and full restoration. Inspect EQ settings at realistic tablet/desktop viewports and a working phone device. Unidentified source families remain unavailable."

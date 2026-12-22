@@ -2,7 +2,7 @@ import { InstanceBase, InstanceStatus, combineRgb } from '@companion-module/base
 import { spawn, execFile } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { statfs } from 'node:fs/promises'
-import { request, feedback, macroTargets, isFresh } from './protocol.js'
+import { request, feedback, macroTargets, isFresh, levelVariables } from './protocol.js'
 
 export const UpgradeScripts = []
 const text = (id, label, defaultValue = '') => ({ type: 'textinput', id, label, default: defaultValue, useVariables: true })
@@ -17,7 +17,9 @@ export default class OpenFader extends InstanceBase {
     this.received = 0
     this.pending = new Map()
     this.capacity = []
-    this.setVariableDefinitions(Object.fromEntries(['host','mixer','snapshot','snapshot_name','recording','recording_minutes','recording_gib','take','frames','recorder_free_bytes','capacity','last_result','last_error','last_response','bridge_pid','bridge_lifecycle','bridge_last_exit','bridge_stderr_bytes','bridge_lines'].map((id) => [id,{name:id.replaceAll('_',' ')}])))
+    this.levels = {}
+    this.variables = Object.fromEntries(['host','mixer','snapshot','snapshot_name','recording','recording_minutes','recording_gib','take','frames','recorder_free_bytes','capacity','last_result','last_error','last_response','bridge_pid','bridge_lifecycle','bridge_last_exit','bridge_stderr_bytes','bridge_lines'].map((id) => [id,{name:id.replaceAll('_',' ')}]))
+    this.setVariableDefinitions(this.variables)
     this.defineActions()
     this.defineFeedbacks()
     this.restart()
@@ -42,6 +44,7 @@ export default class OpenFader extends InstanceBase {
     child?.kill()
     this.state = null
     this.received = 0
+    this.showLevels({})
     for (const [id, item] of this.pending) {
       clearTimeout(item.timer)
       item.reject(new Error(`Outcome uncertain for ${id}; inspect state before another action`))
@@ -113,7 +116,9 @@ export default class OpenFader extends InstanceBase {
         this.pending.clear()
       }
       this.state = message; this.received = Date.now(); this.publish()
+      if (!message.mixer_connected) this.showLevels({})
     }
+    if (message.type === 'levels' && message.instance_id === this.state?.instance_id) this.showLevels(levelVariables(message.levels,message.floor_db))
     if (message.type === 'result') {
       const item = this.pending.get(message.request_id)
       if (!item) return
@@ -123,6 +128,23 @@ export default class OpenFader extends InstanceBase {
       if (message.result.ok === false || message.result.status === 'uncertain') item.reject(new Error(message.result.error || message.result.status))
       else item.resolve(message.result)
     }
+  }
+  // Levels arrive about ten times a second. Only changed values are published,
+  // and no feedback is rechecked, so keys without a level are not redrawn.
+  showLevels(next) {
+    clearTimeout(this.levelTimer)
+    const added = Object.keys(next).filter(id => !(id in this.levels))
+    if (added.length) {
+      for (const id of added) this.variables[id] = { name: next[id].name }
+      this.setVariableDefinitions(this.variables)
+    }
+    const changed = {}
+    for (const id of new Set([...Object.keys(this.levels),...added])) {
+      const value = next[id]?.value ?? ''
+      if (this.levels[id] !== value) changed[id] = this.levels[id] = value
+    }
+    if (Object.keys(changed).length) this.setVariableValues(changed)
+    if (Object.keys(next).length) this.levelTimer = setTimeout(() => this.showLevels({}),1000)
   }
   send(operation,args) {
     const message = request(this.state,this.received,operation,args)
