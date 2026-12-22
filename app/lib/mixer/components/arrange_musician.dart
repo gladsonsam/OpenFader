@@ -2,8 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../design.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../design.dart';
 import '../mixer_layers.dart';
 import '../musician_layout.dart';
@@ -199,16 +198,12 @@ class _EditorState extends State<_Editor> {
           foregroundColor: p.text,
           title: Text(widget.layer.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           actions: [
-            IconButton(
-              tooltip: 'Undo',
-              icon: const Icon(Icons.undo),
-              onPressed: undo.isEmpty || saving || dragging != null
+            ConsoleIconButton(label: 'Undo', onPressed: undo.isEmpty || saving || dragging != null
                   ? null
                   : () => setState(() {
                       layout = undo.removeLast();
                       error = null;
-                    }),
-            ),
+                    }), child: const Icon(Icons.undo)),
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: FilledButton(
@@ -499,17 +494,9 @@ class _ChooseTileState extends State<_ChooseTile> {
   Widget _size(String name, int value, int min, int max, ValueChanged<int> change) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      IconButton(
-        tooltip: 'Reduce $name',
-        onPressed: value > min ? () => setState(() => change(value - 1)) : null,
-        icon: const Icon(Icons.remove),
-      ),
+      ConsoleIconButton(label: 'Reduce $name', onPressed: value > min ? () => setState(() => change(value - 1)) : null, child: const Icon(Icons.remove)),
       Text('$value', style: mixerType(context, 16)),
-      IconButton(
-        tooltip: 'Increase $name',
-        onPressed: value < max ? () => setState(() => change(value + 1)) : null,
-        icon: const Icon(Icons.add),
-      ),
+      ConsoleIconButton(label: 'Increase $name', onPressed: value < max ? () => setState(() => change(value + 1)) : null, child: const Icon(Icons.add)),
     ],
   );
 
@@ -613,11 +600,7 @@ class _ChooseTileState extends State<_ChooseTile> {
             Row(
               children: [
                 if (widget.index != null)
-                  IconButton(
-                    tooltip: 'Remove control',
-                    icon: const Icon(Icons.delete_outline),
-                    onPressed: () => Navigator.pop(context, (tile: null)),
-                  ),
+                  ConsoleIconButton(label: 'Remove control', onPressed: () => Navigator.pop(context, (tile: null)), child: const Icon(Icons.delete_outline)),
                 const Spacer(),
                 TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
                 FilledButton(
