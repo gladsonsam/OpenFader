@@ -3606,8 +3606,15 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         use openfader_transport::discovery::{probe_addr, PROBE_TABLE};
         let probes = PROBE_TABLE.iter().filter(|s| s.driver == DynDriver::name(self))
             .map(|s| probe_addr(s, ip, budget));
-        futures::future::join_all(probes).await.into_iter()
-            .filter_map(Result::ok).flatten().next()
+        // Firmware can answer one of the two questions only. Take the first
+        // answer instead of waiting for the other until the budget is gone.
+        let mut probes: futures::stream::FuturesUnordered<_> = probes.collect();
+        while let Some(reply) = futures::StreamExt::next(&mut probes).await {
+            if let Some(device) = reply.ok().and_then(|rows| rows.into_iter().next()) {
+                return Some(device);
+            }
+        }
+        None
     }
     async fn discover(&self, budget: std::time::Duration) -> Vec<openfader_transport::discovery::DiscoveredDevice> {
         openfader_transport::discovery::discover_xair(budget).await.unwrap_or_default()
