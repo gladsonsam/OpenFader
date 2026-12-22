@@ -1543,10 +1543,7 @@ mixin _AppStoreStrips on _AppStoreContext {
         (engine.driver, engine.model, engine.consoleName, engine.linkIp);
     if (identity == _scopeIdentity) return _scope;
     final prefs = PrefsService.instance;
-    if (mixerProviderPolicy(engine.driver).offlineValues ||
-        engine.model.isEmpty ||
-        engine.linkIp.isEmpty ||
-        !prefs.loaded) {
+    if (!mixerIdentified) {
       return '${engine.driver}:${engine.model}:';
     }
     _scopeIdentity = identity;
@@ -1555,8 +1552,16 @@ mixin _AppStoreStrips on _AppStoreContext {
       model: engine.model,
       name: engine.consoleName,
       address: engine.linkIp,
+      offline: mixerProviderPolicy(engine.driver).offlineValues,
     );
   }
+
+  /// False while a connection is new and has not said which mixer it is.
+  bool get mixerIdentified =>
+      PrefsService.instance.loaded &&
+      engine.model.isNotEmpty &&
+      (engine.linkIp.isNotEmpty ||
+          mixerProviderPolicy(engine.driver).offlineValues);
 
   Object? _scopeIdentity;
   String _scope = '';

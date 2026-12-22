@@ -192,7 +192,10 @@ class MixerController extends ChangeNotifier {
   String? get sendsOnFadersBusName =>
       store.sendsOnFaders ? store.masterName : null;
 
-  String get mixerScope => store.mixerScope;
+  /// An edit stays with its mixer while a new connection has not said which
+  /// mixer it is.
+  String get mixerScope =>
+      (store.mixerIdentified ? null : edit._heldScope) ?? store.mixerScope;
 
   String get error => store.mixerBanner;
   List<int>? _linkedPair(int channel) {
@@ -322,7 +325,7 @@ class MixerController extends ChangeNotifier {
   /// The page on the mixer. The choice belongs to this mixer, so another one
   /// never inherits it.
   MixerLayer get activeLayer {
-    final selection = PrefsService.instance.mixerSelection(store.mixerScope);
+    final selection = PrefsService.instance.mixerSelection(mixerScope);
     if (selection != null && selection.startsWith(_layerSelectionPrefix)) {
       final page = setup.page(
           mixerScope, selection.substring(_layerSelectionPrefix.length));
@@ -738,16 +741,21 @@ class MixerController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Whether the mixer has reported the pages it comes with.
+  bool get _pagesReady {
+    final engine = store.engine;
+    return engine.driver == 'sim'
+        ? engine.connected && engine.strips.isNotEmpty
+        : engine.connected && engine.capsReady && store.banks.isNotEmpty;
+  }
+
   /// Restore the saved layer/view for this exact mixer connection once the
   /// provider has advertised its capabilities. Nothing is written to the
   /// mixer: only the UI selection and local prefs change.
   void _maybeRestoreSelection() {
     if (_disposed || _restoringSelection) return;
+    if (!_pagesReady) return;
     final engine = store.engine;
-    final ready = engine.driver == 'sim'
-        ? engine.connected && engine.strips.isNotEmpty
-        : engine.connected && engine.capsReady && store.banks.isNotEmpty;
-    if (!ready) return;
     final scope = store.mixerScope;
     if (!_keepMixerView(scope)) return;
     final token = '${engine.session}:$scope';
@@ -847,15 +855,21 @@ class MixerController extends ChangeNotifier {
   /// the app is running. Fall back to All instead of rendering another
   /// mixer's selection or an invalid bank.
   void _sanitizeSelection() {
-    if (_disposed || _restoringSelection || _sanitizingSelection) return;
+    if (_disposed ||
+        _restoringSelection ||
+        _sanitizingSelection ||
+        !store.mixerIdentified ||
+        !_pagesReady) {
+      return;
+    }
     // A mixer view that is still being read is not lost yet.
     if (_restoredSelectionToken == null) return;
     final banks = store.banks;
     if (banks.isEmpty) return;
-    final key = PrefsService.instance.mixerSelection(store.mixerScope);
+    final key = PrefsService.instance.mixerSelection(mixerScope);
     if (key != null && key.startsWith(_layerSelectionPrefix)) {
       final id = key.substring(_layerSelectionPrefix.length);
-      if (setup.page(store.mixerScope, id) != null) return;
+      if (setup.page(mixerScope, id) != null) return;
     } else if (key != null && banks.any((bank) => bank.key == key)) {
       return;
     }
@@ -872,8 +886,8 @@ class MixerController extends ChangeNotifier {
 
   Future<void> _rememberSelection(String key) async {
     final prefs = PrefsService.instance;
-    if (prefs.mixerSelection(store.mixerScope) == key) return;
-    await prefs.setMixerSelection(store.mixerScope, key);
+    if (prefs.mixerSelection(mixerScope) == key) return;
+    await prefs.setMixerSelection(mixerScope, key);
   }
 
   /// Layer prefs changed (possibly from Settings while the mixer is open):
@@ -1279,8 +1293,11 @@ class MixerController extends ChangeNotifier {
   Future<void> openPage(String key) async {
     if (edit.holding) return;
     endSpill();
-    if (key == selectionKey || !pages.any((page) => page.key == key)) return;
-    // Save first: the bank notifies listeners that read the selection.
+    if (!pages.any((page) => page.key == key)) return;
+    // A page that is gone can still be the saved choice.
+    final saved = PrefsService.instance.mixerSelection(mixerScope);
+    if (key == selectionKey && (saved == null || saved == key)) return;
+    // Choose first: the bank notifies listeners that read the selection.
     final saving = _rememberSelection(key);
     if (!key.startsWith(_layerSelectionPrefix)) store.setBank(key);
     if (edit.active) {

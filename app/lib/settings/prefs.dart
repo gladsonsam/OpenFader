@@ -136,9 +136,12 @@ class PrefsService extends ChangeNotifier {
     required String model,
     required String name,
     required String address,
+    bool offline = false,
   }) {
-    final (scope, saving) = _scopes!.open(
-        driver: driver, model: model, name: name, address: address);
+    final (scope, saving) = offline
+        ? _scopes!.openOffline(driver: driver, model: model, address: address)
+        : _scopes!.open(
+            driver: driver, model: model, name: name, address: address);
     if (saving != null) {
       unawaited(saving.then((saved) {
         if (!saved) debugPrint('Saved layouts will be copied next time.');
@@ -244,7 +247,8 @@ class PrefsService extends ChangeNotifier {
   /// Last layer or native/custom view chosen for [scope]. Null means the
   /// connection has no saved selection yet and the mixer should start on All.
   String? mixerSelection(String scope) {
-    final value = _scopes?.read(mixerSelectionPrefix, scope);
+    final value =
+        _selections[scope] ?? _scopes?.read(mixerSelectionPrefix, scope);
     if (value is! String || value.isEmpty) return null;
     // Custom views are pages now.
     return value.startsWith('custom:')
@@ -252,8 +256,24 @@ class PrefsService extends ChangeNotifier {
         : value;
   }
 
-  Future<void> setMixerSelection(String scope, String selection) =>
-      _set(_selectionKey(scope), selection);
+  /// Choices of this run, so a new one counts before it is stored.
+  final _selections = <String, String>{};
+
+  Future<void> setMixerSelection(String scope, String selection) async {
+    final before = mixerSelection(scope);
+    _selections[scope] = selection;
+    try {
+      await _set(_selectionKey(scope), selection);
+    } catch (_) {
+      if (_selections[scope] == selection) {
+        before == null
+            ? _selections.remove(scope)
+            : _selections[scope] = before;
+        notifyListeners();
+      }
+      rethrow;
+    }
+  }
 
   // --- mixes ------------------------------------------------------------------
   bool get autoBackup => _prefs?.getBool('openfader.autoBackup') ?? true;
@@ -425,6 +445,7 @@ class PrefsService extends ChangeNotifier {
       await _remove(p, key);
     }
     _setup = null;
+    _selections.clear();
     notifyListeners();
   }
 
@@ -448,6 +469,7 @@ class PrefsService extends ChangeNotifier {
     await icons?.removeManagedImages();
     _scopes = MixerScopes(p);
     _setup = null;
+    _selections.clear();
     channelIcons = ChannelIconRepository(p);
     await channelIcons!.initialize();
     _applyWakeLock();

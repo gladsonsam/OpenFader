@@ -217,7 +217,7 @@ class _PagesTab extends StatelessWidget {
       fieldLabel: 'Name',
       maxLength: 36,
     );
-    if (name == null || name.trim().isEmpty) return;
+    if (name == null || name.trim().isEmpty || !edit.active) return;
     if (controller.activeLayer == page) edit.renamePage(name.trim());
   }
 
@@ -407,7 +407,7 @@ class _SidebarTab extends StatelessWidget {
             : null;
       },
     );
-    if (name != null) edit.saveLayout(name.trim());
+    if (name != null && edit.active) edit.saveLayout(name.trim());
   }
 
   Future<void> _saved(BuildContext anchor, SavedSurface saved) async {

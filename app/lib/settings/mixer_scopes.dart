@@ -80,6 +80,25 @@ class MixerScopes {
     return (scope, _adopt(driver, model, family, scope, sources, record, address));
   }
 
+  /// The scope of a mixer that is only simulated. It has no name to go by.
+  (String, Future<bool>?) openOffline({
+    required String driver,
+    required String model,
+    required String address,
+  }) {
+    final scope = '$driver:$model:';
+    final record = _record(scope);
+    if (record.known.contains(scope)) return (scope, null);
+    final here = '$scope$address';
+    final sources = [
+      if (address.isNotEmpty) here,
+      for (final source in _earlierScopes(scope))
+        if (source != here) source,
+    ];
+    _unsaved[scope] = sources;
+    return (scope, _adopt(driver, model, scope, scope, sources, record, address));
+  }
+
   static const _nameMark = 'name=';
 
   Future<bool> _adopt(

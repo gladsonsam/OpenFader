@@ -217,6 +217,8 @@ class _MixerPageState extends State<MixerPage> {
     bool scrolls = false,
   }) {
     final grid = _grid;
+    // The page can be gone when the drag ends.
+    final still = MediaQuery.disableAnimationsOf(context);
     final grab = Offset(
       from.isEmpty ? grid.width / 2 : at.dx - from.left,
       at.dy - from.top,
@@ -281,7 +283,7 @@ class _MixerPageState extends State<MixerPage> {
       end: () {
         _edgeScroll?.stopAutoScroll();
         _edgeScroll = null;
-        if (overPanel || MediaQuery.disableAnimationsOf(context)) {
+        if (overPanel || still || !mounted) {
           _gestures.ghost.value = null;
           return;
         }

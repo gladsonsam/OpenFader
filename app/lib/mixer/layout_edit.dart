@@ -41,7 +41,9 @@ class LayoutEdit {
   bool get canRedo => _active && !holding && _at + 1 < _states.length;
   MixerSetup? get _draft => _active ? _states[_at].setup : null;
 
-  MixerSetup get _setup => _states[_at].setup;
+  String? get _heldScope => _active ? _scope : null;
+
+  MixerSetup get _setup => _draft ?? PrefsService.instance.setup;
   MixerLayer get page => _mixer.activeLayer;
 
   ({List<_EditState> states, int at, VoidCallback ended})? _held;
@@ -149,8 +151,9 @@ class LayoutEdit {
     _states = start.states;
     _at = start.at;
     _start = null;
-    _active = false;
+    // Still an edit here, so the page returns without opening a channel.
     _show(start.page);
+    _active = false;
     _mixer._layersChanged();
   }
 
@@ -165,7 +168,9 @@ class LayoutEdit {
   }
 
   /// Another mixer has its own pages. Leave the edit instead of applying it.
+  /// The same one can come back after a lost connection.
   void _checkMixer() {
+    if (!_mixer.store.mixerIdentified) return;
     if (_scope != null && _scope != _mixer.mixerScope) {
       _clear();
       _scope = null;
