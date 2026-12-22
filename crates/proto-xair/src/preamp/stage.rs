@@ -182,6 +182,10 @@ impl XAirDriver {
             .iter()
             .position(|id| *id == param)
             .ok_or_else(|| anyhow::anyhow!("xair: unknown channel preamp control"))?;
+        anyhow::ensure!(
+            param != "trim" || self.usb_audio(),
+            "xair: this mixer has no USB audio"
+        );
         let desired = canonical(param, &value)?;
         let _dispatch = self.bus_dispatch.read().await;
         let _processor = self.processor_lane.write().await;

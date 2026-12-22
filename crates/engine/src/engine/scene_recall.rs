@@ -1004,7 +1004,7 @@ impl Engine {
                 }
                 // A scene captured on another provider (or before a field
                 // became derived/read-only) may still carry this identifier.
-                if drv.param_read_only(id) {
+                if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
                     continue;
                 }
                 if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {

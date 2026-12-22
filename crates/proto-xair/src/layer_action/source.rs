@@ -18,9 +18,9 @@ pub(super) struct Slot {
 }
 
 impl Source {
-    pub(super) fn label(&self) -> String {
+    pub(super) fn label(&self, model: Option<&models::ModelFacts>) -> String {
         match self {
-            Self::Input(route, _) => route.active_label(),
+            Self::Input(route, _) => route.active_label(model),
             Self::Return(state, slot) => {
                 if state.route.bank == 1 {
                     let first = 2 * state.route.usb_pair + 1;
@@ -28,7 +28,8 @@ impl Source {
                 } else if let Some(slot) = slot {
                     format!("FX {} · {}", slot.number, slot.name)
                 } else {
-                    "Aux L/R".to_owned()
+                    let player = model.is_some_and(|m| !m.aux_input());
+                    if player { "USB L/R" } else { "Aux L/R" }.to_owned()
                 }
             }
         }

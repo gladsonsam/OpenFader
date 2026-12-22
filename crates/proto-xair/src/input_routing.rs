@@ -11,8 +11,9 @@ pub struct InputRoute {
 }
 
 impl InputRoute {
-    pub fn active_label(self) -> String {
+    pub fn active_label(self, model: Option<&models::ModelFacts>) -> String {
         input::source_label(
+            model,
             self.bank,
             if self.bank == 0 {
                 self.analog

@@ -39,15 +39,20 @@ static ANALOG: LazyLock<Vec<Choice>> = LazyLock::new(|| {
             18 => "OFF".into(),
             _ => format!("In{:02}", index + 1),
         };
-        (token, input::source_label(0, index))
+        (
+            token,
+            input::source_label(Some(crate::models::offline()), 0, index),
+        )
     }))
 });
 
 static USB: LazyLock<Vec<Choice>> = LazyLock::new(|| {
-    choices(
-        (input::RTNSRC_MIN..=input::RTNSRC_MAX)
-            .map(|index| (format!("U{:02}", index + 1), input::source_label(1, index))),
-    )
+    choices((input::RTNSRC_MIN..=input::RTNSRC_MAX).map(|index| {
+        (
+            format!("U{:02}", index + 1),
+            input::source_label(Some(crate::models::offline()), 1, index),
+        )
+    }))
 });
 
 static PAIRS: LazyLock<Vec<Choice>> =
