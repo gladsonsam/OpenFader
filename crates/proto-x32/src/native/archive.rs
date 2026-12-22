@@ -175,7 +175,7 @@ impl X32Driver {
             valid_export_expectation(expected),
             "x32 native: refresh first"
         );
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(session)?;
         anyhow::ensure!(check(), "x32 native: session changed before export");
         // Bounded concurrent node reads; failures are collected, never hidden.
@@ -251,7 +251,7 @@ impl X32Driver {
             "x32 native: refresh first"
         );
         let nodes = archive["nodes"].as_array().cloned().unwrap_or_default();
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(session)?;
         anyhow::ensure!(check(), "x32 native: session changed before import");
         // Phase 1: back up current values of every affected path. Fail

@@ -717,6 +717,7 @@ impl Engine {
                         break;
                     };
                     loop {
+                        let recovery = engine.control_recoveries.load(Ordering::Acquire);
                         let gen = engine.fill_gen.load(Ordering::Acquire);
                         let changed = engine.connection_changed.notified();
                         tokio::pin!(changed);
@@ -725,6 +726,13 @@ impl Engine {
                         tokio::select! {
                             _ = &mut changed => {},
                             _ = engine.deferred_fill(connection) => {},
+                            // Do not wait for reads from before the mixer
+                            // came back: its controls are read again first.
+                            _ = async {
+                                while engine.control_recoveries.load(Ordering::Acquire) == recovery {
+                                    engine.fill_notify.notified().await;
+                                }
+                            } => {},
                         }
                         if engine.fill_gen.load(Ordering::Acquire) == gen {
                             break;

@@ -45,7 +45,9 @@ const QUERY_TIMEOUT: Duration = Duration::from_millis(700);
 pub struct X32Driver {
     link: RwLock<Option<Link>>,
     lifecycle: tokio::sync::Mutex<()>,
-    writes: tokio::sync::Mutex<()>,
+    writes: tokio::sync::RwLock<()>,
+    /// Writes to one setting take turns when they share `writes`.
+    setting_writes: [tokio::sync::Mutex<()>; 64],
     console_epoch: std::sync::atomic::AtomicU64,
     updates: broadcast::Sender<ParamUpdate>,
     last_control: Arc<Mutex<Option<Instant>>>,
@@ -64,7 +66,8 @@ impl X32Driver {
         Self {
             link: RwLock::new(None),
             lifecycle: tokio::sync::Mutex::new(()),
-            writes: tokio::sync::Mutex::new(()),
+            writes: tokio::sync::RwLock::new(()),
+            setting_writes: std::array::from_fn(|_| tokio::sync::Mutex::new(())),
             console_epoch: std::sync::atomic::AtomicU64::new(1),
             updates: broadcast::channel(2048).0,
             last_control: Arc::new(Mutex::new(None)),

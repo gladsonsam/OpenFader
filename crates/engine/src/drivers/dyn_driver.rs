@@ -1688,6 +1688,15 @@ pub trait DynDriver: Send + Sync {
     fn scene_reads_first(&self) -> bool {
         false
     }
+    /// The physical preamp that a saved strip played. Strips with the same one
+    /// share its gain and phantom power.
+    fn scene_shared_preamp(&self, _params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
+        None
+    }
+    /// How many stereo pairs of strips a recall may write at the same time.
+    fn scene_strips_at_once(&self) -> usize {
+        1
+    }
 
     // ---- Native library and files ----
     fn scene_file_codec(&self) -> Option<SceneFileCodec> {

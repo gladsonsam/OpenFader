@@ -40,6 +40,54 @@ void switchMuteLock(
   );
 }
 
+/// The mute or solo of a strip from somewhere else than its key. [ready] is
+/// what the strip can do now. One that cannot says why.
+void toggleStripMute(
+  BuildContext context,
+  MixerController controller,
+  MixerChannel ch,
+  int ready,
+) {
+  if (ready & 2 == 0) {
+    _showUnavailable(context, _muteUnavailable(controller, ch));
+  } else if (controller.muteLocked(ch)) {
+    showMuteLocked(context);
+  } else {
+    controller.toggleMute(ch);
+  }
+}
+
+void toggleStripSolo(
+  BuildContext context,
+  MixerController controller,
+  MixerChannel ch,
+  int ready,
+) => ready & 8 == 0
+    ? _showUnavailable(
+        context,
+        controller.store.soloUnavailableReason(
+          ch.master ? -1 : ch.channel ?? -1,
+        ),
+      )
+    : mixerSoloAction(context, controller, ch);
+
+String _muteUnavailable(MixerController controller, MixerChannel ch) =>
+    ch.master ||
+        ch.channel == null ||
+        controller.store.surfaceMuteOffered(ch.channel!)
+    ? 'Mute unavailable'
+    : 'No send mute on this mixer';
+
+void _showUnavailable(BuildContext context, String? reason) =>
+    showConsoleNotice(
+      context,
+      ConsoleNotice(
+        reason ?? 'Not possible now.',
+        icon: Icons.block,
+        problem: true,
+      ),
+    );
+
 /// Strip-level mute or solo row. The cell owns the live notifier so a tap
 /// rebuilds one strip, not the shell or its siblings.
 class MixerToggleCell extends StatelessWidget {
@@ -95,11 +143,7 @@ class MixerToggleCell extends StatelessWidget {
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
-                : isMaster ||
-                      chIndex == null ||
-                      controller.store.surfaceMuteOffered(chIndex)
-                ? 'Mute unavailable'
-                : 'No send mute on this mixer',
+                : _muteUnavailable(controller, ch),
             mutedBy: groupNote.value.mutedBy,
             visualHeight: visualHeight,
             fontSize: fontSize,

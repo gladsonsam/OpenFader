@@ -133,7 +133,7 @@ class StripPartPicture extends StatelessWidget {
         ],
       ),
       StripPart.button => Icon(
-        Icons.smart_button,
+        Icons.crop_16_9,
         size: AppDesign.iconSize,
         color: p.text,
       ),

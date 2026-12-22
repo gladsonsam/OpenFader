@@ -17,6 +17,7 @@ enum BarItem {
   talkback('Talkback'),
   mixTools('Mix tools'),
   names('Channel names', 'Names'),
+  setups('Setups'),
   connections('Connections', 'Connect'),
   layout('Edit layout', 'Layout');
 

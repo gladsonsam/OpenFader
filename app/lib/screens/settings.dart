@@ -19,6 +19,7 @@ import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
 import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
+import '../core/name_action.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
 import '../widgets/destination_control_editor.dart';
@@ -28,6 +29,7 @@ import '../widgets/stored_lan.dart';
 import 'settings_access.dart';
 import 'connection.dart' show MixerType;
 
+import '../mixer/layout_setups.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';

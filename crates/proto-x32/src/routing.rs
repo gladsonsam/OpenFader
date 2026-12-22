@@ -2138,7 +2138,7 @@ impl X32Driver {
                 return Ok(());
             }
         }
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             generation == expected.generation
@@ -2333,7 +2333,7 @@ impl X32Driver {
             _ => anyhow::bail!("x32: unknown output leaf {leaf:?}"),
         };
         let arg = mapping.encode(value.clone())?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             self.route_generation_for(&session)? == guard.generation,
@@ -2620,7 +2620,7 @@ impl X32Driver {
             _ => openfader_core::ParamValue::Bool(expected != 0.0),
         };
         let arg = mapping.encode(want.clone())?;
-        let _lane = self.writes.lock().await;
+        let _lane = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             self.route_generation_for(&session)? == generation,
@@ -2826,7 +2826,7 @@ impl X32Driver {
             None => route.source.clone(),
         };
         let (expected_raw, tap_raw, invert_raw) = cached_route_raws(Some(generation), id)?;
-        let _lane = self.writes.lock().await;
+        let _lane = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             self.route_generation_for(&session)? == generation,
@@ -3004,7 +3004,7 @@ impl X32Driver {
             Some((group, index)) => input_source_index(group, index)?,
             None => 0,
         };
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         let path = format!("{root}/config/source");
         let live_again = read_route_int(&session, &path).await?;

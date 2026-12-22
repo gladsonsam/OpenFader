@@ -80,7 +80,7 @@ impl X32Driver {
 
     pub(crate) async fn send(&self, path: &str, arg: OscType) -> anyhow::Result<()> {
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         session.send(path, vec![arg]).await?;
         *self.last_control.lock().unwrap() = Some(Instant::now());
@@ -306,6 +306,12 @@ impl X32Driver {
         let link = self.link.read().unwrap();
         link.as_ref()
             .map_or(Duration::ZERO, |link| link.session.silence().silent_for())
+    }
+
+    /// Reads that may be under way at once on this connection.
+    pub fn read_window(&self) -> usize {
+        let link = self.link.read().unwrap();
+        link.as_ref().map_or(1, |link| link.session.read_window())
     }
 
     pub fn hold_writes(&self, hold: bool) {

@@ -76,9 +76,16 @@ impl Engine {
                 Ok(done) => break check().map(|()| done),
                 Err(error) => error,
             };
-            // The same refusal three times will not change by asking again.
+            // The same refusal three times will not change by asking again. A
+            // reply that got lost is no refusal.
             let message = error.to_string();
-            same_refusal = if message == last { same_refusal + 1 } else { 1 };
+            same_refusal = if is_timeout_error(&error) {
+                0
+            } else if message == last {
+                same_refusal + 1
+            } else {
+                1
+            };
             if attempt == ATTEMPTS
                 || same_refusal == 3
                 || state.released.load(Ordering::Acquire)

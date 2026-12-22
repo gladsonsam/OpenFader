@@ -341,7 +341,8 @@ class MixerController extends ChangeNotifier {
   }
 
   /// Pages, strips and surface as shown now, including an unfinished edit.
-  MixerSetup get setup => edit._draft ?? PrefsService.instance.setup;
+  MixerSetup get setup =>
+      edit._draft ?? PrefsService.instance.layoutOf(mixerScope);
   SurfaceLayout get surface => setup.surface(mixerScope);
 
   /// The page on the mixer. The choice belongs to this mixer, so another one
@@ -890,7 +891,10 @@ class MixerController extends ChangeNotifier {
           channelKeys: [for (final strip in strips) strip.key],
           scope: scope,
         );
-        await prefs.saveSetup(prefs.setup.withPage(page));
+        await prefs.saveLayout(
+          prefs.layoutOf(scope).withPage(page),
+          scope,
+        );
         await prefs.setMixerSelection(
           scope,
           '$_layerSelectionPrefix${page.id}',

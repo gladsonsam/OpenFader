@@ -143,6 +143,38 @@ class _DisplayPreferences extends StatelessWidget {
         ],
       ),
       _Section(
+        title: 'Touching a channel name',
+        children: [
+          for (final (label, value, unused, set) in [
+            ('Tap', prefs.nameGestures.tap, NameAction.none, prefs.setNameTap),
+            (
+              'Double tap',
+              prefs.nameGestures.doubleTap,
+              NameAction.select,
+              prefs.setNameDoubleTap,
+            ),
+            (
+              'Hold',
+              prefs.nameGestures.hold,
+              NameAction.select,
+              prefs.setNameHold,
+            ),
+          ])
+            _PrefRow(
+              label: label,
+              trailing: _Select(
+                label: '$label on a channel name',
+                value: value.name,
+                options: [
+                  for (final action in NameAction.values)
+                    if (action != unused) (action.name, action.label),
+                ],
+                onChanged: set,
+              ),
+            ),
+        ],
+      ),
+      _Section(
         title: 'Interaction',
         children: [
           _PrefRow(

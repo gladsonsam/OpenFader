@@ -9,6 +9,7 @@ import '../design.dart';
 import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
+import '../../core/name_action.dart';
 
 /// Per-channel identity colour shared by the strip's top bar and nameplate:
 /// the provider's native colour when it has one, otherwise a stable tape
@@ -35,6 +36,10 @@ class MixerNameplate extends StatelessWidget {
   final VoidCallback onSelect, onOpen;
   final void Function(BuildContext, Rect, {required bool icons})? onRename;
   final ValueChanged<BuildContext>? onOpenAt;
+
+  /// Which action a gesture starts, and what mute and solo do.
+  final NameGestures gestures;
+  final VoidCallback? onMute, onSolo;
   const MixerNameplate(
       {super.key,
       required this.channel,
@@ -52,7 +57,10 @@ class MixerNameplate extends StatelessWidget {
       required this.onSelect,
       required this.onOpen,
       this.onRename,
-      this.onOpenAt});
+      this.onOpenAt,
+      this.gestures = standardNameGestures,
+      this.onMute,
+      this.onSolo});
   @override
   Widget build(BuildContext context) => Semantics(
       button: !readOnly,
@@ -72,14 +80,14 @@ class MixerNameplate extends StatelessWidget {
             onSelect();
             if (onOpenAt != null) {
               onOpenAt!(context);
-            } else if (onRename != null) {
-              _rename(context);
             } else {
-              onOpen();
+              _action(context, gestures.tap)?.call();
             }
           },
-          onLongPress: onRename == null ? null : () => _rename(context, icons: true),
-          onSecondaryTap: onRename == null ? null : () => _rename(context, icons: true),
+          // With nothing to wait for, a single tap answers at once.
+          onDoubleTap: _action(context, gestures.doubleTap),
+          onLongPress: _action(context, gestures.hold),
+          onSecondaryTap: _action(context, gestures.hold),
           behavior: HitTestBehavior.opaque,
           child: LayoutBuilder(builder: (context, box) {
             final sx = box.maxWidth / (compact ? 104.2 : 192.2);
@@ -189,6 +197,21 @@ class MixerNameplate extends StatelessWidget {
                                     weight: FontWeight.w700))))),
             ]);
           })));
+
+  VoidCallback? _action(BuildContext context, NameAction action) =>
+      readOnly
+          ? null
+          : switch (action) {
+              NameAction.settings =>
+                onRename == null ? onOpen : () => _rename(context),
+              NameAction.icon => onRename == null
+                  ? null
+                  : () => _rename(context, icons: true),
+              NameAction.channel => onOpen,
+              NameAction.mute => onMute,
+              NameAction.solo => onSolo,
+              NameAction.select || NameAction.none => null,
+            };
 
   void _rename(BuildContext context, {bool icons = false}) {
     final box = context.findRenderObject() as RenderBox?;
