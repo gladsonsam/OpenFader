@@ -104,15 +104,27 @@ class LabClient {
     await until(() => (counts['hello'] ?? 0) > start, 'Command completion');
   }
 
+  Future<void> _commands = Future.value();
+
   /// Send one command and return its errors. An unexpected result throws.
+  /// Overlapping calls take turns: replies and errors do not name a command.
   Future<List<Map<String, dynamic>>> command(
     String json, {
     bool reject = false,
   }) async {
-    final start = errors.length;
-    socket.add(Cmds.bindLiveEdit(json, epoch));
-    await barrier();
-    final found = errors.sublist(start);
+    final previous = _commands;
+    final done = Completer<void>();
+    _commands = done.future;
+    final List<Map<String, dynamic>> found;
+    try {
+      await previous;
+      final start = errors.length;
+      socket.add(Cmds.bindLiveEdit(json, epoch));
+      await barrier();
+      found = errors.sublist(start);
+    } finally {
+      done.complete();
+    }
     require(
       reject ? found.isNotEmpty : found.isEmpty,
       reject ? 'Expected a rejection' : 'Command error: $found',
