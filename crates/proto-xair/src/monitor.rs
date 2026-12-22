@@ -16,16 +16,6 @@ impl XAirDriver {
             .await
     }
 
-    /// Live solo bank in ONE query (`/-stat/solosw` int args, 1 per
-    /// channel): index `i` set = channel `i + 1` soloed. Backs the engine
-    /// snapshot fan-out so a connect burst costs 1 query, not 16.
-    pub async fn solo_bank(&self) -> anyhow::Result<Vec<bool>> {
-        let n = addrs::INPUT_CHANNELS as usize;
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::SOLO_SW).await?;
-        (0..n).map(|i| solo_value(reply.args.get(i), i)).collect()
-    }
-
     /// One bank query containing only mapped strip identities.
     pub async fn solo_states(&self) -> anyhow::Result<Vec<(StripId, bool)>> {
         let generation = self

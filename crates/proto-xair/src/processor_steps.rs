@@ -1,4 +1,4 @@
-//! Normalized DSP controls with discrete positions on the XR18.
+//! Normalized DSP controls with discrete positions on the mixer.
 //! Values sent by a control surface need to land on a native position.
 //! An approximate logarithmic display label can fall on a different step.
 use super::*;

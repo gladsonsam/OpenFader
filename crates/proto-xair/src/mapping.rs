@@ -346,7 +346,7 @@ pub(super) fn strip_config_name(root: &str) -> String {
 }
 
 /// Reverse of [`strip_root`]: an OSC root back to its global strip index.
-/// Returns `None` for roots outside the XR18 map. The stereo aux input
+/// Returns `None` for roots outside the strip map. The stereo aux input
 /// (`/rtn/aux`) is strip 35; numeric `/rtn/N` covers the four FX returns.
 pub(super) fn strip_of_root(root: &str) -> Option<u16> {
     if root == "/rtn/aux" {

@@ -1,4 +1,4 @@
-//! A reversible, gain-only operation on an already tuned XR18 PEQ.
+//! A reversible, gain-only operation on an already tuned PEQ.
 //! All band choices and exact dB steps come from this provider.
 
 use super::*;
