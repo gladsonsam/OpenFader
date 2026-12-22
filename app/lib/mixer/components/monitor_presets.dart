@@ -195,16 +195,8 @@ class _PresetsState extends State<_Presets> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Import preset',
-                          icon: const Icon(Icons.file_open_outlined, size: 20),
-                          onPressed: enabled ? _importFile : null,
-                        ),
-                        IconButton(
-                          tooltip: 'Close',
-                          icon: const Icon(Icons.close),
-                          onPressed: busy ? null : () => Navigator.pop(context),
-                        ),
+                        ConsoleIconButton(label: 'Import preset', onPressed: enabled ? _importFile : null, child: const Icon(Icons.file_open_outlined, size: 20)),
+                        ConsoleIconButton(label: 'Close', onPressed: busy ? null : () => Navigator.pop(context), child: const Icon(Icons.close)),
                       ],
                     ),
                   ),
