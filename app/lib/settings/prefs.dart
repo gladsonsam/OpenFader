@@ -17,6 +17,7 @@ import '../core/monitor_group.dart';
 import '../core/name_action.dart';
 import '../mixer/layout_file.dart';
 import '../mixer/layout_setups.dart';
+import '../mixer/start_layout.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/mixer_setup.dart';
 import 'channel_icons.dart';
@@ -369,6 +370,36 @@ class PrefsService extends ChangeNotifier {
     await _useColors(file);
   }
 
+  static String _content(MixerSetup shared) =>
+      jsonEncode(jsonDecode(shared.encode()));
+
+  /// Whether nobody edited the layout of this mixer, so choosing what to do
+  /// can still choose how it looks.
+  bool canStartWith(String scope) {
+    if (_hasSetups(scope)) return false;
+    final present = _content(layoutOf(scope).share(scope));
+    return StartLayout.values.any(
+      (start) => _content(start.file.setup) == present,
+    );
+  }
+
+  /// The starting layout for [start], unless the present one was edited.
+  Future<void> startWith(StartLayout start, String scope) async {
+    if (!canStartWith(scope)) return;
+    final own = _own(scope);
+    if (_content(layoutOf(scope).share(scope)) == _content(start.file.setup)) {
+      return;
+    }
+    // The untouched layout is the shared one, as long as that is untouched.
+    final shared =
+        _content(setup.share(scope)) == _content(start.file.setup);
+    await _saveOwn(
+      scope,
+      shared ? null : OwnLayout(layoutSetup(scope), start.file),
+      own.before,
+    );
+  }
+
   /// Swaps, so doing it twice changes nothing.
   Future<void> restorePreviousLayout(String scope) async {
     final OwnLayouts(:now, :before) = _own(scope);
@@ -394,8 +425,7 @@ class PrefsService extends ChangeNotifier {
     // Without setups, and back at the shared layout, it is shared again.
     final shared =
         !_hasSetups(scope) &&
-        jsonEncode(jsonDecode(setup.share(scope).encode())) ==
-            jsonEncode(jsonDecode(before.file.setup.encode()));
+        _content(setup.share(scope)) == _content(before.file.setup);
     await _saveOwn(
       scope,
       shared ? null : OwnLayout(before.setup, before.file),

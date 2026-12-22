@@ -64,6 +64,7 @@ import '../screens/personal_mix.dart';
 import 'personal_mix_store.dart';
 import '../mixer/controller.dart';
 import '../mixer/page.dart';
+import '../mixer/start_layout.dart';
 import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
@@ -684,6 +685,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
+  void _startMixing(StartLayout start) {
+    _rememberRole('front');
+    final run = _conn.connectionRun;
+    setState(() => _frontOfHouseRun = run);
+    // Layouts belong to a mixer, so wait until it has said which one it is.
+    void apply() {
+      final current = mounted && run == _conn.connectionRun;
+      if (current && !widget.store.mixerIdentified) return;
+      _conn.removeListener(apply);
+      if (current && !_mixer.edit.active) {
+        unawaited(PrefsService.instance.startWith(start, _mixer.mixerScope));
+      }
+    }
+
+    _conn.addListener(apply);
+    apply();
+  }
+
   void _rememberRole(String role) {
     final addr = _conn.lastProbe;
     if (addr == null || _conn.isOffline || widget.api is RemoteHost) return;
@@ -1277,10 +1296,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : MixerEntry(
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
-                      onEngineer: () {
-                        _rememberRole('front');
-                        setState(() => _frontOfHouseRun = _conn.connectionRun);
-                      },
+                      freshLayout: PrefsService.instance.canStartWith(
+                        _mixer.mixerScope,
+                      ),
+                      onEngineer: () => _startMixing(StartLayout.frontOfHouse),
+                      onMonitors: () => _startMixing(StartLayout.monitors),
+                      onSkip: () => setState(
+                        () => _frontOfHouseRun = _conn.connectionRun,
+                      ),
                       onMonitor: (choice) {
                         if (!_personalMix.enter(choice)) return false;
                         _rememberRole(choice.id);

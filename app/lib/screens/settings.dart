@@ -30,6 +30,7 @@ import 'settings_access.dart';
 import 'connection.dart' show MixerType;
 
 import '../mixer/layout_setups.dart';
+import '../mixer/start_layout.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
