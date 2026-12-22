@@ -228,11 +228,7 @@ class _DraftViewState extends State<_DraftView> {
                   Row(
                     children: [
                       if (comparing && !backInFooter)
-                        IconButton(
-                          onPressed: state.applying ? null : _back,
-                          tooltip: 'Back to draft',
-                          icon: const Icon(Icons.arrow_back),
-                        )
+                        ConsoleIconButton(label: 'Back to draft', onPressed: state.applying ? null : _back, child: const Icon(Icons.arrow_back))
                       else if (!comparing)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -269,11 +265,7 @@ class _DraftViewState extends State<_DraftView> {
                           ],
                         ),
                       if (!state.applying)
-                        IconButton(
-                          tooltip: 'Close',
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close),
-                        ),
+                        ConsoleIconButton(label: 'Close', onPressed: () => Navigator.of(context).pop(), child: const Icon(Icons.close)),
                     ],
                   ),
                   SizedBox(
@@ -570,15 +562,11 @@ class _DraftViewState extends State<_DraftView> {
       if (currentInput()) store.editMixDraftFader(row.key, next.round());
     }
 
-    Widget step(int by) => IconButton(
-      tooltip: by < 0 ? 'Lower one step' : 'Raise one step',
-      onPressed: state.canEdit && draft.grid.valid(tick + by)
+    Widget step(int by) => ConsoleIconButton(label: by < 0 ? 'Lower one step' : 'Raise one step', onPressed: state.canEdit && draft.grid.valid(tick + by)
           ? () {
               if (identical(current.draft, draft)) move((tick + by).toDouble());
             }
-          : null,
-      icon: Icon(by < 0 ? Icons.remove : Icons.add),
-    );
+          : null, child: Icon(by < 0 ? Icons.remove : Icons.add));
     return Padding(
       padding: const EdgeInsets.fromLTRB(3, 0, 3, 5),
       child: Column(
@@ -621,21 +609,21 @@ class _DraftViewState extends State<_DraftView> {
                 ),
               ),
               if (row.changed)
-                IconButton(
-                  tooltip: 'Reset input',
-                  icon: const Icon(Icons.undo),
-                  onPressed: state.canEdit
+                ConsoleIconButton(label: 'Reset input', onPressed: state.canEdit
                       ? () {
                           if (currentInput() &&
                               identical(current.draft, draft)) {
                             store.resetMixDraftInput(row.key);
                           }
                         }
-                      : null,
-                ),
-              IconButton(
-                tooltip: muted ? 'Unmute in draft' : 'Mute in draft',
-                icon: Icon(
+                      : null, child: const Icon(Icons.undo)),
+              ConsoleIconButton(label: muted ? 'Unmute in draft' : 'Mute in draft', onPressed: state.canEditMute
+                    ? () {
+                        if (currentInput() && identical(current.draft, draft)) {
+                          store.editMixDraftMute(row.key, !muted);
+                        }
+                      }
+                    : null, child: Icon(
                   muted ? Icons.volume_off : Icons.volume_up_outlined,
                   color: !state.canEditMute
                       ? p.mutedText
@@ -644,15 +632,7 @@ class _DraftViewState extends State<_DraftView> {
                       : muted
                       ? p.mute
                       : p.text,
-                ),
-                onPressed: state.canEditMute
-                    ? () {
-                        if (currentInput() && identical(current.draft, draft)) {
-                          store.editMixDraftMute(row.key, !muted);
-                        }
-                      }
-                    : null,
-              ),
+                )),
             ],
           ),
         ],
@@ -747,13 +727,9 @@ class _DraftViewState extends State<_DraftView> {
             ),
           ),
           if (blocked)
-            IconButton(
-              tooltip: 'Discard edit for $label',
-              onPressed: current.canEdit && !current.busy
+            ConsoleIconButton(label: 'Discard edit for $label', onPressed: current.canEdit && !current.busy
                   ? () => _discardEdit(draft, preview, row, label)
-                  : null,
-              icon: const Icon(Icons.undo),
-            ),
+                  : null, child: const Icon(Icons.undo)),
         ],
       ),
     );
