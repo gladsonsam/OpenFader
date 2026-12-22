@@ -1216,6 +1216,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       } else {
         unawaited(cancelLayoutEdit(context, _mixer));
       }
+    } else if (_mixer.choice.active) {
+      _mixer.choice.stop();
     } else if (_mixer.spill != null) {
       _mixer.endSpill();
     } else {
@@ -1659,6 +1661,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             BarItem.meters,
             BarItem.routing,
             BarItem.names,
+            BarItem.channels,
             BarItem.mixTools,
           ])
             item: 'Connect a mixer first.',

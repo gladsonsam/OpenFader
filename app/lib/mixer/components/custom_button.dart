@@ -298,14 +298,152 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     ConsoleNotice(message, icon: Icons.block, problem: true),
   );
 
+  /// The step that is running.
+  int? _step;
+
   Future<void> _run() async {
+    if (widget.button.many) return _runSteps();
     final now = _now;
     if (now.reason case final reason?) return _say(reason);
     if (now.review case final review?) {
-      return reviewMixerAction(context, review);
+      await reviewMixerAction(context, review);
+      return;
     }
     final error = await now.act?.call();
     if (error != null && mounted) _say(error);
+  }
+
+  /// Every step waits for the one before. The first that cannot be done ends
+  /// it, so nothing later acts on something else than was meant.
+  Future<void> _runSteps() async {
+    if (_step != null) return;
+    final controller = widget.controller, steps = widget.button.actions;
+    final epoch = controller.store.connectionEpoch;
+    // A page step can take this button away while it runs.
+    final screen = ModalRoute.of(context)?.subtreeContext ?? context;
+    try {
+      await _doSteps(controller, steps, epoch, screen);
+    } finally {
+      if (mounted) {
+        setState(() => _step = null);
+      } else {
+        _step = null;
+      }
+    }
+  }
+
+  Future<void> _doSteps(
+    MixerController controller,
+    List<ButtonAction> steps,
+    Object epoch,
+    BuildContext screen,
+  ) async {
+    for (final (at, step) in steps.indexed) {
+      if (mounted) setState(() => _step = at);
+      final problem =
+          controller.store.connectionEpoch != epoch || controller.edit.active
+          ? 'Mixer or layout changed'
+          : await _doStep(controller, step, screen);
+      if (problem == null) continue;
+      final message =
+          'Stopped at step ${at + 1} of ${steps.length}, '
+          '${buttonActionLabel(step)}. $problem';
+      if (screen.mounted) {
+        showConsoleNotice(
+          screen,
+          ConsoleNotice(message, icon: Icons.block, problem: true),
+        );
+      }
+      break;
+    }
+  }
+
+  static Future<String?> _doStep(
+    MixerController controller,
+    ButtonAction step,
+    BuildContext screen,
+  ) async {
+    _ButtonNow read() => _ButtonNow.of(controller, step);
+    final now = read();
+    if (now.reason case final reason?) return reason;
+    final opens = step.kind == ButtonKind.page || step.kind == ButtonKind.mix;
+    final to = opens ? true : step.to;
+    if (to != null && now.on == null) return 'Its state is not known';
+    if (to != null && now.on == to) return null;
+    if (now.review case final review?) {
+      if (!screen.mounted || !await reviewMixerAction(screen, review)) {
+        return 'Not confirmed';
+      }
+    } else if (await now.act?.call() case final error?) {
+      return error;
+    }
+    if (to == null) return null;
+    // The next step can depend on this one.
+    final done = Completer<String?>();
+    final changes = _ButtonNow.changes(controller, step);
+    void check() {
+      if (!done.isCompleted && read().on == to) done.complete(null);
+    }
+
+    final patience = Timer(const Duration(seconds: 3), () {
+      if (!done.isCompleted) done.complete('The mixer did not answer');
+    });
+    changes.addListener(check);
+    check();
+    final problem = await done.future;
+    patience.cancel();
+    changes.removeListener(check);
+    return problem;
+  }
+
+  Widget _buildSteps(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final button = widget.button, edit = widget.onEdit, steps = button.actions;
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        for (final step in steps) _ButtonNow.changes(widget.controller, step),
+      ]),
+      builder: (context, _) {
+        final reasons = [
+          for (final step in steps)
+            _ButtonNow.of(widget.controller, step).reason,
+        ];
+        final off = reasons.first != null && edit == null;
+        final running = _step;
+        return Opacity(
+          opacity: off ? .6 : 1,
+          child: ConsoleKey(
+            label: button.title,
+            semanticLabel: [
+              button.title,
+              '${steps.length} steps',
+              if (off) reasons.first!,
+            ].join(', '),
+            on: running != null,
+            foreground: off ? p.mutedText : null,
+            height: CustomButtonMetrics.face,
+            expand: true,
+            horizontalPadding: AppDesign.spaceXs,
+            onPressed: edit != null ? () => edit(context) : _run,
+            glyph: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ButtonStepIcons(widget.controller, steps, at: running),
+                ConsoleFitText(
+                  [button.title],
+                  leastSize: AppDesign.microText,
+                  style: const TextStyle(
+                    fontSize: AppDesign.body,
+                    fontWeight: FontWeight.w600,
+                    height: 1.15,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   void _press() {
@@ -333,89 +471,175 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: _ButtonNow.changes(widget.controller, _action),
-    builder: (context, _) {
-      final now = _now;
-      final hold = widget.button.hold && _action.kind.switches;
-      final kind = now.label ?? _action.kind.label;
-      final verb = [
-        [if (hold) 'Hold', kind, ?now.mix].join(' · '),
-        if (now.mix case final mix?) '$kind · $mix',
-        if (hold) 'Hold · $kind',
-        kind,
-      ];
-      final p = ConsolePalette.of(context);
-      final edit = widget.onEdit;
-      final off = now.reason != null && edit == null;
-      final spoken = [
-        '${_action.kind.label} ${now.name}',
-        ?now.mix,
-        if (hold) 'while held',
-        if (edit == null) ?now.reason,
-      ].join(', ');
-      Widget line(List<String> forms, double size, FontWeight weight) =>
-          ConsoleFitText(
-        forms,
-        leastSize: AppDesign.microText,
-        style: TextStyle(fontSize: size, fontWeight: weight, height: 1.15),
-      );
-      final key = ConsoleKey(
-        label: now.name,
-        semanticLabel: spoken,
-        on: now.on ?? false,
-        toggle: _action.kind.switches,
-        tone: switch (_action.kind) {
-          ButtonKind.mute || ButtonKind.muteGroup => ConsoleKeyTone.mute,
-          ButtonKind.solo => ConsoleKeyTone.solo,
-          _ when now.mutes => ConsoleKeyTone.mute,
-          _ => ConsoleKeyTone.accent,
-        },
-        foreground: off ? p.mutedText : null,
-        height: CustomButtonMetrics.face,
-        expand: true,
-        horizontalPadding: AppDesign.spaceXs,
-        onPressed: edit != null ? () => edit(context) : _run,
-        glyph: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            line(verb, AppDesign.minorText, FontWeight.w500),
-            line([now.place ?? now.name], AppDesign.body, FontWeight.w600),
-          ],
-        ),
-      );
-      final faded = Opacity(opacity: off ? .6 : 1, child: key);
-      if (!hold || edit != null) return faded;
-      return Semantics(
-        button: true,
-        toggled: now.on ?? false,
-        label: spoken,
-        onTap: _run,
-        excludeSemantics: true,
-        child: RawGestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          gestures: {
-            // Long enough to tell it from a scroll, and then it stays held
-            // however the finger moves.
-            LongPressGestureRecognizer:
-                GestureRecognizerFactoryWithHandlers<
-                  LongPressGestureRecognizer
-                >(
-                  () => LongPressGestureRecognizer(duration: _holdDelay),
-                  (recognizer) => recognizer
-                    ..onLongPress = _press
-                    ..onLongPressUp = _release
-                    ..onLongPressCancel = _release,
-                ),
+  Widget build(BuildContext context) => widget.button.many
+      ? _buildSteps(context)
+      : ListenableBuilder(
+          listenable: _ButtonNow.changes(widget.controller, _action),
+          builder: (context, _) {
+            final now = _now;
+            final hold = widget.button.hold && _action.kind.switches;
+            final kind = now.label ?? _action.kind.label;
+            final verb = [
+              [if (hold) 'Hold', kind, ?now.mix].join(' · '),
+              if (now.mix case final mix?) '$kind · $mix',
+              if (hold) 'Hold · $kind',
+              kind,
+            ];
+            final p = ConsolePalette.of(context);
+            final edit = widget.onEdit;
+            final off = now.reason != null && edit == null;
+            final spoken = [
+              '${_action.kind.label} ${now.name}',
+              ?now.mix,
+              if (hold) 'while held',
+              if (edit == null) ?now.reason,
+            ].join(', ');
+            Widget line(List<String> forms, double size, FontWeight weight) =>
+                ConsoleFitText(
+                  forms,
+                  leastSize: AppDesign.microText,
+                  style: TextStyle(
+                    fontSize: size,
+                    fontWeight: weight,
+                    height: 1.15,
+                  ),
+                );
+            final key = ConsoleKey(
+              label: now.name,
+              semanticLabel: spoken,
+              on: now.on ?? false,
+              toggle: _action.kind.switches,
+              tone: switch (_action.kind) {
+                ButtonKind.mute || ButtonKind.muteGroup => ConsoleKeyTone.mute,
+                ButtonKind.solo => ConsoleKeyTone.solo,
+                _ when now.mutes => ConsoleKeyTone.mute,
+                _ => ConsoleKeyTone.accent,
+              },
+              foreground: off ? p.mutedText : null,
+              height: CustomButtonMetrics.face,
+              expand: true,
+              horizontalPadding: AppDesign.spaceXs,
+              onPressed: edit != null ? () => edit(context) : _run,
+              glyph: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  line(verb, AppDesign.minorText, FontWeight.w500),
+                  line(
+                    [now.place ?? now.name],
+                    AppDesign.body,
+                    FontWeight.w600,
+                  ),
+                ],
+              ),
+            );
+            final faded = Opacity(opacity: off ? .6 : 1, child: key);
+            if (!hold || edit != null) return faded;
+            return Semantics(
+              button: true,
+              toggled: now.on ?? false,
+              label: spoken,
+              onTap: _run,
+              excludeSemantics: true,
+              child: RawGestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                gestures: {
+                  // Long enough to tell it from a scroll, and then it stays held
+                  // however the finger moves.
+                  LongPressGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<
+                        LongPressGestureRecognizer
+                      >(
+                        () => LongPressGestureRecognizer(duration: _holdDelay),
+                        (recognizer) => recognizer
+                          ..onLongPress = _press
+                          ..onLongPressUp = _release
+                          ..onLongPressCancel = _release,
+                      ),
+                },
+                child: IgnorePointer(child: faded),
+              ),
+            );
           },
-          child: IgnorePointer(child: faded),
-        ),
+        );
+
+  static const _holdDelay = Duration(milliseconds: 80);
+}
+
+/// What a step does, in words.
+String buttonActionLabel(ButtonAction action) => [
+  action.kind.label,
+  action.name,
+  if (action.to case final to?) to ? 'on' : 'off',
+].join(' ');
+
+IconData buttonActionIcon(
+  MixerController controller,
+  ButtonAction action,
+) => switch (action.kind) {
+  ButtonKind.effect
+      when controller.buttonTargets?.targets.any(
+            (t) => t.kind == action.kind && t.key == action.target && t.mutes,
+          ) ==
+          true =>
+    _muteIcon(action),
+  ButtonKind.mute || ButtonKind.muteGroup => _muteIcon(action),
+  ButtonKind.solo =>
+    action.to == false ? Icons.headset_off_outlined : Icons.headset_outlined,
+  ButtonKind.effect =>
+    action.to == false ? Icons.power_off_outlined : Icons.power_settings_new,
+  ButtonKind.tap => Icons.av_timer,
+  ButtonKind.page => Icons.layers_outlined,
+  ButtonKind.mix => Icons.call_split,
+  ButtonKind.scene || ButtonKind.snapshot => Icons.bookmarks_outlined,
+};
+
+IconData _muteIcon(ButtonAction action) =>
+    action.to == false ? Icons.volume_up_outlined : Icons.volume_off_outlined;
+
+/// The steps of a button as pictures, in order. The one at [at] is running.
+class ButtonStepIcons extends StatelessWidget {
+  final MixerController controller;
+  final List<ButtonAction> steps;
+  final int? at;
+  final double size;
+  const ButtonStepIcons(
+    this.controller,
+    this.steps, {
+    super.key,
+    this.at,
+    this.size = AppDesign.spaceLg,
+  });
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final room = (box.maxWidth / (size + AppDesign.spaceXs)).floor();
+      final shown = steps.length <= room ? steps.length : room - 1;
+      // The running one is always among them.
+      final from = at == null || at! < shown ? 0 : at! - shown + 1;
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          for (var i = from; i < from + shown; i++)
+            Opacity(
+              opacity: at == null || at == i ? 1 : .4,
+              child: SizedBox(
+                width: size + AppDesign.spaceXs,
+                child: Icon(buttonActionIcon(controller, steps[i]), size: size),
+              ),
+            ),
+          if (shown < steps.length)
+            SizedBox(
+              width: size + AppDesign.spaceXs,
+              child: ConsoleFitText([
+                '+${steps.length - shown}',
+              ], style: const TextStyle(fontSize: AppDesign.minorText)),
+            ),
+        ],
       );
     },
   );
-
-  static const _holdDelay = Duration(milliseconds: 80);
 }
 
 abstract final class CustomButtonMetrics {
@@ -543,7 +767,19 @@ Future<void> showButtonOptions(
     ),
   );
   final action = await showAnchoredMenu<VoidCallback>(anchor, [
-    if (button.action.kind.switches) ...[
+    if (button.many) ...[
+      item(
+        'Steps',
+        () => unawaited(showButtonSteps(anchor, controller, place, button.id)),
+      ),
+      item(
+        'Name',
+        () => unawaited(_nameButton(anchor, controller, place, button)),
+      ),
+    ],
+    if (button.actions.length < CustomButton.mostSteps)
+      item('Add a step', () => edit.point(place, replaces: button, adds: true)),
+    if (!button.many && button.action.kind.switches) ...[
       item(
         'Toggle',
         () => edit.holdButton(place, button, false),
@@ -555,7 +791,7 @@ Future<void> showButtonOptions(
         on: button.hold,
       ),
     ],
-    item('Change', () => edit.point(place, replaces: button)),
+    if (!button.many) item('Change', () => edit.point(place, replaces: button)),
     if (index > 0)
       item('Move back', () => edit.sortButton(place, button.id, index - 1)),
     if (index >= 0 && index + 1 < order.length)
@@ -569,6 +805,130 @@ Future<void> showButtonOptions(
   ]);
   if (edit.active) action?.call();
 }
+
+Future<void> _nameButton(
+  BuildContext context,
+  MixerController controller,
+  ButtonPlace place,
+  CustomButton button,
+) async {
+  final name = await showConsoleNameDialog(
+    context,
+    title: 'Name this button',
+    confirmLabel: 'Save',
+    initialValue: button.title,
+    fieldLabel: 'Name',
+    maxLength: 24,
+  );
+  if (name == null || name.trim().isEmpty || !controller.edit.active) return;
+  controller.edit.changeButton(
+    place,
+    button.id,
+    (other) => other.copyWith(name: name.trim()),
+  );
+}
+
+/// The steps of a button in order, to switch, move and remove.
+Future<void> showButtonSteps(
+  BuildContext anchor,
+  MixerController controller,
+  ButtonPlace place,
+  String id,
+) => showAnchoredPopover<void>(
+  anchor,
+  (_) => ListenableBuilder(
+    listenable: controller,
+    builder: (context, _) {
+      final edit = controller.edit;
+      final button = !edit.active
+          ? null
+          : edit.buttonsAt(place).where((other) => other.id == id).firstOrNull;
+      if (button == null) return const SizedBox.shrink();
+      final steps = button.actions;
+      void put(List<ButtonAction> next) => edit.changeButton(
+        place,
+        id,
+        // A single one switches to and fro again.
+        (other) => other.copyWith(
+          actions: next.length == 1 ? [next.single.withTo(null)] : next,
+        ),
+      );
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(AppDesign.spaceSm),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, step) in steps.indexed)
+              Row(
+                children: [
+                  SizedBox(
+                    width: AppDesign.spaceXl,
+                    child: ConsoleText(
+                      '${i + 1}',
+                      role: ConsoleTextRole.caption,
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                  Icon(
+                    buttonActionIcon(controller, step),
+                    size: AppDesign.iconSize,
+                  ),
+                  const SizedBox(width: AppDesign.spaceSm),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ConsoleText(
+                          step.name,
+                          weight: FontWeight.w600,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        ConsoleText(
+                          step.kind.label,
+                          role: ConsoleTextRole.caption,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (step.to case final to?)
+                    ConsoleKey(
+                      label: to ? 'On' : 'Off',
+                      semanticLabel: 'Switch ${step.name}',
+                      toggle: true,
+                      on: to,
+                      width: AppDesign.touchTarget + AppDesign.spaceSm,
+                      horizontalPadding: 0,
+                      onPressed: () => put([...steps]..[i] = step.withTo(!to)),
+                    ),
+                  ConsoleIconButton(
+                    label: 'Move step ${i + 1} up',
+                    onPressed: i == 0
+                        ? null
+                        : () => put(
+                            [...steps]
+                              ..removeAt(i)
+                              ..insert(i - 1, step),
+                          ),
+                    child: const Icon(Icons.arrow_upward),
+                  ),
+                  ConsoleIconButton(
+                    label: 'Remove step ${i + 1}',
+                    onPressed: steps.length == 1
+                        ? null
+                        : () => put([...steps]..removeAt(i)),
+                    child: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+          ],
+        ),
+      );
+    },
+  ),
+);
 
 /// Everything a button can do that is not a strip, for what cannot be tapped
 /// on the screen.

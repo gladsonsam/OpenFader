@@ -341,7 +341,8 @@ VoidCallback? mixerGroupAction(BuildContext context, MixerMuteGroup state) {
   return review == null ? state.toggle : () => reviewMixerAction(context, review);
 }
 
-Future<void> reviewMixerAction(
+/// Whether it was confirmed.
+Future<bool> reviewMixerAction(
     BuildContext context, MixerActionReview review) async {
   final approved = await showConsoleDialog<bool>(
     context,
@@ -353,7 +354,9 @@ Future<void> reviewMixerAction(
           onConfirm: () => Navigator.pop(context, true)),
     ),
   );
-  if (context.mounted && approved == true) review.confirm();
+  if (!context.mounted || approved != true) return false;
+  review.confirm();
+  return true;
 }
 
 Widget _sheetGroup(BuildContext context, MixerController controller, int g) {
