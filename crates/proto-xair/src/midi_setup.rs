@@ -6,18 +6,16 @@ use std::sync::atomic::Ordering;
 pub(super) const ADDRESS: &str = "/-prefs/midiconfig";
 /// The mask is seven independent bits.
 pub(super) const MAX: i32 = 127;
-const IDS: [(&str, &str); 7] = [
-    ("din_rx", "DIN Rx"),
-    ("din_tx", "DIN Tx"),
-    ("din_osc", "DIN X-OSC"),
-    ("usb_rx", "USB Rx"),
-    ("usb_tx", "USB Tx"),
-    ("usb_osc", "USB/OSC"),
-    ("pass_thru", "USB-DIN Pass Thru"),
+/// ID, label and whether it needs a USB connection to a computer.
+const IDS: [(&str, &str, bool); 7] = [
+    ("din_rx", "DIN Rx", false),
+    ("din_tx", "DIN Tx", false),
+    ("din_osc", "DIN X-OSC", false),
+    ("usb_rx", "USB Rx", true),
+    ("usb_tx", "USB Tx", true),
+    ("usb_osc", "USB/OSC", true),
+    ("pass_thru", "USB-DIN Pass Thru", true),
 ];
-
-/// The first rows belong to the DIN sockets, which every model has.
-const DIN_ROWS: usize = 3;
 
 struct Failure<'a> {
     driver: &'a XAirDriver,
@@ -32,24 +30,14 @@ impl Drop for Failure<'_> {
     }
 }
 impl XAirDriver {
-    /// USB MIDI needs the port that connects to a computer. A model with only a
-    /// USB stick port still answers for all seven bits.
-    fn midi_rows(&self) -> &'static [(&'static str, &'static str)] {
-        if self.usb_audio() {
-            &IDS
-        } else {
-            &IDS[..DIN_ROWS]
-        }
-    }
-
     pub(super) fn midi_setup_controls(&self) -> Vec<DestinationControl> {
         let Some((generation, c, members)) = self.pref_rows(&self.midi_setup) else {
             return vec![];
         };
-        self.midi_rows()
-            .iter()
+        IDS.iter()
             .enumerate()
-            .map(|(bit, (id, label))| {
+            .filter(|(_, (_, _, usb))| !usb || self.usb_audio())
+            .map(|(bit, (id, label, _))| {
                 pref_row(
                     &c,
                     generation,
@@ -75,7 +63,7 @@ impl XAirDriver {
         snapshot: &[DestinationControl],
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
-        let bit = self.midi_rows().iter().position(|(x, _)| *x == id);
+        let bit = IDS.iter().position(|(x, _, _)| *x == id);
         anyhow::ensure!(
             bit.is_some() && (value == 0.0 || value == 1.0),
             "Invalid MIDI setup control or value"
@@ -92,16 +80,16 @@ impl XAirDriver {
         };
         anyhow::ensure!(
             valid()
-                && snapshot.len() == self.midi_rows().len()
+                && !snapshot.is_empty()
                 && self.midi_setup_controls() == snapshot
                 && snapshot.iter().all(|r| r
                     .current
                     .as_ref()
                     .is_some_and(|v| v.verified && (v.value == 0.0 || v.value == 1.0)))
-                && snapshot[bit]
-                    .current
-                    .as_ref()
-                    .is_some_and(|v| v.verified && v.value == expected),
+                && snapshot.iter().any(|r| r.id == id
+                    && r.current
+                        .as_ref()
+                        .is_some_and(|v| v.verified && v.value == expected)),
             "MIDI setup state or access changed"
         );
         let mut failure = Failure {

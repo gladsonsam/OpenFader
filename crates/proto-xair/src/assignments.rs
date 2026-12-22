@@ -1,11 +1,59 @@
 //! Mute-group membership and bank controls.
 use super::*;
 
-struct BusLinkPending<'a> {
+/// Both buses are unknown from just before a link write until its readback.
+pub(super) struct BusLinkPending<'a> {
     driver: &'a XAirDriver,
     pair: usize,
     generation: u64,
     confirmed: bool,
+}
+impl<'a> BusLinkPending<'a> {
+    pub(super) fn start(
+        driver: &'a XAirDriver,
+        pair: usize,
+        generation: u64,
+        current: impl FnOnce(&[(u64, Option<(std::time::Instant, bool)>); 3]) -> bool,
+    ) -> anyhow::Result<Self> {
+        use std::sync::atomic::Ordering;
+        let mut admission = driver.bus_link_cache.lock().unwrap();
+        let mut observed = driver.bus_link_observations.lock().unwrap();
+        anyhow::ensure!(
+            driver.connection_generation.load(Ordering::Acquire) == generation
+                && driver.bus_link_pending.load(Ordering::Acquire) == 0
+                && current(&observed),
+            "Bus links changed; reopen the control"
+        );
+        driver
+            .bus_link_pending
+            .fetch_or(1 << pair, Ordering::AcqRel);
+        for cache in [&mut admission, &mut observed] {
+            cache[pair].0 = cache[pair].0.wrapping_add(1);
+            cache[pair].1 = None;
+        }
+        Ok(Self {
+            driver,
+            pair,
+            generation,
+            confirmed: false,
+        })
+    }
+
+    pub(super) fn confirm(mut self, linked: bool) -> anyhow::Result<()> {
+        let mut observed = self.driver.bus_link_observations.lock().unwrap();
+        anyhow::ensure!(
+            self.driver
+                .connection_generation
+                .load(std::sync::atomic::Ordering::Acquire)
+                == self.generation,
+            "Bus link session changed"
+        );
+        let cell = &mut observed[self.pair];
+        cell.0 = cell.0.wrapping_add(1);
+        cell.1 = Some((std::time::Instant::now(), linked));
+        self.confirmed = true;
+        Ok(())
+    }
 }
 impl Drop for BusLinkPending<'_> {
     fn drop(&mut self) {
@@ -99,34 +147,18 @@ impl XAirDriver {
             self.bus_link_controls() == snapshot,
             "Bus links changed; reopen the control"
         );
-        {
-            let mut admission = self.bus_link_cache.lock().unwrap();
-            let mut observed = self.bus_link_observations.lock().unwrap();
-            anyhow::ensure!(
-                self.connection_generation.load(Ordering::Acquire) == generation
-                    && self.bus_link_pending.load(Ordering::Acquire) == 0
-                    && observed.iter().zip(snapshot).all(|(cell, row)| Some(cell.0)
-                        == row.revision
-                        && cell.1.is_some_and(|(at, v)| at.elapsed()
-                            <= std::time::Duration::from_secs(5)
+        let pending = BusLinkPending::start(self, pair, generation, |observed| {
+            observed.iter().zip(snapshot).all(|(cell, row)| {
+                Some(cell.0) == row.revision
+                    && cell.1.is_some_and(|(at, v)| {
+                        at.elapsed() <= std::time::Duration::from_secs(5)
                             && row
                                 .current
                                 .as_ref()
-                                .is_some_and(|r| r.value == u8::from(v) as f32))),
-                "Bus links changed; reopen the control"
-            );
-            self.bus_link_pending.fetch_or(1 << pair, Ordering::AcqRel);
-            admission[pair].0 = admission[pair].0.wrapping_add(1);
-            admission[pair].1 = None;
-            observed[pair].0 = observed[pair].0.wrapping_add(1);
-            observed[pair].1 = None;
-        }
-        let mut pending = BusLinkPending {
-            driver: self,
-            pair,
-            generation,
-            confirmed: false,
-        };
+                                .is_some_and(|r| r.value == u8::from(v) as f32)
+                    })
+            })
+        })?;
         let first = pair * 2 + 1;
         let address = format!("/config/buslink/{first}-{}", first + 1);
         let guard = self.session().await?;
@@ -165,16 +197,7 @@ impl XAirDriver {
                 .and_then(parse_bus_link)
                 .is_some_and(|(p, v)| p == pair && v == (value == 1.0))
             {
-                let mut observed = self.bus_link_observations.lock().unwrap();
-                anyhow::ensure!(
-                    self.connection_generation.load(Ordering::Acquire) == generation,
-                    "Bus link session changed"
-                );
-                observed[pair].0 = observed[pair].0.wrapping_add(1);
-                observed[pair].1 = Some((std::time::Instant::now(), value == 1.0));
-                pending.confirmed = true;
-                drop(observed);
-                drop(pending);
+                pending.confirm(value == 1.0)?;
                 return self
                     .bus_link_controls()
                     .into_iter()

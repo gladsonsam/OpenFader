@@ -1,6 +1,7 @@
 //! Shared monitoring. One complete Csolo reply renews every setting.
 //! All admission and confirmation checks use the same ordered receiver.
 use super::*;
+use anyhow::Context;
 use openfader_core::destinations::{
     DestinationChoice, DestinationControl, DestinationRange, DestinationValue,
 };
@@ -9,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 mod domain;
+pub use domain::SOURCE;
 use domain::{ADDRS, CHOICES, IDS, LABELS};
 
 pub(super) const PARENT: &str = "/config/solo";
@@ -65,8 +67,9 @@ impl Cache {
         }
     }
 
-    fn controls(&self) -> Vec<DestinationControl> {
+    fn controls(&self, model: &models::ModelFacts) -> Vec<DestinationControl> {
         let bank = self.fresh().filter(|_| !self.pending);
+        let current = bank.map(|v| v[domain::SOURCE_INDEX]);
         (0..IDS.len())
             .map(|i| DestinationControl {
                 active_when: None,
@@ -85,7 +88,16 @@ impl Cache {
                 label: LABELS[i].into(),
                 tap_tempo: false,
                 gesture: None,
-                choices: CHOICES[i].clone(),
+                // A missing source stays listed only while the mixer uses it.
+                choices: CHOICES[i]
+                    .iter()
+                    .filter(|c| {
+                        i != domain::SOURCE_INDEX
+                            || !source_missing(model, c.value)
+                            || current == Some(c.value)
+                    })
+                    .cloned()
+                    .collect(),
                 range: domain::range(i),
                 current: bank.map(|v| DestinationValue {
                     value: v[i],
@@ -94,6 +106,11 @@ impl Cache {
             })
             .collect()
     }
+}
+
+/// Monitor sources without a connector on this model.
+pub fn source_missing(model: &models::ModelFacts, value: f32) -> bool {
+    value == domain::AUX && !model.aux_input() || value == domain::USB && !model.usb_audio()
 }
 
 struct Pending<'a>(&'a XAirDriver, u64);
@@ -260,17 +277,20 @@ impl XAirDriver {
 
     pub(super) fn monitor_setting_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
+        let Some(model) = self
+            .model_facts()
+            .filter(|_| self.connected.load(Ordering::Acquire))
+        else {
             return vec![];
-        }
+        };
         let state = self.monitor_settings.lock().unwrap();
         if state.generation != generation {
             return vec![];
         }
-        state.controls()
+        state.controls(model)
     }
 
-    pub(super) async fn read_monitor_snapshot(&self) -> anyhow::Result<Vec<DestinationControl>> {
+    pub async fn read_monitor_snapshot(&self) -> anyhow::Result<Vec<DestinationControl>> {
         let _lane = self.monitor_settings_write.lock().await;
         let reader = Readback {
             driver: self,
@@ -285,7 +305,8 @@ impl XAirDriver {
             !state.pending && reader.matches(&state, captured),
             "Monitor snapshot changed"
         );
-        Ok(state.controls())
+        let model = self.model_facts().context("Unknown mixer model")?;
+        Ok(state.controls(model))
     }
 
     pub(super) async fn set_monitor_setting(
@@ -304,6 +325,11 @@ impl XAirDriver {
             .ok_or_else(|| anyhow::anyhow!("Unknown monitor setting"))?;
         let wire = domain::encode(index, value)
             .ok_or_else(|| anyhow::anyhow!("Unknown monitor position"))?;
+        let model = self.model_facts().context("Unknown mixer model")?;
+        anyhow::ensure!(
+            index != domain::SOURCE_INDEX || !source_missing(model, value),
+            "This mixer does not have that source"
+        );
         let _lane = self.monitor_settings_write.lock().await;
         let reader = Readback {
             driver: self,
@@ -326,7 +352,9 @@ impl XAirDriver {
         {
             let mut state = self.monitor_settings.lock().unwrap();
             anyhow::ensure!(
-                !state.pending && reader.matches(&state, before) && snapshot == state.controls(),
+                !state.pending
+                    && reader.matches(&state, before)
+                    && snapshot == state.controls(model),
                 "Monitor settings changed"
             );
             state.pending = true;
@@ -358,6 +386,6 @@ impl XAirDriver {
             "Monitor result uncertain. Check the mixer."
         );
         state.pending = false;
-        Ok(state.controls().swap_remove(index))
+        Ok(state.controls(model).swap_remove(index))
     }
 }
