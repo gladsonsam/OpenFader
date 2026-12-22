@@ -41,9 +41,7 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   ])) {
     return 'The connection was lost.';
   }
-  if (has(const ['not confirmed. check the mixer'])) {
-    return 'The mixer did not confirm that change.';
-  }
+  if (_unconfirmed(low)) return notConfirmed;
   if (has(const ['permission denied', 'errno = 13'])) {
     return 'This device did not allow it.';
   }
@@ -55,6 +53,13 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   }
   return _readable(text) ? text : fallback;
 }
+
+/// A change was sent and the mixer still shows another value.
+const notConfirmed = 'The mixer did not confirm that change.';
+
+bool _unconfirmed(String low) =>
+    low.contains('not confirmed. check the mixer') ||
+    low.contains(' unconfirmed at /');
 
 /// Sentences of the app start like one and hold no code.
 bool _readable(String text) =>
@@ -75,6 +80,7 @@ bool noAnswer(Object? error) => const {
 /// Keeps what the app wrote about a failure and replaces raw error text
 /// after it.
 String plainMessage(String message) {
+  if (_unconfirmed(message.toLowerCase())) return notConfirmed;
   final raw = RegExp(r'\w+Exception\b|\berrno\b|::|^Bad state')
       .firstMatch(message);
   if (raw == null) return message;

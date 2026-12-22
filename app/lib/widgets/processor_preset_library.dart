@@ -283,7 +283,10 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                               ]),
                                             ]);
                                       })),
-                          ConsoleFeedback(message: issue ?? _result),
+                          ConsoleFeedback(
+                            message: issue ?? _result,
+                            problem: _error != null,
+                          ),
                         ])),
                 actions: [
                   ConsoleButton(

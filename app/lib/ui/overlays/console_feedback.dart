@@ -4,13 +4,34 @@ import '../../core/plain_error.dart';
 import 'console_notice.dart';
 
 /// The result of an action as text, shown like every other notice.
-VoidCallback showConsoleFeedback(BuildContext context, String message) =>
-    showConsoleNotice(context, ConsoleNotice(plainMessage(message)));
+VoidCallback showConsoleFeedback(
+  BuildContext context,
+  String message, {
+  bool problem = false,
+}) {
+  final text = plainMessage(message);
+  final failed = problem || text == notConfirmed;
+  return showConsoleNotice(
+    context,
+    ConsoleNotice(
+      text,
+      icon: failed ? Icons.error_outline : Icons.info_outline,
+      problem: failed,
+    ),
+  );
+}
 
 /// Observes an operation result without allocating a status row.
 class ConsoleFeedback extends StatefulWidget {
-  const ConsoleFeedback({super.key, required this.message});
+  const ConsoleFeedback({
+    super.key,
+    required this.message,
+    this.problem = false,
+  });
   final String? message;
+
+  /// Something failed, rather than news.
+  final bool problem;
   @override
   State<ConsoleFeedback> createState() => _ConsoleFeedbackState();
 }
@@ -35,7 +56,11 @@ class _ConsoleFeedbackState extends State<ConsoleFeedback> {
       if (mounted &&
           revision == _revision &&
           widget.message?.isNotEmpty == true) {
-        showConsoleFeedback(context, widget.message!);
+        showConsoleFeedback(
+          context,
+          widget.message!,
+          problem: widget.problem,
+        );
       }
     });
   }
