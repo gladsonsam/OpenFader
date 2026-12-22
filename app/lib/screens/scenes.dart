@@ -400,7 +400,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
 
   Widget _libraries(BuildContext context) => LayoutBuilder(
       builder: (context, box) {
-        if (box.maxWidth >= 700) {
+        if (box.maxWidth >= AppDesign.phoneBreakpoint) {
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(child: _shows(context, compact: false)),
             const SizedBox(width: AppDesign.spaceLg),
