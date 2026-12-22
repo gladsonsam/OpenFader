@@ -180,11 +180,7 @@ class _TapDialogState extends State<_TapDialog> {
               Row(
                 children: [
                   if (item != null && !summary && !applying)
-                    IconButton(
-                      tooltip: 'Edit selection',
-                      onPressed: _back,
-                      icon: const Icon(Icons.arrow_back),
-                    )
+                    ConsoleIconButton(label: 'Edit selection', onPressed: _back, child: const Icon(Icons.arrow_back))
                   else
                     const SizedBox(width: 16),
                   Expanded(
@@ -214,11 +210,7 @@ class _TapDialogState extends State<_TapDialog> {
                       label: const Text('Stop'),
                     )
                   else
-                    IconButton(
-                      tooltip: 'Close',
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.close),
-                    ),
+                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                 ],
               ),
               if (reading || applying)
