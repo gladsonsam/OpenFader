@@ -87,6 +87,7 @@ mod param_write;
 mod scene_writes;
 mod surface;
 mod target_solo;
+mod usb_recorder;
 mod telemetry;
 
 use discovery::*;
@@ -113,6 +114,7 @@ pub struct XAirDriver {
     mixer_name_changes: tokio::sync::watch::Sender<openfader_core::mixer_name::Change>,
     link_cache: LinkCache,
     safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
+    usb_recorder: usb_recorder::Recorder,
     safe_levels_write: tokio::sync::Mutex<()>,
     usb_interface: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
@@ -213,6 +215,7 @@ impl XAirDriver {
             link_cache: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             link_writes: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             safe_levels: Default::default(),
+            usb_recorder: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
             usb_interface: Default::default(),
             exclusive_solo: Default::default(),
@@ -365,6 +368,24 @@ impl XAirDriver {
 }
 
 impl MixerDriver for XAirDriver {
+    fn console_controls_capability(
+        &self,
+    ) -> openfader_core::console_controls::ConsoleControlsCapability {
+        self.usb_recorder_capability()
+    }
+    async fn console_controls_node(
+        &self,
+        path: &str,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> {
+        self.usb_recorder_node(path).await
+    }
+    async fn console_control_write(
+        &self,
+        request: &openfader_core::console_controls::ConsoleControlWrite,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
+        self.write_usb_recorder(request, check).await
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         // A requested value and its nearest physical step must both fit.
         let level = mix::send_db_to_wire(db)?;
