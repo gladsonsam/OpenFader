@@ -159,7 +159,10 @@ impl Engine {
         if drv.needs_hydration() || (self.hydrate_on_connect && !drv.is_hardware()) {
             self.hydrating.store(generation, Ordering::Release);
         }
+        // A cancelled dial leaves this unknown until the next connect.
+        let scope_known = self.lock_scope_known.swap(false, Ordering::AcqRel);
         if let Err(e) = drv.connect(&target).await {
+            self.lock_scope_known.store(scope_known, Ordering::Release);
             self.hydrating.store(0, Ordering::Release);
             let mut link = self.interrupted_link();
             if link.is_some() && self.active_drv().control_health().await.is_ok() {
@@ -207,6 +210,7 @@ impl Engine {
             let changed = previous != driver || prior.as_ref().is_some_and(|old| old != &scope);
             *prior = Some(scope);
             drop(prior);
+            self.lock_scope_known.store(true, Ordering::Release);
             self.activate_driver(driver);
             // Fail closed if this intent is cancelled during identity reads.
             // Never bind a newly selected socket to the previous desk's link.
@@ -253,6 +257,7 @@ impl Engine {
             LinkState::default()
         };
         let ready = self.settle_selection(generation, false, Some(link))?;
+        self.confirm_session(ready);
         if relabelled {
             self.broadcast(self.devices_message());
         }

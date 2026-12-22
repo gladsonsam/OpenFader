@@ -448,6 +448,22 @@ mixin _AppStoreInput on _AppStoreContext {
             : null);
   }
 
+  /// The mixer has a routed preamp for this strip, but its values are being
+  /// read again. A lost connection is not a reading.
+  bool preampReading(int channel) {
+    if (!engine.connected ||
+        !engine.capsReady ||
+        !mixerProviderPolicy(engine.driver).requiresRoutedPreamp ||
+        !_stripParamApplies(channel, 'gain')) {
+      return false;
+    }
+    final state = _activePreampStateFor(channel);
+    return state == null ||
+        state['gain_available'] == true && !engine.valueKnown(channel, 'gain') ||
+        state['phantom_available'] == true &&
+            !engine.valueKnown(channel, 'phantom');
+  }
+
   bool? preampPhantomAvailableFor(int channel) =>
       _activePreampStateFor(channel)?['phantom_available'] as bool?;
 

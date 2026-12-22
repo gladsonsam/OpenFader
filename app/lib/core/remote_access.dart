@@ -23,20 +23,34 @@ class RemoteControlTarget {
   final bool source;
 }
 
+/// Why a musician has no access now.
+enum RemoteGrantHold {
+  waiting('waiting for mixer'),
+  changed('mixer changed'),
+  ended('grant access again');
+
+  const RemoteGrantHold(this.label);
+  final String label;
+
+  static RemoteGrantHold? read(Map row) => row['stale'] != true
+      ? null
+      : values.where((v) => v.name == row['hold']).firstOrNull ?? ended;
+}
+
 class RemoteClientGrant {
   const RemoteClientGrant(
     this.id,
     this.role,
     this.connections,
     this.stripKeys,
-    this.stale,
+    this.hold,
     this.mainFaders,
   );
   final String id;
   final RemoteRole role;
   final int connections;
   final Set<String> stripKeys;
-  final bool stale;
+  final RemoteGrantHold? hold;
 
   /// May move the selected strips' faders in the main mix.
   final bool mainFaders;
@@ -124,7 +138,7 @@ class RemoteAccessView {
           role,
           row['connections'],
           Set.unmodifiable(strips),
-          row['stale'],
+          RemoteGrantHold.read(row),
           row['main_faders'] == true,
         ),
       );
@@ -190,7 +204,7 @@ class RemoteAccessEdit {
     if (client == null) return updated.defaultRole == role;
     final row = updated.clients.where((c) => c.id == client!.id).singleOrNull;
     return row != null &&
-        !row.stale &&
+        row.hold == null &&
         row.role == role &&
         row.stripKeys.length == strips.length &&
         row.stripKeys.containsAll(strips) &&

@@ -367,6 +367,8 @@ pub(super) struct ClientEntry {
     pub(super) connected_at: Instant,
     pub(super) last_write: Option<Instant>,
     pub(super) policy: Policy,
+    /// What the host gave this client; kept while its mixer is away.
+    pub(super) grant: Option<HostGrant>,
     /// MR1 realtime preference: when true the adapter encodes `Meters`/`Gr`
     /// as WS BINARY frames (via [`Event::to_binary`](crate::protocol::Event::to_binary))
     /// instead of JSON text. Set by [`Cmd::Hello`](crate::protocol::Cmd::Hello);

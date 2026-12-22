@@ -65,8 +65,7 @@ and visually verify the running app at the viewport sizes relevant to the
 change. The Linux desktop app qualifies on Linux. Follow the repository's
 `AGENTS.md` for the remaining gates and the prohibition on frontend test suites.
 Its Visual standards section covers visual bounds versus hit areas, strip
-insets, shared spacing tokens, label budgets and semantics; use
-`scripts/visual_qa.py` for repeatable Linux captures.
+insets, shared spacing tokens, label budgets and semantics.
 
 `python3 scripts/ui_guard.py check` fails on new raw buttons, dialogs, numeric
 font sizes, color literals and breakpoints outside this library, and on literal

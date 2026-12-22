@@ -314,6 +314,22 @@ class _EqTabState extends State<_EqTab> {
         choice.value == value && choice.label.toLowerCase().contains('shelf'));
   }
 
+  /// The same guarded gesture as a drag on the graph.
+  _TileDrag? _bandDrag(EqBandVm band,
+      EqBandVm? Function(EqGesture, double) move, ChannelFocus Function() focus) {
+    final motion = widget.store.beginEqGesture(band);
+    if (motion == null) return null;
+    return (
+      move: (v) {
+        if (move(motion, v) == null) return false;
+        widget.onFocus(focus());
+        return true;
+      },
+      finish: motion.finish,
+      cancel: () => motion.finish(cancel: true),
+    );
+  }
+
   Widget _freqTile(EqBandVm band, Color color) {
     final leaf = 'eq${band.band}_f';
     final captured = widget.store.linkedEditContext(leaf);
@@ -333,6 +349,9 @@ class _EqTabState extends State<_EqTab> {
           _pick(band.band);
           widget.onFocus(eqFreqFocus(widget.store, band.band));
         },
+        beginDrag: () => _bandDrag(
+            band, (motion, v) => motion.move(f: v),
+            () => eqFreqFocus(widget.store, band.band)),
         onChanged: (v) {
           if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'f', v);
@@ -363,6 +382,9 @@ class _EqTabState extends State<_EqTab> {
           _pick(band.band);
           widget.onFocus(_eqGainFocus(widget.store, band.band));
         },
+        beginDrag: () => _bandDrag(
+            band, (motion, v) => motion.move(g: v),
+            () => _eqGainFocus(widget.store, band.band)),
         onChanged: (v) {
           if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'g', v);
@@ -397,6 +419,9 @@ class _EqTabState extends State<_EqTab> {
           _pick(band.band);
           widget.onFocus(_eqQFocus(widget.store, band.band));
         },
+        beginDrag: () => _bandDrag(
+            band, (motion, v) => motion.move(q: v),
+            () => _eqQFocus(widget.store, band.band)),
         onChanged: (v) {
           if (captured != widget.store.linkedEditContext(leaf)) return;
           widget.store.setEqParam(band.band, 'q', v);
@@ -549,6 +574,12 @@ class _EqTabState extends State<_EqTab> {
     final range = eq.hpfRange;
     final bypass = store.inputStageContext('hpf_on');
     final frequency = store.inputStageContext('hpf_freq');
+    void setHpf(double v) {
+      if (frequency != store.inputStageContext('hpf_freq')) return;
+      store.setEqParam(0, 'f', v);
+      widget.onFocus(eqFreqFocus(store, 0));
+    }
+
     return _panelFrame(
         band: 0,
         header: _header('HPF', color),
@@ -576,13 +607,22 @@ class _EqTabState extends State<_EqTab> {
                     _pick(0);
                     widget.onFocus(eqFreqFocus(store, 0));
                   },
-                  onChanged: (v) {
-                    if (frequency != store.inputStageContext('hpf_freq')) {
-                      return;
-                    }
-                    store.setEqParam(0, 'f', v);
-                    widget.onFocus(eqFreqFocus(store, 0));
-                  }),
+                  // A guarded edit waits for its readback: send it on release.
+                  beginDrag: () {
+                    if (frequency == null) return null;
+                    double? last;
+                    return (
+                      move: (v) {
+                        last = v;
+                        return frequency == store.inputStageContext('hpf_freq');
+                      },
+                      finish: () {
+                        if (last case final v?) setHpf(v);
+                      },
+                      cancel: () {},
+                    );
+                  },
+                  onChanged: setHpf),
               const SizedBox(height: AppDesign.spaceSm),
               ConsoleKey(
           expand: true,

@@ -10,6 +10,23 @@ pub(crate) struct Observations {
     selectors: [[Option<i32>; 3]; 16],
 }
 
+/// What a changed route or link can alter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Affected {
+    /// One bit for each input channel.
+    Channels(u16),
+    All,
+}
+
+impl Affected {
+    pub(crate) fn includes(self, ch: usize) -> bool {
+        match self {
+            Self::Channels(mask) => mask & (1 << ch) != 0,
+            Self::All => true,
+        }
+    }
+}
+
 fn changed<T: Copy + PartialEq>(slot: &mut Option<T>, next: Option<T>) -> bool {
     let previous = std::mem::replace(slot, next);
     previous.is_some() && previous != next
@@ -112,9 +129,45 @@ impl Observations {
         Some((ch, head))
     }
 
+    /// The channels whose preamp ownership a selector change on `ch` can
+    /// alter: those that select its old or new input, and the partners that
+    /// a stereo link joins to them. An unknown value counts as a match.
+    fn affected(&self, ch: usize, before: Option<i32>) -> Affected {
+        let (Some(before), Some(now)) = (before, self.selectors[ch][0]) else {
+            return Affected::All;
+        };
+        let mut inputs = vec![gain_source(before), gain_source(now)];
+        let mut mask = 1u16 << ch;
+        loop {
+            let previous = mask;
+            for (i, [analog, ..]) in self.selectors.iter().enumerate() {
+                let joined = self.links[i / 2] != Some(false) && mask & (1 << (i ^ 1)) != 0;
+                if joined || analog.is_none_or(|a| inputs.contains(&gain_source(a))) {
+                    mask |= 1 << i;
+                    inputs.extend(analog.map(gain_source));
+                }
+            }
+            if mask == previous {
+                return Affected::Channels(mask);
+            }
+        }
+    }
+
     /// First observations establish a baseline. Invalidate on a change or
     /// loss of known state, even if the next packet restores the old value.
-    pub(crate) fn observe(&mut self, msg: &OscMessage) -> bool {
+    pub(crate) fn observe(&mut self, msg: &OscMessage) -> Option<Affected> {
+        let ch = msg
+            .addr
+            .strip_prefix("/ch/")
+            .and_then(|rest| rest.split_once('/')?.0.parse::<usize>().ok())
+            .filter(|ch| (1..=self.selectors.len()).contains(ch))
+            .map(|ch| ch - 1);
+        let before = ch.and_then(|ch| self.selectors[ch][0]);
+        self.changes(msg)
+            .then(|| ch.map_or(Affected::All, |ch| self.affected(ch, before)))
+    }
+
+    fn changes(&mut self, msg: &OscMessage) -> bool {
         let addr = msg.addr.as_str();
         if addr == assignments::CHANNEL_LINKS {
             let links = assignments::channel_links(msg);

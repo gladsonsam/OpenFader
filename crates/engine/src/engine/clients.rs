@@ -125,6 +125,7 @@ impl Engine {
                         connected_at: Instant::now(),
                         last_write: None,
                         policy: self.with_level_limit(policy),
+                        grant: None,
                         binary_meters: false,
                         taps: false,
                         meter_batches: false,
@@ -225,11 +226,14 @@ impl Engine {
         if !attached {
             return;
         }
+        let mut same_mixer = false;
         if self.active_drv().is_hardware() && self.can_snapshot_desk() {
             // The app may have slept through a swap of the mixer.
             let drv = self.active_drv();
-            if matches!(self.mixer_replaced(drv.as_ref()).await, Ok(true)) {
-                self.hold_replaced(drv.as_ref());
+            match self.mixer_replaced(drv.as_ref()).await {
+                Ok(true) => self.hold_replaced(drv.as_ref()),
+                Ok(false) => same_mixer = true,
+                Err(_) => {}
             }
         }
         if self.active_drv().is_hardware() && self.can_snapshot_desk() {
@@ -248,6 +252,9 @@ impl Engine {
             let handoff = self.live_edits.handoff().await;
             let generation = self.invalidate_connection();
             drop(handoff);
+            if same_mixer {
+                self.confirm_session(generation);
+            }
             self.param_cache.write().unwrap().clear();
             for row in self.fx_cache.write().unwrap().iter_mut() {
                 row.params.clear();
@@ -383,6 +390,13 @@ impl Engine {
     /// shared session; denied writes surface as unicast `error` events.
     /// Returns false when the client is unknown.
     pub fn set_client_policy(&self, id: &str, policy: Policy) -> bool {
+        if let Some(client) = self.clients.write().unwrap().get_mut(id) {
+            client.grant = None;
+        }
+        self.replace_client_policy(id, policy)
+    }
+
+    pub(super) fn replace_client_policy(&self, id: &str, policy: Policy) -> bool {
         let released = {
             let mut clients = self.clients.write().unwrap();
             let Some(entry) = clients.get_mut(id) else {

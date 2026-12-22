@@ -181,6 +181,7 @@ impl XAirDriver {
         let preamp_revision = self.preamp_scope.changes.clone();
         let gain_revisions = self.preamp_scope.gain_revisions.clone();
         let route_revisions = self.preamp_scope.routes.clone();
+        let owner_revisions = self.preamp_scope.owners.clone();
         for head in self.preamp_scope.heads.iter() {
             head.store(-1, std::sync::atomic::Ordering::Release);
         }
@@ -188,7 +189,13 @@ impl XAirDriver {
         let capture_revision = self.capture_revision.clone();
         let task = tokio::spawn(async move {
             let mut preamp = super::preamp::observations::Observations::default();
-            let invalidate_routes = |received_at, channel: Option<usize>| {
+            use super::preamp::observations::Affected;
+            let invalidate_routes = |received_at, channel: Option<usize>, affected: Affected| {
+                for (index, revision) in owner_revisions.iter().enumerate() {
+                    if affected.includes(index) {
+                        revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                    }
+                }
                 preamp_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                 for (index, revision) in route_revisions.iter().enumerate() {
                     if channel.is_none_or(|ch| ch == index + 1) {
@@ -201,12 +208,26 @@ impl XAirDriver {
                     param: "_routing_dirty".into(),
                     value: ParamValue::Bool(true),
                 });
-                let _ = tx.send(openfader_core::ParamUpdate {
-                    received_at,
-                    strip: StripId(u16::MAX),
-                    param: "_preamp_routes_dirty".into(),
-                    value: ParamValue::Bool(true),
-                });
+                let dirty = |strip| {
+                    let _ = tx.send(openfader_core::ParamUpdate {
+                        received_at,
+                        strip: StripId(strip),
+                        param: "_preamp_routes_dirty".into(),
+                        value: ParamValue::Bool(true),
+                    });
+                };
+                if affected == Affected::All {
+                    return dirty(u16::MAX);
+                }
+                // The last request is read first. Start with the channel
+                // that changed.
+                let changed = channel.map(|ch| ch - 1);
+                for ch in (0..owner_revisions.len())
+                    .filter(|ch| affected.includes(*ch) && Some(*ch) != changed)
+                    .chain(changed)
+                {
+                    dirty(ch as u16);
+                }
             };
             let mut fx_types = [None; 4];
             let mut received = 0u8;
@@ -243,13 +264,15 @@ impl XAirDriver {
                                 gain_revisions[i].fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                             }
                         }
-                        if known_model && preamp.observe(&msg) {
+                        if let Some(affected) =
+                            known_model.then(|| preamp.observe(&msg)).flatten()
+                        {
                             let channel = msg
                                 .addr
                                 .strip_prefix("/ch/")
                                 .and_then(|rest| rest.split_once('/'))
                                 .and_then(|(ch, _)| ch.parse::<usize>().ok());
-                            invalidate_routes(received_at, channel);
+                            invalidate_routes(received_at, channel, affected);
                         }
                         if let Some((ch, head)) = preamp.listening(&msg.addr) {
                             heads[ch].store(head, std::sync::atomic::Ordering::Release);
@@ -578,7 +601,7 @@ impl XAirDriver {
                             preamp = Default::default();
                             capture_revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                             return_reviews.lock().unwrap().invalidate(connection);
-                            invalidate_routes(std::time::Instant::now(), None);
+                            invalidate_routes(std::time::Instant::now(), None, Affected::All);
                         }
                         link_cache.lock().unwrap().fill(None);
                         super::exclusive_solo::invalidate(&exclusive_solo, connection);
@@ -625,6 +648,7 @@ impl XAirDriver {
         let receive_since = self.receive_since.clone();
         let preamp_tx = self.update_tx.clone();
         let preamp_changes = self.preamp_scope.changes.clone();
+        let preamp_owners = self.preamp_scope.owners.clone();
         let listening = self.preamp_scope.heads.clone();
         let generation = self.connection_generation.clone();
         let names = self.mixer_name_changes.clone();
@@ -656,6 +680,9 @@ impl XAirDriver {
                     Err(broadcast::error::RecvError::Lagged(_)) => {
                         heads = Default::default();
                         name_changed(None);
+                        for revision in preamp_owners.iter() {
+                            revision.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+                        }
                         preamp_changes.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
                         if return_routes {
                             refresh_routes(StripId(u16::MAX));
