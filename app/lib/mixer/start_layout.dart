@@ -15,24 +15,18 @@ enum StartLayout {
   LayoutFile get file => switch (this) {
     // What every mixer has before it is edited.
     frontOfHouse => const LayoutFile(MixerSetup()),
-    // Levels first, and the mixes above the pages. A mix keeps its EQ and
-    // compressor in view.
+    // Levels first, and the mixes above the pages. The pan row is where the
+    // main strip has its mix picker. All strips have the same rows, so their
+    // faders line up.
     monitors => _monitors,
   };
 
   static final _monitors = () {
     const scope = 'any';
-    final levels = StripLayout.monitor;
-    final mix = levels
-        .withVisibility(StripElement.processing, true)
-        .copyWith(previews: {StripPreview.eq, StripPreview.comp});
+    final levels = StripLayout.monitor.withVisibility(StripElement.pan, true);
     return LayoutFile(
       MixerSetup(
-        strips: {
-          StripKind.input: levels,
-          StripKind.bus: mix,
-          StripKind.main: mix,
-        },
+        strips: {for (final kind in StripKind.values) kind: levels},
         surfaces: {
           scope: SurfaceLayout(
             sections: RailSection.order(const [RailSection.outputs]),
