@@ -1965,7 +1965,7 @@ pub(crate) async fn read_route_int(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     path: &str,
 ) -> anyhow::Result<i32> {
-    // Old firmware and some emulators never answer these.
+    // Old firmware may never answer these.
     let optional = path.starts_with("/config/userrout/") || path.starts_with("/outputs/aes/");
     let reply = if optional {
         session.query_once_timeout(path, crate::QUERY_TIMEOUT).await?
