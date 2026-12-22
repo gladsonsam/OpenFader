@@ -216,8 +216,8 @@ def http_ready(port):
 
 
 def host_audio(model, directory, scenario):
-    """Host settings that offer the model's USB interface, where a check uses it."""
-    if not simulated(model) or scenario not in (None, 'routing') or sys.platform != 'linux':
+    """Host settings for the model's USB interface and for client access, where a check uses them."""
+    if not simulated(model) or scenario not in (None, 'routing', 'sends') or sys.platform != 'linux':
         return {}
     directory = directory.resolve()
     config = directory / 'asound.conf'
