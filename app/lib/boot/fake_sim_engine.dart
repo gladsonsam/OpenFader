@@ -409,6 +409,7 @@ class FakeSimEngine implements EngineApi {
           'type': 'hello',
           'binary_meters': c['binary_meters'] == true,
           'taps': c['taps'] == true,
+          if (c['strip_params'] == true) 'strip_params': true,
         }));
         return;
       case 'processor_group':

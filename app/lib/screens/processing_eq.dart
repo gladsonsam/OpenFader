@@ -415,8 +415,8 @@ class _EqTabState extends State<_EqTab> {
         store.linkedEditContext(leaf));
     final captured = token();
     final enabled = value != null && store.supports(leaf);
-    final first = band.band == widget.store.eq.bands.first.band;
-    final last = band.band == widget.store.eq.bands.last.band;
+    final first = band.band == _eq.bands.first.band;
+    final last = band.band == _eq.bands.last.band;
     Widget key(ParameterChoice choice) {
       final glyph = eqGlyphFor(choice.label, first: first, last: last);
       return ConsoleKey(
@@ -484,7 +484,7 @@ class _EqTabState extends State<_EqTab> {
   Widget _panelFrame(
       {required int band, required Widget header, required Widget body}) {
     final p = ConsolePalette.of(context);
-    final selected = widget.store.eq.selectedBand == band;
+    final selected = _eq.selectedBand == band;
     return DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
@@ -544,7 +544,7 @@ class _EqTabState extends State<_EqTab> {
 
   Widget _hpfPanel() {
     final store = widget.store;
-    final eq = store.eq;
+    final eq = _eq;
     final color = ConsolePalette.of(context).bandColor(0);
     final range = eq.hpfRange;
     final bypass = store.inputStageContext('hpf_on');
@@ -671,7 +671,7 @@ class _EqTabState extends State<_EqTab> {
                   label: 'EQ',
                   semanticLabel: 'EQ',
                   toggle: true,
-                  on: store.eq.on,
+                  on: _eq.on,
                   tone: ConsoleKeyTone.accent,
                   size: size,
                   onPressed: store.supports('eq_on') &&
@@ -816,8 +816,29 @@ class _EqTabState extends State<_EqTab> {
 
   @override
   Widget build(BuildContext context) {
+    _panels.clear();
+    return ListenableBuilder(
+        listenable: widget.store.eqChanges,
+        builder: (context, _) => _content(context));
+  }
+
+  // The EQ as this build read it, so its parts do not each collect it again.
+  late ChannelEqVm _eq;
+
+  // Panels built since the last full build. A drag rebuilds the moved band.
+  final _panels = <(int, bool), (int, Widget)>{};
+  Widget _panel(int band, bool reserveShapes, Widget Function() build) {
+    final revision = widget.store.eqBandRevision(band);
+    final kept = _panels[(band, reserveShapes)];
+    if (kept != null && kept.$1 == revision) return kept.$2;
+    final panel = build();
+    _panels[(band, reserveShapes)] = (revision, panel);
+    return panel;
+  }
+
+  Widget _content(BuildContext context) {
     final store = widget.store;
-    final eq = store.eq;
+    final eq = _eq = store.eq;
     final wide = MediaQuery.sizeOf(context).width >= AppDesign.phoneBreakpoint;
     final large = ConsoleDensity.of(context).largeTargets;
     final hasHpf = store.paramApplies('hpf_on');
@@ -873,15 +894,19 @@ class _EqTabState extends State<_EqTab> {
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                     if (hasHpf) ...[
-                      Expanded(flex: 3, child: _hpfPanel()),
+                      Expanded(
+                          flex: 3, child: _panel(0, false, _hpfPanel)),
                       const SizedBox(width: AppDesign.spaceSm),
                     ],
                     for (var i = 0; i < eq.bands.length; i++) ...[
                       if (i > 0) const SizedBox(width: AppDesign.spaceSm),
                       Expanded(
                           flex: 4,
-                          child: _bandPanel(eq.bands[i],
-                              reserveShapes: reserveShapes)),
+                          child: _panel(
+                              eq.bands[i].band,
+                              reserveShapes,
+                              () => _bandPanel(eq.bands[i],
+                                  reserveShapes: reserveShapes))),
                     ],
                   ]))
             else ...[

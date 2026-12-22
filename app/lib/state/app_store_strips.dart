@@ -27,6 +27,7 @@ abstract interface class _AppStoreStripsContract {
   bool? _nativeInputReady(int ch, String field);
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
+  void _noteEq(int ch, String field);
 }
 
 class _MixSend {
@@ -86,6 +87,38 @@ mixin _AppStoreStrips on _AppStoreContext {
   final Map<int, _StripPanMotion> _panMotions = {};
   final Map<int, ValueNotifier<bool>> _soloNotes = {};
   final Map<int, ValueNotifier<int>> _controlReadyNotes = {};
+
+  // Counts the EQ band edits of a strip, for the parts that draw its curve.
+  // Band 0 is the high-pass filter.
+  final Map<int, ValueNotifier<int>> _eqNotes = {};
+  final Map<(int, int), int> _eqRevisions = {};
+  @override
+  ValueListenable<int> eqChangesOf(int ch) =>
+      _eqNotes.putIfAbsent(ch, () => ValueNotifier(0));
+  @override
+  int eqBandRevision(int band) => _eqRevisions[(_channel, band)] ?? 0;
+  @override
+  void _noteEq(int ch, String field) {
+    final band = field.startsWith('eq')
+        ? int.parse(field.substring(2, field.indexOf('_')))
+        : 0;
+    final key = engine.outputRelationships.isEmpty
+        ? null
+        : engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
+    final peers =
+        key == null ? null : _outputRelationship(key)?.members;
+    // An edit of the open strip also depends on its linked partner's values.
+    for (final target in {
+      ch,
+      _channel,
+      if (peers != null)
+        for (final strip in engine.strips)
+          if (peers.contains(strip.key)) strip.ch,
+    }) {
+      _eqRevisions.update((target, band), (n) => n + 1, ifAbsent: () => 1);
+      _eqNotes[target]?.value++;
+    }
+  }
 
   // Persist the opt-in against this mixer. If a supported desk loses its
   // catalogue, stay blocked until the operator explicitly leaves this mode.
