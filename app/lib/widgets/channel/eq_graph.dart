@@ -11,6 +11,7 @@ import '../../core/feedback_eq.dart';
 import '../feedback_eq.dart';
 import '../../ui/controls/console_button.dart';
 import '../../ui/overlays/console_dialogs.dart';
+import '../../ui/text/console_text.dart';
 import 'graph_touch_surface.dart';
 import 'graph_node.dart';
 
