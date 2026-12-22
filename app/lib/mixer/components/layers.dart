@@ -132,13 +132,23 @@ Future<void> deleteMixerLayer(
   await prefs.setMixerLayers([...prefs.mixerLayers.where((l) => l.id != id)]);
 }
 
+String _layerCount(int count) => count == 1 ? '1 layer' : '$count layers';
+
 /// Copies the layers list JSON to the clipboard (export).
-Future<void> shareMixerLayers(BuildContext context) async {
-  final text = MixerLayer.encodeList(PrefsService.instance.mixerLayers);
-  await Clipboard.setData(ClipboardData(text: text));
-  if (context.mounted) {
-    InlineFeedbackScope.show(context, 'Layers copied to clipboard');
-  }
+Future<void> shareMixerLayers(BuildContext context, String? endpoint) async {
+  final layers = [
+    for (final layer in PrefsService.instance.mixerLayers)
+      layer.shared(endpoint),
+  ];
+  await Clipboard.setData(ClipboardData(text: MixerLayer.encodeList(layers)));
+  if (!context.mounted) return;
+  final arranged = layers.where((l) => l.arrangements.isNotEmpty).length;
+  InlineFeedbackScope.show(
+      context,
+      arranged == 0
+          ? 'Copied ${_layerCount(layers.length)}'
+          : 'Copied ${_layerCount(layers.length)}, $arranged with arranged '
+              'controls. Those work on the same mixer model.');
 }
 
 /// Pastes a layers JSON payload from a dialog text field, validates it via
@@ -730,7 +740,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
         leading: Icon(Icons.ios_share, color: palette.mutedText),
         title: Text('Share layers', style: mixerType(context, 17)),
         subtitle: muted('Copy layers JSON to clipboard'),
-        onTap: () => shareMixerLayers(context),
+        onTap: () => shareMixerLayers(context, _controller.layerEndpoint),
       ),
       ListTile(
         leading: Icon(Icons.file_download_outlined, color: palette.mutedText),
