@@ -9,6 +9,9 @@ const VISIBLE_DB: f32 = 0.1;
 /// Clients drop a value they have not heard about for 500 ms.
 const VALUE_REFRESH: Duration = Duration::from_millis(250);
 
+/// Most desk updates applied before their events go out.
+const INBOUND_BATCH: usize = 64;
+
 /// Rows last sent for one per-channel meter family.
 #[derive(Default)]
 struct ValueFeed<const N: usize> {
@@ -86,21 +89,26 @@ impl Engine {
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
+                    // One mixer message can carry several values, and a linked
+                    // edit several messages. Let the ready ones join.
+                    tokio::task::yield_now().await;
                     let Some(engine) = weak.upgrade() else {
                         break;
                     };
-                    if engine.active_driver() != name
-                        || engine.reads_suspended.load(Ordering::Acquire)
-                    {
-                        continue;
+                    let mut batch = vec![update];
+                    while batch.len() < INBOUND_BATCH {
+                        match rx.try_recv() {
+                            Ok(update) => batch.push(update),
+                            Err(tokio::sync::broadcast::error::TryRecvError::Lagged(n)) => {
+                                openfader_core::diagnostic!(
+                                    "engine: {name} control update lagged {n}; repair queued"
+                                );
+                                engine.repair_dirty.store(true, Ordering::Release);
+                            }
+                            Err(_) => break,
+                        }
                     }
-                    engine.apply_received(
-                        update.strip.0,
-                        &update.param,
-                        &update.value,
-                        update.received_at,
-                        None,
-                    );
+                    engine.apply_inbound_batch(&name, batch);
                 }
             });
         }
