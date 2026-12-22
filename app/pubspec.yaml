@@ -40,8 +40,8 @@ flutter:
   uses-material-design: true
   assets:
     - assets/mixer/
-    - assets/brand/open-fader-logo.svg
     - assets/brand/open-fader-logo-32.png
+    - assets/brand/open-fader-logo-256.png
   fonts:
     - family: Barlow
       fonts:

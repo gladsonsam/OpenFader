@@ -26,7 +26,7 @@ class _AboutDetail extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(4, 2, 4, 12),
             child: Row(
               children: [
-                SizedBox(width: 64, height: 64, child: SvgPictureAssetLogo()),
+                BrandLogo(size: 64, semanticsLabel: 'OpenFader'),
                 SizedBox(width: 18),
                 Text(
                   'OpenFader',

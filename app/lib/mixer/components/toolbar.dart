@@ -5,8 +5,6 @@ import '../../core/channel_views.dart' show ParameterStepValues;
 
 import 'package:material_ui/material_ui.dart';
 
-import 'package:flutter_svg/flutter_svg.dart';
-
 import '../controller.dart';
 import '../../u4law.dart';
 
@@ -1095,11 +1093,7 @@ class _BrandButton extends StatelessWidget {
   const _BrandButton({required this.onHome, required this.label});
   @override
   Widget build(BuildContext context) {
-    final logo = SizedBox(
-      width: AppDesign.touchTarget,
-      height: AppDesign.touchTarget,
-      child: SvgPicture.asset('assets/brand/open-fader-logo.svg'),
-    );
+    const logo = BrandLogo(size: AppDesign.touchTarget);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
