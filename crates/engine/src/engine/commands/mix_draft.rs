@@ -62,13 +62,10 @@ impl Profile {
         policy: u64,
     ) -> Option<Self> {
         let connection = driver.mix_draft_connection()?;
-        let (intervals, scale) = driver.fader_quantization()?;
+        let grid = driver.fader_grid().filter(|g| g.valid())?;
         let topology = driver.topology();
         let mut targets = Vec::new();
-        if intervals == 0
-            || !(f32::from(intervals)..(f32::from(intervals) + 1.)).contains(&scale)
-            || !driver.layer_actions_available()
-        {
+        if !driver.layer_actions_available() {
             return None;
         }
         for family in topology
@@ -97,8 +94,8 @@ impl Profile {
             interruptions,
             policy,
             topology,
-            intervals,
-            scale_bits: scale.to_bits(),
+            intervals: grid.intervals,
+            scale_bits: grid.scale_bits(),
             targets,
         })
     }

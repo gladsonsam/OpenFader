@@ -1092,9 +1092,8 @@ pub trait DynDriver: Send + Sync {
     fn param_grid(&self, _param: &str) -> Option<(u16, bool)> {
         None
     }
-    /// Optional quantization of normalized strip levels. The device truncates
-    /// the scaled f32 write and reports that index divided by the intervals.
-    fn fader_quantization(&self) -> Option<(u16, f32)> {
+    /// Steps of the normalized strip levels, where the rounding is known.
+    fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
         None
     }
     /// Piecewise uniform native detents, starting at the registered minimum.
@@ -2699,8 +2698,8 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn param_grid(&self, param: &str) -> Option<(u16, bool)> {
         self.processor_grid(param)
     }
-    fn fader_quantization(&self) -> Option<(u16, f32)> {
-        openfader_proto_xair::XAirDriver::fader_quantization(self)
+    fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
+        openfader_proto_xair::XAirDriver::fader_grid(self)
     }
     fn param_detents(&self, param: &str) -> Vec<(f32, u16)> {
         self.send_detents(param)

@@ -165,7 +165,7 @@ pub struct XAirDriver {
     // several timeouts during an outage. Health must not wait behind them.
     health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
-    truncating_faders: std::sync::atomic::AtomicBool,
+    fader_grid: std::sync::RwLock<Option<openfader_core::FaderGrid>>,
     facts: std::sync::RwLock<Option<&'static models::ModelFacts>>,
     /// Last decoded `/meters/6` ALL DYN frame (`None` until the first blob
     /// is ingested). Serves the `gate_gr` / `comp_gr` param reads — the
@@ -268,7 +268,7 @@ impl XAirDriver {
             session: Mutex::new(None),
             health_session: Default::default(),
             peer: Mutex::new(String::new()),
-            truncating_faders: std::sync::atomic::AtomicBool::new(false),
+            fader_grid: Default::default(),
             facts: std::sync::RwLock::new(Some(models::offline())),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),

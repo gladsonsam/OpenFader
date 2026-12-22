@@ -4,6 +4,8 @@
 //! connectors. A model string says what was plugged in; it does not prove that
 //! a feature was checked on that hardware.
 
+use openfader_core::{FaderGrid, FaderRounding};
+
 /// What the USB port does. No model offers both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsbPort {
@@ -114,9 +116,19 @@ pub(crate) fn soundcheck_routing(model: &str) -> bool {
 }
 
 /// Firmware is shared by all models, so its behaviour is keyed by version.
-/// 1.20 truncates a fader write to 1023 intervals. Other versions are unmeasured.
-pub(crate) fn truncating_faders(firmware: &str) -> bool {
-    firmware == "1.20"
+/// 1.20 was measured on a desk: it truncates a fader write. The evidence for
+/// 1.26 is a simulator that was measured on a 1.26 desk: it rounds to the
+/// nearest step. Other versions are unmeasured.
+pub(crate) fn fader_grid(firmware: &str) -> Option<FaderGrid> {
+    let rounding = match firmware {
+        "1.20" => FaderRounding::Truncate(crate::mix::FADER_WRITE_SCALE),
+        "1.26" => FaderRounding::Nearest,
+        _ => return None,
+    };
+    Some(FaderGrid {
+        intervals: crate::mix::FADER_INTERVALS,
+        rounding,
+    })
 }
 
 /// Meter slot order checked against firmware 1.20.

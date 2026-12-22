@@ -83,9 +83,12 @@ extension MixDraftDocument on MixDraft {
     }
     final quantization = FaderQuantization.fromRule({
       'intervals': raw['fader_intervals'],
-      'truncate_scale': (Uint32List(
-        1,
-      )..[0] = bits).buffer.asFloat32List().single,
+      if (bits == 0)
+        'nearest': true
+      else
+        'truncate_scale': (Uint32List(
+          1,
+        )..[0] = bits).buffer.asFloat32List().single,
     });
     if (quantization == null || quantization.truncateScaleBits != bits) {
       return null;

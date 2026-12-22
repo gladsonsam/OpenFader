@@ -370,9 +370,10 @@ impl Engine {
                         self.draft_receipts_current(&receipts)
                             && driver.topology() == original.topology
                             && driver
-                                .fader_quantization()
-                                .is_some_and(|q| {
-                                    q.0 == original.intervals && q.1.to_bits() == original.scale_bits
+                                .fader_grid()
+                                .is_some_and(|g| {
+                                    g.intervals == original.intervals
+                                        && g.scale_bits() == original.scale_bits
                                 })
                             && self.active_strip_key(proposal.strip.0).as_ref()
                                 == Some(&proposal.key),
