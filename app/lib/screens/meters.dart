@@ -239,11 +239,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Close',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context),
-                    ),
+                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                   ],
                 ),
               ),
@@ -984,13 +980,9 @@ class _MonitorPositionState extends State<_MonitorPosition> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (step != null)
-                  IconButton(
-                    tooltip: 'Decrease ${row.label}',
-                    onPressed: position > min
+                  ConsoleIconButton(label: 'Decrease ${row.label}', onPressed: position > min
                         ? () => change((position - step).clamp(min, max))
-                        : null,
-                    icon: const Icon(Icons.remove),
-                  ),
+                        : null, child: const Icon(Icons.remove)),
                 Expanded(
                   child: Text(
                     label(position),
@@ -999,13 +991,9 @@ class _MonitorPositionState extends State<_MonitorPosition> {
                   ),
                 ),
                 if (step != null)
-                  IconButton(
-                    tooltip: 'Increase ${row.label}',
-                    onPressed: position < max
+                  ConsoleIconButton(label: 'Increase ${row.label}', onPressed: position < max
                         ? () => change((position + step).clamp(min, max))
-                        : null,
-                    icon: const Icon(Icons.add),
-                  ),
+                        : null, child: const Icon(Icons.add)),
               ],
             ),
             Slider(
