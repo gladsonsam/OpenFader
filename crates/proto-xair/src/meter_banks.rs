@@ -120,7 +120,16 @@ pub(super) struct PhysicalBank {
 pub(super) static INPUTS: std::sync::LazyLock<PhysicalBank> =
     std::sync::LazyLock::new(|| PhysicalBank {
         width: 36,
-        ports: mono("input/mic", 0..16, V126, |m| m.inputs.into())
+        ports: mono("input/mic", 0..16, V126, |m| m.mic_preamps.into())
+            // Inputs past the last preamp are line inputs with the same numbers.
+            .chain((0..16).map(|i| Port {
+                target: format!("input/line/{:02}", i + 1),
+                lanes: i..i + 1,
+                checked: V126,
+                present: Box::new(move |m| {
+                    (usize::from(m.mic_preamps)..usize::from(m.inputs)).contains(&i)
+                }),
+            }))
             .chain(mono("input/aux", 16..18, V126, |m| {
                 if m.aux_input() {
                     2

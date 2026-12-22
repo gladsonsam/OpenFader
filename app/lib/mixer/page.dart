@@ -795,6 +795,12 @@ class _MixerPageState extends State<MixerPage> {
                                                   controller.faderTouchActive,
                                               builder: (context, held, _) =>
                                                   ListView.builder(
+                                                    // Keeps its place while the
+                                                    // mixer reconnects.
+                                                    key: PageStorageKey((
+                                                      'mixer-strips',
+                                                      widget.personalMix,
+                                                    )),
                                                     physics: held
                                                         ? const NeverScrollableScrollPhysics()
                                                         : null,

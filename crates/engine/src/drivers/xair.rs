@@ -528,6 +528,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn patch_clear(&self, _strip: StripId) -> anyhow::Result<()> {
         anyhow::bail!("xair: routing patch not supported (insrc is live-silent on FW 1.20)")
     }
+    fn output_destination_ids(&self) -> Vec<String> {
+        self.model_facts().map(openfader_proto_xair::output_routing::ids).unwrap_or_default()
+    }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         // Keep both dormant banks and the active selector independently
         // addressable. Input rows are enabled only with guarded dispatch.

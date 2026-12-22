@@ -249,6 +249,16 @@ impl Outbox {
                     self.gr_dropped += 1;
                 }
             }
+            E::GrBatch { .. } => {
+                if self.gr.insert(u16::MAX, frame).is_some() {
+                    self.gr_dropped += 1;
+                }
+            }
+            E::AutomixGainBatch { .. } => {
+                if self.automix.insert(u16::MAX, frame).is_some() {
+                    self.gr_dropped += 1;
+                }
+            }
             _ => self.control.push_back(frame),
         }
     }

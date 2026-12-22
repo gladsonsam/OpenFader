@@ -426,6 +426,11 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
                     .pending_automix_json
                     .insert(*ch, frame.json.to_string());
             }
+            openfader_engine::Event::AutomixGainBatch { .. } => {
+                client
+                    .pending_automix_json
+                    .insert(u16::MAX, frame.json.to_string());
+            }
             _ => client.pending_json.push_back(frame.json.to_string()),
         }
     }

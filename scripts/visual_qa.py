@@ -378,6 +378,11 @@ def main():
         help="click Work offline and capture the mixer instead of Connections",
     )
     parser.add_argument(
+        "--prefs",
+        type=Path,
+        help="JSON object of saved app preferences to start with",
+    )
+    parser.add_argument(
         "--role-picker", action="store_true",
         help="with --offline or --mixer, stop at role selection before optional clicks",
     )
@@ -460,6 +465,8 @@ def main():
         preferences["flutter.openfader.lastMixerAddr"] = "127.0.0.1"
         preferences["flutter.openfader.reconnectLast"] = True
         preferences["flutter.openfader.reconnectArmed"] = True
+    if args.prefs:
+        preferences.update(json.loads(args.prefs.read_text(encoding="utf-8")))
     if preferences:
         prefs = state / "data" / "com.openfader.openfader"
         prefs.mkdir(parents=True, exist_ok=True)
