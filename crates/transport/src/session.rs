@@ -23,16 +23,26 @@ const RECV_BUF: usize = 65535;
 /// safety: a slow gig reply must not drop a poll read).
 pub const CONNECT_BURST_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// Query-lock shards: same-address queries always land on the same shard
-/// (serialized, protecting the single pending slot per address) while
-/// distinct addresses usually proceed concurrently.
-const QUERY_SHARDS: usize = 64;
+/// One lock per queried address. Same-address queries take turns, because the
+/// pending map holds one reply slot per address. Different addresses never wait
+/// for each other, so a read the desk does not answer costs only its own time.
+#[derive(Default)]
+struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
-fn query_shard(addr: &str) -> usize {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    addr.hash(&mut h);
-    (h.finish() % QUERY_SHARDS as u64) as usize
+impl QueryLocks {
+    /// Idle locks are dropped above this count.
+    const IDLE_LIMIT: usize = 256;
+
+    async fn lock(&self, addr: &str) -> tokio::sync::OwnedMutexGuard<()> {
+        let lock = {
+            let mut locks = self.0.lock().unwrap();
+            if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(addr) {
+                locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+            }
+            locks.entry(addr.to_string()).or_default().clone()
+        };
+        lock.lock_owned().await
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -151,14 +161,7 @@ struct UpdateSubscription {
 pub struct OscSession {
     socket: Arc<UdpSocket>,
     pending: Arc<Mutex<HashMap<String, PendingQuery>>>,
-    /// Reply-slot guard, sharded by address hash (64 shards): queries to
-    /// the SAME address stay serialized (the pending map holds one slot
-    /// per address, so overlapping same-address queries would steal each
-    /// other's reply), while queries to different addresses fly
-    /// concurrently. A global lock capped all providers at ~1 query per
-    /// RTT; hydration of a full desk is thousands of reads, so sharding
-    /// is the throughput lever (rig: XR18 answers ~1600 q/s burst).
-    query_shards: Vec<Mutex<()>>,
+    query_locks: QueryLocks,
     meter_tx: broadcast::Sender<MeterFrame>,
     /// Desk-originated traffic: every non-meter message that matches no
     /// outstanding query (change broadcasts to all `/xremote` subscribers,
@@ -320,7 +323,7 @@ impl OscSession {
         Self {
             socket,
             pending,
-            query_shards: (0..QUERY_SHARDS).map(|_| Mutex::new(())).collect(),
+            query_locks: QueryLocks::default(),
             meter_tx,
             update_tx,
             update_observer,
@@ -371,7 +374,7 @@ impl OscSession {
     }
 
     /// Send a no-arg query and await the mixer's reply to the same address.
-    /// Same-address queries serialize on their shard so they never steal
+    /// Same-address queries take turns so they never steal
     /// each other's reply; distinct addresses run concurrently.
     pub async fn query(&self, addr: &str) -> anyhow::Result<OscMessage> {
         self.query_timeout(addr, DEFAULT_QUERY_TIMEOUT).await
@@ -434,8 +437,8 @@ impl OscSession {
     /// Query a mixer-specific OSC operation and accept only its reply shape.
     /// For example, WING node definitions and values share addresses but use
     /// different payload types. Unmatched traffic stays on the update plane.
-    /// Same-address queries serialize on their shard (one pending reply
-    /// slot per address); distinct addresses proceed concurrently.
+    /// Same-address queries take turns (one pending reply slot per
+    /// address); distinct addresses proceed concurrently.
     /// Encoding/send errors remove the pending reply slot.
     pub async fn query_with_args_timeout(
         &self,
@@ -457,7 +460,7 @@ impl OscSession {
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let bytes = osc::encode_message(addr, args)?;
-        let _guard = self.query_shards[query_shard(addr)].lock().await;
+        let _guard = self.query_locks.lock(addr).await;
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
