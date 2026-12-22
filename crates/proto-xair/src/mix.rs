@@ -146,7 +146,7 @@ const FADER_WRITE_SCALE: f32 = FADER_INTERVALS as f32 + 0.5;
 
 impl crate::XAirDriver {
     pub fn fader_quantization(&self) -> Option<(u16, f32)> {
-        self.xr18_v120
+        self.truncating_faders
             .load(std::sync::atomic::Ordering::Acquire)
             .then_some((FADER_INTERVALS, FADER_WRITE_SCALE))
     }
@@ -164,7 +164,7 @@ impl crate::XAirDriver {
     }
 
     pub fn strip_pan_matches(&self, id: &str, read: f32, written: f32) -> Option<bool> {
-        if id != "pan" || !self.has_xr18_profile() {
+        if id != "pan" || !self.known_model() {
             return None;
         }
         Some(nearest_pan(written).is_ok_and(|pan| pan == read))

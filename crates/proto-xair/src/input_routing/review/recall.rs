@@ -9,11 +9,11 @@ impl XAirDriver {
         check: &Check<'_>,
     ) -> Result<()> {
         ensure!(
-            wanted.len() == usize::from(addrs::XR18_CHANNELS),
+            wanted.len() == usize::from(addrs::INPUT_CHANNELS),
             "Incomplete input routing"
         );
         let mut reviews = Vec::new();
-        for first in (0..addrs::XR18_CHANNELS).step_by(2) {
+        for first in (0..addrs::INPUT_CHANNELS).step_by(2) {
             check(&[])?;
             let pair = self.input_pair_review(StripId(first)).await?;
             if pair[0].coupled("bank") {

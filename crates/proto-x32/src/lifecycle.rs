@@ -124,7 +124,7 @@ impl X32Driver {
         let (model, firmware) = addrs::info_model_firmware(&strings);
         anyhow::ensure!(
             addrs::is_x32_model(&model),
-            "not an X32/M32 mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
+            "not an X32 family mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
         );
         let info = MixerInfo {
             name: strings.get(1).cloned().unwrap_or_default(),

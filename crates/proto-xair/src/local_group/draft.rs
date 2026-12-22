@@ -82,7 +82,7 @@ impl XAirDriver {
             .ok_or(UNAVAILABLE)?
             .clone();
         let mut rx = session.subscribe_received_updates();
-        let sample = read_scope(&session, &[strip], false, false)
+        let sample = read_scope(self.model_facts(), &session, &[strip], false, false)
             .await
             .map_err(|_| UNAVAILABLE)?;
         let (_, root) = strip_root(strip.0).map_err(|_| UNAVAILABLE)?;

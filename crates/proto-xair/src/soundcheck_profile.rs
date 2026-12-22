@@ -1,7 +1,9 @@
-//! Explicit XR18/MR18 multichannel USB routing assessment.
+//! Multichannel USB routing assessment.
 //!
 //! This validates a supplied readback only; callers must acquire fresh values
 //! under a pinned engine session before using it to plan any routing changes.
+
+use crate::models;
 
 mod isolation;
 pub use isolation::playback_preflight;
@@ -38,7 +40,7 @@ pub fn assess(
     aux_usb_pair: i32,
     aux_bank: i32,
 ) -> Result<Coverage, &'static str> {
-    if !matches!(model, "XR18" | "MR18") || firmware.trim().is_empty() {
+    if !models::soundcheck_routing(model) || firmware.trim().is_empty() {
         return Err("model has no configured multichannel USB profile or missing firmware");
     }
     if sends
@@ -126,7 +128,9 @@ pub struct Preflight {
 /// Automatic playback must use [playback_preflight] to check stereo consumers.
 pub fn preflight(readback: &Value) -> anyhow::Result<Preflight> {
     anyhow::ensure!(
-        matches!(readback["model"].as_str(), Some("XR18" | "MR18"))
+        readback["model"]
+            .as_str()
+            .is_some_and(models::soundcheck_routing)
             && readback["firmware"]
                 .as_str()
                 .is_some_and(|f| !f.trim().is_empty()),

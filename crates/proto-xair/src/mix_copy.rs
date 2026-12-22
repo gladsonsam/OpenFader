@@ -415,7 +415,7 @@ fn reconcile_levels(rows: &mut [Row], enabled: bool) -> anyhow::Result<()> {
 
 impl XAirDriver {
     pub fn mix_copy_capabilities(&self) -> Option<Capabilities> {
-        if !self.connected.load(Ordering::Acquire) || !self.has_xr18_profile() {
+        if !self.connected.load(Ordering::Acquire) || !self.known_model() {
             return None;
         }
         let mut caps = Capabilities {
@@ -663,7 +663,7 @@ impl XAirDriver {
 
     fn copy_ready(&self, generation: u64, check: Check<'_>) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && self.connected.load(Ordering::Acquire)
                 && self.connection_generation.load(Ordering::Acquire) == generation
                 && self.bus_link_pending.load(Ordering::Acquire) == 0,

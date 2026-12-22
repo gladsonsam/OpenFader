@@ -35,7 +35,7 @@ fn decode<'a>(packet: &'a [u8], path: &str, fields: usize) -> Result<&'a str> {
 
 impl XAirDriver {
     pub fn can_capture_scene_file(&self) -> bool {
-        self.connected.load(Ordering::Acquire) && self.has_xr18_profile()
+        self.connected.load(Ordering::Acquire) && self.known_model()
     }
 
     /// Two fresh ports isolate both passes from subscriptions, ordinary

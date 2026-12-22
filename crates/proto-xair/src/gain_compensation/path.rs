@@ -85,6 +85,7 @@ fn choices(trim: f32, monitors: &[Monitor], physical: bool) -> Result<Vec<f32>> 
 }
 
 pub(super) async fn capture(
+    model: Option<&'static models::ModelFacts>,
     session: &Arc<OscSession>,
     strip: StripId,
     physical: bool,
@@ -136,7 +137,7 @@ pub(super) async fn capture(
         rows.push((format!("{path}/grpon"), "b"));
     }
     // Another input or bus can use this signal as an external detector.
-    for ch in 1..=addrs::XR18_CHANNELS {
+    for ch in 1..=addrs::INPUT_CHANNELS {
         if ch != strip.0 + 1 {
             rows.push((format!("/ch/{ch:02}/gate/keysrc"), "i"));
             rows.push((format!("/ch/{ch:02}/dyn/keysrc"), "i"));
@@ -156,7 +157,7 @@ pub(super) async fn capture(
         .await
         .context("Incomplete signal path")?;
     if physical {
-        analog::pin(session, &mut sample, strip).await?;
+        analog::pin(model, session, &mut sample, strip).await?;
     }
     Ok(sample)
 }

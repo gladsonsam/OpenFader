@@ -41,7 +41,7 @@ impl Signal {
         strip: StripId,
         source: &preamp::ActiveSource,
     ) -> Result<Self> {
-        let level = Level::new(strip, source)?;
+        let level = Level::new(driver.model_facts(), strip, source)?;
         let before = revision(driver, generation, &level.path, None)?;
         let value = level.read(driver).await?;
         let revision = revision(driver, generation, &level.path, Some(&value))?;

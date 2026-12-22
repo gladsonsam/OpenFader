@@ -16,7 +16,7 @@ pub(super) fn validate_position(field: &str, value: &ParamValue) -> Result<()> {
         if let Some(grid) = processor_steps::scale(field) {
             ensure!(
                 grid.exact_wire(field, *v).is_some(),
-                "Preset value is between XR18 steps."
+                "Preset value is between mixer steps."
             );
         } else if field == "comp_ratio" {
             comp::ratio_to_index(*v)?;
@@ -45,9 +45,7 @@ fn matches_request(
 
 impl XAirDriver {
     pub fn paired_preset_field(&self, id: &str) -> bool {
-        self.has_xr18_profile()
-            && member("channel_processing", id)
-            && self.linked_control(id).is_some()
+        self.known_model() && member("channel_processing", id) && self.linked_control(id).is_some()
     }
 
     pub async fn paired_input_processor(
@@ -62,7 +60,7 @@ impl XAirDriver {
         let connected = || {
             ensure!(
                 self.input_processor_guard()
-                    && self.has_xr18_profile()
+                    && self.known_model()
                     && generation == self.connection_generation.load(Ordering::Acquire),
                 "Input processor connection changed."
             );

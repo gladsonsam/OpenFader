@@ -37,7 +37,12 @@ impl Drop for WindowGuard<'_> {
     }
 }
 impl SurfaceWindow {
-    pub(crate) fn open(&self, generation: u64, members: [StripId; 2], permit: Permit) -> WindowGuard<'_> {
+    pub(crate) fn open(
+        &self,
+        generation: u64,
+        members: [StripId; 2],
+        permit: Permit,
+    ) -> WindowGuard<'_> {
         *self.active.lock().unwrap() = Some(ActivePair {
             generation,
             members,
@@ -83,7 +88,10 @@ impl Observer {
     pub(crate) fn start(rx: Receives, sample: Arc<Sample>) -> Self {
         let (stop, stopped) = oneshot::channel();
         let monitor = tokio::spawn(watch(rx, sample, stopped));
-        Self { stop: Some(stop), monitor }
+        Self {
+            stop: Some(stop),
+            monitor,
+        }
     }
 
     pub(crate) async fn finish(mut self) -> Result<Receives> {
@@ -129,7 +137,7 @@ async fn watch(
 
 impl XAirDriver {
     pub fn supports_input_link_review(&self) -> bool {
-        self.has_xr18_profile() && self.connected.load(Ordering::Acquire)
+        self.known_model() && self.connected.load(Ordering::Acquire)
     }
 
     fn link_session(&self, generation: u64) -> Result<()> {

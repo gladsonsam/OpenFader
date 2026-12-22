@@ -86,7 +86,7 @@ impl XAirDriver {
     /// an unrelated edit on the other channel. A coupled switch needs both.
     pub async fn input_pair_review(&self, first: StripId) -> Result<[InputReview; 2]> {
         ensure!(
-            self.has_xr18_profile() && first.0 < addrs::XR18_CHANNELS && first.0.is_multiple_of(2),
+            self.known_model() && first.0 < addrs::INPUT_CHANNELS && first.0.is_multiple_of(2),
             "Invalid input pair"
         );
         let strips = [first, StripId(first.0 + 1)];
@@ -101,7 +101,7 @@ impl XAirDriver {
         )?;
         let preamp = linked && self.input_bank_link_enabled().await?;
         ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && self.connected.load(Ordering::Acquire)
                 && generation == self.connection_generation.load(Ordering::Acquire)
                 && revisions() == before,
@@ -134,7 +134,7 @@ impl XAirDriver {
         }
         let mut first = Vec::new();
         for pass in 0..2 {
-            for s in (0..addrs::XR18_CHANNELS).step_by(2) {
+            for s in (0..addrs::INPUT_CHANNELS).step_by(2) {
                 let (a, b) = tokio::try_join!(
                     self.active_source(StripId(s)),
                     self.active_source(StripId(s + 1))
@@ -240,7 +240,7 @@ impl XAirDriver {
         );
         let current = || {
             ensure!(
-                self.has_xr18_profile()
+                self.known_model()
                     && self.connected.load(Ordering::Acquire)
                     && self.connection_generation.load(Ordering::Acquire) == before.generation,
                 "Input routing session changed"

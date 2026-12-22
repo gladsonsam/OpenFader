@@ -84,7 +84,7 @@ impl XAirDriver {
     /// X AIR Edit 1.8.0 initial gate and compressor records. Their nominal
     /// times and frequencies resolve to native positions before a reset.
     pub fn dynamics_default(&self, id: &str) -> Option<f32> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return None;
         }
         let value = match id {
@@ -110,7 +110,7 @@ impl XAirDriver {
     }
 
     pub fn processor_grid(&self, id: &str) -> Option<(u16, bool)> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return None;
         }
         let grid = scale(id)?;
@@ -118,7 +118,7 @@ impl XAirDriver {
     }
 
     pub fn processor_matches(&self, id: &str, read: f32, requested: f32) -> Option<bool> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return None;
         }
         let grid = scale(id)?;

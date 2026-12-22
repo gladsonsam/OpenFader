@@ -63,10 +63,7 @@ pub const RTN_AUX_NAME: &str = "/rtn/aux/config/name";
 
 /// XR18 channel count, hardware-verified (T3): `/ch/01..16` reply,
 /// `/ch/17..18` are silent. Stereo aux returns live at `/rtn/aux`.
-pub const XR18_CHANNELS: u16 = 16;
-/// X32-kind channel count (NOT hardware-verified on X-Air; kept so
-/// 32-strip maps still validate when the model is explicitly selected).
-pub const X32KIND_CHANNELS: u16 = 32;
+pub const INPUT_CHANNELS: u16 = 16;
 pub const MAX_BUS: u8 = 6;
 
 /// Fallback UDP port for the connect-time sweep: some firmware/network
@@ -103,26 +100,6 @@ pub fn mute_group(group: u8) -> anyhow::Result<String> {
 /// [`crate::XAirDriver::subscribe_meters_with_interval`].
 pub const METER_RENEW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// Mixer geometry: selects the channel-count validation bound.
-/// Defaults to [`XAirModel::Xr18`] (the hardware-verified desk).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum XAirModel {
-    /// XR18 (also XR16): 16 channels + `/rtn/aux`. Hardware-verified (T3).
-    #[default]
-    Xr18,
-    /// X32-kind maps: 32 channels. NOT hardware-verified on X-Air.
-    X32Kind,
-}
-
-impl XAirModel {
-    pub const fn channels(self) -> u16 {
-        match self {
-            XAirModel::Xr18 => XR18_CHANNELS,
-            XAirModel::X32Kind => X32KIND_CHANNELS,
-        }
-    }
-}
-
 pub fn ch_fader(ch: u16) -> String {
     format!("/ch/{ch:02}/mix/fader")
 }
@@ -141,7 +118,7 @@ pub fn bus_fader(bus: u8) -> String {
 /// validated against the XR18 default (16 channels, T3). Use
 /// [`channel_in`] for an explicit model bound.
 pub fn channel(strip: u16) -> anyhow::Result<u16> {
-    channel_in(strip, XR18_CHANNELS)
+    channel_in(strip, INPUT_CHANNELS)
 }
 
 /// 0-based strip index to 1-based wire channel with an explicit
@@ -198,12 +175,6 @@ mod tests {
         assert_eq!(channel(0).unwrap(), 1);
         assert_eq!(channel(15).unwrap(), 16);
         assert!(channel(16).is_err());
-        // X32-kind maps keep the 32-channel bound (not HW-verified).
-        assert_eq!(channel_in(31, X32KIND_CHANNELS).unwrap(), 32);
-        assert!(channel_in(32, X32KIND_CHANNELS).is_err());
-        assert_eq!(XAirModel::default(), XAirModel::Xr18);
-        assert_eq!(XAirModel::Xr18.channels(), 16);
-        assert_eq!(XAirModel::X32Kind.channels(), 32);
         assert_eq!(bus(0).unwrap(), 1);
         assert_eq!(bus(5).unwrap(), 6);
         assert!(bus(6).is_err());

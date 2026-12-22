@@ -8,8 +8,8 @@ use openfader_core::StripKind;
 use serde_json::Value;
 use std::{collections::HashSet, sync::LazyLock};
 
-pub const FORMAT: &str = "xr18-chn";
-pub const LABEL: &str = "XR18 gate or compressor preset";
+pub const FORMAT: &str = crate::models::CHANNEL_FORMAT;
+pub const LABEL: &str = "X AIR gate or compressor preset";
 
 /// Only the two validated factory document shapes name a single processor.
 pub(super) fn processor(path: &str) -> Option<&'static str> {

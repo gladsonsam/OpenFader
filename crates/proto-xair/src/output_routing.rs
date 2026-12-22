@@ -111,15 +111,28 @@ fn build_targets() -> Vec<Target> {
 /// Review the complete routable mono inventory. A direct input route
 /// can bypass a compensated monitor contribution at several tap points.
 pub(crate) fn direct_paths() -> impl Iterator<Item = &'static str> {
-    targets().iter().filter(|t| t.tap.is_some()).map(Target::root)
+    targets()
+        .iter()
+        .filter(|t| t.tap.is_some())
+        .map(Target::root)
 }
 
-pub(crate) fn require_no_direct_input(root: &str, source: i32, strip: StripId) -> anyhow::Result<()> {
-    let target = targets().iter().find(|t| t.root() == root)
+pub(crate) fn require_no_direct_input(
+    root: &str,
+    source: i32,
+    strip: StripId,
+) -> anyhow::Result<()> {
+    let target = targets()
+        .iter()
+        .find(|t| t.root() == root)
         .ok_or_else(|| anyhow::anyhow!("Unknown physical output"))?;
-    let label = decode(target.groups, source)
-        .ok_or_else(|| anyhow::anyhow!("Unknown output source"))?;
-    anyhow::ensure!(label != format!("Ch {}", strip.0 + 1), "Direct output · {}", target.label);
+    let label =
+        decode(target.groups, source).ok_or_else(|| anyhow::anyhow!("Unknown output source"))?;
+    anyhow::ensure!(
+        label != format!("Ch {}", strip.0 + 1),
+        "Direct output · {}",
+        target.label
+    );
     Ok(())
 }
 
@@ -311,8 +324,8 @@ impl XAirDriver {
         &self,
     ) -> anyhow::Result<Vec<openfader_core::routing::OutputTapState>> {
         anyhow::ensure!(
-            self.has_xr18_profile(),
-            "Output tap capture requires XR18 geometry"
+            self.known_model(),
+            "Output tap capture requires a known model"
         );
         let _lane = self.output_route_write.lock().await;
         let generation = self.connection_generation.load(Ordering::Acquire);
@@ -416,7 +429,7 @@ impl XAirDriver {
     }
 
     pub(super) fn start_output_routing(&self, session: Arc<OscSession>, generation: u64) {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         let cache = self.output_routes.clone();
@@ -528,7 +541,7 @@ impl XAirDriver {
 
     pub(super) fn refresh_output_routing(&self, generation: u64) {
         let mut cache = self.output_routes.lock().unwrap();
-        if cache.generation == generation && self.has_xr18_profile() {
+        if cache.generation == generation && self.known_model() {
             cache.invalidate();
         }
     }
@@ -537,7 +550,7 @@ impl XAirDriver {
         let t = target(id)?;
         let generation = self.connection_generation.load(Ordering::Acquire);
         anyhow::ensure!(
-            self.has_xr18_profile() && self.connected.load(Ordering::Acquire),
+            self.known_model() && self.connected.load(Ordering::Acquire),
             "Output session unavailable"
         );
         let cache = self.output_routes.lock().unwrap();
@@ -569,7 +582,7 @@ impl XAirDriver {
     }
     pub(super) fn routing_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let cache = self.output_routes.lock().unwrap();

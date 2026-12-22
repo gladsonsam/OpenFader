@@ -93,9 +93,15 @@ impl XAirDriver {
         check: Option<&SendCheck<'_>>,
         expected: Option<f32>,
     ) -> anyhow::Result<()> {
-        if self.has_xr18_profile() && param.starts_with("dca") {
+        if self.known_model() && param.starts_with("dca") {
             return self
-                .write_verified_dca_membership(strip, param, value, None, check.unwrap_or(&|_| Ok(())))
+                .write_verified_dca_membership(
+                    strip,
+                    param,
+                    value,
+                    None,
+                    check.unwrap_or(&|_| Ok(())),
+                )
                 .await;
         }
         // Input link changes take the exclusive side in write_stereo_link_checked.
@@ -136,7 +142,7 @@ impl XAirDriver {
             );
         }
         if openfader_core::params::find(param).is_some() {
-            check_scope(param, kind, strip.0, self.has_xr18_profile())?;
+            check_scope(param, kind, strip.0, self.known_model())?;
         }
         let ch = || self.check_channel(strip.0);
         let authorize = || {
@@ -152,7 +158,7 @@ impl XAirDriver {
         // Exact native positions avoid reinterpretation by the desk when
         // a captured logarithmic value is encoded a second time. Continuous
         // direct clients still use the ordinary validated encoders below.
-        if self.has_xr18_profile() {
+        if self.known_model() {
             if let (ParamValue::Float(v), Some(grid)) = (&value, processor_steps::scale(param)) {
                 if let Some(raw) = grid.exact_wire(param, *v) {
                     let path = input_processors::address(strip, &root, param)?;
@@ -170,7 +176,7 @@ impl XAirDriver {
             ("fader", ParamValue::Float(v)) => self.set_fader(strip, v).await,
             ("mute", ParamValue::Bool(m)) => self.set_mute(strip, m).await,
             ("name", ParamValue::Text(n)) if check.is_some() => {
-                if self.has_xr18_profile() {
+                if self.known_model() {
                     look::validate_name(&n)?;
                 }
                 self.send_authorized(&strip_config_name(&root), OscType::String(n), &authorize)
@@ -180,7 +186,10 @@ impl XAirDriver {
             ("link", ParamValue::Bool(linked)) => {
                 // Keep the low-level codec for standalone transports. Checked
                 // callers must use the complete pair transaction.
-                anyhow::ensure!(check.is_none(), "Review the stereo pair before changing its link");
+                anyhow::ensure!(
+                    check.is_none(),
+                    "Review the stereo pair before changing its link"
+                );
                 self.write_stereo_link(strip, linked).await.map(|_| ())
             }
             ("pan", ParamValue::Float(pan)) => {
@@ -531,7 +540,7 @@ impl XAirDriver {
                     .send_checked(&addr, vec![arg], &|| {
                         // Cross-return reductions use their own live proof
                         // above, even when a slot is already inserted.
-                        if slot > mix::AUX_SENDS && check.is_some() && self.has_xr18_profile() {
+                        if slot > mix::AUX_SENDS && check.is_some() && self.known_model() {
                             self.fx_send_revision(slot - mix::AUX_SENDS)?;
                         }
                         self.authorize_send_field(strip, slot.into(), p, check)
@@ -554,7 +563,7 @@ impl XAirDriver {
             }
             ("trim", ParamValue::Float(db)) => {
                 let ch = self.check_channel(strip.0)?;
-                let wire = if self.has_xr18_profile() {
+                let wire = if self.known_model() {
                     input::return_trim_to_wire(db)?
                 } else {
                     input::rtntrim_db_to_wire(db)?
@@ -582,7 +591,7 @@ impl XAirDriver {
                 // The API keeps the normalized wire value. The driver
                 // publishes the corresponding engineering-unit display.
                 let guard = self.session().await?;
-                anyhow::ensure!(self.has_xr18_profile(), "xair: automix weight unavailable");
+                anyhow::ensure!(self.known_model(), "xair: automix weight unavailable");
                 guard
                     .as_ref()
                     .unwrap()
@@ -594,7 +603,7 @@ impl XAirDriver {
                     .await
             }
             ("automix_on", ParamValue::Bool(on)) => {
-                anyhow::ensure!(self.has_xr18_profile(), "xair: automix unavailable");
+                anyhow::ensure!(self.known_model(), "xair: automix unavailable");
                 // No standalone leaf: read the container (keeping the
                 // current weight) and rewrite it with the new enable bit.
                 // Two queries, one write — the enable survives verbatim.
@@ -624,7 +633,7 @@ impl XAirDriver {
                     "invalid automix group"
                 );
                 let guard = self.session().await?;
-                anyhow::ensure!(self.has_xr18_profile(), "xair: automix group unavailable");
+                anyhow::ensure!(self.known_model(), "xair: automix group unavailable");
                 guard
                     .as_ref()
                     .unwrap()
@@ -636,7 +645,7 @@ impl XAirDriver {
                     .await
             }
             (p, ParamValue::Bool(member)) if p.starts_with("dca") => {
-                anyhow::ensure!(!self.has_xr18_profile(), "Use a reviewed DCA assignment");
+                anyhow::ensure!(!self.known_model(), "Use a reviewed DCA assignment");
                 // Read-modify-write on the `{root}/grp/dca` bitmask (the
                 // desk has no per-group leaf). Out-of-range groups and
                 // upper bits never reach the desk (see `groups`).
@@ -709,7 +718,7 @@ impl XAirDriver {
         if slot > u16::from(mix::AUX_SENDS) {
             let Some(key) = self.fx_send_master_key(slot) else {
                 anyhow::ensure!(
-                    strip.0 < addrs::XR18_CHANNELS && check.is_none(),
+                    strip.0 < addrs::INPUT_CHANNELS && check.is_none(),
                     "FX send destination unavailable"
                 );
                 return Ok(());
@@ -732,18 +741,21 @@ impl XAirDriver {
         for n in first..=first + 1 {
             let key = openfader_core::strip_key("bus", n);
             let index = openfader_core::strip_index_for_key(&topology, &key)
-                .ok_or_else(|| anyhow::anyhow!("missing XR18 bus strip {key}"))?;
+                .ok_or_else(|| anyhow::anyhow!("missing bus strip {key}"))?;
             anyhow::ensure!(
                 index < self.strip_count()
                     && index <= u16::MAX as usize
                     && strip_root(index as u16)?.1 == format!("/bus/{n}"),
-                "invalid XR18 bus mapping {key}"
+                "invalid bus mapping {key}"
             );
             buses.push(StripId(index as u16));
         }
         let pair = usize::from((slot - 1) / 2);
-        let unlinked = self.bus_link_pending.load(std::sync::atomic::Ordering::Acquire)
-            & (1 << pair) == 0
+        let unlinked = self
+            .bus_link_pending
+            .load(std::sync::atomic::Ordering::Acquire)
+            & (1 << pair)
+            == 0
             && self.bus_link_cache.lock().unwrap()[pair]
                 .1
                 .is_some_and(|(at, linked)| {

@@ -125,6 +125,7 @@ fn scope(sample: &Sample, strip: StripId, pair: Option<ScenePair>) -> Result<Sce
 }
 
 async fn read_scope(
+    model: Option<&'static models::ModelFacts>,
     session: &Arc<OscSession>,
     strips: &[StripId],
     selected: bool,
@@ -161,7 +162,7 @@ async fn read_scope(
     if !selected {
         return Ok(sample);
     }
-    preamp::signal::pin(session, &mut sample, strips)
+    preamp::signal::pin(model, session, &mut sample, strips)
         .await
         .context("Input gain unavailable")?;
     Ok(sample)
@@ -180,7 +181,7 @@ impl XAirDriver {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let candidates = self.independent_layer_inputs(strips).await?;
         let session = self.session().await?.as_ref().unwrap().clone();
-        let sample = read_scope(&session, &candidates, false, false).await?;
+        let sample = read_scope(self.model_facts(), &session, &candidates, false, false).await?;
         ensure!(
             self.layer_actions_available()
                 && self.connection_generation.load(Ordering::Acquire) == generation,
@@ -227,7 +228,16 @@ impl XAirDriver {
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut rx = session.subscribe_received_updates();
         check()?;
-        let sample = Arc::new(read_scope(&session, strips, true, !pairs.is_empty()).await?);
+        let sample = Arc::new(
+            read_scope(
+                self.model_facts(),
+                &session,
+                strips,
+                true,
+                !pairs.is_empty(),
+            )
+            .await?,
+        );
         let inputs = self.group_inputs(&sample, strips, pairs).await?;
         let observed = self
             .layer_controls(
@@ -419,7 +429,7 @@ impl Review {
             } else {
                 affected
             };
-            let sample = read_scope(&session, selected, true, paired).await?;
+            let sample = read_scope(driver.model_facts(), &session, selected, true, paired).await?;
             ensure!(
                 sample
                     .values
@@ -519,7 +529,8 @@ impl Review {
         }
         ensure!(
             !progress.confirmed.is_empty()
-                && read_scope(&session, &self.strips, true, paired).await? == expected,
+                && read_scope(driver.model_facts(), &session, &self.strips, true, paired).await?
+                    == expected,
             "Group readback changed"
         );
         current()?;

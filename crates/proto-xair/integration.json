@@ -33,7 +33,8 @@
         }
       },
       "public_status": "Not tested",
-      "family": "X Air"
+      "family": "X Air",
+      "fixture": "xr12"
     },
     {
       "id": "xr16",
@@ -56,15 +57,49 @@
         }
       },
       "public_status": "Supported",
-      "family": "X Air"
+      "family": "X Air",
+      "fixture": "xr16"
     },
     {
       "id": "xr18",
       "name": "XR18",
-      "fixture": "xair",
+      "fixture": "xr18",
       "model_state": "recognized",
       "public_status": "Supported",
       "family": "X Air"
+    },
+    {
+      "id": "x18",
+      "name": "X18",
+      "model_state": "recognized",
+      "public_status": "Not tested",
+      "family": "X Air",
+      "fixture": "x18"
+    },
+    {
+      "id": "mr12",
+      "name": "MR12",
+      "model_state": "recognized",
+      "overrides": {
+        "recorder_names": {
+          "state": "blocked",
+          "reason": "This model has USB storage recording/playback, not the configured XR18/MR18 multichannel host USB interface. It must not inherit an 18-channel routing profile.",
+          "references": [
+            "crates/proto-xair/src/soundcheck_profile.rs"
+          ]
+        },
+        "auto_soundcheck": {
+          "state": "blocked",
+          "reason": "This model has USB storage recording/playback, not the configured XR18/MR18 multichannel host USB interface. It must not inherit an 18-channel routing profile.",
+          "references": [
+            "crates/proto-xair/src/soundcheck_profile.rs"
+          ]
+        }
+      },
+      "public_status": "Not tested",
+      "family": "M Air",
+      "brand": "Midas",
+      "fixture": "mr12"
     },
     {
       "id": "mr18",
@@ -72,7 +107,8 @@
       "brand": "Midas",
       "model_state": "recognized",
       "public_status": "Not tested",
-      "family": "M Air"
+      "family": "M Air",
+      "fixture": "mr18"
     }
   ],
   "features": {
@@ -381,10 +417,10 @@
   "adapter": "openfader_proto_xair::XAirDriver",
   "identity_guards": [
     {
-      "path": "crates/proto-xair/src/lifecycle.rs",
-      "function": "is_xair_model",
+      "path": "crates/proto-xair/src/models.rs",
+      "function": "facts",
       "ignore": [
-        "xair"
+        "v2"
       ]
     }
   ]

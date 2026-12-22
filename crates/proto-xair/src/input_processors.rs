@@ -38,7 +38,7 @@ fn input_identity_paths(root: &str) -> [String; 4] {
 }
 
 pub(super) fn address(strip: StripId, root: &str, id: &str) -> anyhow::Result<String> {
-    let ch = || addrs::channel_in(strip.0, addrs::XR18_CHANNELS);
+    let ch = || addrs::channel_in(strip.0, addrs::INPUT_CHANNELS);
     match id {
         "hpf_on" => Ok(input::preamp_hpf_on(ch()?)),
         "hpf_freq" => Ok(input::preamp_hpf(ch()?)),
@@ -54,7 +54,7 @@ pub(super) fn address(strip: StripId, root: &str, id: &str) -> anyhow::Result<St
             }
         }
         _ => sync_decode::address(strip.0, id)
-            .ok_or_else(|| anyhow::anyhow!("Missing XR18 processor address for {id}")),
+            .ok_or_else(|| anyhow::anyhow!("Missing processor address for {id}")),
     }
 }
 
@@ -357,7 +357,7 @@ impl XAirDriver {
                 }
                 _ => false,
             };
-            anyhow::ensure!(valid, "Invalid XR18 wire value for {id}");
+            anyhow::ensure!(valid, "Invalid wire value for {id}");
             if paired {
                 paired::validate_position(id, &decoded)?;
             }
@@ -508,7 +508,7 @@ impl XAirDriver {
         if let (ParamValue::Float(v), Some(grid)) = (&requested, processor_steps::scale(field)) {
             anyhow::ensure!(
                 grid.exact_wire(field, *v).is_some(),
-                "Preset value is between XR18 steps."
+                "Preset value is between mixer steps."
             );
         }
         let admit = |members: &[StripId]| {

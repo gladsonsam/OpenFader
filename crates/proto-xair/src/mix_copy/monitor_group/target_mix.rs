@@ -157,8 +157,7 @@ impl XAirDriver {
                     kind == StripKind::In
                         || kind == StripKind::Ret
                             && self.supports_return_routing()
-                            && (key == "aux"
-                                || self.has_xr18_fx_strips() && fx_return_slot(s.0).is_some())
+                            && (key == "aux" || self.known_model() && fx_return_slot(s.0).is_some())
                 })
             })
         });

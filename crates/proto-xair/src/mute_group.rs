@@ -199,7 +199,7 @@ impl XAirDriver {
     pub(super) fn mute_group_controls(&self) -> Vec<DestinationControl> {
         let c = self.mute_group.lock().unwrap();
         if !self.connected.load(Ordering::Acquire)
-            || !self.has_xr18_profile()
+            || !self.known_model()
             || c.generation != self.connection_generation.load(Ordering::Acquire)
         {
             return vec![];

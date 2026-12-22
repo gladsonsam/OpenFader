@@ -6,7 +6,7 @@ use super::*;
 pub(crate) struct Observations {
     links: [Option<bool>; 8],
     preamp_link: Option<bool>,
-    gains: [Option<f32>; addrs::XR18_CHANNELS as usize],
+    gains: [Option<f32>; addrs::INPUT_CHANNELS as usize],
     selectors: [[Option<i32>; 3]; 16],
 }
 
@@ -21,7 +21,7 @@ fn changed<T: Copy + PartialEq>(slot: &mut Option<T>, next: Option<T>) -> bool {
 #[derive(Default)]
 pub(crate) struct PhysicalReads {
     gains: [Option<f32>; 18],
-    phantom: [Option<bool>; addrs::XR18_CHANNELS as usize],
+    phantom: [Option<bool>; addrs::INPUT_CHANNELS as usize],
 }
 
 fn invalidates<T: Copy + PartialEq>(slot: &mut Option<T>, value: Option<T>, matched: bool) -> bool {
@@ -51,7 +51,8 @@ impl PhysicalReads {
             mode: 0,
             index: head - 1,
         };
-        let Ok(target) = source.preamp() else {
+        // Track every address the family answers, on any model.
+        let Ok(target) = source.preamp(Some(models::offline())) else {
             return true;
         };
         let index = source.index as usize;

@@ -47,7 +47,7 @@ pub(super) fn color_from_msg(msg: &rosc::OscMessage) -> anyhow::Result<i32> {
 
 impl crate::XAirDriver {
     pub fn strip_swatch_inverted(&self, field: &str, value: f32) -> bool {
-        self.has_xr18_profile() && field == "color" && (8.0..=15.0).contains(&value)
+        self.known_model() && field == "color" && (8.0..=15.0).contains(&value)
     }
 }
 

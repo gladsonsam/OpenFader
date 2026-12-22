@@ -15,7 +15,7 @@ impl Scope<'_> {
     fn admit(&self, c: &Cache, bank: u64, revisions: &[u64; SIZE]) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.driver.connected.load(Ordering::Acquire)
-                && self.driver.has_xr18_profile()
+                && self.driver.known_model()
                 && self.driver.connection_generation.load(Ordering::Acquire) == self.generation
                 && c.generation == self.generation
                 && c.pending == 0
@@ -116,7 +116,7 @@ impl XAirDriver {
         let roster = roster().ok_or_else(|| anyhow::anyhow!("Solo roster unavailable"))?;
         let action = Action::from_row(row)?;
         anyhow::ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && self.connected.load(Ordering::Acquire)
                 && check()
                 && !writer.is_empty()
@@ -161,12 +161,7 @@ impl XAirDriver {
         };
         scope.validate(before, &revisions)?;
         let info = scope.session.query_timeout(addrs::INFO, TIMEOUT).await?;
-        anyhow::ensure!(
-            osc::string_args(&info)
-                .get(2)
-                .is_some_and(|model| model.eq_ignore_ascii_case("XR18")),
-            "Solo mixer identity changed"
-        );
+        anyhow::ensure!(self.same_model(&info), "Solo mixer identity changed");
         scope.verify(before, &revisions).await?;
         let (address, command) = match action.index() {
             Some(i) => (

@@ -35,7 +35,7 @@ impl Change<'_> {
     fn authorize(&self, local: &[(usize, bool)]) -> Result<()> {
         ensure!(
             self.driver.connected.load(Ordering::Acquire)
-                && self.driver.has_xr18_profile()
+                && self.driver.known_model()
                 && self.driver.connection_generation.load(Ordering::Acquire) == self.generation
                 && (self.check)(),
             "Mute group access or connection changed"

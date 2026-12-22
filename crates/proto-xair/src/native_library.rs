@@ -12,7 +12,8 @@ mod save;
 // its scope for bus access. Never enumerate it, echo its name, or copy that
 // name to the shared working snapshot. See https://mixingstation.app/ms-docs/mixers/behringer/xair/
 const RESERVED_SLOT: usize = 64;
-const WRITE_WARNING: &str = "This slot may hold Mixing Station bus passwords. Edits can remove protection.";
+const WRITE_WARNING: &str =
+    "This slot may hold Mixing Station bus passwords. Edits can remove protection.";
 
 // Keep only a per-review change detector, never the protected name or
 // scope. This is a freshness check, not an authentication mechanism.
@@ -128,7 +129,7 @@ impl XAirDriver {
         } else {
             vec![]
         };
-        let mut inventory = json!({"authority":"mixer", "provider":"xair", "label":"XR18 snapshots", "connected":connected,
+        let mut inventory = json!({"authority":"mixer", "provider":"xair", "label":"X AIR snapshots", "connected":connected,
             "generation":generation, "revision":cache.revision, "capacity":RESERVED_SLOT, "last_slot":if names.is_some() {cache.last_slot} else {None},
             "complete":false, "slots":slots, "restricted_slots":restricted_slots, "scope_fields":scope_fields(), "name_max_bytes":31,
             "operations":if names.is_some() {vec!["inspect", "refresh", "review_slot", "recall", "replace", "rename", "delete", "set_scope"]} else {vec!["inspect", "refresh"]},
@@ -138,7 +139,10 @@ impl XAirDriver {
             "limitations":"An empty name does not prove a slot is empty. Slot 64 requires a separate review. Saves and recalls are sent once and their audio or full contents are not independently verified. Refresh after changes."
         });
         if names.is_some() && cache.last_slot == Some(RESERVED_SLOT) {
-            inventory["operations"].as_array_mut().unwrap().retain(|op| op != "replace");
+            inventory["operations"]
+                .as_array_mut()
+                .unwrap()
+                .retain(|op| op != "replace");
             inventory["replace_unavailable"] = json!(save::BLOCKED);
         }
         inventory
@@ -154,7 +158,7 @@ impl XAirDriver {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let valid = || {
             check()
-                && self.has_xr18_profile()
+                && self.known_model()
                 && self.connection_generation.load(Ordering::Acquire) == generation
         };
         anyhow::ensure!(
@@ -219,7 +223,10 @@ impl XAirDriver {
             let lane = self.fx_route_write.lock().await;
             let held = self.session().await?;
             anyhow::ensure!(
-                valid() && held.as_ref().is_some_and(|s| std::sync::Arc::ptr_eq(s, &session)),
+                valid()
+                    && held
+                        .as_ref()
+                        .is_some_and(|s| std::sync::Arc::ptr_eq(s, &session)),
                 "Native session changed"
             );
             Some(lane)
@@ -230,7 +237,8 @@ impl XAirDriver {
         let last = expected["last_slot"]
             .as_u64()
             .filter(|n| (1..=RESERVED_SLOT as u64).contains(n))
-            .ok_or_else(|| anyhow::anyhow!("Snapshot index unavailable"))? as usize;
+            .ok_or_else(|| anyhow::anyhow!("Snapshot index unavailable"))?
+            as usize;
         anyhow::ensure!(op != "replace" || last < RESERVED_SLOT, save::BLOCKED);
         let watch = save::Watch::new(changes, observed, last);
         watch.check().inspect_err(|_| invalidate())?;
@@ -282,7 +290,9 @@ impl XAirDriver {
                 .review
                 .take()
                 .filter(|review| review.matches(&name, &scope))
-                .ok_or_else(|| anyhow::anyhow!("Slot changed. Review it again before continuing."))?;
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Slot changed. Review it again before continuing.")
+                })?;
             if op == "replace" {
                 save_review = Some(review);
             }
@@ -321,10 +331,7 @@ impl XAirDriver {
                 .as_str()
                 .ok_or_else(|| anyhow::anyhow!("Missing snapshot name"))?;
             openfader_core::native_library::validate_name(name)?;
-            anyhow::ensure!(
-                name.len() <= 31,
-                "XR18 snapshot names are limited to 31 bytes"
-            );
+            anyhow::ensure!(name.len() <= 31, "Snapshot names are limited to 31 bytes");
             Some(name)
         } else {
             None
@@ -363,17 +370,13 @@ impl XAirDriver {
                 "Native session changed"
             );
             let sent = session
-                .send_checked(
-                    &address,
-                    vec![OscType::String(next.to_owned())],
-                    &|| {
-                        anyhow::ensure!(
-                            valid() && self.native_inventory() == *expected,
-                            "Native session or inventory changed"
-                        );
-                        watch.allow_echo(&address, next)
-                    },
-                )
+                .send_checked(&address, vec![OscType::String(next.to_owned())], &|| {
+                    anyhow::ensure!(
+                        valid() && self.native_inventory() == *expected,
+                        "Native session or inventory changed"
+                    );
+                    watch.allow_echo(&address, next)
+                })
                 .await;
             drop(held_session);
             if sent.is_err() || !valid() {
@@ -448,7 +451,10 @@ impl XAirDriver {
             watch.check()
         };
         if let Some(stage) = &stage {
-            stage.selected(&session, &check_dispatch).await.inspect_err(|_| invalidate())?;
+            stage
+                .selected(&session, &check_dispatch)
+                .await
+                .inspect_err(|_| invalidate())?;
             if stage
                 .prepare(&session, slot, expected, &watch, &check_dispatch)
                 .await
@@ -457,9 +463,11 @@ impl XAirDriver {
                 // Setup may already have changed the shared working name.
                 // Never try to undo it, repeat setup, or replay a save.
                 invalidate();
-                return Ok(receipt("uncertain",
+                return Ok(receipt(
+                    "uncertain",
                     "Save withheld. The working name may have changed. Refresh first.",
-                    self.native_inventory()));
+                    self.native_inventory(),
+                ));
             }
         }
         let (path, args) = match op {
@@ -524,7 +532,7 @@ async fn read_name(session: &OscSession, slot: usize) -> anyhow::Result<String> 
         {
             Ok(name.clone())
         }
-        _ => anyhow::bail!("XR18 snapshot slot {slot} returned an invalid name"),
+        _ => anyhow::bail!("Snapshot slot {slot} returned an invalid name"),
     }
 }
 

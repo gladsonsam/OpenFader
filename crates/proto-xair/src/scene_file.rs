@@ -22,8 +22,8 @@ pub mod transfer;
 
 // Parser resource limits, independent of mixer naming or storage limits.
 pub const MAX_FILE_BYTES: usize = 1 << 20;
-pub const FORMAT: &str = "xr18-scn";
-pub const LABEL: &str = "XR18 X AIR Edit scene";
+pub const FORMAT: &str = crate::models::SCENE_FORMAT;
+pub const LABEL: &str = "X AIR Edit scene";
 pub const EXTENSIONS: &[&str] = &["scn"];
 const MAX_LINES: usize = 4096;
 const MAX_LINE_BYTES: usize = 8192;
@@ -445,10 +445,10 @@ fn layout(path: &str, count: usize) -> Result<Layout> {
         "ch" | "bus" | "rtn" | "fxsend" | "dca" => {
             let (n, leaf) = rest.split_once('/').unwrap_or((rest, ""));
             let root = format!("/{family}/{n}");
-            let index = mapping::strip_of_root(&root).context("invalid XR18 strip identifier")?;
+            let index = mapping::strip_of_root(&root).context("invalid strip identifier")?;
             ensure!(
                 mapping::strip_root(index)?.1 == root,
-                "non-canonical XR18 strip identifier"
+                "non-canonical strip identifier"
             );
             (index, leaf)
         }
@@ -556,7 +556,7 @@ fn layout(path: &str, count: usize) -> Result<Layout> {
                 mix::generic_send_slot(s[4..].parse::<u8>().context("invalid send identifier")?)?;
             ensure!(
                 s == format!("mix/{slot:02}") && matches!(kind, In | Ret),
-                "invalid XR18 send identifier"
+                "invalid send identifier"
             );
             let bus = slot <= mix::AUX_SENDS;
             row.reason = "Send fields outside the supported destination set";
@@ -643,9 +643,7 @@ pub(super) fn validate_record(row: &str, path: &str, fields: usize) -> Result<()
     );
     let columns = tokens(row)?;
     ensure!(
-        columns.len() == fields + 1
-            && columns[0].start == 0
-            && &row[columns[0].clone()] == path,
+        columns.len() == fields + 1 && columns[0].start == 0 && &row[columns[0].clone()] == path,
         "Scene path or field count changed"
     );
     Ok(())
@@ -721,10 +719,7 @@ impl<'a> SceneFile<'a> {
             );
             return Ok(document);
         }
-        ensure!(
-            !document.fields.is_empty(),
-            "no supported XR18 scene fields"
-        );
+        ensure!(!document.fields.is_empty(), "no supported scene fields");
         // Even an opaque token in either spelling makes the target
         // ambiguous. Reject both orders before offering any edits.
         ensure!(
@@ -980,7 +975,9 @@ impl<'a> SceneFile<'a> {
         let mut changes = Vec::new();
         let mut fields = Vec::with_capacity(self.fields.len());
         let processor = if self.format == channel::FORMAT {
-            self.fields.first().and_then(|row| channel::processor(row.path))
+            self.fields
+                .first()
+                .and_then(|row| channel::processor(row.path))
         } else {
             None
         };
@@ -1006,7 +1003,7 @@ impl<'a> SceneFile<'a> {
             }
             fields.push(descriptor);
         }
-        let mut report = json!({"provider":"xair","format":self.format,"model":"XR18",
+        let mut report = json!({"provider":"xair","format":self.format,
             "line_count":self.line_count,"field_count":fields.len(),"change_count":changes.len(),
             "omissions":self.omissions});
         if let Some(name) = processor {

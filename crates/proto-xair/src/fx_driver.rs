@@ -57,7 +57,7 @@ impl XAirDriver {
     pub async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         let addr = fx::fx_insert(slot)?;
         let guard = self.session().await?;
-        anyhow::ensure!(self.has_xr18_fx_strips(), "FX insert mode unavailable");
+        anyhow::ensure!(self.known_model(), "FX insert mode unavailable");
         let reply = guard.as_ref().unwrap().query(&addr).await?;
         fx_insert::parse_mode(&reply.args)
             .ok_or_else(|| anyhow::anyhow!("FX {slot} insert mode requires an integer 0 or 1"))
@@ -69,7 +69,7 @@ impl XAirDriver {
         let addr = fx::fx_insert(slot)?;
         let _lane = self.fx_slot_write.lock().await;
         let session = self.session().await?.as_ref().unwrap().clone();
-        anyhow::ensure!(self.has_xr18_fx_strips(), "FX insert mode unavailable");
+        anyhow::ensure!(self.known_model(), "FX insert mode unavailable");
         self.send_fx_route(
             &session,
             fx_routes::Change::Slot(slot),

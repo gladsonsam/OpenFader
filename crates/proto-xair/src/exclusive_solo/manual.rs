@@ -127,7 +127,7 @@ fn roster() -> Option<Vec<String>> {
 
 impl XAirDriver {
     pub(crate) fn refresh_target_solo(&self, session: Arc<OscSession>) {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         let task = tokio::spawn(async move {
@@ -137,7 +137,7 @@ impl XAirDriver {
     }
 
     pub(crate) fn target_solo_controls(&self) -> Vec<DestinationControl> {
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let Some(roster) = roster() else {

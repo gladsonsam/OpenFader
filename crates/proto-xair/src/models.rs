@@ -1,0 +1,125 @@
+//! Physical facts for each X Air and M Air console.
+//!
+//! All six models share one DSP and one OSC address tree. They differ in
+//! connectors. A model string says what was plugged in; it does not prove that
+//! a feature was checked on that hardware.
+
+/// What the USB port does. No model offers both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UsbPort {
+    /// 18x18 audio interface to a computer.
+    Interface,
+    /// Stereo recorder and player on a USB stick.
+    Storage,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct ModelFacts {
+    pub name: &'static str,
+    /// Input channels with a connector, counted from channel 1. The desk still
+    /// answers `/ch/01` to `/ch/16` on every model.
+    pub inputs: u16,
+    /// Preamps with remote gain and phantom power, counted from input 1.
+    pub mic_preamps: u16,
+    pub aux_outputs: u16,
+    pub ultranet: bool,
+    pub usb: UsbPort,
+    /// OpenFader may switch USB routing for virtual soundcheck. Set it only
+    /// after a review of that model, never because a sibling has it.
+    pub soundcheck_routing: bool,
+}
+
+const fn full(name: &'static str, soundcheck_routing: bool) -> ModelFacts {
+    ModelFacts {
+        name,
+        inputs: 16,
+        mic_preamps: 16,
+        aux_outputs: 6,
+        ultranet: true,
+        usb: UsbPort::Interface,
+        soundcheck_routing,
+    }
+}
+
+const fn twelve(name: &'static str) -> ModelFacts {
+    ModelFacts {
+        name,
+        inputs: 12,
+        mic_preamps: 4,
+        aux_outputs: 2,
+        ultranet: false,
+        usb: UsbPort::Storage,
+        soundcheck_routing: false,
+    }
+}
+
+static XR18: ModelFacts = full("XR18", true);
+static X18: ModelFacts = full("X18", false);
+static MR18: ModelFacts = full("MR18", true);
+static XR16: ModelFacts = ModelFacts {
+    name: "XR16",
+    inputs: 16,
+    mic_preamps: 8,
+    aux_outputs: 4,
+    ultranet: false,
+    usb: UsbPort::Storage,
+    soundcheck_routing: false,
+};
+static XR12: ModelFacts = twelve("XR12");
+static MR12: ModelFacts = twelve("MR12");
+
+/// Facts for the model string in an `/info` reply. Later hardware can append
+/// `V2` or `W` for its network and USB modules; the protocol is the same.
+pub fn facts(model: &str) -> Option<&'static ModelFacts> {
+    let name: String = model
+        .chars()
+        .filter(char::is_ascii_alphanumeric)
+        .collect::<String>()
+        .to_lowercase();
+    let base = name
+        .strip_suffix("v2")
+        .or_else(|| name.strip_suffix('w'))
+        .unwrap_or(&name);
+    Some(match base {
+        "xr18" => &XR18,
+        "x18" => &X18,
+        "mr18" => &MR18,
+        "xr16" => &XR16,
+        "xr12" => &XR12,
+        "mr12" => &MR12,
+        _ => return None,
+    })
+}
+
+/// Facts for a console before it connects.
+pub(crate) fn offline() -> &'static ModelFacts {
+    &XR18
+}
+
+/// Stored file format names. Saved libraries use them, so they keep the name of
+/// the first supported model although every model shares the format.
+pub(crate) const SCENE_FORMAT: &str = "xr18-scn";
+pub(crate) const CHANNEL_FORMAT: &str = "xr18-chn";
+
+impl ModelFacts {
+    /// The stereo aux input exists beside the 16 mic preamps. The other models
+    /// use the same source numbers for their USB player.
+    pub fn aux_input(&self) -> bool {
+        self.usb == UsbPort::Interface
+    }
+}
+
+pub(crate) fn soundcheck_routing(model: &str) -> bool {
+    facts(model).is_some_and(|m| m.soundcheck_routing)
+}
+
+/// Firmware is shared by all models, so its behaviour is keyed by version.
+/// 1.20 truncates a fader write to 1023 intervals. Other versions are unmeasured.
+pub(crate) fn truncating_faders(firmware: &str) -> bool {
+    firmware == "1.20"
+}
+
+/// Meter slot order checked against firmware 1.20.
+pub(crate) fn meter_layout_v120(firmware: &str) -> bool {
+    firmware == "1.20"
+}

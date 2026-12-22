@@ -157,7 +157,7 @@ async fn hydrate(
 }
 impl XAirDriver {
     pub(super) fn start_output_geq(&self, session: Arc<OscSession>, generation: u64) {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         let cache = self.output_geq.clone();
@@ -205,7 +205,7 @@ impl XAirDriver {
     }
 
     pub(super) fn refresh_output_geq(&self, session: Arc<OscSession>, generation: u64) {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         {
@@ -223,7 +223,7 @@ impl XAirDriver {
 
     pub(super) fn geq_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.connected.load(Ordering::Acquire) || !self.has_xr18_profile() {
+        if !self.connected.load(Ordering::Acquire) || !self.known_model() {
             return Vec::new();
         }
         let mut cache = self.output_geq.lock().unwrap();

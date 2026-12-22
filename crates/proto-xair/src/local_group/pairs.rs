@@ -68,7 +68,7 @@ impl XAirDriver {
             .flat_map(|(ids, _)| *ids)
             .collect::<Vec<_>>();
         let session = self.session().await?.as_ref().unwrap().clone();
-        let sample = read_scope(&session, &selected, false, true).await?;
+        let sample = read_scope(self.model_facts(), &session, &selected, false, true).await?;
         ensure!(
             self.connection_generation.load(Ordering::Acquire) == generation
                 && self.layer_actions_available(),

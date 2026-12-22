@@ -19,7 +19,7 @@ pub struct ReviewedMemberships<'a> {
 
 impl XAirDriver {
     pub fn scene_membership_fields(&self) -> Option<&'static [&'static str]> {
-        self.has_xr18_profile().then_some(&inbound::DCA_ASSIGN_IDS)
+        self.known_model().then_some(&inbound::DCA_ASSIGN_IDS)
     }
 
     pub async fn review_memberships(
@@ -29,7 +29,7 @@ impl XAirDriver {
         settings: Option<StereoLinkSettings>,
         inputs: &[([u16; 2], bool)],
     ) -> Result<ReviewedMemberships<'_>> {
-        ensure!(self.has_xr18_profile(), "Assignment recall unavailable");
+        ensure!(self.known_model(), "Assignment recall unavailable");
         let _dispatch = self.bus_dispatch.read().await;
         let _group = self.mute_group_write.lock().await;
         let generation = self.connection_generation.load(Ordering::Acquire);

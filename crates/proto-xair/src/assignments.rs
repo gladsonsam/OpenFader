@@ -203,7 +203,7 @@ impl XAirDriver {
         let mask = groups::mask_from_msg(&reply)?;
         anyhow::ensure!(
             (0..=groups::GROUP_MASK).contains(&mask),
-            "invalid XR18 mute-group mask {mask}"
+            "invalid mute-group mask {mask}"
         );
         Ok(mask as u32)
     }
@@ -220,7 +220,7 @@ impl XAirDriver {
         let _group = self.mute_group_write.lock().await;
         anyhow::ensure!(
             mask <= groups::GROUP_MASK as u32,
-            "invalid XR18 mute-group mask {mask}"
+            "invalid mute-group mask {mask}"
         );
         let (_, root) = self.assign_root(strip.0, "mute-group assign")?;
         let guard = self.session().await?;
@@ -298,7 +298,7 @@ impl XAirDriver {
         member: bool,
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return self
                 .set_verified_mute_membership(ch, group, member, check)
                 .await
@@ -655,12 +655,12 @@ impl XAirDriver {
             .map(|n| {
                 let key = openfader_core::strip_key("bus", n);
                 let index = openfader_core::strip_index_for_key(&topology, &key)
-                    .ok_or_else(|| anyhow::anyhow!("missing XR18 bus strip {key}"))?;
+                    .ok_or_else(|| anyhow::anyhow!("missing bus strip {key}"))?;
                 anyhow::ensure!(
                     index < self.strip_count()
                         && index <= u16::MAX as usize
                         && strip_root(index as u16)?.1 == format!("/bus/{n}"),
-                    "invalid XR18 bus mapping {key}"
+                    "invalid bus mapping {key}"
                 );
                 Ok(StripId(index as u16))
             })

@@ -1,4 +1,4 @@
-//! XR18 live routing and snapshot conversion.
+//! X Air live routing and snapshot conversion.
 use super::super::*;
 
 pub(crate) fn outputs(
@@ -7,7 +7,7 @@ pub(crate) fn outputs(
     use crate::drivers::routing::output_planes;
     use openfader_proto_xair::output_routing;
 
-    if !driver.has_xr18_profile() {
+    if !driver.known_model() {
         return Vec::new();
     }
     let mut planes = output_planes(vec![openfader_core::routing::OutputPlane {
@@ -54,7 +54,7 @@ pub(crate) async fn restore_inputs(
     routes: &std::collections::BTreeMap<u16, Vec<crate::drivers::SceneRouteChange>>,
     check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
 ) -> anyhow::Result<Vec<u16>> {
-    let inputs = 0..openfader_proto_xair::addrs::XR18_CHANNELS;
+    let inputs = 0..openfader_proto_xair::addrs::INPUT_CHANNELS;
     let mut wanted = Vec::new();
     for strip in inputs.clone() {
         let changes = routes
@@ -83,7 +83,7 @@ pub(crate) async fn reviewed_inputs(
     driver: &openfader_proto_xair::XAirDriver,
 ) -> std::collections::HashMap<(u16, String), (String, Value)> {
     let mut rows = std::collections::HashMap::new();
-    let pairs = (0..openfader_proto_xair::addrs::XR18_CHANNELS).step_by(2);
+    let pairs = (0..openfader_proto_xair::addrs::INPUT_CHANNELS).step_by(2);
     let reads =
         futures::future::join_all(pairs.clone().map(|s| driver.input_pair_review(StripId(s))))
             .await;
@@ -134,7 +134,7 @@ pub(crate) fn scene_input_routes(
             .unwrap_or(row.strip);
         anyhow::ensure!(
             strip < 16,
-            "snapshot input route points outside XR18 channels"
+            "snapshot input route points outside the input channels"
         );
         let (field, value) = match (row.target.as_str(), row.group.as_str(), row.index) {
             ("analog", "", 0) => (0, 18),
@@ -142,12 +142,12 @@ pub(crate) fn scene_input_routes(
             ("analog", "Aux", n @ 1..=2) => (0, i32::from(n) + 15),
             ("usb", "USB", n @ 1..=18) => (1, i32::from(n) - 1),
             ("bank", "Bank", n @ 1..=2) => (2, i32::from(n) - 1),
-            _ => anyhow::bail!("snapshot contains an invalid XR18 input route"),
+            _ => anyhow::bail!("snapshot contains an invalid input route"),
         };
         let entry = parts.entry(strip).or_insert([None; 3]);
         anyhow::ensure!(
             entry[field].replace(value).is_none(),
-            "snapshot repeats an XR18 input route"
+            "snapshot repeats an input route"
         );
     }
     if parts.is_empty() && routes.is_empty() {
@@ -155,7 +155,7 @@ pub(crate) fn scene_input_routes(
     }
     anyhow::ensure!(
         parts.len() == 16,
-        "snapshot XR18 input routes are incomplete"
+        "snapshot input routes are incomplete"
     );
     for (strip, p) in parts {
         let route = InputRoute {

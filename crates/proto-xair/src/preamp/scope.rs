@@ -11,14 +11,15 @@ pub(crate) struct Cache {
     sample: tokio::sync::Mutex<Option<(Instant, Bank)>>,
     pub(crate) changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) gain_revisions:
-        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::XR18_CHANNELS as usize]>,
+        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::INPUT_CHANNELS as usize]>,
     // A preset can patch several independent rows from a single review.
     // Revoke only the rows whose own selectors changed, even on reversal.
     pub(crate) routes:
-        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::XR18_CHANNELS as usize]>,
+        std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::INPUT_CHANNELS as usize]>,
 }
 
 struct Bank {
+    model: Option<&'static ModelFacts>,
     generation: u64,
     revision: u64,
     routes: Vec<InputRoute>,
@@ -28,6 +29,7 @@ struct Bank {
 
 #[derive(PartialEq)]
 pub(super) struct Scope {
+    pub model: Option<&'static ModelFacts>,
     pub source: ActiveSource,
     pub members: Vec<StripId>,
     pub state: serde_json::Value,
@@ -57,7 +59,7 @@ impl Independent {
             let path = assignments::channel_link_address(StripId((i * 2) as u16))?.1;
             *link = sample.int(&path)? == 1;
         }
-        let routes = (1..=addrs::XR18_CHANNELS)
+        let routes = (1..=addrs::INPUT_CHANNELS)
             .map(|n| {
                 let root = format!("/ch/{n:02}");
                 let analog = sample.int(&format!("{root}/config/insrc"))?;
@@ -73,6 +75,7 @@ impl Independent {
             })
             .collect::<anyhow::Result<_>>()?;
         let scope = Bank {
+            model: driver.model_facts(),
             generation,
             revision,
             routes,
@@ -119,6 +122,7 @@ impl Bank {
     // including dormant analog selectors. A headamp shared between pairs
     // joins their gain controls transitively. USB trim stays strip-local.
     fn gain_component(&self, source: i32) -> (BTreeSet<i32>, bool) {
+        let mics = 0..self.model.map_or(0, |m| i32::from(m.mic_preamps));
         let mut heads = BTreeSet::from([source]);
         let mut available = true;
         if !self.preamp_link {
@@ -130,8 +134,8 @@ impl Bank {
                 if !self.links[i] || !(heads.contains(&a.analog) || heads.contains(&b.analog)) {
                     continue;
                 }
-                if !(0..16).contains(&a.analog) || !(0..16).contains(&b.analog) {
-                    // Coupling to Aux or Off has not been characterized.
+                if !mics.contains(&a.analog) || !mics.contains(&b.analog) {
+                    // Coupling to Line, Aux or Off has not been characterized.
                     available = false;
                     continue;
                 }
@@ -150,7 +154,7 @@ impl Bank {
             .get(usize::from(strip.0))
             .ok_or_else(|| anyhow::anyhow!("xair: invalid preamp channel"))?
             .active_source();
-        let target = source.preamp()?;
+        let target = source.preamp(self.model)?;
         let (heads, gain) = self.gain_component(source.index);
         let mut members = Vec::new();
         let mut consumers = Vec::new();
@@ -228,6 +232,7 @@ impl Bank {
                 .collect();
         }
         Ok(Scope {
+            model: self.model,
             source,
             members,
             routes,
@@ -322,7 +327,7 @@ impl Scope {
     }
 
     pub fn current(&self, driver: &XAirDriver) -> bool {
-        driver.has_xr18_profile()
+        driver.known_model()
             && driver.connected.load(Ordering::Acquire)
             && driver.connection_generation.load(Ordering::Acquire) == self.generation
             && driver.preamp_scope.changes.load(Ordering::Acquire) == self.revision
@@ -342,7 +347,7 @@ impl XAirDriver {
     /// The sender need not receive its own OSC push. Invalidate membership
     /// after dispatch, including when a later verification read times out.
     pub(crate) fn preamp_routes_changed(&self) {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         self.preamp_scope.changes.fetch_add(1, Ordering::AcqRel);
@@ -377,12 +382,13 @@ impl XAirDriver {
             false
         };
         anyhow::ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && generation == self.connection_generation.load(Ordering::Acquire)
                 && revision == self.preamp_scope.changes.load(Ordering::Acquire),
             "xair: preamp routes changed while reading"
         );
         Ok(Bank {
+            model: self.model_facts(),
             generation,
             revision,
             routes,

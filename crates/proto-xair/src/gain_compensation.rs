@@ -32,10 +32,10 @@ pub struct Review {
 
 impl XAirDriver {
     pub fn gain_compensation_targets(&self) -> Vec<String> {
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return Vec::new();
         }
-        (0..addrs::XR18_CHANNELS)
+        (0..addrs::INPUT_CHANNELS)
             .filter_map(|i| strip_key_for_index(&XAIR_TOPOLOGY, usize::from(i)))
             .collect()
     }
@@ -49,7 +49,7 @@ impl XAirDriver {
     }
 
     pub fn gain_compensation_mics(&self) -> Vec<String> {
-        (0..addrs::XR18_CHANNELS)
+        (0..addrs::INPUT_CHANNELS)
             .map(|index| input::source_label(0, i32::from(index)))
             .collect()
     }
@@ -58,7 +58,7 @@ impl XAirDriver {
         ensure!(
             self.connected.load(Ordering::Acquire)
                 && self.connection_generation.load(Ordering::Acquire) == generation
-                && self.has_xr18_profile()
+                && self.known_model()
                 && self.link_policy_pending.load(Ordering::Acquire) == 0
                 && self.bus_link_pending.load(Ordering::Acquire) == 0,
             "Mixer or links changed"
@@ -97,7 +97,7 @@ impl XAirDriver {
             "Unsupported input control"
         );
         let physical = field.is_some();
-        ensure!(strip.0 < addrs::XR18_CHANNELS, "Input unavailable");
+        ensure!(strip.0 < addrs::INPUT_CHANNELS, "Input unavailable");
         let generation = self.connection_generation.load(Ordering::Acquire);
         self.gain_session(generation)?;
         check()?;
@@ -107,7 +107,7 @@ impl XAirDriver {
         let mix_revision = self.input_mix_lanes[index].revision();
         let route_revision = self.preamp_scope.routes[index].load(Ordering::Acquire);
         let owners = self.preamp_scope.changes.load(Ordering::Acquire);
-        let before = Arc::new(capture(&session, strip, physical).await?);
+        let before = Arc::new(capture(self.model_facts(), &session, strip, physical).await?);
         let owner = physical
             .then(|| Independent::reviewed(&self, strip, &before, generation, owners))
             .transpose()?;
@@ -222,7 +222,7 @@ impl Review {
             );
         }
         ensure!(
-            capture(&session, strip, physical).await? == *before,
+            capture(driver.model_facts(), &session, strip, physical).await? == *before,
             "Signal path changed"
         );
         let rx = StdMutex::new(observer.finish().await.context("Signal path changed")?);
@@ -284,7 +284,7 @@ impl Review {
             // value and every linked leg. Ordered updates catch edit/revert.
             let sampled = Instant::now();
             ensure!(
-                capture(&session, strip, physical).await? == expected,
+                capture(driver.model_facts(), &session, strip, physical).await? == expected,
                 "Review mixer readback"
             );
             drain(&mut rx.lock().unwrap(), &expected).context("Signal path changed")?;

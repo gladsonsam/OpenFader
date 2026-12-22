@@ -48,7 +48,7 @@ impl XAirDriver {
                 "incomplete mixer info"
             );
             anyhow::ensure!(
-                matches!(info[2].as_str(), "XR18" | "MR18"),
+                models::soundcheck_routing(&info[2]),
                 "This model has no configured multichannel USB audio interface"
             );
             let mut sends = Vec::with_capacity(18);
@@ -85,7 +85,7 @@ impl XAirDriver {
             }
             // A paired switch is one journal entry. With preamp linking off
             // it would change just one side and leave an untracked partial edit.
-            if self.has_xr18_profile()
+            if self.known_model()
                 && input_links.iter().enumerate().any(|(pair, linked)| {
                     *linked
                         && inputs[pair * 2..pair * 2 + 2]

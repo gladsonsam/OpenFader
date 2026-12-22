@@ -245,7 +245,8 @@ pub(super) async fn require_full_usb(session: &OscSession) -> anyhow::Result<Osc
         .query_timeout(address, TIMEOUT)
         .await
         .map_err(|_| anyhow::anyhow!("Check USB interface mode"))?;
-    let mode = parse(&reply, address, 1).ok_or_else(|| anyhow::anyhow!("Check USB interface mode"))?;
+    let mode =
+        parse(&reply, address, 1).ok_or_else(|| anyhow::anyhow!("Check USB interface mode"))?;
     anyhow::ensure!(mode == USB_FULL, USB_FULL_REASON);
     Ok(reply)
 }
@@ -315,7 +316,7 @@ impl XAirDriver {
     }
 
     pub(super) fn refresh_pref(&self, session: std::sync::Arc<OscSession>, address: &'static str) {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.known_model() {
             return;
         }
         let task = tokio::spawn(async move {
@@ -330,7 +331,7 @@ impl XAirDriver {
         &self,
         cache: &'a std::sync::Mutex<PrefCache>,
     ) -> Option<(u64, std::sync::MutexGuard<'a, PrefCache>, Vec<String>)> {
-        if self.model != addrs::XAirModel::Xr18 || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return None;
         }
         let generation = self.connection_generation.load(Ordering::Acquire);
