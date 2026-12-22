@@ -165,6 +165,8 @@ mixin _AppStorePoll on _AppStoreContext {
           case 'output_meters':
           case 'dynamics_meters':
           case 'automix_gain':
+          case 'gr_batch':
+          case 'automix_gain_batch':
           case 'spectrum':
           case 'audio_spectrum':
             engine.applyFrame(e);

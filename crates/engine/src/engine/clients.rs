@@ -128,6 +128,7 @@ impl Engine {
                         policy,
                         binary_meters: false,
                         taps: false,
+                        meter_batches: false,
                         caps_full: false,
                     },
                 );
