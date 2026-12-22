@@ -47,6 +47,9 @@ class ConsoleFitText extends StatelessWidget {
 
   /// Two lines before the text is cut off, where the height allows it.
   final bool wrap;
+
+  /// Two lines before a smaller size.
+  final bool wrapFirst;
   final TextAlign textAlign;
   const ConsoleFitText(
     this.forms, {
@@ -54,6 +57,7 @@ class ConsoleFitText extends StatelessWidget {
     required this.style,
     this.leastSize = AppDesign.minorText,
     this.wrap = false,
+    this.wrapFirst = false,
     this.textAlign = TextAlign.center,
   });
 
@@ -73,6 +77,17 @@ class ConsoleFitText extends StatelessWidget {
         textAlign: textAlign,
         style: sized(size, lines),
       );
+      if (wrapFirst) {
+        for (final form in forms) {
+          for (var at = size; at >= leastSize; at--) {
+            for (final lines in const [1, 2]) {
+              if (_fits(form, sized(at, lines), scaler, room, lines)) {
+                return text(form, at, lines);
+              }
+            }
+          }
+        }
+      }
       for (final lines in wrap ? const [1, 2] : const [1]) {
         for (final form in forms) {
           final least = lines == 1 ? leastSize : AppDesign.microText;

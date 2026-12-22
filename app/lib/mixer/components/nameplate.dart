@@ -174,15 +174,10 @@ class MixerNameplate extends StatelessWidget {
                           padding: EdgeInsets.symmetric(
                               horizontal: allowNameWrap ? AppDesign.spaceXs : 2),
                           child: Center(
-                              child: wrapName
-                                  ? Text(channel.name,
-                                      maxLines: 2,
-                                      textAlign: TextAlign.center,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: nameStyle.copyWith(
-                                          height: wrappedLineHeight))
-                                  : ConsoleFitText([channel.name],
-                                      style: nameStyle, wrap: true))))),
+                              child: ConsoleFitText([channel.name],
+                                  style: nameStyle,
+                                  wrap: true,
+                                  wrapFirst: wrapName))))),
               if (showNumber && channel.master)
                 Positioned(
                     right: 0,
