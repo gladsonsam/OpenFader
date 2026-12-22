@@ -247,13 +247,9 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
     final mask = row?['scope'] as String?;
     final enabled = mask?.split('').where((flag) => flag == '+').length;
     Widget arrow(String label, IconData icon, Map<String, dynamic>? target) =>
-        IconButton(
-          tooltip: label,
-          icon: Icon(icon),
-          onPressed: target == null || _reviewing
+        ConsoleIconButton(label: label, onPressed: target == null || _reviewing
               ? null
-              : () => setState(() => _position = target['slot'] as int),
-        );
+              : () => setState(() => _position = target['slot'] as int), child: Icon(icon));
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -315,11 +311,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
           title: Row(
             children: [
               const Expanded(child: Text('Snapshots')),
-              IconButton(
-                tooltip: 'Refresh snapshots',
-                onPressed: _ready && !_reading && !_reviewing ? _refresh : null,
-                icon: const Icon(Icons.refresh),
-              ),
+              ConsoleIconButton(label: 'Refresh snapshots', onPressed: _ready && !_reading && !_reviewing ? _refresh : null, child: const Icon(Icons.refresh)),
             ],
           ),
           content: SizedBox(
