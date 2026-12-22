@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../controls/console_button.dart';
+import '../layout/console_more_below.dart';
 import '../motion.dart';
 import '../text/console_text.dart';
 
@@ -33,14 +34,10 @@ class ConsoleDialog extends StatelessWidget {
   }) : assert(content == null || message == null);
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: ConsolePalette.of(context).panel,
-    scrollable: scrollable,
-    constraints: BoxConstraints(maxWidth: maxWidth),
-    shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-    insetPadding: insetPadding ?? const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
-    title: titleWidget ?? ConsoleText(title, role: ConsoleTextRole.dialogTitle),
-    content:
+  Widget build(BuildContext context) {
+    final heading =
+        titleWidget ?? ConsoleText(title, role: ConsoleTextRole.dialogTitle);
+    final body =
         content ??
         (message == null
             ? null
@@ -50,13 +47,41 @@ class ConsoleDialog extends StatelessWidget {
                   context,
                   ConsoleTextRole.controlLabel,
                 ).copyWith(height: 1.4),
-              )),
-    actions: actions,
-    // Keep standard action spacing when the action bar stacks on narrow
-    // screens; Material's default overflow spacing is zero.
-    actionsOverflowButtonSpacing: AppDesign.spaceSm,
-    buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-  );
+              ));
+    return AlertDialog(
+      backgroundColor: ConsolePalette.of(context).panel,
+      semanticLabel: scrollable ? title : null,
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
+      insetPadding:
+          insetPadding ??
+          const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      // The title scrolls with the rest, to leave room beside a keyboard.
+      title: scrollable ? null : heading,
+      content: !scrollable
+          ? body
+          : ConsoleMoreBelow(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    heading,
+                    if (body != null) ...[
+                      const SizedBox(height: AppDesign.spaceLg),
+                      body,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+      actions: actions,
+      // Keep standard action spacing when the action bar stacks on narrow
+      // screens; Material's default overflow spacing is zero.
+      actionsOverflowButtonSpacing: AppDesign.spaceSm,
+      buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+    );
+  }
 }
 
 /// Standard Cancel + primary action pair for a [ConsoleDialog]. Cancel pops
@@ -89,9 +114,18 @@ Future<T?> showConsoleDialog<T>(
 }) => showDialog<T>(
   context: context,
   animationStyle: AnimationStyle.noAnimation,
-  barrierDismissible: barrierDismissible,
+  // Escape always cancels, as the back key does. A dialog that must not be
+  // lost to a stray tap takes the taps beside it instead.
+  barrierDismissible: true,
   useSafeArea: useSafeArea,
-  builder: builder,
+  builder: barrierDismissible
+      ? builder
+      : (context) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: () {},
+          child: builder(context),
+        ),
 );
 
 /// One outcome of [showConsoleChoice].
