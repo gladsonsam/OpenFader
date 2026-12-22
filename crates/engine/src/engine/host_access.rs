@@ -73,6 +73,7 @@ impl Engine {
         let epoch = self.connection_generation();
         let driver = self.active_driver();
         let topology = self.driver_topology(&driver);
+        let connected = self.drv(&driver).connected_inputs();
         let mut targets = Vec::new();
         if !self.reads_suspended.load(Ordering::Acquire) {
             for i in 0..self.driver_strips(&driver) {
@@ -83,6 +84,12 @@ impl Engine {
                     family.kind,
                     StripKind::In | StripKind::Ret | StripKind::Bus | StripKind::FxSnd
                 ) {
+                    continue;
+                }
+                // Channels this model answers but has no connector for.
+                if family.kind == StripKind::In
+                    && connected.is_some_and(|inputs| i - family.first >= inputs)
+                {
                     continue;
                 }
                 let Some(key) = strip_key_for_index(&topology, i) else {

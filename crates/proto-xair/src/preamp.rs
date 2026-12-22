@@ -79,7 +79,7 @@ impl ActiveSource {
     /// agrees on its address. The aux gain exists only beside the aux input.
     fn preamp(&self, model: Option<&ModelFacts>) -> anyhow::Result<PreampTarget> {
         let exists = model.is_some_and(|m| match self.index {
-            0..=15 => (self.index as u16) < m.mic_preamps,
+            n @ 0..=15 => m.has_mic_preamp(n),
             16 | 17 => m.aux_input(),
             _ => false,
         });
