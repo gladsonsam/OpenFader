@@ -273,8 +273,11 @@ impl DeviceScanner for RealScanner {
     ) -> Pin<Box<dyn Future<Output = Vec<DeviceDesc>> + Send + 'a>> {
         Box::pin(async move {
             let mut out = Vec::new();
+            // A search listens for its whole budget. The guard must end later, or
+            // it can win the race and throw away every mixer that answered.
+            let guard = timeout + Duration::from_millis(500);
             let searches = self.drivers.iter().map(|d| async move {
-                tokio::time::timeout(timeout, d.discover(timeout))
+                tokio::time::timeout(guard, d.discover(timeout))
                     .await
                     .unwrap_or_default()
             });
