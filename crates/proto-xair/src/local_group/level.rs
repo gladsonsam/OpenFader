@@ -12,7 +12,7 @@ pub struct MainLevel(Review);
 impl XAirDriver {
     pub fn main_level_profile(&self) -> Option<MainLevelProfile> {
         let destination = self.local_group_profile()?.destination;
-        let (intervals, _) = self.fader_quantization()?;
+        let intervals = self.fader_grid()?.intervals;
         let strips = XAIR_TOPOLOGY
             .iter()
             .filter(|f| f.kind == StripKind::In)

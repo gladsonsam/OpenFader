@@ -6,7 +6,7 @@ use openfader_core::layer_action::DraftInput;
 
 impl XAirDriver {
     pub fn mix_draft_connection(&self) -> Option<u64> {
-        (self.layer_actions_available() && self.fader_quantization().is_some())
+        (self.layer_actions_available() && self.fader_grid().is_some())
             .then(|| self.connection_generation.load(Ordering::Acquire))
     }
 

@@ -359,7 +359,7 @@ impl Engine {
         let dropped = self.param_dropped.read().unwrap();
         (kind(&profile.destination) == Some(StripKind::Main)
             && profile.intervals > 0
-            && driver.fader_quantization()?.0 == profile.intervals
+            && driver.fader_grid()?.intervals == profile.intervals
             && (1..=MAX_STRIPS).contains(&profile.strips.len())
             && profile
                 .strips
