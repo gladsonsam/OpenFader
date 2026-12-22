@@ -91,11 +91,17 @@ class NativeOsc {
       InternetAddress.loopbackIPv4,
       0,
     );
+    Timer? resend;
     try {
       final bytes = packet(path);
       require(
         socket.send(bytes, address, port) == bytes.length,
         'OSC query failed',
+      );
+      // A busy mixer can drop a query. Repeating a read changes nothing.
+      resend = Timer.periodic(
+        const Duration(milliseconds: 400),
+        (_) => socket.send(bytes, address, port),
       );
       await for (final event in socket.timeout(const Duration(seconds: 2))) {
         if (event != RawSocketEvent.read) continue;
@@ -136,6 +142,7 @@ class NativeOsc {
       }
       throw StateError('OSC socket closed');
     } finally {
+      resend?.cancel();
       socket.close();
     }
   }
