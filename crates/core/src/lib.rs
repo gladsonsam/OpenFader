@@ -574,6 +574,7 @@ pub trait MixerDriver: Send + Sync {
             unavailable_reason: Some(
                 "Native console controls are not available for this provider.".into(),
             ),
+            self_contained: false,
         }
     }
     async fn console_controls_node(

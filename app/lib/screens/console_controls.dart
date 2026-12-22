@@ -24,7 +24,12 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
   }
 
   String _value(ConsoleControlItem item) {
-    if (item.kind == ConsoleControlKind.action) return 'Action';
+    if (item.kind == ConsoleControlKind.action) {
+      final labels = [for (final choice in item.choices) choice.label];
+      final named =
+          labels.isNotEmpty && labels.length <= 4 && labels.first != item.label;
+      return named ? labels.join(', ') : 'Action';
+    }
     if (!item.valueKnown) return 'Waiting for readback';
     if (item.kind == ConsoleControlKind.bitset && item.value is int) {
       final value = item.value! as int;

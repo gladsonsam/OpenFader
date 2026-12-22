@@ -6,11 +6,12 @@ struct NativeAttempt<'a> {
     driver: &'a str,
     epoch: u64,
     completed: bool,
+    self_contained: bool,
 }
 
 impl Drop for NativeAttempt<'_> {
     fn drop(&mut self) {
-        if !self.completed {
+        if !self.completed && !self.self_contained {
             self.engine
                 .invalidate_after_native_attempt(self.driver, self.epoch);
         }
@@ -140,17 +141,19 @@ impl Engine {
                         requests.seen.insert((writer.into(), request_id.clone()));
                     }
                     let drv = self.drv(&driver);
-                    anyhow::ensure!(drv.console_controls_capability().available, "Native console controls unavailable");
+                    let capability = drv.console_controls_capability();
+                    anyhow::ensure!(capability.available, "Native console controls unavailable");
+                    let self_contained = capability.self_contained;
                     {
                         let _sync = self.sync_state.lock().unwrap();
                         anyhow::ensure!(check(), "Native control session, access or locks changed");
                         self.native_control_generation.fetch_add(1, Ordering::AcqRel);
                         self.native_control_in_flight.store(true, Ordering::Release);
                     }
-                    let mut attempt = NativeAttempt { engine: self, driver: &driver, epoch, completed: false };
+                    let mut attempt = NativeAttempt { engine: self, driver: &driver, epoch, completed: false, self_contained };
                     entered = true;
                     let result = drv.console_control_write(&ConsoleControlWrite { path, value, revision }, &check).await;
-                    if result.as_ref().is_ok_and(|receipt| matches!(receipt.status, ConsoleControlStatus::Verified | ConsoleControlStatus::Accepted | ConsoleControlStatus::Uncertain)) {
+                    if !self_contained && result.as_ref().is_ok_and(|receipt| matches!(receipt.status, ConsoleControlStatus::Verified | ConsoleControlStatus::Accepted | ConsoleControlStatus::Uncertain)) {
                         self.invalidate_after_native_attempt(&driver, epoch);
                     }
                     attempt.completed = true;
