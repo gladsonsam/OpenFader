@@ -62,7 +62,7 @@ class ChannelChoice extends ChangeNotifier {
     if (!_active) return;
     _active = false;
     _keys.clear();
-    _last = null;
+    _done.clear();
     _levels = null;
     _progress = null;
     _mixer.notifyListeners();
@@ -97,13 +97,14 @@ class ChannelChoice extends ChangeNotifier {
   }
 
   // --- undo -----------------------------------------------------------------
-  /// [mix] is set for what belongs to the mix on the faders.
-  ({List<_Changed> changes, Object? mix})? _last;
+  /// What was changed since the start, the last one at the end. [mix] is set
+  /// for what belongs to the mix on the faders.
+  final _done = <({List<_Changed> changes, Object? mix})>[];
 
-  /// Why the last change cannot be undone here, or null.
-  String? get undoReason => _last == null
+  /// Why the last of them cannot be undone here, or null.
+  String? get undoReason => _done.isEmpty
       ? 'Nothing to undo'
-      : _last!.mix != null && _last!.mix != _store.mixerFaderDestination
+      : _done.last.mix != null && _done.last.mix != _store.mixerFaderDestination
       ? 'Go back to the mix it was made in'
       : null;
   bool get canUndo => undoReason == null && _progress == null;
@@ -111,8 +112,8 @@ class ChannelChoice extends ChangeNotifier {
   /// Puts every channel back that still is as the change left it.
   Future<String?> undo() async {
     if (!canUndo) return null;
-    final changes = _last!.changes;
-    _last = _levels = null;
+    final changes = _done.removeLast().changes;
+    _levels = null;
     return _each(changes, (change) async {
       final failed = await change.undo?.call();
       return (name: change.name, undo: null, failed: failed != null);
@@ -141,7 +142,7 @@ class ChannelChoice extends ChangeNotifier {
     if (!_active) return null;
     _progress = null;
     if (keep && done.isNotEmpty) {
-      _last = (changes: done, mix: null);
+      _done.add((changes: done, mix: null));
       _levels = null;
     }
     notifyListeners();
@@ -210,6 +211,7 @@ class ChannelChoice extends ChangeNotifier {
         final error = await _store.colorChannel(item.target, value);
         Future<String?> back() async {
           final now = _store.captureNameTarget(item.target.channel);
+          if (now != null && _store.colorForChannel(now) == before) return null;
           if (now == null || _store.colorForChannel(now) != value) {
             return 'Changed since';
           }
@@ -317,7 +319,9 @@ class ChannelChoice extends ChangeNotifier {
       done.add((
         name: channel.name,
         undo: () async {
-          if (note.value != muted || _mixer.muteLocked(channel)) {
+          // Someone else already did.
+          if (note.value != muted) return null;
+          if (_mixer.muteLocked(channel)) {
             return 'Changed since';
           }
           _store.setMute(ch, !muted);
@@ -327,7 +331,7 @@ class ChannelChoice extends ChangeNotifier {
     }
     if (done.isNotEmpty) {
       _levels = null;
-      _last = (changes: done, mix: _store.mixerFaderDestination);
+      _done.add((changes: done, mix: _store.mixerFaderDestination));
     }
     notifyListeners();
     return _failed(failed);
@@ -405,8 +409,10 @@ class ChannelChoice extends ChangeNotifier {
       );
     }
     if (any) {
+      // Steps of one run are one change.
+      if (_levels != null) _done.removeLast();
       _levels = (mix: mix, total: total, moved: moved);
-      _last = (
+      _done.add((
         mix: mix,
         changes: [
           for (final (:channel, :back, :set, start: _) in moved.values)
@@ -414,16 +420,15 @@ class ChannelChoice extends ChangeNotifier {
               name: channel.name,
               undo: () async {
                 final note = _store.mixerFaderOf(channel.channel!);
-                if (!_near(note.value, set)) return 'Changed since';
                 final wanted = _store.mixerEntryPosition(channel.channel, back);
+                if (wanted == null) return null;
+                if (!_near(note.value, set)) return 'Changed since';
                 _mixer._setQuietly(channel, back);
-                return wanted == null || _near(note.value, wanted)
-                    ? null
-                    : 'Not possible now';
+                return _near(note.value, wanted) ? null : 'Not possible now';
               },
             ),
         ],
-      );
+      ));
     }
     notifyListeners();
     return _failed(failed);
