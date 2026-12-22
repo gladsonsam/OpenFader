@@ -202,7 +202,14 @@ mixin _AppStoreLocalGroups
 
   bool _eligibleLocal(Strip strip, String? partner) {
     bool available(LayerField field) =>
-        _layerInputAvailable(strip, field, partner, partner != null) &&
+        // A group can still be muted without the right to move its faders.
+        _layerInputAvailable(
+          strip,
+          field,
+          partner,
+          partner != null,
+          field == LayerField.fader,
+        ) &&
         // Linked groups require actual hardware coupling for both fields.
         // A software pair or a shared send is insufficient.
         (partner == null || _inputScope(strip.ch, field.name)?.native == true);
@@ -211,7 +218,7 @@ mixin _AppStoreLocalGroups
         !available(LayerField.mute) ||
         !available(LayerField.fader) ||
         _presetEditingBlocked(strip.ch, 'link') ||
-        engine.clientPolicy?.allowsFader(strip.fader) == false) {
+        engine.clientPolicy?.allowsUnmuteAt(strip.fader) == false) {
       return false;
     }
     if (partner != null) return true;

@@ -69,8 +69,7 @@ impl XAirDriver {
         effect: Option<u8>,
     ) -> anyhow::Result<f32> {
         let addr = fx::fx_param(slot, param)?;
-        let guard = self.session().await?;
-        let session = guard.as_ref().unwrap();
+        let session = self.live_session().await?;
         let def = effect.and_then(|t| fx::fx_param_def(t, param + 1));
         let reply = session.query(&addr).await?;
         fx::parse_fx_param(&reply.args, def.as_ref())
@@ -83,8 +82,8 @@ impl XAirDriver {
     /// Out-of-range slots bail locally, never hitting the desk.
     pub async fn get_fx_type(&self, slot: u8) -> anyhow::Result<u8> {
         let addr = fx::fx_type(slot)?;
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(&addr).await?;
         fx::parse_fx_type(&reply.args)
     }
 
@@ -111,9 +110,9 @@ impl XAirDriver {
     /// locally, never hitting the desk.
     pub async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         let addr = fx::fx_insert(slot)?;
-        let guard = self.session().await?;
+        let session = self.live_session().await?;
         anyhow::ensure!(self.known_model(), "FX insert mode unavailable");
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let reply = session.query(&addr).await?;
         fx_insert::parse_mode(&reply.args)
             .ok_or_else(|| anyhow::anyhow!("FX {slot} insert mode requires an integer 0 or 1"))
     }
@@ -219,10 +218,8 @@ impl XAirDriver {
         // type falls back to raw decode (`None` def); plain floats stay
         // bit-exact either way (baseline §6 row 5).
         let effect = match self
-            .session()
+            .live_session()
             .await?
-            .as_ref()
-            .unwrap()
             .query(&fx::fx_type(slot)?)
             .await
         {

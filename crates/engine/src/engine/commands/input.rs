@@ -108,6 +108,10 @@ impl Engine {
         };
         anyhow::ensure!(current(), "mixer session changed");
         let peers = self.drv(session.0).linked_readbacks(StripId(ch), field);
+        self.settle_read(ch, field);
+        for (member, id) in &peers {
+            self.settle_read(member.0, id);
+        }
         // Reading a partner publishes its value where it changed.
         let (primary, _) = tokio::join!(
             self.refresh_param(StripId(ch), field, written),
@@ -733,6 +737,7 @@ impl Engine {
                     for (strip, field, value) in changes {
                         // As with ordinary writes, superseded desk evidence
                         // must not overwrite the accepted value in snapshots.
+                        self.settle_read(strip.0, &field);
                         let _ = self
                             .refresh_param(strip, &field, &param_value_json(&value))
                             .await;

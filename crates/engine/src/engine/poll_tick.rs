@@ -43,6 +43,7 @@ impl Engine {
             Self::queue_missing(&mut queue, &driver, list.iter());
             openfader_core::diagnostic!("engine: {driver} reconciliation queued {} keys; regular query budget, no snapshot reset", list.len());
         }
+        self.queue_settled(&driver);
         let mut batch: Vec<(u16, String)> = Vec::with_capacity(n);
         if n > 0 {
             if let Some(read) = self.sync_state.lock().unwrap().master_recovery.as_mut()

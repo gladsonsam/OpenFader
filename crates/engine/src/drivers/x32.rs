@@ -15,6 +15,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     async fn control_health(&self) -> anyhow::Result<()> {
         self.check_control_health().await
     }
+    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
+    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
     async fn reported_sample_rate(&self) -> Option<u32> { self.observed_sample_rate().await.ok() }
     fn is_hardware(&self) -> bool { true }
     fn probe_table(&self) -> Option<&'static str> { Some("x32") }
@@ -473,6 +476,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {
+                number: None,
                     tap_target: None,
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),

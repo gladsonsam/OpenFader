@@ -111,8 +111,8 @@ impl XAirDriver {
     /// 0..16 channel range maps 1:1 to wire `/ch/01..16` with no phantom
     /// strips (T3).
     pub async fn get_aux_fader(&self) -> anyhow::Result<f32> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::RTN_AUX_FADER).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::RTN_AUX_FADER).await?;
         osc::fader_value(&reply)
     }
 
@@ -122,8 +122,8 @@ impl XAirDriver {
     }
 
     pub async fn get_aux_mute(&self) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::RTN_AUX_ON).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::RTN_AUX_ON).await?;
         osc::mute_is_muted(&reply)
     }
 
@@ -133,8 +133,8 @@ impl XAirDriver {
     }
 
     pub async fn get_aux_name(&self) -> anyhow::Result<String> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::RTN_AUX_NAME).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::RTN_AUX_NAME).await?;
         Ok(osc::string_args(&reply)
             .first()
             .cloned()
@@ -157,9 +157,9 @@ impl XAirDriver {
 
     pub(super) async fn driver_get_fader(&self, strip: StripId) -> anyhow::Result<f32> {
         let (_, root) = strip_root(strip.0)?;
-        let guard = self.session().await?;
+        let session = self.live_session().await?;
         let addr = strip_mix_fader(&root);
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let reply = session.query(&addr).await?;
         osc::fader_value(&reply)
     }
 
@@ -178,9 +178,9 @@ impl XAirDriver {
 
     pub(super) async fn driver_get_mute(&self, strip: StripId) -> anyhow::Result<bool> {
         let (_, root) = strip_root(strip.0)?;
-        let guard = self.session().await?;
+        let session = self.live_session().await?;
         let addr = strip_mix_on(&root);
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let reply = session.query(&addr).await?;
         osc::mute_is_muted(&reply)
     }
 
@@ -200,9 +200,9 @@ impl XAirDriver {
 
     pub(super) async fn driver_get_name(&self, strip: StripId) -> anyhow::Result<String> {
         let (_, root) = strip_root(strip.0)?;
-        let guard = self.session().await?;
+        let session = self.live_session().await?;
         let addr = strip_config_name(&root);
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let reply = session.query(&addr).await?;
         look::name_from_msg(&reply)
     }
 
@@ -215,9 +215,9 @@ impl XAirDriver {
 
     pub(super) async fn driver_get_bus_fader(&self, bus: u8) -> anyhow::Result<f32> {
         let wire = addrs::bus(bus)?;
-        let guard = self.session().await?;
+        let session = self.live_session().await?;
         let addr = addrs::bus_fader(wire);
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let reply = session.query(&addr).await?;
         osc::fader_value(&reply)
     }
 
@@ -264,9 +264,37 @@ impl XAirDriver {
         osc::fader_value(&reply).map(|_| ())
     }
 
+    pub fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        self.connected
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then(|| openfader_core::MixerIdentity {
+                model: self.model.read().unwrap().clone(),
+                firmware: self.firmware.read().unwrap().clone(),
+            })
+    }
+
+    pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        let session = self.health_session.lock().unwrap().1.upgrade();
+        let reply = session
+            .ok_or_else(|| anyhow::anyhow!("Control session changed"))?
+            .query_timeout(addrs::INFO, std::time::Duration::from_secs(1))
+            .await?;
+        let mut strings = osc::string_args(&reply).into_iter().skip(2);
+        Ok(openfader_core::MixerIdentity {
+            model: strings.next().unwrap_or_default(),
+            firmware: strings.next().unwrap_or_default(),
+        })
+    }
+
+    pub fn hold_writes(&self, hold: bool) {
+        if let Some(session) = self.health_session.lock().unwrap().1.upgrade() {
+            session.hold_writes(hold);
+        }
+    }
+
     pub(super) async fn driver_get_main_fader(&self) -> anyhow::Result<f32> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::MAIN_FADER).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::MAIN_FADER).await?;
         osc::fader_value(&reply)
     }
 
@@ -281,8 +309,8 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_get_main_mute(&self) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::MAIN_ON).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::MAIN_ON).await?;
         osc::mute_is_muted(&reply)
     }
 }

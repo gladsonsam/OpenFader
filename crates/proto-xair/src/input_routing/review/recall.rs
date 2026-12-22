@@ -12,10 +12,16 @@ impl XAirDriver {
             wanted.len() == usize::from(addrs::INPUT_CHANNELS),
             "Incomplete input routing"
         );
-        let mut reviews = Vec::new();
-        for first in (0..addrs::INPUT_CHANNELS).step_by(2) {
-            check(&[])?;
-            let pair = self.input_pair_review(StripId(first)).await?;
+        check(&[])?;
+        let pairs = (0..addrs::INPUT_CHANNELS).step_by(2);
+        let reviews = futures::future::try_join_all(
+            pairs
+                .clone()
+                .map(|first| self.input_pair_review(StripId(first))),
+        )
+        .await?;
+        check(&[])?;
+        for (first, pair) in pairs.zip(&reviews) {
             if pair[0].coupled("bank") {
                 ensure!(
                     pair[0].route.bank == pair[1].route.bank
@@ -25,8 +31,8 @@ impl XAirDriver {
                     first + 2
                 );
             }
-            reviews.push(pair);
         }
+        let mut done = Vec::new();
         for (mut pair, &targets) in reviews.into_iter().zip(wanted.as_chunks::<2>().0) {
             let start = pair.map(|s| s.route.bank);
             // First patch the dormant selector on BOTH sides, then switch
@@ -72,11 +78,17 @@ impl XAirDriver {
             }
             check(&[])?;
             ensure!(
-                pair.map(|row| row.route) == targets
-                    && self.input_pair_review(pair[0].strip).await? == pair,
+                pair.map(|row| row.route) == targets,
                 "Input routing changed during recall"
             );
+            done.push(pair);
         }
+        let last = futures::future::try_join_all(
+            done.iter()
+                .map(|pair| self.input_pair_review(pair[0].strip)),
+        )
+        .await?;
+        ensure!(last == done, "Input routing changed during recall");
         check(&[])
     }
 }

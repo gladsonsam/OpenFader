@@ -1,5 +1,6 @@
 //! Link operations.
 
+use super::session::LinkTarget;
 use super::*;
 
 impl Engine {
@@ -243,7 +244,11 @@ impl Engine {
     /// Fresh `link` event with a new round-trip measurement stored.
     pub(super) async fn publish_link(&self) {
         let epoch = self.connection_gen.load(Ordering::Acquire);
-        let latency_ms = self.measure_latency().await;
+        let (latency_ms, replaced) = self.measure_latency().await;
+        if replaced {
+            self.reconnect_replaced(epoch).await;
+            return;
+        }
         let mut sync = self.sync_state.lock().unwrap();
         if self.connection_gen.load(Ordering::Acquire) != epoch {
             return;
@@ -252,6 +257,7 @@ impl Engine {
             && self.health_strikes.load(Ordering::Acquire) == 0
             && self.link.read().unwrap().state == "reconnecting";
         if recovered {
+            self.active_drv().hold_writes(false);
             self.refill_recovered_controls(&mut sync, epoch);
         }
         {
@@ -336,25 +342,43 @@ impl Engine {
     /// every link reset (connect/disconnect/offline), and fresh meters
     /// NEVER reset it, so a dead control path always surfaces after ~6 s
     /// and cannot be masked indefinitely by live levels.
-    pub(super) async fn measure_latency(&self) -> f32 {
+    ///
+    /// After any missed probe the second value says that another mixer now
+    /// answers at this address. The link is then held for a full connect.
+    pub(super) async fn measure_latency(&self) -> (f32, bool) {
         let last = self.link.read().unwrap().latency_ms;
         if self.reads_suspended.load(Ordering::Acquire) {
-            return last;
+            return (last, false);
         }
         if self.active_drv().is_hardware() {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let t0 = Instant::now();
-            let target = self.active_drv().control_health().await;
+            let drv = self.active_drv();
+            let interrupted = self.health_strikes.load(Ordering::Acquire) > 0
+                || self.link.read().unwrap().state == "reconnecting";
+            let mut target = drv.control_health().await;
+            let round_trip = t0.elapsed();
+            let mut replaced = false;
+            if target.is_ok() && interrupted {
+                match self.mixer_replaced(drv.as_ref()).await {
+                    Ok(other) => replaced = other,
+                    Err(error) => target = Err(error),
+                }
+            }
             let _sync = self.sync_state.lock().unwrap();
             if generation != self.connection_gen.load(Ordering::Acquire)
                 || self.reads_suspended.load(Ordering::Acquire)
             {
-                return last;
+                return (last, false);
             }
-            match target {
+            if replaced {
+                self.hold_replaced(drv.as_ref());
+                return (last, true);
+            }
+            let latency = match target {
                 Ok(_) => {
                     self.health_strikes.store(0, Ordering::Release);
-                    t0.elapsed().as_secs_f32() * 1000.0
+                    round_trip.as_secs_f32() * 1000.0
                 }
                 Err(error) => {
                     self.repair_dirty.store(true, Ordering::Release);
@@ -367,6 +391,7 @@ impl Engine {
                         let mut link = self.link.write().unwrap();
                         if !self.reads_suspended.load(Ordering::Acquire) {
                             link.state = "reconnecting".into();
+                            drv.hold_writes(true);
                             self.mix_drafts.interrupt();
                             self.live_edits.interrupt();
                         }
@@ -376,10 +401,110 @@ impl Engine {
                     }
                     last
                 }
-            }
+            };
+            (latency, false)
         } else {
-            1.0 + ((self.now_ms() / 100) % 5) as f32 * 0.1
+            (1.0 + ((self.now_ms() / 100) % 5) as f32 * 0.1, false)
         }
+    }
+
+    /// Whether another mixer than the one this session was opened with answers
+    /// at its address. Two mixers of one model and firmware look the same.
+    pub(super) async fn mixer_replaced(&self, drv: &dyn DynDriver) -> anyhow::Result<bool> {
+        match drv.session_identity() {
+            Some(opened) => Ok(drv.read_identity().await? != opened),
+            None => Ok(false),
+        }
+    }
+
+    /// Stop edits and writes for a mixer that is gone. The link ticker then
+    /// opens a new session with the one that answers.
+    pub(super) fn hold_replaced(&self, drv: &dyn DynDriver) {
+        drv.hold_writes(true);
+        self.link.write().unwrap().state = "reconnecting".into();
+        self.health_strikes.store(1, Ordering::Release);
+        self.mix_drafts.interrupt();
+        self.live_edits.interrupt();
+    }
+
+    /// Releases may still go out while the link recovers, but only to the
+    /// mixer they were made for.
+    pub(super) async fn confirm_mixer(&self) {
+        if self.link.read().unwrap().state != "reconnecting" {
+            return;
+        }
+        let drv = self.active_drv();
+        let check = tokio::time::timeout(
+            openfader_transport::session::CONNECT_BURST_TIMEOUT,
+            self.mixer_replaced(drv.as_ref()),
+        );
+        if matches!(check.await, Ok(Ok(false))) {
+            drv.hold_writes(false);
+        }
+    }
+
+    /// A full connect to the mixer that now answers at the linked address. A
+    /// connect that someone asked for meanwhile goes first.
+    async fn reconnect_replaced(&self, epoch: u64) {
+        if !self.connection_lifecycle.idle() {
+            return;
+        }
+        openfader_core::diagnostic!("engine: another mixer answers at this address; connecting to it");
+        self.run_connection_intent(async {
+            let _session = self.command_session.write().await;
+            if self.connection_generation() != epoch {
+                return;
+            }
+            let driver = self.active_driver();
+            let link = self.link.read().unwrap().clone();
+            let connected = match link.device_id.as_deref() {
+                Some(id) => {
+                    let dial = self.drv(&driver).dial_addr(&link.ip);
+                    let target = LinkTarget::Device { id, ip: &link.ip };
+                    self.select_driver(&driver, Some(&dial), target).await
+                }
+                None => {
+                    self.select_driver(&driver, Some(&link.ip), LinkTarget::Manual)
+                        .await
+                }
+            };
+            let started = Instant::now();
+            let mut out = Vec::new();
+            let result = match connected {
+                Ok(_) => self.post_switch("", &mut out, false).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = result {
+                openfader_core::diagnostic!("engine: connect to the new mixer failed: {error:#}");
+            }
+            let sync = self.sync_state.lock().unwrap();
+            for event in out {
+                self.broadcast_reconciled(event, &sync, started);
+            }
+        })
+        .await;
+    }
+
+    /// Give the listed device at this address the model that answered there.
+    pub(super) fn relabel_device(&self, drv: &dyn DynDriver, id: Option<&str>, ip: &str) -> bool {
+        let Some(now) = drv.session_identity() else {
+            return false;
+        };
+        let mut devices = self.devices.write().unwrap();
+        let Some(row) = devices.iter_mut().find(|row| {
+            row.kind == "console"
+                && row.ip == ip
+                && id.map_or_else(|| drv.claims_device(&row.id, &row.model), |id| row.id == id)
+        }) else {
+            return false;
+        };
+        if row.model == now.model {
+            return false;
+        }
+        row.name = drv.display_name(&now.model);
+        row.fw = row.fw.is_some().then_some(now.firmware);
+        row.model = now.model;
+        true
     }
 
     /// Desk identity block for `info` (connect + on request). Errors when

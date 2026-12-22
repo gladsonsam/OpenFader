@@ -148,6 +148,10 @@ final class _MusicianTargets {
   }
 
   String? unavailable(MusicianTile tile) {
+    if (tile.mix == 'main' &&
+        store.engine.clientPolicy?.allowMainFaders == false) {
+      return 'Main faders locked';
+    }
     if (!supports(tile)) {
       return tile.mix == 'main' ? 'Check Main' : 'Read send again';
     }
@@ -569,7 +573,9 @@ final class _MusicianTargets {
     final policy = store.engine.clientPolicy;
     if (policy == null) return 1;
     if (policy.waiting) return -1;
-    return main ? SendReceipt.number(policy.maxFader) ?? -1 : 1;
+    if (!main) return 1;
+    if (!policy.allowMainFaders) return -1;
+    return SendReceipt.number(policy.maxFader) ?? -1;
   }
 
   MusicianTargetLevel? _level(MusicianTile tile) {

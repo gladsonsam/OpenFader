@@ -40,6 +40,18 @@ pub trait DynDriver: Send + Sync {
     async fn control_health(&self) -> anyhow::Result<()> {
         self.get_main_fader().await.map(|_| ())
     }
+    /// The mixer this session was opened with. `None` when the provider cannot
+    /// tell, or when its transport ends with the mixer.
+    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        None
+    }
+    /// Ask which mixer answers at the session's address now. Never a cached
+    /// value. Required with `session_identity`.
+    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        anyhow::bail!("mixer identity unavailable")
+    }
+    /// Refuse every write of this session until the mixer is confirmed.
+    fn hold_writes(&self, _hold: bool) {}
     fn name(&self) -> &'static str;
     /// Unsolicited name invalidations, scoped to the driver's dialled address.
     fn mixer_name_changes(
@@ -360,6 +372,18 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<()> {
         check(&[strip])?;
         self.set_param_guarded(strip, param, value, expected).await
+    }
+    /// The same write as part of a scene recall. A driver may send it again
+    /// once it has proved that the network lost it.
+    async fn recall_param_guarded_checked(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        self.set_param_guarded_checked(strip, param, value, expected, check).await
     }
     async fn set_param(&self, strip: StripId, param: &str, value: ParamValue)
         -> anyhow::Result<()>;
@@ -1312,6 +1336,15 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<u64> {
         anyhow::bail!("Guarded FX replacement unavailable.")
     }
+    /// Load a stored preset into a numbered slot, or its defaults for None.
+    async fn load_fx_slot(
+        &self,
+        _seen: &openfader_core::fx::edit::Slot,
+        _values: Option<&openfader_core::fx::FxPresetValues>,
+        _check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("FX presets unavailable for this slot.")
+    }
     /// Whether numbered snapshots can read and restore a slot insert switch.
     fn fx_insert_supported(&self) -> bool {
         false
@@ -1530,6 +1563,24 @@ pub trait DynDriver: Send + Sync {
     }
     fn guarded_scene_fx(&self) -> bool {
         false
+    }
+    /// The links a recall relies on, read now. A driver that answers lets a
+    /// recall start again after a network fault.
+    async fn scene_link_state(
+        &self,
+    ) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        Ok(None)
+    }
+    /// Remember plain writes so the recall can confirm them.
+    async fn log_scene_writes(&self, _on: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// Read the remembered writes back and send lost ones again.
+    async fn confirm_scene_writes(
+        &self,
+        _check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        Ok(())
     }
     async fn apply_reviewed_scene_fx(
         &self,

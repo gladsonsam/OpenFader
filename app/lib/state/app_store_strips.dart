@@ -155,7 +155,14 @@ mixin _AppStoreStrips on _AppStoreContext {
     notifyListeners();
   }
 
-  bool canEditControl(int ch, String field) {
+  bool canEditControl(int ch, String field) =>
+      (field != 'fader' ||
+          engine.clientPolicy?.allowMainFaders != false) &&
+      _controlReadable(ch, field);
+
+  /// The control is known and not held elsewhere, even if this client has no
+  /// right to move main faders.
+  bool _controlReadable(int ch, String field) {
     if (field == 'fader' || field == 'mute') {
       return _nativeInputReady(ch, field) ?? _canEditOne(ch, field);
     }
@@ -1173,6 +1180,18 @@ mixin _AppStoreStrips on _AppStoreContext {
     };
   }
 
+  /// Why a strip's own fader cannot be moved, when access is the reason.
+  String? faderLockedReason(int ch) {
+    final policy = engine.clientPolicy;
+    return policy == null ||
+            policy.waiting ||
+            policy.allowMainFaders ||
+            sendsOnFaders ||
+            !policy.allowsStrip(ch)
+        ? null
+        : 'Main faders locked';
+  }
+
   String soloUnavailableReason(int ch) {
     if (_soloChangePending) return 'Solo change pending';
     if (!exclusiveSoloEnabled) {
@@ -1651,7 +1670,7 @@ mixin _AppStoreStrips on _AppStoreContext {
     ]);
     final allowed = List<MixerBusRow>.unmodifiable(
       built.where(
-        (row) => accessTargetAllowed(_processingTargetForAccessBus(row.id)),
+        (row) => _mixViewAllowed(row.id),
       ),
     );
     _busRowsCache = allowed;
@@ -1667,9 +1686,17 @@ mixin _AppStoreStrips on _AppStoreContext {
     final canonicalChannel = _canonicalParamChannel(ch, 'fader');
     if (canonicalChannel == null) return;
     ch = canonicalChannel;
-    final nv = v.clamp(0.0, 1.0);
-    final protocolValue = _uiFaderToProtocol(nv);
-    if (engine.clientPolicy?.allowsFader(protocolValue) == false) return;
+    var nv = v.clamp(0.0, 1.0);
+    var protocolValue = _uiFaderToProtocol(nv);
+    final policy = engine.clientPolicy;
+    if (policy != null && !policy.allowsFader(protocolValue)) {
+      // Stop at the limit. A level already above it must not drop to it.
+      final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+      final level = _stripFaderValue(ch, strip?.fader ?? double.nan);
+      if (!policy.allowsFader(level)) return;
+      protocolValue = policy.maxFader;
+      nv = _protocolFaderToUi(protocolValue);
+    }
     if (_writeNativeInput(ch, 'fader', protocolValue, guard: guard)) return;
     // Keep the preview in the pending overlay until the coalescer accepts
     // this exact offer. A cancelled drag must leave the desk value intact.
@@ -1966,7 +1993,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   void selectBus(String id) {
-    if (!accessTargetAllowed(_processingTargetForAccessBus(id))) return;
+    if (!_mixViewAllowed(id)) return;
     if (_busId == id || !busRows.any((row) => row.id == id)) return;
     _panMotions.clear();
     _mixLayerRevision++;

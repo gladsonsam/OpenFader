@@ -226,6 +226,13 @@ impl Engine {
             return;
         }
         if self.active_drv().is_hardware() && self.can_snapshot_desk() {
+            // The app may have slept through a swap of the mixer.
+            let drv = self.active_drv();
+            if matches!(self.mixer_replaced(drv.as_ref()).await, Ok(true)) {
+                self.hold_replaced(drv.as_ref());
+            }
+        }
+        if self.active_drv().is_hardware() && self.can_snapshot_desk() {
             // Explicit native resync is a generation boundary, unlike
             // ordinary push delivery. Hydrate within the existing 5s budget;
             // unknowns remain absent if that budget is spent.
@@ -352,6 +359,7 @@ impl Engine {
                 role: role.to_owned(),
                 allowed_strips,
                 allow_main: policy.allow_main,
+                allow_main_faders: policy.allow_main_faders,
                 allow_rename: policy.allow_rename,
                 allow_recall: policy.allow_recall,
                 allow_files: policy.allow_files,

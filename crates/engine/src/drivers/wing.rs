@@ -10,6 +10,9 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
         Self::discover(budget).await
     }
     fn discovered_name(&self, device: &openfader_transport::discovery::DiscoveredDevice) -> String { Self::discovered_name(device) }
+    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
+    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
     fn is_hardware(&self) -> bool { true }
     fn display_name(&self, model: &str) -> String { format!("Behringer WING ({model})") }
 
@@ -133,6 +136,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn fx_type_index_of(&self, name: &str) -> Option<u8> { openfader_proto_wing::fx::MODELS.iter().position(|m| m.id == name || m.label == name).map(|i| i as u8) }
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
         openfader_proto_wing::fx::MODELS.iter().map(|model| crate::protocol::FxTypeCaps {
+                number: None,
                     tap_target: None,
             id: model.id.into(), label: model.label.into(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {

@@ -10,6 +10,23 @@ pub(crate) mod scope;
 pub(crate) mod signal;
 pub(crate) mod stage;
 
+/// The mixer still has the old value, so the write never arrived.
+#[derive(Debug)]
+struct WriteLost;
+
+impl std::fmt::Display for WriteLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "xair: preamp sent but not confirmed. Check the mixer. gain or phantom did not settle",
+        )
+    }
+}
+
+impl std::error::Error for WriteLost {}
+
+/// Times one scene setting is reviewed and sent when the network loses it.
+const SCENE_SENDS: usize = 4;
+
 const GAIN_SYNC: &str = "xair:gain_sync";
 const NO_AUX_PHANTOM: &str = "Aux inputs have no 48V";
 
@@ -62,7 +79,7 @@ impl ActiveSource {
     /// agrees on its address. The aux gain exists only beside the aux input.
     fn preamp(&self, model: Option<&ModelFacts>) -> anyhow::Result<PreampTarget> {
         let exists = model.is_some_and(|m| match self.index {
-            0..=15 => (self.index as u16) < m.mic_preamps,
+            n @ 0..=15 => m.has_mic_preamp(n),
             16 | 17 => m.aux_input(),
             _ => false,
         });
@@ -75,6 +92,17 @@ impl ActiveSource {
             max_db: if self.index < 16 { 60.0 } else { 20.0 },
             phantom: self.index < 16,
         })
+    }
+    /// The preamp of a source this model has, or `None` for a line input or
+    /// the USB player. Edits that do not touch a preamp work on those too.
+    fn optional_preamp(&self, model: Option<&ModelFacts>) -> anyhow::Result<Option<PreampTarget>> {
+        let present = model.is_some_and(|m| match self.index {
+            0..=15 => (self.index as u16) < m.inputs,
+            16 | 17 => true,
+            _ => false,
+        });
+        anyhow::ensure!(self.mode == 0 && present, "xair: no such analog input");
+        Ok(self.preamp(model).ok())
     }
 }
 
@@ -474,6 +502,28 @@ impl XAirDriver {
             .await
     }
 
+    /// Set the gain or phantom power a scene asks for. Only a recall may send
+    /// a lost write again. On a live edit the person at the control decides.
+    pub async fn write_scene_preamp(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let mut send = 1;
+        loop {
+            let result = self
+                .write_active_preamp_guarded_checked(strip, param, value.clone(), expected, check)
+                .await;
+            match result {
+                Err(e) if send < SCENE_SENDS && e.is::<WriteLost>() => send += 1,
+                result => return result,
+            }
+        }
+    }
+
     /// Caller holds the same lane as patch, link and preamp-policy writes.
     async fn write_verified_preamp(
         &self,
@@ -631,7 +681,11 @@ impl XAirDriver {
                     "unexpected physical preamp change"
                 );
                 tokio::time::sleep(std::time::Duration::from_millis(35)).await;
-                anyhow::ensure!(settle().await? == desired, "gain or phantom did not settle");
+                let second = settle().await?;
+                if second == before {
+                    return Err(WriteLost.into());
+                }
+                anyhow::ensure!(second == desired, "gain or phantom did not settle");
             }
             anyhow::ensure!(
                 self.fresh_preamp_scope(strip).await? == scope,
@@ -655,8 +709,9 @@ impl XAirDriver {
             // the addressed value if a shared control needs an extra read.
             refresh.skip = Some(strip);
         }
-        confirm.map_err(|e| {
-            anyhow::anyhow!("xair: preamp sent but not confirmed. Check the mixer. {e}")
+        confirm.map_err(|e| match e.is::<WriteLost>() {
+            true => e,
+            false => anyhow::anyhow!("xair: preamp sent but not confirmed. Check the mixer. {e}"),
         })
     }
 }

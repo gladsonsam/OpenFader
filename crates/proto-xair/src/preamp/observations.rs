@@ -102,6 +102,16 @@ impl Observations {
         changed(self.gains.get_mut(i)?, value).then_some(i)
     }
 
+    /// The channel a selector reply belongs to and the mic input it now
+    /// listens to, or -1.
+    pub(crate) fn listening(&self, addr: &str) -> Option<(usize, i32)> {
+        let (ch, _) = addr.strip_prefix("/ch/")?.split_once('/')?;
+        let ch = ch.parse::<usize>().ok()?.checked_sub(1)?;
+        let [analog, _, bank] = self.selectors.get(ch)?;
+        let head = analog.filter(|_| *bank == Some(0)).unwrap_or(-1);
+        Some((ch, head))
+    }
+
     /// First observations establish a baseline. Invalidate on a change or
     /// loss of known state, even if the next packet restores the old value.
     pub(crate) fn observe(&mut self, msg: &OscMessage) -> bool {

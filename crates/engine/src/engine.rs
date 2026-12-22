@@ -109,6 +109,7 @@ type PollVisibleCache = Option<(String, Vec<u16>, Vec<(u16, &'static str)>)>;
 #[derive(PartialEq, Eq)]
 struct LockScope {
     driver: String,
+    identity: Option<openfader_core::MixerIdentity>,
     endpoint: String,
     topology: Vec<openfader_core::StripFamily>,
 }
@@ -231,6 +232,9 @@ pub struct Engine {
     /// [`Engine::remove_client`]). Stale entries (driver switch) are
     /// skipped on drain.
     focus_queue: RwLock<VecDeque<(String, u16, String, String)>>,
+    /// Controls to read once more after a live write, with the time each is
+    /// due. A delayed datagram can land after the immediate readback.
+    settle_reads: std::sync::Mutex<HashMap<(u16, String), Instant>>,
     lock_ttl: Duration,
     poll_interval: Duration,
     hydrate_on_connect: bool,
@@ -482,6 +486,7 @@ impl Engine {
             registries,
             boot: Instant::now(),
             focus_queue: RwLock::new(VecDeque::new()),
+            settle_reads: std::sync::Mutex::new(HashMap::new()),
             lock_ttl: config.lock_ttl,
             poll_interval: config.poll_interval,
             hydrate_on_connect: config.hydrate_on_connect,
