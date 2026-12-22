@@ -63,54 +63,62 @@ class _ChannelNamesPageState extends State<ChannelNamesPage> {
         }
       }
 
-      return CustomScrollView(
-        slivers: [
-          for (final group in groups) ...[
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(
-                AppDesign.spaceMd,
-                AppDesign.spaceMd,
-                AppDesign.spaceMd,
-                AppDesign.spaceXs,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: ConsoleText(
-                  group.title,
-                  role: ConsoleTextRole.sectionTitle,
+      // The console keeps its size, so the list makes room for the keyboard.
+      return Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: CustomScrollView(
+          slivers: [
+            for (final group in groups) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppDesign.spaceMd,
+                  AppDesign.spaceMd,
+                  AppDesign.spaceMd,
+                  AppDesign.spaceXs,
+                ),
+                sliver: SliverToBoxAdapter(
+                  child: ConsoleText(
+                    group.title,
+                    role: ConsoleTextRole.sectionTitle,
+                  ),
                 ),
               ),
-            ),
-            SliverPadding(
-              padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
-              sliver: SliverGrid.builder(
-                gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 480,
-                  mainAxisExtent: AppDesign.touchTarget + AppDesign.spaceSm,
-                  crossAxisSpacing: AppDesign.spaceLg,
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceSm,
                 ),
-                itemCount: group.strips.length,
-                itemBuilder: (context, index) {
-                  final strip = group.strips[index];
-                  final target = targets[strip.channel];
-                  if (target == null) return const SizedBox();
-                  return _Row(
-                    key: ValueKey((target.session, target.key)),
-                    store: store,
-                    strip: strip,
-                    target: target,
-                    colors: colors,
-                    focus: _nameOf(strip.channel),
-                    onNext: () => next(strip.channel),
-                    last: strip.channel == order.last,
-                  );
-                },
+                sliver: SliverGrid.builder(
+                  gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                    maxCrossAxisExtent: 480,
+                    mainAxisExtent: AppDesign.touchTarget + AppDesign.spaceSm,
+                    crossAxisSpacing: AppDesign.spaceLg,
+                  ),
+                  itemCount: group.strips.length,
+                  itemBuilder: (context, index) {
+                    final strip = group.strips[index];
+                    final target = targets[strip.channel];
+                    if (target == null) return const SizedBox();
+                    return _Row(
+                      key: ValueKey((target.session, target.key)),
+                      store: store,
+                      strip: strip,
+                      target: target,
+                      colors: colors,
+                      focus: _nameOf(strip.channel),
+                      onNext: () => next(strip.channel),
+                      last: strip.channel == order.last,
+                    );
+                  },
+                ),
               ),
+            ],
+            const SliverToBoxAdapter(
+              child: SizedBox(height: AppDesign.spaceMd),
             ),
           ],
-          const SliverToBoxAdapter(
-            child: SizedBox(height: AppDesign.spaceMd),
-          ),
-        ],
+        ),
       );
     },
   );
