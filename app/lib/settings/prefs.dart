@@ -14,6 +14,7 @@ import '../core/access_policy.dart';
 import '../core/audio_spectrum_peaks.dart';
 import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
+import '../core/name_action.dart';
 import '../mixer/layout_file.dart';
 import '../mixer/layout_setups.dart';
 import '../mixer/mixer_layers.dart';
@@ -212,6 +213,20 @@ class PrefsService extends ChangeNotifier {
       _prefs?.getBool('openfader.selectOnFaderTouch') ?? true;
   bool get followLastSolo =>
       _prefs?.getBool('openfader.followLastSolo') ?? false;
+  NameGestures get nameGestures => (
+    tap: NameAction.read(
+      _prefs?.getString('openfader.nameTap'),
+      standardNameGestures.tap,
+    ),
+    doubleTap: NameAction.read(
+      _prefs?.getString('openfader.nameDoubleTap'),
+      standardNameGestures.doubleTap,
+    ),
+    hold: NameAction.read(
+      _prefs?.getString('openfader.nameHold'),
+      standardNameGestures.hold,
+    ),
+  );
   static const _exclusiveSoloPrefix = '${MixerScopes.exclusiveSoloKey}.';
   bool exclusiveSolo(String scope) =>
       _scopes?.read(MixerScopes.exclusiveSoloKey, scope) == true;
@@ -569,6 +584,11 @@ class PrefsService extends ChangeNotifier {
   Future<void> setSelectOnFaderTouch(bool v) =>
       _set('openfader.selectOnFaderTouch', v);
   Future<void> setFollowLastSolo(bool v) => _set('openfader.followLastSolo', v);
+  Future<void> setNameTap(String action) => _set('openfader.nameTap', action);
+  Future<void> setNameDoubleTap(String action) =>
+      _set('openfader.nameDoubleTap', action);
+  Future<void> setNameHold(String action) =>
+      _set('openfader.nameHold', action);
   Future<void> setExclusiveSolo(String scope, bool v) =>
       _set('$_exclusiveSoloPrefix$scope', v);
   Future<void> setAutoBackup(bool v) => _set('openfader.autoBackup', v);
@@ -606,6 +626,9 @@ class PrefsService extends ChangeNotifier {
       'openfader.largeTargets',
       'openfader.selectOnFaderTouch',
       'openfader.followLastSolo',
+      'openfader.nameTap',
+      'openfader.nameDoubleTap',
+      'openfader.nameHold',
       ...p.getKeys().where((key) => key.startsWith(_exclusiveSoloPrefix)),
       'openfader.autoBackup',
     ]) {

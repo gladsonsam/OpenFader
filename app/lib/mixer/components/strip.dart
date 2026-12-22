@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/name_action.dart';
+import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
@@ -737,6 +739,8 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.nameplate,
           inset: 0,
           MixerNameplate(
+            // A gesture never ends on the channel of another page.
+            key: ValueKey(controller.stripLayer),
             channel: ch,
             members: controller.linkedMembers(ch),
             showArtwork: layout.showArtwork && ch.showsArtwork,
@@ -753,6 +757,12 @@ class _MixerStripState extends State<MixerStrip> {
             onOpenAt: onOpenAt,
             readOnly: personal,
             onRename: personal ? null : _nameplateRename(isMaster, chIndex),
+            // The name of the master chooses the mix.
+            gestures: isMaster
+                ? standardNameGestures
+                : PrefsService.instance.nameGestures,
+            onMute: () => toggleStripMute(context, controller, ch, ready),
+            onSolo: () => toggleStripSolo(context, controller, ch, ready),
           ),
         ),
       };
