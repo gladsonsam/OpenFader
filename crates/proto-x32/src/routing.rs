@@ -44,6 +44,7 @@
 use crate::{
     addrs,
     mapping::{Mapping, WireKind},
+    models::ModelFacts,
     X32Driver,
 };
 use openfader_core::{
@@ -370,6 +371,45 @@ pub fn planes() -> Vec<OutputPlane> {
         }),
     );
     planes
+}
+
+/// 1-based positions of the sources in one group whose connectors this model
+/// does not have. The desk still accepts them and plays silence.
+pub fn missing_sources(model: &ModelFacts, group: &str, options: &[String]) -> Vec<usize> {
+    let after = |have: u16, all: u16| (usize::from(have) + 1..=usize::from(all)).collect();
+    match group {
+        "Local" => after(model.local_inputs, 32),
+        "AuxIn" => after(model.aux_inputs, 6),
+        "Bank" => options
+            .iter()
+            .enumerate()
+            .filter(|(_, option)| !bank_fits(model, option))
+            .map(|(index, _)| index + 1)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// False when a bank starts past the last local input of this model.
+fn bank_fits(model: &ModelFacts, option: &str) -> bool {
+    if option == "AUX1-4" {
+        return model.aux_inputs > 0;
+    }
+    let first = option
+        .strip_prefix("AN")
+        .and_then(|range| range.split('-').next()?.parse::<u16>().ok());
+    first.is_none_or(|first| first <= model.local_inputs)
+}
+
+/// False for a destination whose sockets this model does not have.
+pub fn destination_fits(model: &ModelFacts, id: &str) -> bool {
+    match id {
+        "routing/out-a/01" => model.local_outputs > 0,
+        "routing/out-b/01" => model.local_outputs > 4,
+        "routing/out-a/02" => model.local_outputs > 8,
+        "routing/out-b/02" => model.local_outputs > 12,
+        _ => !id.starts_with("outputs/aes/") || model.has_aes_output(),
+    }
 }
 
 /// One routing-bank destination: the engine-facing socket identity is
@@ -1330,10 +1370,10 @@ pub(crate) fn cached_route_raws(
     fresh_route(session_ptr, id, |hit| (hit.src, hit.tap, hit.invert))
 }
 
-/// Every advertised route destination id: routing-bank rows, output-patch
+/// Every route destination id this model has: routing-bank rows, output-patch
 /// destinations, user planes, the REC/PLAY selector and the 8 FX
-/// insert-source selectors (161 total).
-pub fn all_route_ids() -> Vec<String> {
+/// insert-source selectors (161 on a full-size console).
+pub fn all_route_ids(model: &ModelFacts) -> Vec<String> {
     let mut ids = Vec::with_capacity(161);
     for plane in BANK_PLANES {
         ids.extend(plane.destinations.iter().map(|d| d.id.to_string()));
@@ -1346,6 +1386,7 @@ pub fn all_route_ids() -> Vec<String> {
         ids.push(format!("userrout/in/{slot:02}"));
     }
     ids.extend(fx_source_ids());
+    ids.retain(|id| destination_fits(model, id));
     ids
 }
 
@@ -1714,9 +1755,9 @@ fn is_optional_route(id: &str) -> bool {
 }
 
 /// Advertised destinations without a fresh observation on this session.
-fn unread_route_ids(generation: u64) -> Vec<String> {
+fn unread_route_ids(model: &ModelFacts, generation: u64) -> Vec<String> {
     let cache = ROUTE_CACHE.lock();
-    all_route_ids()
+    all_route_ids(model)
         .into_iter()
         .filter(|id| {
             !cache.as_ref().is_ok_and(|cache| {
@@ -1755,12 +1796,17 @@ impl UnansweredRoutes {
         self.due = tokio::time::Instant::now();
     }
 
-    fn poll(&mut self, session: &std::sync::Arc<openfader_transport::OscSession>, generation: u64) {
+    fn poll(
+        &mut self,
+        session: &std::sync::Arc<openfader_transport::OscSession>,
+        model: &ModelFacts,
+        generation: u64,
+    ) {
         while self.pass.try_join_next().is_some() {}
         if !self.pass.is_empty() || tokio::time::Instant::now() < self.due {
             return;
         }
-        let ids = unread_route_ids(generation);
+        let ids = unread_route_ids(model, generation);
         if ids.is_empty() {
             self.wait = Self::FIRST_WAIT;
             return;
@@ -1835,9 +1881,10 @@ pub(crate) async fn refresh_output_controls_on(
 /// rest without delaying these.
 async fn hydrate_core_routes(
     session: &std::sync::Arc<openfader_transport::OscSession>,
+    model: &ModelFacts,
     generation: u64,
 ) {
-    let mut ids = all_route_ids();
+    let mut ids = all_route_ids(model);
     ids.retain(|id| !is_optional_route(id));
     refresh_ids(session, generation, &ids).await;
 }
@@ -1849,11 +1896,12 @@ async fn hydrate_core_routes(
 pub(crate) async fn route_maintenance_task(
     session: std::sync::Arc<openfader_transport::OscSession>,
     generation: u64,
+    model: &'static ModelFacts,
     mut dirty: tokio::sync::mpsc::UnboundedReceiver<RouteRefresh>,
 ) {
     let mut unanswered = UnansweredRoutes::new();
-    hydrate_core_routes(&session, generation).await;
-    unanswered.poll(&session, generation);
+    hydrate_core_routes(&session, model, generation).await;
+    unanswered.poll(&session, model, generation);
     let mut ticker = tokio::time::interval(ROUTE_RENEW_EVERY);
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Skip the immediate tick: hydration just stamped every row.
@@ -1879,12 +1927,13 @@ pub(crate) async fn route_maintenance_task(
                 }
                 if full {
                     invalidate_all_routes(generation);
-                    hydrate_core_routes(&session, generation).await;
+                    hydrate_core_routes(&session, model, generation).await;
                     unanswered.restart();
-                    unanswered.poll(&session, generation);
+                    unanswered.poll(&session, model, generation);
                 } else {
                     ids.sort();
                     ids.dedup();
+                    ids.retain(|id| destination_fits(model, id));
                     refresh_ids(&session, generation, &ids).await;
                 }
             }
@@ -1893,7 +1942,7 @@ pub(crate) async fn route_maintenance_task(
                 if !stale.is_empty() {
                     refresh_ids(&session, generation, &stale).await;
                 }
-                unanswered.poll(&session, generation);
+                unanswered.poll(&session, model, generation);
             }
         }
     }

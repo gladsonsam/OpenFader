@@ -1,5 +1,6 @@
 //! X32/M32 capability projection into the shared engine contracts.
 use super::*;
+use openfader_proto_x32::routing as x32_routing;
 
 impl_dyn_driver!(openfader_proto_x32::X32Driver {
     // ---- Identity and connection ----
@@ -22,11 +23,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn is_hardware(&self) -> bool { true }
     fn probe_table(&self) -> Option<&'static str> { Some("x32") }
     fn claims_device(&self, id: &str, model: &str) -> bool {
-        let m = model.to_lowercase();
-        id.starts_with("x32-") || m.contains("x32") || openfader_proto_x32::addrs::is_x32_model(model)
+        id.starts_with("x32-") || openfader_proto_x32::models::facts(model).is_some()
     }
     fn display_name(&self, model: &str) -> String {
-        format!("{} {model}", openfader_proto_x32::addrs::brand(model))
+        openfader_proto_x32::models::display_name(model)
     }
     fn dial_addr(&self, ip: &str) -> String {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_x32::addrs::PORT)
@@ -164,9 +164,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn routing_control(&self, _target: &str) -> &str { "source" }
     fn output_destination_ids(&self) -> Vec<String> {
-        // Every output exists on every model this driver serves.
-        static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-        IDS.get_or_init(|| crate::drivers::routing::output_ids(DynDriver::routing_planes(self))).clone()
+        openfader_proto_x32::routing::all_route_ids(self.model_facts())
     }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
@@ -288,6 +286,17 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         planes.extend(crate::drivers::routing::output_planes(
             openfader_proto_x32::routing::planes(),
         ));
+        // Every model answers every route. Leave out the connectors this one
+        // does not have.
+        let model = self.model_facts();
+        for plane in &mut planes {
+            plane.unavailable = model.plane_unavailable(&plane.key).map(Into::into);
+            plane.destinations.retain(|d| x32_routing::destination_fits(model, &d.id));
+            for group in plane.destinations.iter_mut().filter(|d| d.output).flat_map(|d| &mut d.source_groups) {
+                group.unavailable = x32_routing::missing_sources(model, &group.key, &group.options);
+            }
+        }
+        planes.retain(|plane| plane.unavailable.is_some() || !plane.destinations.is_empty());
         planes
     }
     fn routing_targets(&self) -> Vec<RoutingTarget> {

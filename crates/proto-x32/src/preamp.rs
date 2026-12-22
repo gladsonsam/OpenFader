@@ -55,6 +55,13 @@ impl X32Driver {
             (0..=127).contains(&index),
             "x32: channel has no routed headamp (internal source)"
         );
+        // 0..=31 are the console's own preamps; higher ones are on AES50.
+        let local = i32::from(self.model_facts().local_inputs);
+        ensure!(
+            index >= 32 || index < local,
+            "This model has no local input {}",
+            index + 1
+        );
         Ok(index)
     }
 

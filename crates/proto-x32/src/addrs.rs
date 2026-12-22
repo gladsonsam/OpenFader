@@ -118,29 +118,7 @@ pub fn root(strip: StripId) -> anyhow::Result<(String, StripKind)> {
     Ok((wire, fam.kind))
 }
 
-/// True for `/info` models of the X32/M32 family. The X-Air driver uses
-/// the mirror predicate; both sides refuse foreign maps.
-pub fn is_x32_model(model: &str) -> bool {
-    let norm: String = model
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric())
-        .collect::<String>()
-        .to_lowercase();
-    matches!(
-        norm.as_str(),
-        "x32" | "x32rack" | "x32c" | "x32p" | "x32core" | "m32" | "m32c" | "m32r"
-    )
-}
-
 /// The two brands ship the same desks under different model names.
-pub fn brand(model: &str) -> &'static str {
-    if model.to_uppercase().starts_with("M32") {
-        "Midas"
-    } else {
-        "Behringer"
-    }
-}
-
 /// `/info` → `(model, firmware)`; index 0 is the protocol revision,
 /// index 1 the console name. Short replies yield empties, never guesses.
 pub fn info_model_firmware(strings: &[String]) -> (String, String) {
