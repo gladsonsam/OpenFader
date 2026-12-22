@@ -303,14 +303,13 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
       final row = available ? _selected : null;
       return PopScope(
         canPop: !_reviewing && !_reading,
-        child: AlertDialog(
-          backgroundColor: ConsolePalette.of(context).panel,
-          scrollable: true,
+        child: ConsoleDialog(
+          title: 'Snapshots',
           insetPadding: const EdgeInsets.all(16),
-          constraints: const BoxConstraints(maxWidth: 380),
-          title: Row(
+          maxWidth: 380,
+          titleWidget: Row(
             children: [
-              const Expanded(child: Text('Snapshots')),
+              const Expanded(child: ConsoleText('Snapshots', role: ConsoleTextRole.dialogTitle)),
               ConsoleIconButton(label: 'Refresh snapshots', onPressed: _ready && !_reading && !_reviewing ? _refresh : null, child: const Icon(Icons.refresh)),
             ],
           ),
@@ -337,7 +336,10 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                   ),
           ),
           actions: [
-            TextButton(
+            ConsoleButton(
+              label: 'Close',
+              variant: ConsoleButtonVariant.quiet,
+              size: ConsoleButtonSize.regular,
               onPressed: _reviewing
                   ? null
                   : () {
@@ -349,17 +351,15 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                       }
                       Navigator.pop(context);
                     },
-              child: const Text('Close'),
             ),
             if (row != null)
-              FilledButton(
+              ConsoleButton(
+                label: 'Recall…',
+                variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
                 onPressed: _reviewing ? null : () => _recall(row),
-                child: const Text('Recall…'),
               ),
           ],
-          shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-          actionsOverflowButtonSpacing: AppDesign.spaceSm,
-          buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
         ),
       );
     },
