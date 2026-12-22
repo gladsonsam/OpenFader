@@ -42,10 +42,10 @@ const RETRY_LATE: Duration = Duration::from_millis(2000);
 
 /// Reads in flight at once on a session that repeats them. A long round trip
 /// allows more of them, so that the mixer gets the same number per second.
-const QUERY_WINDOW: usize = 64;
+const QUERY_WINDOW: usize = 128;
 const QUERY_WINDOW_NEAR: usize = 16;
 /// The round trip in microseconds from which on the whole window is open.
-const QUERY_WINDOW_FAR: u64 = 40_000;
+const QUERY_WINDOW_FAR: u64 = 80_000;
 
 struct ReadRetry {
     enabled: AtomicBool,
@@ -56,11 +56,18 @@ struct ReadRetry {
     heard: AtomicU64,
     /// Addresses read more than once, and when their late replies are due.
     draining: std::sync::Mutex<HashMap<String, std::time::Instant>>,
-    /// Addresses read more than once, and how long an unasked packet may
-    /// still be the answer to one of those reads.
-    late: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Addresses read more than once.
+    late: std::sync::Mutex<HashMap<String, Late>>,
     /// Optional addresses that this mixer has answered.
     answered: std::sync::Mutex<HashSet<String>>,
+}
+
+/// An address that was read more than once.
+struct Late {
+    /// How long an unasked packet may still be the answer to that read.
+    until: std::time::Instant,
+    /// The reply that was used, until the setting may have changed since.
+    used: Option<Vec<OscType>>,
 }
 
 /// Unconfirmed writes since `log_writes(true)`.
@@ -121,7 +128,34 @@ impl ReadRetry {
     fn maybe_late(&self, addr: &str) -> bool {
         let late = self.late.lock().unwrap();
         late.get(addr)
-            .is_some_and(|until| *until > std::time::Instant::now())
+            .is_some_and(|late| late.until > std::time::Instant::now())
+    }
+
+    fn used(&self, msg: &OscMessage) {
+        if let Some(late) = self.late.lock().unwrap().get_mut(&msg.addr) {
+            late.used = Some(msg.args.clone());
+        }
+    }
+
+    /// Whether this unasked packet only repeats the reply that was used. A
+    /// repeated read gets several, and they must not pass for changes.
+    fn repeats_reply(&self, msg: &OscMessage) -> bool {
+        let mut late = self.late.lock().unwrap();
+        let Some(late) = late.get_mut(&msg.addr) else {
+            return false;
+        };
+        let same = late.until > std::time::Instant::now() && late.used.as_ref() == Some(&msg.args);
+        if !same {
+            late.used = None;
+        }
+        same
+    }
+
+    /// After a write, the old value is a change again.
+    fn wrote(&self, addr: &str) {
+        if let Some(late) = self.late.lock().unwrap().get_mut(addr) {
+            late.used = None;
+        }
     }
 
     /// The part of the window that one read takes.
@@ -151,8 +185,9 @@ struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
 impl QueryLocks {
     /// Idle locks are dropped above this count.
-    const IDLE_LIMIT: usize = 256;
-    const LANES: u64 = 64;
+    const IDLE_LIMIT: usize = 512;
+    /// More than the window, or reads would wait for each other by chance.
+    const LANES: u64 = 256;
 
     async fn lock(&self, addr: &str, lanes: bool) -> tokio::sync::OwnedMutexGuard<()> {
         use std::hash::{Hash, Hasher};
@@ -427,6 +462,11 @@ impl OscSession {
                         let mut guard = pending.lock().await;
                         let query = guard.get(&msg.addr);
                         let matched = query.is_some_and(|q| q.accepts.accepts(&msg));
+                        if matched {
+                            retry.used(&msg);
+                        } else if retry.repeats_reply(&msg) {
+                            continue;
+                        }
                         if let Some(subscription) = updates_with_replies
                             .get()
                             .filter(|s| !matched || msg.addr.starts_with(s.reply_prefix))
@@ -507,6 +547,12 @@ impl OscSession {
     /// When this mixer leaves requests unanswered.
     pub fn silence(&self) -> Arc<crate::edit::Silence> {
         self.silence.clone()
+    }
+
+    /// How many reads may be under way now: more of them over a long round
+    /// trip, for the same number per second.
+    pub fn read_window(&self) -> usize {
+        QUERY_WINDOW / self.retry.share() as usize
     }
 
     /// Repeat unanswered reads for as long as the mixer is still heard.
@@ -610,6 +656,7 @@ impl OscSession {
         if args.is_empty() {
             return;
         }
+        self.retry.wrote(addr);
         if let Some(log) = self.written.lock().unwrap().as_mut() {
             log.sent.push((addr.to_string(), args.to_vec()));
             log.after
@@ -846,8 +893,9 @@ impl OscSession {
                 {
                     let now = std::time::Instant::now();
                     let mut late = self.retry.late.lock().unwrap();
-                    late.retain(|_, until| *until > now);
-                    late.insert(addr.to_string(), now + RETRY_LATE);
+                    late.retain(|_, late| late.until > now);
+                    let until = now + RETRY_LATE;
+                    late.insert(addr.to_string(), Late { until, used: None });
                 }
                 let _ = self.socket.send(bytes).await;
                 repeated = true;

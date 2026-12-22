@@ -482,8 +482,14 @@ impl Engine {
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
     ) -> anyhow::Result<Recalled> {
-        self.recall_transaction(scene, fade_ms, scope, access, out, None)
-            .await
+        let result = self
+            .recall_transaction(scene, fade_ms, scope, access, out, None)
+            .await;
+        if result.is_err() {
+            // Some writes may have left without a confirmation.
+            self.repair_dirty.store(true, Ordering::Release);
+        }
+        result
     }
 
     /// One attempt at the whole recall.
@@ -1051,148 +1057,176 @@ impl Engine {
             Default::default()
         };
         // Remaining params in safe order (names ride along unless the
-        // scope excludes them).
-        for (s, r) in &strips {
-            let mut ids: Vec<&String> = s.params.keys().collect();
-            ids.sort_by_key(|id| safe_order_key(id));
-            for id in ids {
-                if native_processors.as_ref().is_some_and(|snapshot| {
-                    openfader_core::strip_key_for_index(&topo, *r as usize)
-                        .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
-                }) || insert_fields.contains(&id.as_str())
-                    || membership_fields.is_some_and(|ids| ids.contains(&id.as_str()))
-                {
-                    continue;
-                }
-                if drv.guarded_link_writes()
-                    && id == "link"
-                    && drv.stereo_pairs().iter().any(|pair| pair.contains(r))
-                {
-                    continue;
-                }
-                // A scene captured on another provider (or before a field
-                // became derived/read-only) may still carry this identifier.
-                if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
-                    continue;
-                }
-                if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {
-                    continue;
-                }
-                let value = s.params.get(id).expect("key just listed");
-                let send_witness = send_witnesses.get(id).cloned().flatten();
-                self.check_send_output_scope(&driver, &send_witness, writer)?;
-                if let Some((target, Some(relationship), family)) = &send_witness {
-                    // A dormant peer record is not an alternate value for the
-                    // active canonical send. Recall only the authoritative record.
-                    if relationship.canonical_target(target, family) != Some(target.as_str()) {
+        // scope excludes them). Strips do not depend on each other, but the
+        // two of a stereo pair stay in order.
+        let late_affected_bus = std::sync::Mutex::new(Vec::new());
+        let echoes: Vec<_> = strips.iter().map(|_| std::sync::Mutex::new(Vec::new())).collect();
+        let mut pairs = Vec::<(u16, Vec<_>)>::new();
+        for ((s, r), echoes) in strips.iter().zip(&echoes) {
+            let contexts = route_contexts.remove(r).unwrap_or_default();
+            let row = (s, *r, contexts, echoes);
+            match pairs.iter_mut().find(|(pair, _)| *pair == r / 2) {
+                Some((_, rows)) => rows.push(row),
+                None => pairs.push((r / 2, vec![row])),
+            }
+        }
+        use futures::stream::{StreamExt, TryStreamExt};
+        let mut work = Vec::<futures::future::BoxFuture<'_, anyhow::Result<()>>>::new();
+        for (_, pair) in pairs {
+            work.push(Box::pin(async {
+                for (s, r, mut contexts, echoes) in pair {
+                let mut ids: Vec<&String> = s.params.keys().collect();
+                ids.sort_by_key(|id| safe_order_key(id));
+                for id in ids {
+                    if native_processors.as_ref().is_some_and(|snapshot| {
+                        openfader_core::strip_key_for_index(&topo, r as usize)
+                            .is_some_and(|key| providers::native_processors::covers(snapshot, &key, id))
+                    }) || insert_fields.contains(&id.as_str())
+                        || membership_fields.is_some_and(|ids| ids.contains(&id.as_str()))
+                    {
                         continue;
                     }
-                }
-                let id = drv.canonical_send_field(id).into_owned();
-                let pv = json_to_param_value(value)?;
-                check()?;
-                let route_context = route_contexts.get_mut(r).and_then(|row| row.remove(id.as_str()));
-                let routed = route_context.is_some();
-                let expected: BTreeMap<_, _> = route_context.unwrap_or_else(|| drv
-                    .param_write_context(&id)
-                    .iter()
-                    .filter_map(|field| {
-                        s.params
-                            .get(*field)
-                            .and_then(|v| json_to_param_value(v).ok())
-                            .map(|v| ((*field).to_string(), v))
-                    })
-                    .collect());
-                // A setting that is already right needs no review.
-                let settled = settled.contains(&(*r, id.clone()));
-                let send_members = if settled {
-                    Vec::new()
-                } else {
-                    self.send_master_members(&driver, &id).await?
-                };
-                check()?;
-                self.check_send_output_scope(&driver, &send_witness, writer)?;
-                let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
-                anyhow::ensure!(
-                    !stable_send || drv.guarded_send_writes(),
-                    "Guarded scene send dispatch unavailable"
-                );
-                let has_send_master = !send_members.is_empty() || stable_send;
-                let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
-                affected_bus.extend(send_members.into_iter().map(|m| m.0));
-                let rr = if settled {
-                    Ok(())
-                } else if routed || (drv.guarded_preamp_writes()
-                    && matches!(id.as_str(), "gain" | "phantom")
-                    && !expected.is_empty())
-                    || (drv.guarded_send_writes() && has_send_master)
-                    || (drv.guarded_bus_writes() && bus_param)
-                {
-                    drv.recall_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
-                        check()?;
-                        self.check_send_output_scope(&driver, &send_witness, writer)?;
-                        for member in members.iter().chain(std::iter::once(&StripId(*r))) {
-                            if send_witness
-                                .as_ref()
-                                .is_some_and(|(_, _, family)| family == "assignment")
-                            {
-                                self.policy_of(writer).allow_assign(*member)?;
-                            } else {
-                                self.policy_of(writer).allow_strip(*member)?;
-                            }
-                            anyhow::ensure!(
-                                self.lock_holder(member.0).is_none_or(|h| h == writer),
-                                "Scene send source locked"
-                            );
+                    if drv.guarded_link_writes()
+                        && id == "link"
+                        && drv.stereo_pairs().iter().any(|pair| pair.contains(&r))
+                    {
+                        continue;
+                    }
+                    // A scene captured on another provider (or before a field
+                    // became derived/read-only) may still carry this identifier.
+                    if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
+                        continue;
+                    }
+                    if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {
+                        continue;
+                    }
+                    let value = s.params.get(id).expect("key just listed");
+                    let send_witness = send_witnesses.get(id).cloned().flatten();
+                    self.check_send_output_scope(&driver, &send_witness, writer)?;
+                    if let Some((target, Some(relationship), family)) = &send_witness {
+                        // A dormant peer record is not an alternate value for the
+                        // active canonical send. Recall only the authoritative record.
+                        if relationship.canonical_target(target, family) != Some(target.as_str()) {
+                            continue;
                         }
-                        late_affected_preamp
-                            .lock()
-                            .unwrap()
-                            .extend(members.iter().map(|m| m.0));
+                    }
+                    let id = drv.canonical_send_field(id).into_owned();
+                    let pv = json_to_param_value(value)?;
+                    check()?;
+                    let route_context = contexts.remove(id.as_str());
+                    let routed = route_context.is_some();
+                    let expected: BTreeMap<_, _> = route_context.unwrap_or_else(|| drv
+                        .param_write_context(&id)
+                        .iter()
+                        .filter_map(|field| {
+                            s.params
+                                .get(*field)
+                                .and_then(|v| json_to_param_value(v).ok())
+                                .map(|v| ((*field).to_string(), v))
+                        })
+                        .collect());
+                    // A setting that is already right needs no review.
+                    let settled = settled.contains(&(r, id.clone()));
+                    let send_members = if settled {
+                        Vec::new()
+                    } else {
+                        self.send_master_members(&driver, &id).await?
+                    };
+                    check()?;
+                    self.check_send_output_scope(&driver, &send_witness, writer)?;
+                    let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
+                    anyhow::ensure!(
+                        !stable_send || drv.guarded_send_writes(),
+                        "Guarded scene send dispatch unavailable"
+                    );
+                    let has_send_master = !send_members.is_empty() || stable_send;
+                    let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(r));
+                    late_affected_bus.lock().unwrap().extend(send_members.into_iter().map(|m| m.0));
+                    let rr = if settled {
                         Ok(())
-                    })
-                    .await
-                } else if expected.is_empty() {
-                    drv.set_param(StripId(*r), &id, pv).await
-                } else {
-                    drv.set_param_guarded(StripId(*r), &id, pv, &expected).await
-                };
-                rr.map_err(|error| setting_error(*r, &id, error))?;
+                    } else if routed || (drv.guarded_preamp_writes()
+                        && matches!(id.as_str(), "gain" | "phantom")
+                        && !expected.is_empty())
+                        || (drv.guarded_send_writes() && has_send_master)
+                        || (drv.guarded_bus_writes() && bus_param)
+                    {
+                        drv.recall_param_guarded_checked(StripId(r), &id, pv, &expected, &|members| {
+                            check()?;
+                            self.check_send_output_scope(&driver, &send_witness, writer)?;
+                            for member in members.iter().chain(std::iter::once(&StripId(r))) {
+                                if send_witness
+                                    .as_ref()
+                                    .is_some_and(|(_, _, family)| family == "assignment")
+                                {
+                                    self.policy_of(writer).allow_assign(*member)?;
+                                } else {
+                                    self.policy_of(writer).allow_strip(*member)?;
+                                }
+                                anyhow::ensure!(
+                                    self.lock_holder(member.0).is_none_or(|h| h == writer),
+                                    "Scene send source locked"
+                                );
+                            }
+                            late_affected_preamp
+                                .lock()
+                                .unwrap()
+                                .extend(members.iter().map(|m| m.0));
+                            Ok(())
+                        })
+                        .await
+                    } else if expected.is_empty() {
+                        drv.set_param(StripId(r), &id, pv).await
+                    } else {
+                        drv.set_param_guarded(StripId(r), &id, pv, &expected).await
+                    };
+                    rr.map_err(|error| setting_error(r, &id, error))?;
+                    check()?;
+                    self.reconcile_scene_write(StripId(r), &id, value).await;
+                    // Recall-path echo: provenance per the `proven` flag above
+                    // (no readback on this path).
+                    echoes.lock().unwrap().push(Event::Param {
+                        ch: r,
+                        field: id.clone(),
+                        value: value.clone(),
+                        by: Some(writer.to_string()),
+                        key: openfader_core::strip_key_for_index(&topo, r as usize),
+                        authority: authority(),
+                    });
+                }
+                if s.params.contains_key("name")
+                    || s.name.is_empty()
+                    || scope.is_some_and(|sc| !sc.allows_param("name"))
+                {
+                    continue;
+                }
                 check()?;
-                self.reconcile_scene_write(StripId(*r), &id, value).await;
-                // Recall-path echo: provenance per the `proven` flag above
-                // (no readback on this path).
-                out.push(Event::Param {
-                    ch: *r,
-                    field: id.clone(),
-                    value: value.clone(),
+                drv.set_param(StripId(r), "name", ParamValue::Text(s.name.clone()))
+                    .await
+                    .map_err(|error| setting_error(r, "name", error))?;
+                check()?;
+                self.reconcile_scene_write(StripId(r), "name", &json!(s.name))
+                    .await;
+                echoes.lock().unwrap().push(Event::Param {
+                    ch: r,
+                    field: "name".to_string(),
+                    value: json!(s.name),
                     by: Some(writer.to_string()),
-                    key: openfader_core::strip_key_for_index(&topo, *r as usize),
+                    key: self.active_strip_key(r),
                     authority: authority(),
                 });
-            }
-            if s.params.contains_key("name")
-                || s.name.is_empty()
-                || scope.is_some_and(|sc| !sc.allows_param("name"))
-            {
-                continue;
-            }
-            check()?;
-            drv.set_param(StripId(*r), "name", ParamValue::Text(s.name.clone()))
-                .await
-                .map_err(|error| setting_error(*r, "name", error))?;
-            check()?;
-            self.reconcile_scene_write(StripId(*r), "name", &json!(s.name))
-                .await;
-            out.push(Event::Param {
-                ch: *r,
-                field: "name".to_string(),
-                value: json!(s.name),
-                by: Some(writer.to_string()),
-                key: self.active_strip_key(*r),
-                authority: authority(),
-            });
+                }
+                Ok(())
+            }));
         }
+        let restored: anyhow::Result<Vec<()>> = futures::stream::iter(work)
+            .buffer_unordered(drv.scene_strips_at_once())
+            .try_collect()
+            .await;
+        for echoes in echoes {
+            out.extend(echoes.into_inner().unwrap());
+        }
+        affected_bus.extend(late_affected_bus.into_inner().unwrap());
+        restored?;
         if let Some(automix) = scene.automix.as_ref().filter(|a| a.provider == driver) {
             if scope.is_none_or(|sc| sc.allows_global("automix") || sc.allows_group("config")) {
                 check()?;

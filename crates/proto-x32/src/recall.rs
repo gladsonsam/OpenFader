@@ -9,7 +9,31 @@ use std::sync::Arc;
 /// 90 000.
 const RECALL_SENDS: usize = 6;
 
+/// Held while one setting is written and read back.
+pub(crate) enum SettingGuard<'a> {
+    Alone { _all: tokio::sync::RwLockWriteGuard<'a, ()> },
+    Shared { _all: tokio::sync::RwLockReadGuard<'a, ()>, _one: tokio::sync::MutexGuard<'a, ()> },
+}
+
 impl X32Driver {
+    /// A recall writes many settings that do not depend on each other. They
+    /// need not wait for each other's replies. Other writes come one by one.
+    pub(crate) async fn setting_guard(
+        &self,
+        session: &Arc<OscSession>,
+        path: &str,
+    ) -> SettingGuard<'_> {
+        use std::hash::{Hash, Hasher};
+        if !session.logging_writes() {
+            return SettingGuard::Alone { _all: self.writes.write().await };
+        }
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        path.hash(&mut hash);
+        let lane = hash.finish() as usize % self.setting_writes.len();
+        let one = self.setting_writes[lane].lock().await;
+        SettingGuard::Shared { _all: self.writes.read().await, _one: one }
+    }
+
     /// Write one leaf and return a fresh read of it. A recall writes absolute
     /// values, so it sends a lost one again. `None` means that another client
     /// set the leaf meanwhile. The recall then leaves it as it is.

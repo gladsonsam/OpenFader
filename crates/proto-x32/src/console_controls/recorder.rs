@@ -133,7 +133,7 @@ pub(super) async fn transport(
         .get("sessions")
         .and_then(|v| v.as_i64())
         .and_then(|v| i32::try_from(v).ok());
-    let _lane = driver.writes.lock().await;
+    let _lane = driver.writes.write().await;
     driver.ensure_current(&session)?;
     if !check() {
         return Ok(receipt(

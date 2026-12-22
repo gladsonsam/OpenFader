@@ -59,7 +59,7 @@ impl X32Driver {
     async fn write_mapped(&self, m: &Mapping, value: ParamValue) -> anyhow::Result<()> {
         let arg = m.encode(value.clone())?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.setting_guard(&session, &m.path).await;
         self.ensure_current(&session)?;
         let agrees = |reply: &OscMessage| {
             m.decode(reply).is_ok_and(|read| readback_agrees(&value, &read, &m.kind))

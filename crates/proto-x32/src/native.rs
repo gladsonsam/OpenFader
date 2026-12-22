@@ -731,7 +731,7 @@ impl X32Driver {
         // Mutating dataset ops below: hold the shared write lane across the
         // whole pre-read/dispatch/readback sequence so no other client
         // interleaves mid-operation.
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
             valid(),
