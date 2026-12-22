@@ -404,7 +404,9 @@ pub fn param_scope_group(id: &str) -> &'static str {
     if id == "link" || id == "color" || id == "name" {
         return "config";
     }
-    if id.starts_with("eq_") || id.starts_with("hpf_") || id == "eq_on" || id == "hpf_on" {
+    // Bands are numbered, e.g. eq1_gain.
+    let band = |rest: &str| rest.starts_with(|c: char| c == '_' || c.is_ascii_digit());
+    if id.strip_prefix("eq").is_some_and(band) || id.starts_with("hpf_") {
         return "eq";
     }
     if id.starts_with("gate_") || id.starts_with("comp_") || id.starts_with("dyn_") {
