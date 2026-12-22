@@ -92,6 +92,15 @@ class _LayersSection extends StatelessWidget {
                             await duplicateMixerLayer(layer,
                                 endpoint: store.layerEndpoint);
                           case 'delete':
+                            if (!await showConsoleConfirmation(
+                              context,
+                              title: 'Delete layer?',
+                              message: layer.name,
+                              confirmLabel: 'Delete',
+                              danger: true,
+                            )) {
+                              return;
+                            }
                             await deleteMixerLayer(layer.id,
                                 activeSelection: activeKey,
                                 activate: activate);
