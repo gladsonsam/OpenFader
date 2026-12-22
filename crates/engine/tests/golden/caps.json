@@ -1,4 +1,5 @@
 {
+  "console_controls": false,
   "driver": "sim",
   "files": {
     "supported": true

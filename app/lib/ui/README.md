@@ -41,6 +41,7 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   `plainError`, never as raw exception text.
 - Selection list: `showConsoleSelection` (pick one of several options, optional
   detail line and check on the selected one; Cancel returns null).
+- Place to go, as a picture with its name below, in a grid: `ConsoleTile`.
 - Tappable row that opens a page or action: `ConsoleNavigationTile` (label,
   optional detail, leading, trailing chevron by default; `outlined` for
   standalone panel tiles; `onTap: null` disables).

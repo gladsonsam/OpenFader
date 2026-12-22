@@ -1636,6 +1636,9 @@ pub enum Event {
         dynamics_meters: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         dynamics_meter_channels: Option<Vec<u16>>,
+        /// The mixer has controls of its own to browse.
+        #[serde(default)]
+        console_controls: bool,
         /// R2 FX family (`slots` + type tables). `#[serde(default)]` so old
         /// `caps` fixtures still parse.
         #[serde(default)]

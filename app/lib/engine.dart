@@ -779,6 +779,9 @@ class EngineState {
   }
 
   bool dynamicsMetersSupported = false;
+
+  /// The mixer has controls of its own to browse.
+  bool consoleControls = false;
   Set<int>? dynamicsMeterChannels;
   Map<int, Map<String, double>> dynamicsMeters = {};
   Map<int, double> grGate = {};
@@ -1010,6 +1013,7 @@ class EngineState {
     _audioSpectrumEpoch = null;
     _retiredSelectorEpoch = null;
     dynamicsMetersSupported = false;
+    consoleControls = false;
     dynamicsMeterChannels = null;
     automixGain.clear();
     _automixGainAt.clear();
@@ -1370,6 +1374,8 @@ class EngineState {
         if (!nativeCaps.supported) _nativeSnapshots = null;
         _nativeSnapshotsCaps = nativeCaps;
         dynamicsMetersSupported = e['dynamics_meters'] == true;
+        // An older host does not say.
+        consoleControls = e['console_controls'] != false;
         final dynamicsChannels = e['dynamics_meter_channels'];
         dynamicsMeterChannels = dynamicsChannels is List
             ? dynamicsChannels.whereType<int>().where((ch) => ch >= 0).toSet()

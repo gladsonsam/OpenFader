@@ -1328,7 +1328,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           if (mounted && chosen) _go(AppTab.mixer);
         },
         onConnections: () => _openConnectionsHome(),
-        onConsoleControls: () => _go(AppTab.consoleControls),
+        onConsoleControls: store.engine.consoleControls
+            ? () => _go(AppTab.consoleControls)
+            : null,
         onRecorder: (widget.api is HostTransport)
             ? () => _go(AppTab.recorder)
             : null,
