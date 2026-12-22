@@ -29,6 +29,9 @@ class _ButtonNow {
   /// Has to be confirmed first.
   final MixerActionReview? review;
 
+  /// Ends when what was confirmed is done, with what went wrong.
+  final Future<String?> Function()? result;
+
   /// Which mix the change is for.
   final String? mix;
 
@@ -42,6 +45,7 @@ class _ButtonNow {
     this.on,
     this.reason,
     this.review,
+    this.result,
     this.mix,
     this.act,
   });
@@ -181,6 +185,7 @@ class _ButtonNow {
           on: target.on,
           reason: target.reason,
           review: target.review,
+          result: target.result,
           act: target.act,
         );
     }
@@ -374,6 +379,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       if (!screen.mounted || !await reviewMixerAction(screen, review)) {
         return 'Not confirmed';
       }
+      if (await now.result?.call() case final error?) return error;
     } else if (await now.act?.call() case final error?) {
       return error;
     }
