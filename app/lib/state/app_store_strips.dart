@@ -1746,9 +1746,17 @@ mixin _AppStoreStrips on _AppStoreContext {
     final canonicalChannel = _canonicalParamChannel(ch, 'fader');
     if (canonicalChannel == null) return;
     ch = canonicalChannel;
-    final nv = v.clamp(0.0, 1.0);
-    final protocolValue = _uiFaderToProtocol(nv);
-    if (engine.clientPolicy?.allowsFader(protocolValue) == false) return;
+    var nv = v.clamp(0.0, 1.0);
+    var protocolValue = _uiFaderToProtocol(nv);
+    final policy = engine.clientPolicy;
+    if (policy != null && !policy.allowsFader(protocolValue)) {
+      // Stop at the limit. A level already above it must not drop to it.
+      final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+      final level = _stripFaderValue(ch, strip?.fader ?? double.nan);
+      if (!policy.allowsFader(level)) return;
+      protocolValue = policy.maxFader;
+      nv = _protocolFaderToUi(protocolValue);
+    }
     if (_writeNativeInput(ch, 'fader', protocolValue, guard: guard)) return;
     // Keep the preview in the pending overlay until the coalescer accepts
     // this exact offer. A cancelled drag must leave the desk value intact.
