@@ -206,10 +206,7 @@ class _EditorState extends State<_Editor> {
                     }), child: const Icon(Icons.undo)),
             Padding(
               padding: const EdgeInsets.only(right: 12),
-              child: FilledButton(
-                onPressed: saving || !canSave || dragging != null ? null : _save,
-                child: Text(removing ? 'Use strips' : 'Save'),
-              ),
+              child: ConsoleButton(label: removing ? 'Use strips' : 'Save', variant: ConsoleButtonVariant.primary, onPressed: saving || !canSave || dragging != null ? null : _save),
             ),
           ],
         ),
@@ -602,13 +599,10 @@ class _ChooseTileState extends State<_ChooseTile> {
                 if (widget.index != null)
                   ConsoleIconButton(label: 'Remove control', onPressed: () => Navigator.pop(context, (tile: null)), child: const Icon(Icons.delete_outline)),
                 const Spacer(),
-                TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-                FilledButton(
-                  onPressed: !available || !fits || !allowed
+                ConsoleButton(label: 'Cancel', variant: ConsoleButtonVariant.quiet, onPressed: () => Navigator.pop(context)),
+                ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.primary, onPressed: !available || !fits || !allowed
                       ? null
-                      : () => Navigator.pop(context, (tile: tile)),
-                  child: const Text('Done'),
-                ),
+                      : () => Navigator.pop(context, (tile: tile))),
               ],
             ),
           ],
