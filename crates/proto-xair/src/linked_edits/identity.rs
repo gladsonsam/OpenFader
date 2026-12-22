@@ -1,4 +1,4 @@
-//! XR18 strip label, color, pan and main assignment. Colors are shared on
+//! Strip label, color, pan and main assignment. Colors are shared on
 //! linked pairs even when each side has its own name and pan.
 use super::*;
 

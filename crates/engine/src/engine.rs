@@ -390,7 +390,7 @@ pub struct Engine {
     /// Commands retain their selected provider across awaits; connection intents
     /// take the write side before selecting or disconnecting a provider.
     command_session: tokio::sync::RwLock<()>,
-    /// Nonzero while the XR18 startup pass owns the read lane.
+    /// Nonzero while the startup pass owns the read lane.
     hydrating: AtomicU64,
     reads_suspended: Arc<AtomicBool>,
 }

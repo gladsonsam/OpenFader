@@ -1,4 +1,4 @@
-//! An XR18 can link the detector while keeping each sidechain independent.
+//! The mixer can link the detector while keeping each sidechain independent.
 //! Each selection therefore has two complete records and a field-by-field
 //! description of what a single write can change.
 use super::*;

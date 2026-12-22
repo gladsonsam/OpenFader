@@ -1,4 +1,4 @@
-//! XR18 exclusive audition. The bank is shared, so an operator may replace
+//! Exclusive audition. The bank is shared, so an operator may replace
 //! only their own continuously observed switch. Never issue a global clear.
 
 use super::*;

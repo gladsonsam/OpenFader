@@ -1,4 +1,4 @@
-//! XR18 sidechain audition. The firmware's /-stat/keysolo enumeration is
+//! Sidechain audition. The firmware's /-stat/keysolo enumeration is
 //! OFF, G01..G16, D01..D16, DB1..DB6, DLR. It is a single monitor selector,
 //! independent of the channel solo bank. Never restore an earlier selection.
 use super::*;
