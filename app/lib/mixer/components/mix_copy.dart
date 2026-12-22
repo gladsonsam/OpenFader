@@ -374,10 +374,7 @@ class _CopyState extends State<_CopyDialog> {
                         padding: const EdgeInsets.all(10),
                         child: SizedBox(
                           width: double.infinity,
-                          child: FilledButton(
-                            onPressed: busy || changes == 0 ? null : _apply,
-                            child: Text(
-                              stopping
+                          child: ConsoleButton(label: stopping
                                   ? 'Stopping…'
                                   : busy
                                   ? applying
@@ -394,9 +391,7 @@ class _CopyState extends State<_CopyDialog> {
                                         : 'Mute & apply $count'
                                   : saved == null
                                   ? 'Copy $count'
-                                  : 'Apply $count',
-                            ),
-                          ),
+                                  : 'Apply $count', variant: ConsoleButtonVariant.primary, onPressed: busy || changes == 0 ? null : _apply),
                         ),
                       ),
                   ],
