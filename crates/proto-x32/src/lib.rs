@@ -18,9 +18,11 @@ mod input_processors;
 mod lifecycle;
 mod link;
 mod mapping;
+pub mod models;
 pub mod native;
 mod preamp;
 mod presentation;
+mod recall;
 pub mod routing;
 pub mod sends;
 mod solo;
@@ -69,6 +71,12 @@ impl X32Driver {
             telemetry: Arc::new(telemetry::Telemetry::default()),
             native: std::sync::Mutex::new(native::NativeState::default()),
         }
+    }
+
+    /// Facts for the connected console. A console without them never connects.
+    pub fn model_facts(&self) -> &'static models::ModelFacts {
+        let link = self.link.read().unwrap();
+        link.as_ref().map_or(models::offline(), |link| link.facts)
     }
 
     pub fn param_scopes() -> Vec<(&'static str, &'static [openfader_core::StripKind])> {

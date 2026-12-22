@@ -9,25 +9,30 @@ import 'surface_layout.dart';
 /// Everything a person can arrange on the mixer, as one immutable document.
 ///
 /// [pages] says which channels are shown, [strips] how each type of strip
-/// looks where a page has no layout of its own. [surfaces] and [saved] belong
-/// to one mixer. A change makes a new document, so undo is a list of them.
+/// looks where a page has no layout of its own. [surfaces], [saved] and [looks]
+/// belong to one mixer. A change makes a new document, so undo is a list of them.
 class MixerSetup {
   final Map<StripKind, StripLayout> strips;
   final List<MixerLayer> pages;
   final Map<String, SurfaceLayout> surfaces;
   final Map<String, List<SavedSurface>> saved;
 
+  /// Strips saved under a name.
+  final Map<String, List<SavedStrips>> looks;
+
   const MixerSetup({
     this.strips = const {},
     this.pages = const [],
     this.surfaces = const {},
     this.saved = const {},
+    this.looks = const {},
   });
 
   StripLayout strip(StripKind kind) => strips[kind] ?? StripLayout.standard;
   SurfaceLayout surface(String scope) =>
       surfaces[scope] ?? const SurfaceLayout();
   List<SavedSurface> savedFor(String scope) => saved[scope] ?? const [];
+  List<SavedStrips> looksFor(String scope) => looks[scope] ?? const [];
 
   /// Pages a person made that this mixer shows.
   Iterable<MixerLayer> pagesFor(String scope) => pages.where(
@@ -47,11 +52,13 @@ class MixerSetup {
     List<MixerLayer>? pages,
     Map<String, SurfaceLayout>? surfaces,
     Map<String, List<SavedSurface>>? saved,
+    Map<String, List<SavedStrips>>? looks,
   }) => MixerSetup(
     strips: strips ?? this.strips,
     pages: pages ?? this.pages,
     surfaces: surfaces ?? this.surfaces,
     saved: saved ?? this.saved,
+    looks: looks ?? this.looks,
   );
 
   static bool _same(MixerLayer a, MixerLayer b) =>
@@ -78,6 +85,9 @@ class MixerSetup {
   MixerSetup withSaved(String scope, List<SavedSurface> list) =>
       copyWith(saved: {...saved, scope: list});
 
+  MixerSetup withLooks(String scope, List<SavedStrips> list) =>
+      copyWith(looks: {...looks, scope: list});
+
   /// Give [scope] a copy of what [sources] hold, best first. Lists are
   /// joined. Nothing [scope] already has is replaced.
   MixerSetup adopt(String scope, List<String> sources) {
@@ -97,6 +107,23 @@ class MixerSetup {
         );
       }
       if (joined.isNotEmpty) next = next.withSaved(scope, joined);
+    }
+    if (!looks.containsKey(scope)) {
+      final joined = <SavedStrips>[];
+      for (final item in sources.expand(looksFor)) {
+        if (joined.any(
+          (o) => jsonEncode(o.toJson()) == jsonEncode(item.toJson()),
+        )) {
+          continue;
+        }
+        joined.add(
+          SavedStrips(
+            _free(item.name, (name) => joined.any((o) => o.name == name)),
+            item.strips,
+          ),
+        );
+      }
+      if (joined.isNotEmpty) next = next.withLooks(scope, joined);
     }
     final adopted = [...next.pages];
     if (!pages.any((page) => page.scope == scope)) {
@@ -169,6 +196,10 @@ class MixerSetup {
       for (final entry in saved.entries)
         entry.key: [for (final item in entry.value) item.toJson()],
     },
+    'looks': {
+      for (final entry in looks.entries)
+        entry.key: [for (final item in entry.value) item.toJson()],
+    },
   });
 
   static MixerSetup? decode(String? raw) {
@@ -187,6 +218,10 @@ class MixerSetup {
         saved: {
           for (final MapEntry(:key, :value) in entries(data['saved']))
             key: SavedSurface.decodeAll(value),
+        },
+        looks: {
+          for (final MapEntry(:key, :value) in entries(data['looks']))
+            key: SavedStrips.decodeAll(value),
         },
       );
     } catch (_) {

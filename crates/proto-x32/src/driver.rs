@@ -10,6 +10,7 @@ use openfader_core::{
     ChannelStrip, MeterFrame, MixerDriver, MixerInfo, MixerSnapshot, OutputMeterSnapshot,
     ParamUpdate, ParamValue, StripFamily, StripId,
 };
+use rosc::OscMessage;
 use std::time::Instant;
 use tokio::sync::broadcast;
 
@@ -60,12 +61,14 @@ impl X32Driver {
         let session = self.session()?;
         let _guard = self.writes.lock().await;
         self.ensure_current(&session)?;
-        session.send(&m.path, vec![arg]).await?;
-        let reply = session.query_timeout(&m.path, crate::QUERY_TIMEOUT).await?;
-        self.ensure_current(&session)?;
-        let read = m.decode(&reply)?;
+        let agrees = |reply: &OscMessage| {
+            m.decode(reply).is_ok_and(|read| readback_agrees(&value, &read, &m.kind))
+        };
+        let Some(reply) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
+            return Ok(());
+        };
         ensure!(
-            readback_agrees(&value, &read, &m.kind),
+            readback_agrees(&value, &m.decode(&reply)?, &m.kind),
             "x32: readback did not match the requested write at {}",
             m.path
         );
@@ -293,7 +296,7 @@ impl MixerDriver for X32Driver {
         self.telemetry_poll()
     }
     fn output_meter_targets(&self) -> Vec<String> {
-        crate::telemetry::output_targets()
+        crate::telemetry::output_targets(self.model_facts())
     }
     fn poll_output_meters(&self) -> Option<OutputMeterSnapshot> {
         // Supported; empty frames mean supported-but-unavailable, never

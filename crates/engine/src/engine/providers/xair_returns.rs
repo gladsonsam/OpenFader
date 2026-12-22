@@ -113,6 +113,7 @@ pub(crate) fn planes(driver: &XAirDriver) -> Vec<RoutingPlaneCaps> {
                     count: options.len(),
                     options,
                     mode: selector.mode,
+                    unavailable: Vec::new(),
                 }],
             });
         }
@@ -120,6 +121,7 @@ pub(crate) fn planes(driver: &XAirDriver) -> Vec<RoutingPlaneCaps> {
             key: plane,
             label: selector.label.into(),
             destinations,
+            unavailable: None,
         });
     }
     planes

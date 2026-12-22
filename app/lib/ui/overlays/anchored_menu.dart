@@ -15,13 +15,33 @@ Future<T?> showAnchoredMenu<T>(
   final overlay = Overlay.of(anchor).context.findRenderObject() as RenderBox?;
   if (box == null || overlay == null || !box.attached) return null;
   final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+  // Beside the control rather than over it: above it when there is more room
+  // there, and scrolling when neither side has enough.
+  const edge = AppDesign.spaceSm;
+  final safe = MediaQuery.paddingOf(Overlay.of(anchor).context);
+  final bottom = origin.dy + box.size.height;
+  final below = overlay.size.height - safe.bottom - bottom - edge;
+  final above = origin.dy - safe.top - edge;
+  final wanted =
+      items.fold<double>(0, (sum, item) => sum + item.height) +
+      2 * AppDesign.spaceSm;
+  final up = wanted > below && above > below;
+  final room = up ? above : below;
+  final beside = room >= AppDesign.touchTarget * 3;
   return showMenu<T>(
     popUpAnimationStyle: AnimationStyle.noAnimation,
     context: anchor,
     color: ConsolePalette.of(anchor).panel,
-    constraints: AppDesign.menuConstraints,
+    constraints: beside
+        ? AppDesign.menuConstraints.copyWith(maxHeight: room)
+        : AppDesign.menuConstraints,
     position: RelativeRect.fromRect(
-      Rect.fromLTWH(origin.dx, origin.dy + box.size.height, box.size.width, 0),
+      Rect.fromLTWH(
+        origin.dx,
+        beside && up ? origin.dy - math.min(wanted, above) : bottom,
+        box.size.width,
+        0,
+      ),
       Offset.zero & overlay.size,
     ),
     items: items,

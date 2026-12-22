@@ -68,6 +68,9 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       engine.routingCaps['supported'] == true && _planes.isNotEmpty;
 
   @override
+  String? get unavailableReason => _plane?['unavailable'] as String?;
+
+  @override
   bool get isModeSelector {
     final groups = _destinations.expand(_sourceGroups);
     return groups.isNotEmpty && groups.every((g) => g['mode'] == true);
@@ -350,7 +353,11 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
       final group = descriptor['key'] as String;
       final count = descriptor['count'] as int;
       final options = _list(descriptor['options']);
+      final missing = _list(descriptor['unavailable']);
       for (var i = 1; i <= count; i++) {
+        final selected = current?['group'] == group && current?['index'] == i;
+        // This mixer has no such connector. Show it only while it is selected.
+        if (missing.contains(i) && !selected) continue;
         if (mode &&
             (i > options.length ||
                 options[i - 1] is! String ||
@@ -364,7 +371,7 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
           index: i,
           mode: mode,
           operationKey: identity,
-          current: current?['group'] == group && current?['index'] == i,
+          current: selected,
         ));
       }
     }

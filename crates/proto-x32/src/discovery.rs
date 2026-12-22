@@ -1,5 +1,5 @@
 //! Stateless X32/M32 discovery over UDP 10023.
-use crate::{addrs, X32Driver};
+use crate::{addrs, models, X32Driver};
 use openfader_transport::discovery::{DiscoveredDevice, ProbeSpec};
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ impl X32Driver {
         let mut rows = openfader_transport::discovery::probe_addr(&X32_PROBE, ip, budget)
             .await
             .ok()?;
-        rows.retain(|d| addrs::is_x32_model(&d.model));
+        rows.retain(|d| models::facts(&d.model).is_some());
         rows.into_iter().next()
     }
 
@@ -26,11 +26,11 @@ impl X32Driver {
             .await
             .unwrap_or_default();
         rows.into_iter()
-            .filter(|d| addrs::is_x32_model(&d.model))
+            .filter(|d| models::facts(&d.model).is_some())
             .collect()
     }
 
     pub fn discovered_name(device: &DiscoveredDevice) -> String {
-        format!("{} {}", addrs::brand(&device.model), device.model)
+        models::display_name(&device.model)
     }
 }

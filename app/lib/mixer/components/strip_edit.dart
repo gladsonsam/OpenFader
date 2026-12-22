@@ -1,10 +1,14 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/haptics.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
+import '../custom_buttons.dart';
 import '../strip_layout.dart';
 import 'layout_gestures.dart';
 import 'strip.dart';
@@ -116,14 +120,22 @@ class StripEditOverlay extends StatelessWidget {
     final before = layout.adjustment(row);
     final top = math.min(most, rect.height + room);
     var value = before;
+    var snapped = (rect.height - automatic).abs() < AppDesign.spaceXs;
     return LayoutDrag(
       move: (now) {
         final by = (now.dy - at.dy) / gestures.zoom * (above ? 1 : -1);
-        final height = (rect.height + by).clamp(least, math.max(least, top));
+        final wanted = rect.height + by;
+        final height = wanted.clamp(least, math.max(least, top));
+        gestures.stopAt(
+          (wanted - height).abs() < 1 ? null : (kind: _kind, row: row),
+        );
         final span = height < automatic ? automatic - least : most - automatic;
         var share = span <= 0 ? 0.0 : (height - automatic) / span;
         // The automatic height is easy to hit again.
-        if ((height - automatic).abs() < AppDesign.spaceXs) share = 0;
+        final snap = (height - automatic).abs() < AppDesign.spaceXs;
+        if (snap) share = 0;
+        if (snap && !snapped) hapticTick();
+        snapped = snap;
         final next = by.abs() < 1
             ? before
             : ((share + fader) / _sizeStep).round() * _sizeStep;
@@ -171,6 +183,11 @@ class StripEditOverlay extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
+                    if (row == StripElement.buttons)
+                      tool('Change button', Icons.ads_click, () {
+                        Navigator.pop(context);
+                        _edit.point(_buttonPlace);
+                      }),
                     if (!row.mandatory)
                       tool(
                         'Hide ${_label(row)}',
@@ -218,8 +235,21 @@ class StripEditOverlay extends StatelessWidget {
               );
             },
           ),
-          width: AppDesign.touchTarget * 5 + AppDesign.spaceLg,
+          width:
+              AppDesign.touchTarget * (row == StripElement.buttons ? 6 : 5) +
+              AppDesign.spaceLg,
         );
+
+  ButtonPlace get _buttonPlace => (sidebar: false, strip: channel.key);
+
+  /// An empty place for a button is there to put one in.
+  void _tap(BuildContext anchor, StripElement row) {
+    if (row == StripElement.buttons && _edit.buttonsAt(_buttonPlace).isEmpty) {
+      if (!gestures.dragging) _edit.point(_buttonPlace);
+      return;
+    }
+    unawaited(_tools(anchor, row));
+  }
 
   Future<void> _channelTools(BuildContext anchor) async => gestures.dragging
       ? null
@@ -331,6 +361,8 @@ class StripEditOverlay extends StatelessWidget {
             height: AppDesign.touchTarget * 2,
             child: _Grip(
               label: 'Strip width',
+              stop: gestures.stop,
+              stopped: (kind: null, row: null),
               cursor: SystemMouseCursors.resizeColumn,
               alignment: leftEdge
                   ? Alignment.centerLeft
@@ -376,6 +408,8 @@ class StripEditOverlay extends StatelessWidget {
       height: inner + outer,
       child: _Grip(
         label: '${_label(row)} height',
+        stop: gestures.stop,
+        stopped: (kind: _kind, row: row),
         cursor: SystemMouseCursors.resizeRow,
         // On the edge itself, wherever that is in the target.
         alignment: Alignment(
@@ -439,7 +473,7 @@ class StripEditOverlay extends StatelessWidget {
               ),
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: () => _tools(anchor, row),
+                onTap: () => _tap(anchor, row),
                 child: _face(palette, row),
               ),
             ),
@@ -484,18 +518,23 @@ class StripEditOverlay extends StatelessWidget {
   }
 }
 
-/// An edge to drag. Taps go to what is below it.
+/// An edge to drag. Taps go to what is below it. It runs along the whole edge
+/// while it is held and cannot go further.
 class _Grip extends StatelessWidget {
   final String label;
   final MouseCursor cursor;
   final Alignment alignment;
   final bool flat;
+  final ValueListenable<LayoutStop?> stop;
+  final LayoutStop stopped;
   final ValueChanged<PointerDownEvent> onPress;
   const _Grip({
     required this.label,
     required this.cursor,
     required this.alignment,
     this.flat = false,
+    required this.stop,
+    required this.stopped,
     required this.onPress,
   });
 
@@ -512,15 +551,28 @@ class _Grip extends StatelessWidget {
           label: label,
           child: Align(
             alignment: alignment,
-            child: Container(
-              width: flat ? AppDesign.spaceXl : AppDesign.spaceXs,
-              height: flat ? AppDesign.keyEdgeBand : AppDesign.touchTarget,
-              margin: flat
-                  ? null
-                  : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-              decoration: BoxDecoration(
-                color: ConsolePalette.of(context).mutedText,
-                borderRadius: AppDesign.radius,
+            child: ValueListenableBuilder(
+              valueListenable: stop,
+              builder: (context, at, _) => Container(
+                width: at == stopped && flat
+                    ? double.infinity
+                    : flat
+                    ? AppDesign.spaceXl
+                    : AppDesign.spaceXs,
+                height: at == stopped && !flat
+                    ? double.infinity
+                    : flat
+                    ? AppDesign.keyEdgeBand
+                    : AppDesign.touchTarget,
+                margin: flat
+                    ? null
+                    : const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+                decoration: BoxDecoration(
+                  color: at == stopped
+                      ? ConsolePalette.of(context).text
+                      : ConsolePalette.of(context).mutedText,
+                  borderRadius: AppDesign.radius,
+                ),
               ),
             ),
           ),

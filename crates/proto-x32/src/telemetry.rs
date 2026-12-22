@@ -149,7 +149,7 @@ impl Telemetry {
 /// Mirrors `telemetry_output_snapshot` exactly: bus/mtx/main families
 /// (documented strip order, direct mapping) then the physical outputs
 /// from `/meters/4` (structural order, correlation pending → inferred).
-pub(crate) fn output_targets() -> Vec<String> {
+pub(crate) fn output_targets(model: &crate::models::ModelFacts) -> Vec<String> {
     let mut out = Vec::with_capacity(60);
     for n in 1..=16 {
         out.push(format!("bus/{n:02}"));
@@ -165,8 +165,10 @@ pub(crate) fn output_targets() -> Vec<String> {
     for n in 1..=16 {
         out.push(format!("p16/{n:02}"));
     }
-    for n in 1..=2 {
-        out.push(format!("aes/{n:02}"));
+    if model.has_aes_output() {
+        for n in 1..=2 {
+            out.push(format!("aes/{n:02}"));
+        }
     }
     for n in 1..=2 {
         out.push(format!("monitor/{n:02}"));
@@ -489,6 +491,7 @@ impl X32Driver {
     /// physical-out/P16/AES/monitor frames carry `/meters/4` levels
     /// (structural order, correlation pending → inferred, no GR).
     pub(crate) fn telemetry_output_snapshot(&self) -> OutputMeterSnapshot {
+        let model = self.model_facts();
         let gen = self.telemetry.current();
         let mut snap = OutputMeterSnapshot {
             generation: gen,
@@ -569,8 +572,10 @@ impl X32Driver {
             for i in 0..16 {
                 push(&mut snap, format!("p16/{:02}", i + 1), v[56 + i]);
             }
-            for i in 0..2 {
-                push(&mut snap, format!("aes/{:02}", i + 1), v[78 + i]);
+            if model.has_aes_output() {
+                for i in 0..2 {
+                    push(&mut snap, format!("aes/{:02}", i + 1), v[78 + i]);
+                }
             }
             for i in 0..2 {
                 push(&mut snap, format!("monitor/{:02}", i + 1), v[80 + i]);

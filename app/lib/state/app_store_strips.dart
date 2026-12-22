@@ -1524,14 +1524,18 @@ mixin _AppStoreStrips on _AppStoreContext {
           key: entry.key,
           label: entry.key.startsWith('ch')
               ? 'Ch ${entry.value.$1 + 1}–${entry.value.$2}'
-              : engine.topology.firstWhere(
+              : (engine.topology.firstWhere(
                       (f) =>
                           (f['first'] as num).toInt() <= entry.value.$1 &&
                           (f['first'] as num).toInt() +
                                   (f['count'] as num).toInt() >
                               entry.value.$1,
                     )['label']
-                    as String,
+                    as String)
+                    .replaceAllMapped(
+                      RegExp(r'(\d)-(\d)'),
+                      (m) => '${m[1]}–${m[2]}',
+                    ),
           color: const ConsolePalette().accent,
           text: const ConsolePalette().onAccent,
         ),

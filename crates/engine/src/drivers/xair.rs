@@ -570,7 +570,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         let mut planes: Vec<_> = self.input_selectors().into_iter().map(|selector| {
             let plane = format!("input/{}", selector.target);
             let groups: Vec<_> = selector.groups.into_iter().map(|g| RoutingGroupCaps {
-                key: g.key.into(), label: g.label.into(), count: g.count, options: g.options, mode: selector.mode,
+                key: g.key.into(), label: g.label.into(), count: g.count, options: g.options, mode: selector.mode, unavailable: Vec::new(),
             }).collect();
             let destinations = (0..openfader_proto_xair::addrs::INPUT_CHANNELS).map(|strip| {
                 let key = format!("ch/{:02}", strip + 1);
@@ -580,7 +580,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     clearable: selector.clearable, source_groups: groups.clone(),
                 }
             }).collect();
-            RoutingPlaneCaps { key: plane, label: selector.label.into(), destinations }
+            RoutingPlaneCaps { key: plane, label: selector.label.into(), destinations, unavailable: None }
         }).collect();
         planes.extend(xair_returns::planes(self));
         planes.extend(crate::engine::providers::xair_routes::outputs(self));

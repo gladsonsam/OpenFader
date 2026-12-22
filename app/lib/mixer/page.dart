@@ -7,7 +7,10 @@ import '../ui/console.dart';
 
 import 'package:flutter/services.dart';
 
+import 'components/custom_button.dart';
 import 'controller.dart';
+import 'custom_buttons.dart';
+import 'strip_layout.dart';
 import 'design.dart';
 import 'geometry.dart';
 import 'mixer_layers.dart';
@@ -17,7 +20,6 @@ import 'components/banks.dart';
 import 'components/bar_keys.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
-import 'components/nameplate.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
@@ -148,7 +150,13 @@ class _MixerPageState extends State<MixerPage> {
   void _resize(_StripGrid grid, double width, {double? slot, double? left}) {
     final zoom = _gestures.zoom;
     final now = (grid.width / zoom).round();
-    final next = (width / zoom).clamp(grid.least, grid.most).round();
+    final asked = width / zoom;
+    final next = asked.clamp(grid.least, grid.most).round();
+    _gestures.stopAt(
+      asked < grid.least - 1 || asked > grid.most + 1
+          ? (kind: null, row: null)
+          : null,
+    );
     widget.controller.edit.attempt(
       next == now ? null : () => widget.controller.edit.setWidth(next),
     );
@@ -652,11 +660,29 @@ class _MixerPageState extends State<MixerPage> {
               final pageChannels = widget.personalMix
                   ? controller.personalChannels
                   : controller.channels;
-              final railWidth = sideRail
-                  ? MixerGeometry.mixerRailWidth(constraints.maxWidth)
-                  : 0.0;
               final layout = controller.surface;
               final page = controller.activeLayer;
+              final pointing = editing && controller.edit.pointing;
+              // Without a sidebar its buttons are here as well.
+              final buttons = <PlacedButton>[
+                if (!widget.personalMix) ...[
+                  for (final button in page.buttons[pageButtons] ?? const [])
+                    (place: pagePlace, button: button),
+                  if (!sideRail)
+                    for (final button in layout.buttons)
+                      (place: sidebarPlace, button: button),
+                ],
+              ];
+              // Height is what a phone on its side has least of.
+              final column = buttons.isNotEmpty && widget.sideToolbar != null;
+              final buttonRow = buttons.isNotEmpty && !column
+                  ? CustomButtonMetrics.rowHeight
+                  : 0.0;
+              final barWidth = sideRail
+                  ? MixerGeometry.mixerRailWidth(constraints.maxWidth)
+                  : 0.0;
+              final railWidth =
+                  barWidth + (column ? CustomButtonMetrics.columnWidth : 0);
               final density = widget.personalMix
                   ? MixerLayer.defaultStripsPerPage
                   : page.stripsPerPage;
@@ -695,20 +721,22 @@ class _MixerPageState extends State<MixerPage> {
               // The edit panel takes the place of the sidebar. A narrow
               // window has it over the lower part of the strips instead.
               // Until it is opened, an edit leaves everything in place.
-              final panel = editing && controller.edit.tab != null;
+              final panel = editing && !pointing && controller.edit.tab != null;
               final sidePanel =
                   panel &&
                   (constraints.maxWidth >= AppDesign.compactToolbarBreakpoint ||
                       widget.sideToolbar != null);
               final bottomInset = MediaQuery.paddingOf(context).bottom;
-              final bodyHeight = constraints.maxHeight - bottomInset;
+              final bodyHeight =
+                  constraints.maxHeight - bottomInset - buttonRow;
               _gestures.zoom = !panel || sidePanel
                   ? 1
                   : 1 -
                         LayoutPanelMetrics.tabsHeight / bodyHeight -
                         LayoutPanelMetrics.coverage;
               final sideWidth = sidePanel
-                  ? LayoutPanelMetrics.width
+                  ? LayoutPanelMetrics.width +
+                        (widget.sideToolbar == null ? 0 : barWidth)
                   : railWidth;
               // Reserve a scrollable channel and the master before pinning.
               // Extra pins stay in the list when this window is narrow.
@@ -791,38 +819,55 @@ class _MixerPageState extends State<MixerPage> {
                           : StripEdit(
                               gestures: _gestures,
                               overlay:
-                                  (rows, {required room, required scrolls}) =>
-                                      StripEditOverlay(
-                                        controller: controller,
-                                        gestures: _gestures,
-                                        channel: ch,
-                                        rows: rows,
-                                        room: room,
-                                        scrolls: scrolls,
-                                        index: index,
-                                        order: order,
-                                        leftEdge:
-                                            ch.master && !layout.masterLeft,
-                                        onLift: (at) => ch.master
-                                            ? _carryMain(ch, at)
-                                            : index == null
-                                            ? _carryPin(ch, at)
-                                            : _carryChannel(
-                                                ch,
-                                                at,
-                                                fromPanel: false,
-                                              ),
-                                        onWidth: (at) => _dragWidth(
-                                          at,
-                                          ch.master
-                                              ? null
-                                              : index != null
-                                              ? _grid.before + index
-                                              : _grid.before -
-                                                    pinned.length +
-                                                    _grid.pins.indexOf(ch.key),
-                                        ),
+                                  (
+                                    rows, {
+                                    required room,
+                                    required scrolls,
+                                  }) => pointing
+                                  ? StripPointOverlay(
+                                      controller: controller,
+                                      channel: ch,
+                                      keys: {
+                                        ButtonKind.mute:
+                                            ?rows[StripElement.mute]?.rect,
+                                        if (controller.edit.hasRow(
+                                          ch,
+                                          StripElement.solo,
+                                        ))
+                                          ButtonKind.solo:
+                                              ?rows[StripElement.solo]?.rect,
+                                      },
+                                    )
+                                  : StripEditOverlay(
+                                      controller: controller,
+                                      gestures: _gestures,
+                                      channel: ch,
+                                      rows: rows,
+                                      room: room,
+                                      scrolls: scrolls,
+                                      index: index,
+                                      order: order,
+                                      leftEdge: ch.master && !layout.masterLeft,
+                                      onLift: (at) => ch.master
+                                          ? _carryMain(ch, at)
+                                          : index == null
+                                          ? _carryPin(ch, at)
+                                          : _carryChannel(
+                                              ch,
+                                              at,
+                                              fromPanel: false,
+                                            ),
+                                      onWidth: (at) => _dragWidth(
+                                        at,
+                                        ch.master
+                                            ? null
+                                            : index != null
+                                            ? _grid.before + index
+                                            : _grid.before -
+                                                  pinned.length +
+                                                  _grid.pins.indexOf(ch.key),
                                       ),
+                                    ),
                             ),
                       personalMixValid: widget.personalMix
                           ? widget.personalMixValid
@@ -902,22 +947,37 @@ class _MixerPageState extends State<MixerPage> {
                   : _carryChannel(channel, at, fromPanel: true);
               Widget rail() => SizedBox(
                 key: const ValueKey('mixer-sidebar'),
-                width: sideWidth,
+                width: sidePanel ? sideWidth : barWidth,
                 child: sidePanel
                     ? LayoutPanel(
                         key: _panel,
                         controller: controller,
                         gestures: _gestures,
                         onCarry: carry,
+                        unavailable: _bar.unavailable,
                         toolbar: widget.sideToolbar,
+                        toolbarWidth: barWidth,
+                        toolbarLeft: layout.railLeft,
                       )
                     : MixerRail(
                         controller: controller,
                         actions: _bar,
-                        locked: editing,
+                        locked:
+                            editing &&
+                            (!pointing || controller.edit.pointsAtStrip),
+                        onPick: pointing ? controller.edit.choose : null,
                         toolbar: widget.sideToolbar,
                       ),
               );
+              Widget buttonStrip(Axis axis) => IgnorePointer(
+                ignoring: pointing,
+                child: CustomButtonStrip(
+                  controller: controller,
+                  buttons: buttons,
+                  axis: axis,
+                ),
+              );
+              final showColumn = column && !sidePanel;
               final showSide = sidePanel || sideRail;
               final besideArranged = sidePanel || widget.sideToolbar != null;
 
@@ -1019,6 +1079,7 @@ class _MixerPageState extends State<MixerPage> {
                             controller: controller,
                             gestures: _gestures,
                             onCarry: carry,
+                            unavailable: _bar.unavailable,
                             overlay: true,
                             height: bodyHeight * LayoutPanelMetrics.coverage,
                           ),
@@ -1057,6 +1118,7 @@ class _MixerPageState extends State<MixerPage> {
                                 constraints.maxWidth <
                                 AppDesign.compactToolbarBreakpoint,
                           ),
+                        if (buttonRow > 0) buttonStrip(Axis.horizontal),
                         if (arrangement != null && !editing)
                           _ArrangementBar(controller: controller),
                         Expanded(
@@ -1068,6 +1130,8 @@ class _MixerPageState extends State<MixerPage> {
                                     children: [
                                       if (besideArranged && layout.railLeft)
                                         rail(),
+                                      if (showColumn && layout.railLeft)
+                                        buttonStrip(Axis.vertical),
                                       Expanded(
                                         child: IgnorePointer(
                                           ignoring: editing,
@@ -1081,6 +1145,8 @@ class _MixerPageState extends State<MixerPage> {
                                           ),
                                         ),
                                       ),
+                                      if (showColumn && !layout.railLeft)
+                                        buttonStrip(Axis.vertical),
                                       if (besideArranged && !layout.railLeft)
                                         rail(),
                                     ],
@@ -1099,6 +1165,8 @@ class _MixerPageState extends State<MixerPage> {
                                         CrossAxisAlignment.stretch,
                                     children: [
                                       if (showSide && layout.railLeft) rail(),
+                                      if (showColumn && layout.railLeft)
+                                        buttonStrip(Axis.vertical),
                                       Expanded(
                                         child: Listener(
                                           key: _strips,
@@ -1154,22 +1222,20 @@ class _MixerPageState extends State<MixerPage> {
                                           ),
                                         ),
                                       ),
+                                      if (showColumn && !layout.railLeft)
+                                        buttonStrip(Axis.vertical),
                                       if (showSide && !layout.railLeft) rail(),
                                     ],
                                   ),
                           ),
                         ),
-                        // The system gesture area belongs to the selected mix.
-                        // Keep it outside the scrolling channel nameplates.
+                        // The system gesture area belongs to no channel.
                         if (bottomInset > 0)
                           SizedBox(
                             width: double.infinity,
                             height: bottomInset,
                             child: ColoredBox(
-                              color: mixerTapeColor(
-                                ConsolePalette.of(context),
-                                output,
-                              ),
+                              color: ConsolePalette.of(context).page,
                             ),
                           ),
                       ],

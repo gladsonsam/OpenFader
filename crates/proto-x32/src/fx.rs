@@ -102,9 +102,21 @@ impl X32Driver {
             (index as usize) < table.len(),
             "x32: FX type index out of range for slot {slot}"
         );
-        self.send(&Self::fx_type_addr(slot)?, rosc::OscType::Int(index as i32))
-            .await?;
-        let actual = self.read_int(&Self::fx_type_addr(slot)?).await?;
+        let session = self.session()?;
+        let _guard = self.writes.lock().await;
+        self.ensure_current(&session)?;
+        let wanted = i32::from(index);
+        let agrees = |reply: &rosc::OscMessage| {
+            crate::mapping::strict_int(reply).is_ok_and(|live| live == wanted)
+        };
+        let path = Self::fx_type_addr(slot)?;
+        let Some(reply) = self
+            .send_and_read(&session, &path, rosc::OscType::Int(wanted), &agrees)
+            .await?
+        else {
+            return Ok(());
+        };
+        let actual = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         ensure!(
             actual == index as i32,
             "x32: FX type readback did not match the requested write"
@@ -139,13 +151,6 @@ impl X32Driver {
         check_slot(slot)?;
         check_par(param)?;
         let addr = Self::fx_par_addr(slot, param)?;
-        self.send(&addr, arg).await?;
-        let live = self.get_fx_type_index(slot).await?;
-        ensure!(
-            live == expected_index,
-            "x32: FX {slot} type changed during recall (expected {code})"
-        );
-        let actual = self.read_fx_par_typed(slot, param, Some(live)).await?;
         let eps = match catalogue::param_info(code, param + 1)
             .and_then(|info| info.options)
             .map(|options| options.len())
@@ -154,6 +159,24 @@ impl X32Driver {
             // Continuous: no documented steps, float roundoff only.
             _ => crate::codec::WIRE_EPS,
         };
+        let agrees = |reply: &rosc::OscMessage| {
+            let read = reply.args.first().map(|arg| wire::decode_fx_par(code, param + 1, arg));
+            matches!(read, Some(Ok(live)) if (live - value).abs() <= eps)
+        };
+        {
+            let session = self.session()?;
+            let _guard = self.writes.lock().await;
+            self.ensure_current(&session)?;
+            if self.send_and_read(&session, &addr, arg, &agrees).await?.is_none() {
+                return Ok(value);
+            }
+        }
+        let live = self.get_fx_type_index(slot).await?;
+        ensure!(
+            live == expected_index,
+            "x32: FX {slot} type changed during recall (expected {code})"
+        );
+        let actual = self.read_fx_par_typed(slot, param, Some(live)).await?;
         ensure!(
             (actual - value).abs() <= eps,
             "x32: FX {slot}/{code}/par{:02} readback did not match requested value {value} (observed {actual}, tolerance {eps})",

@@ -18,6 +18,7 @@ enum StripPart {
   sends('Sends', row: StripElement.sends),
   pan('Pan', row: StripElement.pan),
   groups('Groups', row: StripElement.groups),
+  button('Button', row: StripElement.buttons),
   mute('Mute', row: StripElement.mute),
   solo('Solo', row: StripElement.solo),
   meter('Meter', row: StripElement.meter),
@@ -130,6 +131,11 @@ class StripPartPicture extends StatelessWidget {
           mark('D1', p.bus, p.inkOn(p.bus)),
           mark('M2', p.mute, p.onDanger),
         ],
+      ),
+      StripPart.button => Icon(
+        Icons.smart_button,
+        size: AppDesign.iconSize,
+        color: p.text,
       ),
       StripPart.mute => key('M', p.mute, p.onDanger),
       StripPart.solo => key('S', p.solo, p.onSolo),
@@ -330,6 +336,7 @@ class _StripPainter extends CustomPainter {
         case StripElement.source ||
             StripElement.automix ||
             StripElement.groups ||
+            StripElement.buttons ||
             StripElement.sends:
           box(rect, p.well);
           box(

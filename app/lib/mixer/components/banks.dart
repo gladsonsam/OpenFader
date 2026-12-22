@@ -273,15 +273,16 @@ Future<void> mixerSoloAction(BuildContext context, MixerController controller,
     }
     return;
   }
-  await _reviewMixerAction(context, review);
+  await reviewMixerAction(context, review);
 }
 
-VoidCallback? _groupAction(BuildContext context, MixerMuteGroup state) {
+/// What a tap on a mute group does, with the question some mixers need first.
+VoidCallback? mixerGroupAction(BuildContext context, MixerMuteGroup state) {
   final review = state.review;
-  return review == null ? state.toggle : () => _reviewMixerAction(context, review);
+  return review == null ? state.toggle : () => reviewMixerAction(context, review);
 }
 
-Future<void> _reviewMixerAction(
+Future<void> reviewMixerAction(
     BuildContext context, MixerActionReview review) async {
   final approved = await showConsoleDialog<bool>(
     context,
@@ -309,7 +310,7 @@ Widget _sheetGroup(BuildContext context, MixerController controller, int g) {
         : state.reason,
     activeColor: ConsolePalette.of(context).mute,
     activeForeground: ConsolePalette.of(context).onDanger,
-    onPressed: _groupAction(context, state),
+    onPressed: mixerGroupAction(context, state),
   );
 }
 

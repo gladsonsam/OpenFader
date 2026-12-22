@@ -182,9 +182,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         );
       case 'recall':
         await _confirm(
-            title: 'Recall $target?',
-            body: 'Can change live levels, routing and locked strips.',
-            label: 'Recall once',
+            title: recallTitle(target),
+            body: recallDetail,
+            label: recallLabel,
             action: () => entry == null
                 ? store.recallShow(name)
                 : store.recall(entry.number));

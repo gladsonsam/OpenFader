@@ -258,8 +258,28 @@ mixin _AppStoreMeters on _AppStoreContext {
   @override
   bool get demo => _demo;
 
+  int _measuredStrips = 0;
+
+  /// Some mixers send no level for a DCA, which has no signal of its own.
+  bool _measured(int index, Strip strip) =>
+      index < _measuredStrips ||
+      _measuredStrips == 0 ||
+      engine.outputMeterTargets.contains(strip.key) ||
+      !engine.topology.any(
+        (family) =>
+            family['kind'] == 'dca' &&
+            strip.ch >= (family['first'] as num) &&
+            strip.ch < (family['first'] as num) + (family['count'] as num),
+      );
+
   @override
   List<BridgeGroup> get groups {
+    final measured = engine.meters.length;
+    // Without a stream for a moment the page stays as it is.
+    if (measured != 0 && measured != _measuredStrips) {
+      _measuredStrips = measured;
+      _groupsCache = null;
+    }
     final cached = _groupsCache;
     if (cached != null) return cached;
     BridgeLadder ladder(Strip strip) {
@@ -286,8 +306,8 @@ mixin _AppStoreMeters on _AppStoreContext {
               key: 'in',
               title: 'Channels',
               ladders: [
-                for (final s in engine.strips)
-                  if (engine.hasConnector(s.ch)) ladder(s),
+                for (final (i, s) in engine.strips.indexed)
+                  if (engine.hasConnector(s.ch) && _measured(i, s)) ladder(s),
               ],
             ),
           ]);

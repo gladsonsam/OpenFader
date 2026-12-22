@@ -84,6 +84,9 @@ impl Engine {
                             && usize::from(source.index) <= g.count),
                     "Duplicate destination or unavailable source"
                 );
+                if row.expected != format!("{} {}", source.group, source.index) {
+                    d.check_source(&source.group, source.index)?;
+                }
                 if d.output {
                     policy.allow_master()?;
                 } else {

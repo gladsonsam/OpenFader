@@ -1,5 +1,6 @@
 //! X32/M32 capability projection into the shared engine contracts.
 use super::*;
+use openfader_proto_x32::routing as x32_routing;
 
 impl_dyn_driver!(openfader_proto_x32::X32Driver {
     // ---- Identity and connection ----
@@ -22,11 +23,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn is_hardware(&self) -> bool { true }
     fn probe_table(&self) -> Option<&'static str> { Some("x32") }
     fn claims_device(&self, id: &str, model: &str) -> bool {
-        let m = model.to_lowercase();
-        id.starts_with("x32-") || m.contains("x32") || openfader_proto_x32::addrs::is_x32_model(model)
+        id.starts_with("x32-") || openfader_proto_x32::models::facts(model).is_some()
     }
     fn display_name(&self, model: &str) -> String {
-        format!("{} {model}", openfader_proto_x32::addrs::brand(model))
+        openfader_proto_x32::models::display_name(model)
     }
     fn dial_addr(&self, ip: &str) -> String {
         openfader_transport::session::dial_addr_with_port(ip, openfader_proto_x32::addrs::PORT)
@@ -173,9 +173,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn routing_control(&self, _target: &str) -> &str { "source" }
     fn output_destination_ids(&self) -> Vec<String> {
-        // Every output exists on every model this driver serves.
-        static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-        IDS.get_or_init(|| crate::drivers::routing::output_ids(DynDriver::routing_planes(self))).clone()
+        openfader_proto_x32::routing::all_route_ids(self.model_facts())
     }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
@@ -188,6 +186,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 count: g.count,
                 options: Vec::new(),
                 mode: false,
+                unavailable: Vec::new(),
             })
             .collect();
         let topo = MixerDriver::topology(self);
@@ -217,6 +216,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             key: "input".into(),
             label: "Input source".into(),
             destinations,
+            unavailable: None,
         }];
         // FX insert-source selectors (slots 1..4 × L/R = 8 routes):
         // canonical 1-based `Source {n}` identities (native `0` =
@@ -227,6 +227,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         planes.push(RoutingPlaneCaps {
             key: "fx/source".into(),
             label: "FX source".into(),
+            unavailable: None,
             destinations: openfader_proto_x32::routing::fx_source_ids()
                 .into_iter()
                 .map(|id| {
@@ -256,6 +257,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                                 .map(|s| s.to_string())
                                 .collect(),
                             mode: false,
+                            unavailable: Vec::new(),
                         }],
                     }
                 })
@@ -265,6 +267,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             planes.push(RoutingPlaneCaps {
                 key: bank.key.into(),
                 label: bank.label.into(),
+                unavailable: None,
                 destinations: bank
                     .destinations
                     .iter()
@@ -283,6 +286,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                             count: dest.options.len(),
                             options: dest.options.iter().map(|s| s.trim().to_string()).collect(),
                             mode: dest.source_group() == "Mode",
+                            unavailable: Vec::new(),
                         }],
                     })
                     .collect(),
@@ -291,6 +295,17 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         planes.extend(crate::drivers::routing::output_planes(
             openfader_proto_x32::routing::planes(),
         ));
+        // Every model answers every route. Leave out the connectors this one
+        // does not have.
+        let model = self.model_facts();
+        for plane in &mut planes {
+            plane.unavailable = model.plane_unavailable(&plane.key).map(Into::into);
+            plane.destinations.retain(|d| x32_routing::destination_fits(model, &d.id));
+            for group in plane.destinations.iter_mut().filter(|d| d.output).flat_map(|d| &mut d.source_groups) {
+                group.unavailable = x32_routing::missing_sources(model, &group.key, &group.options);
+            }
+        }
+        planes.retain(|plane| plane.unavailable.is_some() || !plane.destinations.is_empty());
         planes
     }
     fn routing_targets(&self) -> Vec<RoutingTarget> {
@@ -388,6 +403,13 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         if self.get_fx_type_index(slot).await? != index {
             self.set_fx_type_index(slot, index).await?;
         }
+        // Every write takes several reads, so leave out what is already right.
+        let reads = values
+            .iter()
+            .map(|(param, ..)| self.read_fx_par_typed(slot, *param, Some(index)));
+        let live = futures::future::join_all(reads).await;
+        let mut live = live.into_iter();
+        values.retain(|(_, value, _)| !matches!(live.next(), Some(Ok(now)) if now == *value));
         let total = values.len();
         for (applied, (param, value, arg)) in values.into_iter().enumerate() {
             if let Err(error) = self
@@ -520,6 +542,25 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             Ok(true)
         }
     }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::x32_scene_fit::fit(self, DynDriver::name(self), scene, scope, topo).await
+    }
+    fn scene_route_feeds_preamp(&self, target: &str) -> bool {
+        target.is_empty() || x32_routing::feeds_channels(target)
+    }
+    fn scene_reads_first(&self) -> bool { true }
+    async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        self.read_scene_link_state().await.map(Some)
+    }
+    async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        openfader_proto_x32::X32Driver::log_scene_writes(self, on).await
+    }
+    fn scene_links_moved(&self) -> bool { openfader_proto_x32::X32Driver::scene_links_moved(self) }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
         if param == "source" { return Some("source"); }
         if param == "x32:mono_assign" || param == "x32:mono_level" { return Some("sends_main"); }

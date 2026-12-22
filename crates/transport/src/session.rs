@@ -40,8 +40,12 @@ const RETRY_DRAIN: Duration = Duration::from_millis(60);
 /// No reply is slower than this.
 const RETRY_LATE: Duration = Duration::from_millis(2000);
 
-/// Reads in flight at once on a session that repeats them.
-const QUERY_WINDOW: usize = 16;
+/// Reads in flight at once on a session that repeats them. A long round trip
+/// allows more of them, so that the mixer gets the same number per second.
+const QUERY_WINDOW: usize = 64;
+const QUERY_WINDOW_NEAR: usize = 16;
+/// The round trip in microseconds from which on the whole window is open.
+const QUERY_WINDOW_FAR: u64 = 40_000;
 
 struct ReadRetry {
     enabled: AtomicBool,
@@ -55,6 +59,8 @@ struct ReadRetry {
     /// Addresses read more than once, and how long an unasked packet may
     /// still be the answer to one of those reads.
     late: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Optional addresses that this mixer has answered.
+    answered: std::sync::Mutex<HashSet<String>>,
 }
 
 /// Unconfirmed writes since `log_writes(true)`.
@@ -64,12 +70,18 @@ struct WriteLog {
     /// When each address was last written, and what the mixer reported for
     /// it afterwards without being asked. That is somebody else's change.
     after: HashMap<String, (std::time::Instant, Option<Vec<OscType>>)>,
+    /// Settings that must keep these values, and whether one did not.
+    watched: HashMap<String, Vec<OscType>>,
+    moved: bool,
 }
 
 impl WriteLog {
     fn reported(&mut self, at: std::time::Instant, msg: &OscMessage) {
         if msg.args.is_empty() {
             return;
+        }
+        if self.watched.get(&msg.addr).is_some_and(|v| *v != msg.args) {
+            self.moved = true;
         }
         if let Some((sent, value)) = self.after.get_mut(&msg.addr) {
             if at > *sent {
@@ -88,6 +100,7 @@ impl Default for ReadRetry {
             heard: AtomicU64::default(),
             draining: Default::default(),
             late: Default::default(),
+            answered: Default::default(),
         }
     }
 }
@@ -111,6 +124,13 @@ impl ReadRetry {
             .is_some_and(|until| *until > std::time::Instant::now())
     }
 
+    /// The part of the window that one read takes.
+    fn share(&self) -> u32 {
+        let most = (QUERY_WINDOW / QUERY_WINDOW_NEAR) as u64;
+        let trip = self.round_trip.load(Ordering::Relaxed).max(1);
+        (QUERY_WINDOW_FAR / trip).clamp(1, most) as u32
+    }
+
     fn interval(&self) -> Duration {
         match self.round_trip.load(Ordering::Relaxed) {
             0 => RETRY_FIRST,
@@ -119,16 +139,39 @@ impl ReadRetry {
     }
 }
 
-/// Query-lock shards: same-address queries always land on the same shard
-/// (serialized, protecting the single pending slot per address) while
-/// distinct addresses usually proceed concurrently.
-const QUERY_SHARDS: usize = 64;
+/// One lock per queried address. Same-address queries take turns, because the
+/// pending map holds one reply slot per address. Different addresses never wait
+/// for each other, so a read the desk does not answer costs only its own time.
+///
+/// A session that repeats lost reads shares its few reply slots between all of
+/// them. There, addresses take turns in lanes, so a health check does not queue
+/// behind every read of a fill.
+#[derive(Default)]
+struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
-fn query_shard(addr: &str) -> usize {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    addr.hash(&mut h);
-    (h.finish() % QUERY_SHARDS as u64) as usize
+impl QueryLocks {
+    /// Idle locks are dropped above this count.
+    const IDLE_LIMIT: usize = 256;
+    const LANES: u64 = 64;
+
+    async fn lock(&self, addr: &str, lanes: bool) -> tokio::sync::OwnedMutexGuard<()> {
+        use std::hash::{Hash, Hasher};
+        let key = if lanes {
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            addr.hash(&mut hash);
+            (hash.finish() % Self::LANES).to_string()
+        } else {
+            addr.to_string()
+        };
+        let lock = {
+            let mut locks = self.0.lock().unwrap();
+            if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
+                locks.retain(|_, lock| Arc::strong_count(lock) > 1);
+            }
+            locks.entry(key).or_default().clone()
+        };
+        lock.lock_owned().await
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -263,14 +306,7 @@ pub struct OscSession {
     silence: Arc<crate::edit::Silence>,
     written: Arc<std::sync::Mutex<Option<WriteLog>>>,
     pending: Arc<Mutex<HashMap<String, PendingQuery>>>,
-    /// Reply-slot guard, sharded by address hash (64 shards): queries to
-    /// the SAME address stay serialized (the pending map holds one slot
-    /// per address, so overlapping same-address queries would steal each
-    /// other's reply), while queries to different addresses fly
-    /// concurrently. A global lock capped all providers at ~1 query per
-    /// RTT; hydration of a full desk is thousands of reads, so sharding
-    /// is the throughput lever (rig: XR18 answers ~1600 q/s burst).
-    query_shards: Vec<Mutex<()>>,
+    query_locks: QueryLocks,
     meter_tx: broadcast::Sender<MeterFrame>,
     /// Desk-originated traffic: every non-meter message that matches no
     /// outstanding query (change broadcasts to all `/xremote` subscribers,
@@ -452,7 +488,7 @@ impl OscSession {
             retry,
             written,
             pending,
-            query_shards: (0..QUERY_SHARDS).map(|_| Mutex::new(())).collect(),
+            query_locks: QueryLocks::default(),
             meter_tx,
             update_tx,
             update_observer,
@@ -502,6 +538,18 @@ impl OscSession {
     /// Start a new log of unconfirmed writes, or drop it.
     pub fn log_writes(&self, on: bool) {
         *self.written.lock().unwrap() = on.then(WriteLog::default);
+    }
+
+    /// Notice when somebody changes one of these settings while writes are
+    /// logged, even if it changes back.
+    pub fn watch_settings(&self, settings: HashMap<String, Vec<OscType>>) {
+        if let Some(log) = self.written.lock().unwrap().as_mut() {
+            log.watched = settings;
+        }
+    }
+
+    pub fn watched_setting_moved(&self) -> bool {
+        self.written.lock().unwrap().as_ref().is_some_and(|log| log.moved)
     }
 
     pub fn logging_writes(&self) -> bool {
@@ -599,7 +647,7 @@ impl OscSession {
     }
 
     /// Send a no-arg query and await the mixer's reply to the same address.
-    /// Same-address queries serialize on their shard so they never steal
+    /// Same-address queries take turns so they never steal
     /// each other's reply; distinct addresses run concurrently.
     pub async fn query(&self, addr: &str) -> anyhow::Result<OscMessage> {
         self.query_timeout(addr, DEFAULT_QUERY_TIMEOUT).await
@@ -608,6 +656,25 @@ impl OscSession {
     pub async fn query_timeout(&self, addr: &str, timeout: Duration) -> anyhow::Result<OscMessage> {
         self.query_with_args_timeout(addr, vec![], timeout, |_| true)
             .await
+    }
+
+    /// A read that some mixers never answer. It is repeated only when this
+    /// mixer has answered it before, so a missing address costs no more than
+    /// its own timeout.
+    pub async fn query_optional_timeout(
+        &self,
+        addr: &str,
+        timeout: Duration,
+    ) -> anyhow::Result<OscMessage> {
+        let any = ReplyPredicate::Shape(|_| true);
+        let known = self.retry.answered.lock().unwrap().contains(addr);
+        let (_, message) = self
+            .query_received(addr, vec![], timeout, any, known)
+            .await?;
+        if !known {
+            self.retry.answered.lock().unwrap().insert(addr.to_string());
+        }
+        Ok(message)
     }
 
     /// Query through interleaved same-address notifications using a wire-value
@@ -662,8 +729,8 @@ impl OscSession {
     /// Query a mixer-specific OSC operation and accept only its reply shape.
     /// For example, WING node definitions and values share addresses but use
     /// different payload types. Unmatched traffic stays on the update plane.
-    /// Same-address queries serialize on their shard (one pending reply
-    /// slot per address); distinct addresses proceed concurrently.
+    /// Same-address queries take turns (one pending reply slot per
+    /// address); distinct addresses proceed concurrently.
     /// Encoding/send errors remove the pending reply slot.
     pub async fn query_with_args_timeout(
         &self,
@@ -686,7 +753,7 @@ impl OscSession {
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         crate::edit::read(
             &self.silence,
-            self.query_received(addr, args, timeout, accepts),
+            self.query_received(addr, args, timeout, accepts, true),
         )
         .await
     }
@@ -697,17 +764,19 @@ impl OscSession {
         args: Vec<OscType>,
         timeout: Duration,
         accepts: ReplyPredicate,
+        repeat: bool,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
-        let read = args.is_empty() && self.retry.enabled.load(Ordering::Relaxed);
+        let repeats = self.retry.enabled.load(Ordering::Relaxed);
+        let read = args.is_empty() && repeats && repeat;
         let bytes = osc::encode_message(addr, args)?;
-        let _guard = self.query_shards[query_shard(addr)].lock().await;
+        let _guard = self.query_locks.lock(addr, repeats).await;
         // A new read must not take the second reply to an older one.
         let due = self.retry.draining.lock().unwrap().remove(addr);
         if let Some(due) = due {
             tokio::time::sleep_until(due.into()).await;
         }
         let _slot = match read {
-            true => Some(self.retry.window.acquire().await?),
+            true => Some(self.retry.window.acquire_many(self.retry.share()).await?),
             false => None,
         };
         let (tx, rx) = oneshot::channel();

@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'custom_buttons.dart';
 import 'strip_layout.dart';
 
 /// Keys for the toolbar and the sidebar. All but [tools] are also in Tools, so
@@ -80,6 +81,9 @@ class SurfaceLayout {
 
   /// Keys at the end of the toolbar and at the foot of the sidebar.
   final List<BarItem> toolbar, sidebar;
+
+  /// Buttons in the sidebar, on every page.
+  final List<CustomButton> buttons;
   static const defaultToolbar = [
     BarItem.effects,
     BarItem.settings,
@@ -103,6 +107,7 @@ class SurfaceLayout {
     this.masterLeft = false,
     this.toolbar = defaultToolbar,
     this.sidebar = defaultSidebar,
+    this.buttons = const [],
   });
 
   SurfaceLayout copyWith({
@@ -116,6 +121,7 @@ class SurfaceLayout {
     bool? masterLeft,
     List<BarItem>? toolbar,
     List<BarItem>? sidebar,
+    List<CustomButton>? buttons,
   }) => SurfaceLayout(
     width: width ?? this.width,
     pins: pins ?? this.pins,
@@ -128,6 +134,7 @@ class SurfaceLayout {
     masterLeft: masterLeft ?? this.masterLeft,
     toolbar: toolbar ?? this.toolbar,
     sidebar: sidebar ?? this.sidebar,
+    buttons: buttons ?? this.buttons,
   );
 
   Map<String, Object> toJson() => {
@@ -142,6 +149,8 @@ class SurfaceLayout {
     'masterLeft': masterLeft,
     'toolbar': [for (final item in toolbar) item.name],
     'sidebar': [for (final item in sidebar) item.name],
+    if (buttons.isNotEmpty)
+      'buttons': [for (final button in buttons) button.toJson()],
   };
 
   factory SurfaceLayout.fromJson(Map data) {
@@ -179,6 +188,7 @@ class SurfaceLayout {
       masterLeft: data['masterLeft'] == true,
       toolbar: List.unmodifiable(toolbar),
       sidebar: List.unmodifiable(sidebar),
+      buttons: CustomButton.decodeAll(data['buttons']),
     );
   }
 
@@ -233,4 +243,32 @@ class SavedSurface {
 
   @override
   int get hashCode => name.hashCode;
+}
+
+/// The rows of the strips under a name, to use on any page or type of strip.
+class SavedStrips {
+  final String name;
+
+  /// Never empty.
+  final Map<StripKind, StripLayout> strips;
+  const SavedStrips(this.name, this.strips);
+
+  /// A type it was not saved for looks like the first one that was.
+  StripLayout layout(StripKind kind) => strips[kind] ?? strips.values.first;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'strips': stripsToJson(strips),
+  };
+
+  static List<SavedStrips> decodeAll(Object? data) {
+    final saved = <SavedStrips>[];
+    if (data is! List) return saved;
+    for (final item in data.whereType<Map>()) {
+      final name = item['name'], strips = stripsFromJson(item['strips']);
+      if (name is! String || name.trim().isEmpty || strips.isEmpty) continue;
+      saved.add(SavedStrips(name, strips));
+    }
+    return saved;
+  }
 }

@@ -73,6 +73,7 @@ import 'last_view_screen.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
 import 'settings_store.dart';
+import 'button_targets.dart';
 import 'fx_store.dart';
 import 'debug_store.dart';
 import 'console_controls_store.dart';
@@ -240,7 +241,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _showStart =
         widget.api is! RemoteHost &&
         PrefsService.instance.startupDest != 'last';
-    _mixer = MixerController(widget.store);
     _personalMix = ShellPersonalMixStore(widget.store);
     _conn = ShellConnectionStore(widget.store);
     _views = LastViewRecorder(widget.store);
@@ -250,6 +250,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _scenes = ShellScenesStore(widget.store);
     _settings = ShellSettingsStore(widget.store);
     _fx = ShellFxStore(widget.store);
+    _mixer = MixerController(
+      widget.store,
+      buttonTargets: ShellButtonTargets(_fx, _scenes),
+    );
     _debug = ShellDebugStore(widget.store);
     _consoleControls = ShellConsoleControlsStore(widget.store);
     _applyMeterTuning();
@@ -1390,18 +1394,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         final data = _fxReadoutSession == _fx.controlSession
             ? _fxReadout.value
             : null;
+        // Without a control in use the toolbar shows the name of the page.
+        if (data != null) {
         readout = SelectedControlReadout(
-          data:
-              data ??
-              const SelectedControlReadoutData(
-                target: 'FX',
-                label: 'Select a control',
-                value: '-',
-              ),
+          data: data,
           compact: compact,
           connectionName: _mixer.demo ? '' : _mixer.connectionDisplayName,
           onConnection: () => _go(AppTab.connect),
         );
+        }
       } else if (!waiting &&
           _tab == AppTab.channel &&
           (store.outputProcessingTarget == null ||
@@ -1566,16 +1567,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           final chosen = await showMixerPages(anchor, _mixer);
           if (mounted && chosen) _go(AppTab.mixer);
         },
-        onConnections: () => _openConnectionsHome(),
         onConsoleControls: store.engine.consoleControls
             ? () => _go(AppTab.consoleControls)
             : null,
-        onRecorder: (widget.api is HostTransport)
-            ? () => _go(AppTab.recorder)
-            : null,
-        onEditLayout: store.engine.strips.isEmpty ? null : _editLayout,
-        clearSolos: BarKey(
-          BarItem.solo,
+        item: (item) => BarKey(
+          item,
           controller: _mixer,
           actions: _barActions(context),
           tile: true,

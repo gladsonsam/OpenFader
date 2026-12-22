@@ -1001,6 +1001,19 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                         ),
                       );
                     }
+                    if (store.unavailableReason case final reason?) {
+                      return Column(
+                        children: [
+                          _targetBar(),
+                          Expanded(
+                            child: ConsoleStatus(
+                              label: 'Not available',
+                              detail: reason,
+                            ),
+                          ),
+                        ],
+                      );
+                    }
                     if (store.isModeSelector) return _modeRows();
                     if (MediaQuery.sizeOf(context).width <
                         AppDesign.phoneBreakpoint) {

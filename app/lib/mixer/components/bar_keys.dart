@@ -48,11 +48,19 @@ abstract final class BarMetrics {
       size.width >= AppDesign.narrowBreakpoint &&
       !AppDesign.landscapePhone(size);
 
-  static const _keysOnSide = 3;
+  /// The rows beside the keys on a phone on its side: the page, the readout
+  /// and one to spare.
+  static const _rowsOnSide = 3;
 
   /// How many keys the toolbar has room for beside a readable readout.
   static int room(Size size) {
-    if (AppDesign.landscapePhone(size)) return _keysOnSide;
+    if (AppDesign.landscapePhone(size)) {
+      final rows =
+          (size.height / (AppDesign.touchTarget + AppDesign.spaceXs)).floor() -
+          _rowsOnSide;
+      // Two in a row, and the first place goes to the way back.
+      return (rows * 2 - 1).clamp(3, BarItem.values.length);
+    }
     final compact = size.width < AppDesign.compactToolbarBreakpoint;
     final gap = compact ? AppDesign.spaceXs : AppDesign.spaceSm;
     const key = AppDesign.touchTarget;

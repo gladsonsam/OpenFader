@@ -18,6 +18,11 @@ class SceneEntryVm {
 
 typedef LocalRecallNotice = ({String text, bool pending, bool warning});
 
+/// Asked before every full recall, wherever it is started.
+String recallTitle(String target) => 'Recall $target?';
+const recallDetail = 'Can change live levels, routing and locked strips.';
+const recallLabel = 'Recall once';
+
 // Implemented by the shell over the engine or a fixture sim.
 abstract class ScenesStore extends ChangeNotifier
     implements NativeLibraryStore {

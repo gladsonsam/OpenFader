@@ -2,21 +2,19 @@ import 'package:material_ui/material_ui.dart';
 
 import '../mixer/controller.dart';
 import '../ui/console.dart';
-import '../widgets/channel_symbol.dart';
+import '../mixer/surface_layout.dart' show BarItem;
 
 /// Workspace tools have a stable home instead of competing with mixer controls.
 class WorkspaceHome extends StatelessWidget {
   final VoidCallback onMixer;
-  final VoidCallback onConnections;
 
   /// Null when the mixer has no controls of its own to browse.
   final VoidCallback? onConsoleControls;
   final ValueChanged<BuildContext> onPages;
-  final VoidCallback? onRecorder;
-  final VoidCallback? onSnapshotSteps, onEditLayout;
+  final VoidCallback? onSnapshotSteps;
 
-  /// Clears the solos. Here for when neither bar has it.
-  final Widget? clearSolos;
+  /// The tile of a key that can also be in the toolbar or the sidebar.
+  final Widget Function(BarItem item) item;
   final VoidCallback? onQuit;
   final VoidCallback? onLeaveServer;
   final String leaveServerLabel;
@@ -27,13 +25,10 @@ class WorkspaceHome extends StatelessWidget {
   const WorkspaceHome(
       {super.key,
       required this.onMixer,
-      required this.onConnections,
       this.onConsoleControls,
       required this.onPages,
-      this.onRecorder,
       this.onSnapshotSteps,
-      this.onEditLayout,
-      this.clearSolos,
+      required this.item,
       this.onQuit,
       this.onLeaveServer,
       this.leaveServerLabel = 'Disconnect server',
@@ -45,7 +40,6 @@ class WorkspaceHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    VoidCallback go(MixerDestination to) => () => onNavigate(to);
     ConsoleTile tile(String title, IconData icon, VoidCallback onTap) =>
         ConsoleTile(label: title, icon: Icon(icon), onTap: onTap);
     return SingleChildScrollView(
@@ -66,23 +60,18 @@ class WorkspaceHome extends StatelessWidget {
                           physics: const NeverScrollableScrollPhysics(),
                           children: [
                             tile('Mixer', Icons.tune, onMixer),
-                            ConsoleTile(
-                                label: 'Effects',
-                                icon: const EffectsIcon(),
-                                onTap: go(MixerDestination.fx)),
-                            tile('Meters', Icons.bar_chart,
-                                go(MixerDestination.meters)),
-                            tile('Scenes', Icons.bookmarks_outlined,
-                                go(MixerDestination.scenes)),
+                            for (final key in const [
+                              BarItem.effects,
+                              BarItem.meters,
+                              BarItem.scenes,
+                            ])
+                              item(key),
                             if (onSnapshotSteps != null)
                               tile('Snapshot steps',
                                   Icons.view_carousel_outlined,
                                   onSnapshotSteps!),
-                            tile('Routing', Icons.alt_route,
-                                go(MixerDestination.routing)),
-                            if (onRecorder != null)
-                              tile('Recorder', Icons.fiber_manual_record,
-                                  onRecorder!),
+                            item(BarItem.routing),
+                            item(BarItem.recorder),
                             Builder(
                                 builder: (anchor) => tile(
                                     'Pages',
@@ -96,14 +85,13 @@ class WorkspaceHome extends StatelessWidget {
                             if (onConsoleControls case final open?)
                               tile('Console controls',
                                   Icons.account_tree_outlined, open),
-                            if (onEditLayout case final edit?)
-                              tile('Edit layout',
-                                  Icons.dashboard_customize_outlined, edit),
-                            ?clearSolos,
-                            tile('Connections', Icons.router_outlined,
-                                onConnections),
-                            tile('Settings', Icons.settings_outlined,
-                                go(MixerDestination.settings)),
+                            for (final key in const [
+                              BarItem.layout,
+                              BarItem.solo,
+                              BarItem.connections,
+                              BarItem.settings,
+                            ])
+                              item(key),
                           ]),
                       const SizedBox(height: AppDesign.spaceLg),
                       ConsoleFeedback(message: serverError),

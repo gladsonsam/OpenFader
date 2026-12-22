@@ -1244,6 +1244,10 @@ pub struct RoutingGroupCaps {
     pub options: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub mode: bool,
+    /// 1-based indexes whose connector this model does not have. The desk can
+    /// still report one as selected.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unavailable: Vec<usize>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1301,6 +1305,26 @@ pub struct RoutingPlaneCaps {
     pub key: String,
     pub label: String,
     pub destinations: Vec<RoutingDestinationCaps>,
+    /// Why this plane has no destinations on the connected model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable: Option<String>,
+}
+
+impl RoutingDestinationCaps {
+    /// Accept a source the user picked, or say why it cannot be used.
+    pub fn check_source(&self, group: &str, index: u8) -> anyhow::Result<()> {
+        let index = usize::from(index);
+        let caps = self
+            .source_groups
+            .iter()
+            .find(|g| g.key == group && (1..=g.count).contains(&index))
+            .ok_or_else(|| anyhow::anyhow!("Output source is not advertised"))?;
+        anyhow::ensure!(
+            !caps.unavailable.contains(&index),
+            "This model does not have that connector"
+        );
+        Ok(())
+    }
 }
 
 /// `caps.routing` (R2): source-patch support of the active driver.

@@ -59,6 +59,10 @@ impl Engine {
                 && self.client_policy_revision(access.writer) == Some(access.policy_revision),
             "snapshot recall interrupted: access changed; mixer may be partly changed"
         );
+        anyhow::ensure!(
+            !self.drv(&access.driver).scene_links_moved(),
+            "A stereo link changed during the recall. Review it, then recall again"
+        );
         Ok(())
     }
 
@@ -715,6 +719,7 @@ impl Engine {
             Ok::<_, anyhow::Error>(())
         };
         check_fx()?;
+        let mut bus_members = Vec::new();
         for (scene_strip, strip) in &strips {
             let is_bus = strip_is_kind(&topo, StripKind::Bus, usize::from(*strip));
             let writes = scope.is_none_or(|sc| sc.allows_param("fader") || sc.allows_param("mute"))
@@ -723,28 +728,23 @@ impl Engine {
                     .keys()
                     .any(|id| scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id)));
             if is_bus && writes {
-                affected_bus.extend(
-                    drv.control_members(StripId(*strip), "fader")
-                        .await?
-                        .into_iter()
-                        .map(|member| member.0),
-                );
-                check()?;
+                bus_members.push(drv.control_members(StripId(*strip), "fader"));
             }
         }
-        for (scene_strip, _) in &strips {
-            for id in scene_strip.params.keys() {
-                if scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id)) {
-                    affected_bus.extend(
-                        self.send_master_members(&driver, id)
-                            .await?
-                            .into_iter()
-                            .map(|m| m.0),
-                    );
-                    check()?;
-                }
-            }
-        }
+        // The master of a send depends on the send alone, not on the strip.
+        let sends: std::collections::BTreeSet<_> = strips
+            .iter()
+            .flat_map(|(saved, _)| saved.params.keys())
+            .filter(|id| scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id)))
+            .map(|id| drv.canonical_send_field(id))
+            .collect();
+        let send_members = sends.iter().map(|id| self.send_master_members(&driver, id));
+        let (bus_members, send_members) = futures::try_join!(
+            futures::future::try_join_all(bus_members),
+            futures::future::try_join_all(send_members)
+        )?;
+        affected_bus.extend(bus_members.iter().chain(&send_members).flatten().map(|m| m.0));
+        check()?;
         // Bind send authority before any recall mutation; output link state itself
         // is not persisted by the legacy scene payload.
         let mut send_witnesses = BTreeMap::new();
@@ -894,6 +894,16 @@ impl Engine {
                 }
             }
         }
+        let (feeds, other_routes): (Vec<_>, Vec<_>) = scene
+            .routing
+            .iter()
+            .filter(|r| !drv.scene_input_route_target(&r.target))
+            .cloned()
+            .partition(|r| drv.scene_route_feeds_preamp(&r.target));
+        if !feeds.is_empty() && scope.is_none_or(|sc| sc.allows_global("routing")) {
+            self.recall_routing(&feeds, writer, out, &check).await?;
+            check()?;
+        }
         if drv.guarded_preamp_writes() {
             let mut owners = Vec::new();
             for (scene_strip, strip) in &strips {
@@ -918,6 +928,7 @@ impl Engine {
             positions: BTreeMap::new(),
             input_links: None,
             recall_mutes: want_mute,
+            before: BTreeMap::new(),
             driver: drv.clone(),
             check: &check,
             checked_buses: topo
@@ -934,6 +945,9 @@ impl Engine {
         fade.prepare(&strips, want_fader, want_mute, scope, &topo)
             .await
             .map_err(surface::incomplete)?;
+        if fade.positions.is_empty() && drv.scene_reads_first() {
+            fade.before = fade.read_before(&strips).await?;
+        }
         fade.switches(true).await.map_err(surface::incomplete)?;
         if want_fader && !strips.is_empty() {
             let targets: Vec<_> = strips
@@ -1089,7 +1103,13 @@ impl Engine {
                             .map(|v| ((*field).to_string(), v))
                     })
                     .collect());
-                let send_members = self.send_master_members(&driver, &id).await?;
+                // A setting that is already right needs no review.
+                let settled = settled.contains(&(*r, id.clone()));
+                let send_members = if settled {
+                    Vec::new()
+                } else {
+                    self.send_master_members(&driver, &id).await?
+                };
                 check()?;
                 self.check_send_output_scope(&driver, &send_witness, writer)?;
                 let stable_send = send_witness.as_ref().is_some_and(|(_, r, _)| r.is_some());
@@ -1100,7 +1120,7 @@ impl Engine {
                 let has_send_master = !send_members.is_empty() || stable_send;
                 let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
                 affected_bus.extend(send_members.into_iter().map(|m| m.0));
-                let rr = if settled.contains(&(*r, id.clone())) {
+                let rr = if settled {
                     Ok(())
                 } else if routed || (drv.guarded_preamp_writes()
                     && matches!(id.as_str(), "gain" | "phantom")
@@ -1227,13 +1247,7 @@ impl Engine {
         }
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
             check()?;
-            let remaining: Vec<_> = scene
-                .routing
-                .iter()
-                .filter(|r| !drv.scene_input_route_target(&r.target))
-                .cloned()
-                .collect();
-            self.recall_routing(&remaining, writer, out, &check).await?;
+            self.recall_routing(&other_routes, writer, out, &check).await?;
             check()?;
             if let Some(taps) = output_taps {
                 let live = drv.read_output_taps().await?.ok_or_else(|| {
@@ -1561,6 +1575,8 @@ struct ScopedSceneFade<'a> {
     positions: BTreeMap<u16, surface::Position>,
     input_links: Option<surface::InputLinks>,
     recall_mutes: bool,
+    /// Levels and mutes before the recall, of a driver that reads first.
+    before: BTreeMap<u16, (f32, bool)>,
     driver: Arc<dyn DynDriver>,
     check: &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync),
     checked_buses: std::collections::BTreeSet<u16>,
@@ -1568,6 +1584,22 @@ struct ScopedSceneFade<'a> {
     released: &'a AtomicBool,
 }
 impl ScopedSceneFade<'_> {
+    async fn read_before(
+        &self,
+        strips: &[(&StoredStrip, u16)],
+    ) -> anyhow::Result<BTreeMap<u16, (f32, bool)>> {
+        let reads: Vec<_> = strips
+            .iter()
+            .map(|(_, strip)| async move {
+                let level = self.driver.get_fader(StripId(*strip));
+                let muted = self.driver.get_mute(StripId(*strip));
+                let (level, muted) = futures::try_join!(level, muted)?;
+                Ok::<_, anyhow::Error>((*strip, (level, muted)))
+            })
+            .collect();
+        Ok(futures::future::try_join_all(reads).await?.into_iter().collect())
+    }
+
     async fn write(&self, strip: StripId, field: &str, value: ParamValue) -> anyhow::Result<()> {
         (self.check)()?;
         let position = self.positions.get(&strip.0);
@@ -1603,7 +1635,7 @@ impl ScopedSceneFade<'_> {
 impl openfader_core::show::FadeDriver for ScopedSceneFade<'_> {
     async fn fade_set_mute(&self, strip: StripId, muted: bool) -> anyhow::Result<()> {
         (self.check)()?;
-        if self.recall_mutes {
+        if self.recall_mutes && self.before.get(&strip.0).is_none_or(|b| b.1 != muted) {
             self.write(strip, "mute", ParamValue::Bool(muted)).await
         } else {
             Ok(())
@@ -1614,11 +1646,16 @@ impl openfader_core::show::FadeDriver for ScopedSceneFade<'_> {
         if let Some(row) = self.positions.get(&strip.0) {
             return Ok(row.start);
         }
+        if let Some((level, _)) = self.before.get(&strip.0) {
+            return Ok(*level);
+        }
         self.driver.get_fader(strip).await
     }
     async fn fade_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
         (self.check)()?;
-        if self.skip_level_write(strip) {
+        if self.skip_level_write(strip)
+            || self.before.get(&strip.0).is_some_and(|b| b.0 == value)
+        {
             return Ok(());
         }
         self.write(strip, "fader", ParamValue::Float(value)).await

@@ -4,10 +4,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../controller.dart';
+import '../custom_buttons.dart';
 import '../store.dart';
 import '../surface_layout.dart';
 import 'banks.dart';
 import 'bar_keys.dart';
+import 'custom_button.dart';
 import 'layout_panel.dart' show showMixerPages;
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
@@ -24,12 +26,16 @@ class MixerRail extends StatefulWidget {
   /// Shown without taking input, as during an edit.
   final bool locked;
   final BarActions actions;
+
+  /// Takes what is tapped as the action of a button, instead of doing it.
+  final ValueChanged<ButtonAction>? onPick;
   const MixerRail({
     super.key,
     required this.controller,
     required this.actions,
     this.toolbar,
     this.locked = false,
+    this.onPick,
   });
   @override
   State<MixerRail> createState() => _MixerRailState();
@@ -89,9 +95,26 @@ class _MixerRailState extends State<MixerRail> {
           final footer = math.min(
                   footerRows, (layout.sidebar.length / 2).ceil()) *
               rowHeight;
+          final buttons = [
+            for (final button in layout.buttons)
+              (place: sidebarPlace, button: button),
+          ];
+          final buttonCols = box.maxWidth < CustomButtonMetrics.width * 2 ? 1 : 2;
+          final buttonRows = (buttons.length / buttonCols).ceil();
+          final buttonShown = buttonRows == 0
+              ? 0
+              : math.min(
+                  buttonRows,
+                  math.max(
+                      1,
+                      ((box.maxHeight - footer - listMin - sectionsMin) /
+                              rowHeight)
+                          .floor()));
+          final buttonsHeight = buttonShown * rowHeight;
           // The filter only appears when it leaves the minimum list.
           final showFilter = layout.filters && filterHeight > 0 &&
-              box.maxHeight - footer - listMin - sectionsMin >= filterHeight;
+              box.maxHeight - footer - buttonsHeight - listMin - sectionsMin >=
+                  filterHeight;
           final outputsMin = listMin + (showFilter ? filterHeight : 0);
           // Two keys in a row; one alone has room for its name.
           final keys = widget.toolbar == null
@@ -99,6 +122,7 @@ class _MixerRailState extends State<MixerRail> {
               : const <List<BarItem>>[];
           final spare = box.maxHeight -
               footer -
+              buttonsHeight -
               outputsMin -
               (groups > 0 ? headingHeight : 0) -
               (pages.isNotEmpty ? headingHeight : 0);
@@ -120,6 +144,7 @@ class _MixerRailState extends State<MixerRail> {
           final shownPages = ((pageShown - (morePages ? 1 : 0)) * pageCols)
               .clamp(0, pages.length);
 
+          final pick = widget.onPick;
           Widget heading(String label) => SizedBox(
               height: headingHeight,
               child: Center(
@@ -149,15 +174,29 @@ class _MixerRailState extends State<MixerRail> {
                       expand: true,
                       horizontalPadding: AppDesign.spaceXs));
 
+          Widget button(PlacedButton placed) => SizedBox(
+              height: rowHeight,
+              child: CustomButtonKey(
+                  key: ValueKey(placed.button.id),
+                  controller: controller,
+                  button: placed.button));
+
           Widget muteKey(int g) => key(controller.muteGroupLabel(g),
-              () => controller.toggleMuteGroup(g),
+              pick == null
+                  ? mixerGroupAction(context, controller.store.muteGroup(g))
+                  : () => pick(ButtonAction(ButtonKind.muteGroup, '$g',
+                      controller.muteGroupLabel(g))),
               on: controller.store.engine.muteGroups[g] == true,
               toggle: true,
               tone: ConsoleKeyTone.mute,
+              unavailableReason: controller.store.muteGroup(g).reason,
               semanticLabel: 'Mute group ${g + 1}');
 
           Widget outputKey(MixerBusRow output) =>
-              key(output.name, () => controller.store.selectBus(output.id),
+              key(output.name, () => pick == null
+                      ? controller.store.selectBus(output.id)
+                      : pick(ButtonAction(
+                          ButtonKind.mix, output.id, output.name)),
                   on: output.active,
                   toggle: true,
                   semanticLabel: 'Output ${output.name}');
@@ -191,6 +230,11 @@ class _MixerRailState extends State<MixerRail> {
                   child: IgnorePointer(
                       ignoring: widget.locked,
                       child: ListView(padding: EdgeInsets.zero, children: [
+                if (buttons.isNotEmpty)
+                  IgnorePointer(
+                      ignoring: pick != null,
+                      child: grid([for (final b in buttons) button(b)],
+                          buttonCols)),
                 for (final section in layout.sections)
                   if (section == RailSection.groups && groups > 0) ...[
                     heading('Mute'),
@@ -216,7 +260,9 @@ class _MixerRailState extends State<MixerRail> {
                     if (moreGroups)
                       Builder(
                           builder: (anchor) => key('More',
-                              () => showMixerMuteGroups(anchor, controller))),
+                              () => pick == null
+                                  ? showMixerMuteGroups(anchor, controller)
+                                  : showButtonActions(anchor, controller))),
                   ], groupCols),
                 ],
                 ],
@@ -225,7 +271,10 @@ class _MixerRailState extends State<MixerRail> {
                 grid([
                   for (var i = 0; i < shownPages; i++)
                     key(pages[i].page.name,
-                        () => controller.openPage(pages[i].key),
+                        () => pick == null
+                            ? controller.openPage(pages[i].key)
+                            : pick(ButtonAction(ButtonKind.page, pages[i].key,
+                                pages[i].page.name)),
                         on: pages[i].key == selection,
                         toggle: true,
                         semanticLabel: 'Page ${pages[i].page.name}'),
@@ -238,7 +287,9 @@ class _MixerRailState extends State<MixerRail> {
                               shownPages;
                           return key(
                               hidden ? controller.activeLayer.name : 'More',
-                              () => showMixerPages(anchor, controller),
+                              () => pick == null
+                                  ? showMixerPages(anchor, controller)
+                                  : showButtonActions(anchor, controller),
                               on: hidden,
                               semanticLabel: 'More pages');
                         }),
@@ -267,10 +318,24 @@ class _MixerRailState extends State<MixerRail> {
                     ])),
                 ],
                 },
+                if (buttons.isNotEmpty)
+                  IgnorePointer(
+                      ignoring: pick != null,
+                      child: grid([
+                        for (final b in buttonShown < buttonRows
+                            ? buttons.take(buttonShown * buttonCols - 1)
+                            : buttons)
+                          button(b),
+                        if (buttonShown < buttonRows)
+                          Builder(
+                              builder: (anchor) => key('More',
+                                  () => _moreButtons(anchor, buttons),
+                                  semanticLabel: 'More buttons')),
+                      ], buttonCols)),
                 for (final row in keys)
                   SizedBox(
                       height: rowHeight,
-                      child: Padding(
+                      child: IgnorePointer(ignoring: pick != null, child: Padding(
                           padding: const EdgeInsets.symmetric(
                               horizontal: AppDesign.spaceXs),
                           child: Row(
@@ -285,10 +350,27 @@ class _MixerRailState extends State<MixerRail> {
                                     BarKey(item,
                                         controller: controller,
                                         actions: widget.actions, badge: true),
-                              ]))),
+                              ])))),
               ]));
         }));
   }
+
+  Future<void> _moreButtons(BuildContext anchor, List<PlacedButton> buttons) =>
+      showAnchoredPopover<void>(
+          anchor,
+          (_) => ConstrainedBox(
+              constraints:
+                  const BoxConstraints(maxHeight: AppDesign.touchTarget * 7),
+              child: ListView(
+                  shrinkWrap: true,
+                  primary: false,
+                  padding: const EdgeInsets.all(AppDesign.spaceXs),
+                  children: [
+                    for (final placed in buttons)
+                      CustomButtonKey(
+                          controller: controller, button: placed.button),
+                  ])),
+          width: AppDesign.touchTarget * 4);
 
   /// Two columns when every label is short enough to fit a half-width key.
   static int _columns(List<String> labels) =>

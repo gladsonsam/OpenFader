@@ -4,7 +4,8 @@ enum EditTab {
   strips('Strips'),
   channels('Channels'),
   pages('Pages'),
-  bars('Bars');
+  bars('Bars'),
+  buttons('Buttons');
 
   final String label;
   const EditTab(this.label);
@@ -120,12 +121,13 @@ class LayoutEdit {
     _scope = scope;
     _start = (states: _states, at: _at, page: _mixer.selectionKey);
     tab = open;
-    lastTab = open ?? EditTab.strips;
+    lastTab = open ?? lastTab;
     _active = true;
     _mixer._layersChanged();
   }
 
   void open(EditTab? next) {
+    _pointing = null;
     tab = next;
     lastTab = next ?? lastTab;
     _mixer._editChanged();
@@ -140,6 +142,7 @@ class LayoutEdit {
   Future<void> done() async {
     release();
     if (!_active) return;
+    _pointing = null;
     final start = _start!;
     if (!identical(_setup, start.states[start.at].setup)) {
       await PrefsService.instance.saveSetup(_setup);
@@ -159,6 +162,7 @@ class LayoutEdit {
     revert();
     final start = _start;
     if (!_active || start == null) return;
+    _pointing = null;
     _states = start.states;
     _at = start.at;
     _start = null;
@@ -171,6 +175,7 @@ class LayoutEdit {
   void _clear() {
     final held = _held;
     _held = null;
+    _pointing = null;
     _states = const [];
     _at = 0;
     _start = null;
@@ -258,10 +263,11 @@ class LayoutEdit {
   /// Whether the chosen types do not all look the same now.
   bool get mixed => _kinds.any((kind) => _mixer.stripLayout(kind) != layout);
 
-  void strips(StripLayout Function(StripLayout) change) {
-    final changed = {
-      for (final kind in _kinds) kind: change(_mixer.stripLayout(kind)),
-    };
+  void strips(StripLayout Function(StripLayout) change) =>
+      _stripsOf((kind) => change(_mixer.stripLayout(kind)));
+
+  void _stripsOf(StripLayout Function(StripKind) change) {
+    final changed = {for (final kind in _kinds) kind: change(kind)};
     final page = this.page;
     if (pageOnly) {
       _putPage(page.copyWith(strips: {...page.strips, ...changed}));
@@ -275,6 +281,28 @@ class LayoutEdit {
       from: _setup.copyWith(strips: {..._setup.strips, ...changed}),
     );
   }
+
+  List<SavedStrips> get savedStrips => _setup.looksFor(_mixer.mixerScope);
+
+  /// Saves the rows of the chosen types, over [replaced] if there is one.
+  void saveStrips(String name, {SavedStrips? replaced}) {
+    final next = SavedStrips(name, {
+      for (final kind in _kinds) kind: _mixer.stripLayout(kind),
+    });
+    _apply(
+      _setup.withLooks(_mixer.mixerScope, [
+        for (final saved in savedStrips)
+          if (identical(saved, replaced)) next else saved,
+        if (replaced == null) next,
+      ]),
+    );
+  }
+
+  void useStrips(SavedStrips saved) => _stripsOf((kind) => saved.layout(kind));
+
+  void deleteStrips(SavedStrips saved) => _apply(
+    _setup.withLooks(_mixer.mixerScope, [...savedStrips]..remove(saved)),
+  );
 
   /// Show the send to a mix, or not. Without any left, the row goes.
   void toggleSend(String key) {
@@ -396,6 +424,7 @@ class LayoutEdit {
       StripElement.source => store.stripHasSource(ch),
       StripElement.automix => store.stripHasAutomix(ch),
       StripElement.groups => store.stripHasGroups(ch),
+      StripElement.buttons => true,
       StripElement.sends => store.stripSends.any(
         (send) => store.stripHasSend(ch, send.key),
       ),
@@ -455,6 +484,7 @@ class LayoutEdit {
         next.followsBank &&
         next.width == 0 &&
         next.strips.isEmpty &&
+        next.buttons.isEmpty &&
         !_renamed(next);
     _apply(plain ? setup.withoutPage(next) : setup.withPage(next));
   }
@@ -586,6 +616,7 @@ class LayoutEdit {
       scope: _mixer.mixerScope,
       width: page.width,
       strips: page.strips,
+      buttons: page.buttons,
       arrangements: page.arrangements,
     ),
   );
@@ -631,8 +662,13 @@ class LayoutEdit {
     final from = '$prefix${current.id}', to = '$prefix$id';
     SurfaceLayout moved(SurfaceLayout surface) => surface.copyWith(
       pageOrder: [for (final key in surface.pageOrder) key == from ? to : key],
+      buttons: [
+        for (final button in surface.buttons) button.withPageKeys({from: to}),
+      ],
     );
-    var next = _setup.copyWith(pages: pages);
+    var next = _setup.copyWith(
+      pages: id == current.id ? pages : _moved(pages, {from: to}),
+    );
     if (id != current.id) {
       next = next.withSurface(scope, moved(_mixer.surface)).withSaved(scope, [
         for (final saved in savedLayouts)
@@ -653,11 +689,29 @@ class LayoutEdit {
     for (final page in _ownPages) page.shared(_mixer.layerEndpoint),
   ]);
 
+  /// Buttons that open a page follow it to its new key.
+  static List<MixerLayer> _moved(
+    List<MixerLayer> pages,
+    Map<String, String> keys,
+  ) => [
+    for (final page in pages)
+      page.buttons.isEmpty
+          ? page
+          : page.copyWith(
+              buttons: {
+                for (final MapEntry(:key, :value) in page.buttons.entries)
+                  key: [for (final button in value) button.withPageKeys(keys)],
+              },
+            ),
+  ];
+
   /// Add shared pages. Nothing here is replaced: a page that differs from the
   /// one with its ID or name becomes another page. Pages of another mixer are
   /// not here.
   int importPages(List<MixerLayer> incoming) {
     final pages = [..._setup.pages], here = [..._ownPages];
+    const prefix = MixerController._layerSelectionPrefix;
+    final moved = <String, String>{};
     for (final (index, page) in incoming.indexed) {
       if (page.builtIn || here.any((p) => p.sameAs(page))) {
         continue;
@@ -673,12 +727,135 @@ class LayoutEdit {
         name: name,
         clearScope: true,
       );
+      if (added.id != page.id) {
+        moved['$prefix${page.id}'] = '$prefix${added.id}';
+      }
       pages.add(added);
       here.add(added);
     }
-    final added = pages.length - _setup.pages.length;
-    if (added > 0) _apply(_setup.copyWith(pages: pages));
+    final before = _setup.pages.length, added = pages.length - before;
+    if (added > 0) {
+      _apply(
+        _setup.copyWith(
+          pages: [
+            ...pages.take(before),
+            ..._moved(pages.sublist(before), moved),
+          ],
+        ),
+      );
+    }
     return added;
+  }
+
+  // --- buttons ----------------------------------------------------------------
+
+  ({ButtonPlace? place, CustomButton? replaces})? _pointing;
+
+  /// The next tap on the mixer says what a button does or, without a place,
+  /// which strip it goes on.
+  bool get pointing => _pointing != null;
+  bool get pointsAtStrip => pointing && _pointing!.place == null;
+
+  void point(ButtonPlace? place, {CustomButton? replaces}) {
+    if (!_active || holding) return;
+    _pointing = (place: place, replaces: replaces);
+    _mixer._editChanged();
+  }
+
+  void stopPointing() {
+    _pointing = null;
+    _mixer._editChanged();
+  }
+
+  /// The button that is being placed does [action].
+  void choose(ButtonAction action) {
+    final (:place, :replaces) = _pointing ?? (place: null, replaces: null);
+    if (place == null) return;
+    _pointing = null;
+    final buttons = buttonsAt(place);
+    // A strip has room for one.
+    final old = place.strip == pageButtons ? replaces : buttons.firstOrNull;
+    final next = CustomButton(old?.id ?? CustomButton.newId(), [
+      action,
+    ], hold: old != null && old.hold && action.kind.switches);
+    _putButtons(place, [
+      for (final button in buttons)
+        if (button.id == next.id) next else button,
+      if (!buttons.any((button) => button.id == next.id)) next,
+    ]);
+  }
+
+  List<CustomButton> buttonsAt(ButtonPlace place) => place.sidebar
+      ? _mixer.surface.buttons
+      : page.buttons[place.strip] ?? const [];
+
+  void holdButton(ButtonPlace place, CustomButton button, bool hold) =>
+      _putButtons(place, [
+        for (final other in buttonsAt(place))
+          other.id == button.id ? other.copyWith(hold: hold) : other,
+      ]);
+
+  void removeButton(ButtonPlace place, CustomButton button) =>
+      _putButtons(place, [
+        for (final other in buttonsAt(place))
+          if (other.id != button.id) other,
+      ]);
+
+  /// Put a button at [index] of its place.
+  void sortButton(ButtonPlace place, String id, int index) {
+    final next = [...buttonsAt(place)];
+    final from = next.indexWhere((button) => button.id == id);
+    if (from < 0) return;
+    final button = next.removeAt(from);
+    _putButtons(place, next..insert(index.clamp(0, next.length), button));
+  }
+
+  /// Between the page and the sidebar, as one step.
+  void moveButton(ButtonPlace from, CustomButton button) {
+    if (!hold(() {})) return;
+    final to = from.sidebar ? pagePlace : sidebarPlace;
+    final keep = [
+      for (final other in buttonsAt(from))
+        if (other.id != button.id) other,
+    ];
+    final next = [...buttonsAt(to), button];
+    attempt(() {
+      _putButtons(from, keep);
+      _putButtons(to, next);
+    });
+    release();
+  }
+
+  StripKind _kindOfKey(String key) {
+    final strip = _mixer.store.engine.strips
+        .where((strip) => strip.key == key)
+        .firstOrNull;
+    return strip == null ? StripKind.input : _mixer._kindOf(strip.ch);
+  }
+
+  void _putButtons(ButtonPlace place, List<CustomButton> next) {
+    if (place.sidebar) {
+      return surface(_mixer.surface.copyWith(buttons: List.unmodifiable(next)));
+    }
+    final page = this.page;
+    final buttons = {...page.buttons, place.strip: next}
+      ..removeWhere((_, buttons) => buttons.isEmpty);
+    final strips = {...page.strips};
+    if (place.strip != pageButtons) {
+      // The row comes with the first button and goes with the last one.
+      final kind = _kindOfKey(place.strip);
+      final layout = _mixer
+          .stripLayout(kind)
+          .withVisibility(
+            StripElement.buttons,
+            buttons.keys.any(
+              (key) => key != pageButtons && _kindOfKey(key) == kind,
+            ),
+          );
+      strips[kind] = layout;
+      if (layout == _setup.strip(kind)) strips.remove(kind);
+    }
+    _putPage(page.copyWith(buttons: buttons, strips: strips));
   }
 
   // --- this mixer -------------------------------------------------------------
@@ -697,9 +874,7 @@ class LayoutEdit {
         page.width == 0
             ? _mixer.surface
             : _mixer.surface.copyWith(width: page.width),
-        {
-          for (final kind in StripKind.values) kind: _mixer.stripLayout(kind),
-        },
+        {for (final kind in StripKind.values) kind: _mixer.stripLayout(kind)},
       ),
     ]),
   );
@@ -708,7 +883,13 @@ class LayoutEdit {
   void useLayout(SavedSurface layout) => _putPage(
     page.copyWith(strips: const {}, width: 0),
     from: _setup
-        .withSurface(_mixer.mixerScope, layout.surface)
+        .withSurface(
+          _mixer.mixerScope,
+          // One without buttons leaves the ones there are.
+          layout.surface.buttons.isEmpty
+              ? layout.surface.copyWith(buttons: _mixer.surface.buttons)
+              : layout.surface,
+        )
         .copyWith(strips: {..._setup.strips, ...layout.strips}),
   );
 
