@@ -421,8 +421,34 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _coldReconnectEntered = true;
       _coldReconnectAddr = null;
       widget.store.removeListener(_watchColdReconnect);
-      setState(() => _showStart = false);
+      _conn.removeListener(_watchColdReconnect);
+      setState(() {
+        _showStart = false;
+        _resumeRole(addr);
+      });
     }
+  }
+
+  /// The app was closed while mixing. Opening it again goes on the same way,
+  /// under this device's access limits as they are now.
+  void _resumeRole(String addr) {
+    final role = PrefsService.instance.lastRole(addr);
+    if (role == 'front') {
+      _frontOfHouseRun = _conn.connectionRun;
+    } else if (role.isNotEmpty) {
+      for (final choice in _personalMix.choices) {
+        if (choice.id == role) {
+          _personalMix.enter(choice);
+          break;
+        }
+      }
+    }
+  }
+
+  void _rememberRole(String role) {
+    final addr = _conn.lastProbe;
+    if (addr == null || _conn.isOffline || widget.api is RemoteHost) return;
+    unawaited(PrefsService.instance.setLastRole(addr, role));
   }
 
   Future<void> _reconnectLast(String addr) async {
@@ -971,7 +997,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 ? PersonalMixPage(
                     store: _personalMix,
                     onSettings: _openDisplaySettings,
-                    onLeave: () => setState(_personalMix.leave),
+                    onLeave: () {
+                      _rememberRole('');
+                      setState(_personalMix.leave);
+                    },
                     readout: _monitorReadout(),
                     child: MixerPage(
                       controller: _mixer,
@@ -984,10 +1013,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                 : MixerEntry(
                     store: _personalMix,
                     onSettings: _openDisplaySettings,
-                    onEngineer: () =>
-                        setState(() => _frontOfHouseRun = _conn.connectionRun),
+                    onEngineer: () {
+                      _rememberRole('front');
+                      setState(() => _frontOfHouseRun = _conn.connectionRun);
+                    },
                     onMonitor: (choice) {
                       if (!_personalMix.enter(choice)) return false;
+                      _rememberRole(choice.id);
                       setState(() {});
                       return true;
                     },

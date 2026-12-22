@@ -356,6 +356,18 @@ class PrefsService extends ChangeNotifier {
   Future<void> setReconnectLast(bool v) => _set('openfader.reconnectLast', v);
   Future<void> setReconnectArmed(bool v) => _set('openfader.reconnectArmed', v);
   Future<void> setStartupDest(String v) => _set('openfader.startupDest', v);
+  static const _roleKey = 'openfader.lastRole';
+
+  /// How the last mixer was being mixed: 'front', a monitor mix, or '' when
+  /// that must be chosen.
+  String lastRole(String addr) {
+    final saved = _prefs?.getStringList(_roleKey);
+    return saved?.length == 2 && saved![0] == addr ? saved[1] : '';
+  }
+
+  Future<void> setLastRole(String addr, String role) async =>
+      (await _store()).setStringList(_roleKey, [addr, role]);
+
   Future<void> setLastMixerAddr(String v) => _set('openfader.lastMixerAddr', v);
   Future<void> setAppearance(String v) {
     if (!_appearances.contains(v)) throw ArgumentError.value(v);
