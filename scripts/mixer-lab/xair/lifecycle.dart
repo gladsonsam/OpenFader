@@ -108,6 +108,27 @@ extension XairLifecycle on XairProbe {
     }
   }
 
+  /// Edit while the engine recovers. It refuses an edit made for the session
+  /// that it just replaced, and the user repeats it. Any other error fails.
+  Future<void> _editAfterRecovery(String json) async {
+    for (var replaced = 0; ; replaced++) {
+      final session = epoch;
+      final start = errors.length;
+      socket.add(Cmds.bindLiveEdit(json, session));
+      await barrier();
+      final found = errors.sublist(start);
+      if (found.isEmpty) return;
+      require(
+        replaced < 3 &&
+            epoch != session &&
+            found.every(
+              (e) => '${e['message']}'.startsWith('Mixer connection changed'),
+            ),
+        'Command error: $found',
+      );
+    }
+  }
+
   Future<void> lifecyclePass() async {
     await check('Every model answers the shared strip layout', () async {
       final layout = {for (final f in families) f['key']: f['count']};
@@ -253,8 +274,9 @@ extension XairLifecycle on XairProbe {
         await command(Cmds.disconnect());
       });
     }
-    await check('A foreign mixer is refused', () async {
-      for (final model in ['X32', '${name}X', 'XR24']) {
+    await check('Foreign and unknown mixers are refused', () async {
+      await attach();
+      for (final model in ['X32', '${name}X', 'XR24', 'XAIR99', '']) {
         await proxy.set({'model': model});
         final errors = await command(
           Cmds.connect('xair', FaultProxy.address),
@@ -264,31 +286,11 @@ extension XairLifecycle on XairProbe {
           errors.any((e) => '${e['message']}'.contains('not an X-Air mixer')),
           '$model refused for another reason: $errors',
         );
-        require(latest['link']?['state'] != 'connected', '$model connected');
       }
-    });
-    await check('An unknown family member gets no model features', () async {
-      await proxy.set({'model': 'XAIR99'});
-      await command(Cmds.connect('xair', FaultProxy.address));
-      await until(() => latest['info']?['model'] == 'XAIR99', 'Identity');
-      await barrier();
-      final state = latest['state']!;
-      require(
-        (state['output_meter_targets'] as List? ?? const []).isEmpty,
-        'Connector meters: ${state['output_meter_targets']}',
-      );
-      final inherited = [
-        for (final p in params)
-          for (final key in ['linked_control', 'step', 'grid', 'detents'])
-            if (p[key] != null) '${p['id']}.$key',
-      ];
-      require(inherited.isEmpty, 'Measured details: $inherited');
-      final frames = latest['output_meters']?['frames'] as List? ?? const [];
-      require(frames.isEmpty, 'Connector meter frames: $frames');
-      stdout.writeln(
-        'Unknown model caps: ${caps!.keys.toList()} '
-        'missing ${known.difference(controls())}',
-      );
+      // The refused mixer must not replace the one in use.
+      await _link('connected');
+      require(latest['link']?['ip'] == '127.0.0.1', 'Link ${latest['link']}');
+      await change(_fader(1), _step(77), _move(1, 77));
       await command(Cmds.disconnect());
     });
     await proxy.clear();
@@ -418,7 +420,11 @@ extension XairLifecycle on XairProbe {
           () => (latest['meters']?['levels'] as List?)?.isNotEmpty ?? false,
           'Meters after the restart',
         );
-        await command(_move(8, 654));
+        await _editAfterRecovery(_move(8, 654));
+        require(
+          same(await spareOsc.read(_fader(8)), _step(654)),
+          'The edit after the restart did not arrive',
+        );
         await _agrees(8, spareOsc);
         await command(Cmds.disconnect());
       } finally {
