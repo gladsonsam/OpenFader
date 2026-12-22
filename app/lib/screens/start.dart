@@ -857,7 +857,9 @@ class _BoxActions extends StatelessWidget {
       ),
       child: Row(
         children: [
+          // The longer label gets more of a narrow row.
           Expanded(
+            flex: wide ? 1 : 3,
             child: ConsoleButton(
               label: 'Discover',
               variant: ConsoleButtonVariant.secondary,
@@ -869,6 +871,7 @@ class _BoxActions extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
+            flex: wide ? 1 : 4,
             child: ConsoleButton(
               label: 'Add manually',
               variant: ConsoleButtonVariant.secondary,
