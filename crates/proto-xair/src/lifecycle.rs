@@ -44,6 +44,7 @@ impl XAirDriver {
         };
         let session =
             std::sync::Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        session.retry_reads();
         // Authoritative discovery ping: a UDP "connect" always succeeds, so
         // without this a silent desk would link as connected and then time
         // out every query (phantom link, tap-to-connect looks dead with no
@@ -822,8 +823,8 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_query_info(&self) -> anyhow::Result<MixerInfo> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::INFO).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::INFO).await?;
         let peer = self.peer.lock().await.clone();
         Ok(Self::info_from_strings(osc::string_args(&reply), peer))
     }

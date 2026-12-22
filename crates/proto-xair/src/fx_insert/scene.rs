@@ -4,6 +4,9 @@
 use super::*;
 use anyhow::{ensure, Context, Result};
 
+/// Times one set of parameters is written before it counts as refused.
+const PARAMETER_ROUNDS: usize = 5;
+
 impl XAirDriver {
     pub async fn apply_scene_fx(
         &self,
@@ -96,22 +99,39 @@ impl XAirDriver {
             owners.confirm_scene(&session).await?;
             authorize(&row)?;
         }
+        let mut open = Vec::new();
         for &(param, value) in params {
-            let path = fx::fx_param(slot, param)?;
             let def = fx::fx_param_def(effect, param + 1).context("FX parameter unavailable")?;
             let arg =
                 Self::fx_parameter_arg(effect, param + 1, fx::check_value(value)?, Some(def))?;
-            let decode = |args: &[OscType]| {
-                parameters::decode(effect, param + 1, args).context("Invalid FX parameter readback")
-            };
-            let wanted = decode(std::slice::from_ref(&arg))?;
-            let prior = decode(&session.query_timeout(&path, TIMEOUT).await?.args)?;
+            open.push((param, fx::fx_param(slot, param)?, arg));
+        }
+        // Write what differs and read it back. A lost packet leaves the old
+        // value, so the same absolute value can go out again.
+        for round in 0..=PARAMETER_ROUNDS {
+            let paths: Vec<_> = open.iter().map(|(_, path, _)| path).collect();
+            let replies = session.query_all(&paths, TIMEOUT).await?;
             authorize(&row)?;
-            if prior == wanted {
-                continue;
+            let mut changed = Vec::new();
+            for ((param, path, arg), (_, reply)) in open.into_iter().zip(replies) {
+                let decode = |args: &[OscType]| {
+                    parameters::decode(effect, param + 1, args)
+                        .context("Invalid FX parameter readback")
+                };
+                if decode(std::slice::from_ref(&arg))? != decode(&reply.args)? {
+                    changed.push((param, path, arg));
+                }
             }
+            open = changed;
+            let Some((_, path, _)) = open.first() else {
+                break;
+            };
+            ensure!(
+                round < PARAMETER_ROUNDS,
+                "FX parameter unconfirmed at {path}"
+            );
             // The DSP can take time to reload. Check the owners and mode
-            // again before each changed value, including at the socket.
+            // again before each set of writes, and again at the socket.
             owners.confirm(&session).await?;
             self.confirm_fx_slot(&session, slot, &row, inserted).await?;
             let pinned = self.session().await?;
@@ -121,13 +141,11 @@ impl XAirDriver {
                     .is_some_and(|s| std::sync::Arc::ptr_eq(s, &session)),
                 "FX session changed"
             );
-            session
-                .send_checked(&path, vec![arg], &|| authorize(&row))
-                .await?;
-            drop(pinned);
-            let applied = decode(&session.query_timeout(&path, TIMEOUT).await?.args)?;
-            ensure!(applied == wanted, "FX parameter unconfirmed at {path}");
-            authorize(&row)?;
+            for (_, path, arg) in &open {
+                session
+                    .send_checked(path, vec![arg.clone()], &|| authorize(&row))
+                    .await?;
+            }
         }
         owners.confirm_scene(&session).await?;
         let observed = self.confirm_fx_slot(&session, slot, &row, inserted).await?;

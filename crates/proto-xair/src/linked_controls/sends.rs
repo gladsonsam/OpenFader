@@ -34,6 +34,35 @@ struct Cell {
     after: ParamValue,
 }
 
+/// The review took too long to act on. Nothing was sent.
+#[derive(Debug)]
+struct ReviewExpired;
+
+impl std::fmt::Display for ReviewExpired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Mixer too slow to confirm this send")
+    }
+}
+
+impl std::error::Error for ReviewExpired {}
+
+/// The mixer still has the old values, so the write never arrived.
+#[derive(Debug)]
+struct WriteLost;
+
+impl std::fmt::Display for WriteLost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Send unconfirmed. Check the mixer. Send did not settle")
+    }
+}
+
+impl std::error::Error for WriteLost {}
+
+const REVIEW_LIMIT: Duration = Duration::from_millis(1500);
+const READ: Duration = Duration::from_secs(2);
+/// Reviews of one edit before it is given up.
+const REVIEWS: usize = 4;
+
 #[derive(Default)]
 struct Preview {
     links: BTreeMap<String, bool>,
@@ -54,19 +83,18 @@ fn decode(field: &str, reply: &OscMessage) -> Result<ParamValue> {
 }
 
 impl Preview {
-    async fn verify_switch(
-        &mut self,
-        session: &OscSession,
-        path: String,
-        expected: bool,
-    ) -> Result<()> {
-        let msg = session.query(&path).await?;
-        ensure!(
-            msg.args == [OscType::Int(i32::from(expected))],
-            "Send destination or links changed"
-        );
-        self.links.insert(path, expected);
-        Ok(())
+    /// Read every link and send of this review at the same time.
+    async fn read(&self, session: &OscSession) -> Result<Vec<OscMessage>> {
+        let paths: Vec<_> = self.links.keys().chain(self.cells.keys()).collect();
+        let replies = session.query_all(&paths, READ).await?;
+        Ok(replies.into_iter().map(|(_, msg)| msg).collect())
+    }
+
+    fn links_match(&self, replies: &[OscMessage]) -> bool {
+        self.links
+            .values()
+            .zip(replies)
+            .all(|(linked, msg)| msg.args == [OscType::Int(i32::from(*linked))])
     }
 
     fn matches_display(&self, expected: &Expected) -> bool {
@@ -156,21 +184,18 @@ impl Preview {
     }
 
     async fn confirm(&self, session: &OscSession) -> Result<bool> {
+        let replies = self.read(session).await?;
+        let (links, sends) = replies.split_at(self.links.len());
         let mut ready = true;
-        for (path, cell) in &self.cells {
-            let actual = decode(&cell.field, &session.query(path).await?)?;
+        for (cell, reply) in self.cells.values().zip(sends) {
+            let actual = decode(&cell.field, reply)?;
             ensure!(
                 actual == cell.before || actual == cell.after,
                 "Concurrent send edit"
             );
             ready &= actual == cell.after;
         }
-        for (path, linked) in &self.links {
-            ensure!(
-                session.query(path).await?.args == [OscType::Int(i32::from(*linked))],
-                "Send links changed"
-            );
-        }
+        ensure!(self.links_match(links), "Send links changed");
         Ok(ready)
     }
 }
@@ -300,6 +325,36 @@ impl XAirDriver {
         check: &Check<'_>,
         batch: Option<&mut crate::mix_copy::TapAdmission<'_>>,
     ) -> Result<()> {
+        if batch.is_some() {
+            return self
+                .review_and_send(strip, field, value, expected, check, batch)
+                .await;
+        }
+        // A slow network can outlast one review, and a bad one can lose the
+        // write. Read it all again before anything more is sent.
+        let mut review = 1;
+        loop {
+            let result = self
+                .review_and_send(strip, field, value.clone(), expected, check, None)
+                .await;
+            match result {
+                Err(e) if review < REVIEWS && (e.is::<ReviewExpired>() || e.is::<WriteLost>()) => {
+                    review += 1;
+                }
+                result => return result,
+            }
+        }
+    }
+
+    async fn review_and_send(
+        &self,
+        strip: StripId,
+        field: &str,
+        value: ParamValue,
+        expected: &Expected,
+        check: &Check<'_>,
+        batch: Option<&mut crate::mix_copy::TapAdmission<'_>>,
+    ) -> Result<()> {
         let fields = self
             .send_edit_fields(field)
             .ok_or_else(|| anyhow!("Send control unavailable"))?;
@@ -311,7 +366,6 @@ impl XAirDriver {
             "FX route proof required"
         );
         let generation = self.connection_generation.load(Ordering::Acquire);
-        let started = Instant::now();
         let current = || {
             ensure!(
                 self.known_model()
@@ -383,26 +437,19 @@ impl XAirDriver {
         let mut preview = Preview::default();
         if strip.0 < addrs::INPUT_CHANNELS {
             preview
-                .verify_switch(
-                    &session,
-                    assignments::channel_link_address(strip)?.1,
-                    scope.linked,
-                )
-                .await?;
+                .links
+                .insert(assignments::channel_link_address(strip)?.1, scope.linked);
         }
         if slot <= mix::AUX_SENDS {
             let first = (slot - 1) / 2 * 2 + 1;
-            preview
-                .verify_switch(
-                    &session,
-                    format!("/config/buslink/{first}-{}", first + 1),
-                    scope.paired,
-                )
-                .await?;
+            preview.links.insert(
+                format!("/config/buslink/{first}-{}", first + 1),
+                scope.paired,
+            );
         } else {
             preview
-                .verify_switch(&session, fx::fx_insert(slot - mix::AUX_SENDS)?, false)
-                .await?;
+                .links
+                .insert(fx::fx_insert(slot - mix::AUX_SENDS)?, false);
         }
         let mut baseline = BTreeMap::new();
         for member in std::iter::once(strip).chain(scope.linked.then_some(StripId(strip.0 ^ 1))) {
@@ -411,29 +458,36 @@ impl XAirDriver {
                     let id = format!("send{send}_{name}");
                     let path = sync_decode::address(member.0, &id)
                         .ok_or_else(|| anyhow!("Send unavailable"))?;
-                    let before = decode(&id, &session.query(&path).await?)?;
-                    ensure!(
-                        baseline
-                            .insert(name, before.clone())
-                            .is_none_or(|prev| before == prev),
-                        "Linked sends differ"
-                    );
-                    let after = if name == leaf {
-                        value.clone()
-                    } else {
-                        before.clone()
+                    let unread = Cell {
+                        strip: member,
+                        field: id,
+                        before: value.clone(),
+                        after: value.clone(),
                     };
-                    preview.cells.insert(
-                        path,
-                        Cell {
-                            strip: member,
-                            field: id,
-                            before,
-                            after,
-                        },
-                    );
+                    preview.cells.insert(path, unread);
                 }
             }
+        }
+        let started = Instant::now();
+        let replies = preview.read(&session).await?;
+        let (links, sends) = replies.split_at(preview.links.len());
+        ensure!(
+            preview.links_match(links),
+            "Send destination or links changed"
+        );
+        for (cell, reply) in preview.cells.values_mut().zip(sends) {
+            let before = decode(&cell.field, reply)?;
+            let name = generic_send(&cell.field)?.1;
+            ensure!(
+                baseline
+                    .insert(name.to_string(), before.clone())
+                    .is_none_or(|prev| before == prev),
+                "Linked sends differ"
+            );
+            if name != leaf {
+                cell.after = before.clone();
+            }
+            cell.before = before;
         }
         ensure!(
             preview.matches_display(expected),
@@ -446,12 +500,15 @@ impl XAirDriver {
         let authorize = |members: &[StripId]| {
             current()?;
             ensure!(
-                started.elapsed() < Duration::from_millis(1500)
-                    && self.send_scope(strip, field)? == scope,
-                "Send links changed or expired"
+                self.send_scope(strip, field)? == scope,
+                "Send links changed"
             );
             check(members)?;
-            preview.check_updates(&feed, false)
+            preview.check_updates(&feed, false)?;
+            if started.elapsed() >= REVIEW_LIMIT {
+                return Err(ReviewExpired.into());
+            }
+            Ok(())
         };
         self.authorize_send(strip, slot.into(), Some(&authorize))?;
         if baseline[leaf] == value {
@@ -468,7 +525,9 @@ impl XAirDriver {
         let confirmed = async {
             if !preview.confirm(&session).await? {
                 tokio::time::sleep(Duration::from_millis(35)).await;
-                ensure!(preview.confirm(&session).await?, "Send did not settle");
+                if !preview.confirm(&session).await? {
+                    return Err(WriteLost.into());
+                }
             }
             current()?;
             ensure!(
@@ -479,6 +538,9 @@ impl XAirDriver {
             preview.check_updates(&feed, true)
         }
         .await;
-        confirmed.map_err(|e| anyhow!("Send unconfirmed. Check the mixer. {e}"))
+        confirmed.map_err(|e: anyhow::Error| match e.is::<WriteLost>() {
+            true => e,
+            false => anyhow!("Send unconfirmed. Check the mixer. {e}"),
+        })
     }
 }

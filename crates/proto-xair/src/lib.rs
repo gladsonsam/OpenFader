@@ -84,6 +84,7 @@ mod param_guarded;
 mod param_read;
 mod param_rules;
 mod param_write;
+mod scene_writes;
 mod surface;
 mod target_solo;
 mod telemetry;
@@ -347,6 +348,13 @@ impl XAirDriver {
             anyhow::bail!("not connected: call connect() first");
         }
         Ok(guard)
+    }
+
+    /// The live session without its lock, for reads. Holding the lock over
+    /// a query makes every other read wait a full round trip.
+    async fn live_session(&self) -> anyhow::Result<std::sync::Arc<OscSession>> {
+        let guard = self.session().await?;
+        Ok(guard.as_ref().unwrap().clone())
     }
 
     /// One-argument write on the live session.
