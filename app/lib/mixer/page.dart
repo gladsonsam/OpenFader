@@ -19,7 +19,6 @@ import 'components/layout_panel.dart';
 import 'components/nameplate.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
-import 'components/monitor_group.dart';
 import 'components/musician_surface.dart';
 import 'components/strip.dart';
 import 'components/strip_edit.dart';
@@ -686,25 +685,22 @@ class _MixerPageState extends State<MixerPage> {
                       .toDouble();
               // The edit panel takes the place of the sidebar. A narrow
               // window has it over the lower part of the strips instead.
-              // Strip sizes stay as they are without it.
+              // Until it is opened, an edit leaves everything in place.
+              final panel = editing && controller.edit.tab != null;
               final sidePanel =
-                  editing &&
+                  panel &&
                   (constraints.maxWidth >= AppDesign.compactToolbarBreakpoint ||
                       widget.sideToolbar != null);
               final bottomInset = MediaQuery.paddingOf(context).bottom;
               final bodyHeight = constraints.maxHeight - bottomInset;
-              _gestures.zoom = !editing || sidePanel
+              _gestures.zoom = !panel || sidePanel
                   ? 1
                   : 1 -
                         LayoutPanelMetrics.tabsHeight / bodyHeight -
-                        (controller.edit.tab == null
-                            ? 0
-                            : LayoutPanelMetrics.coverage);
-              final sideWidth = !editing
-                  ? railWidth
-                  : sidePanel
+                        LayoutPanelMetrics.coverage;
+              final sideWidth = sidePanel
                   ? LayoutPanelMetrics.width
-                  : 0.0;
+                  : railWidth;
               // Reserve a scrollable channel and the master before pinning.
               // Extra pins stay in the list when this window is narrow.
               // A drag leaves the room as it is.
@@ -898,7 +894,7 @@ class _MixerPageState extends State<MixerPage> {
               Widget rail() => SizedBox(
                 key: const ValueKey('mixer-sidebar'),
                 width: sideWidth,
-                child: editing
+                child: sidePanel
                     ? LayoutPanel(
                         key: _panel,
                         controller: controller,
@@ -908,10 +904,11 @@ class _MixerPageState extends State<MixerPage> {
                       )
                     : MixerRail(
                         controller: controller,
+                        locked: editing,
                         toolbar: widget.sideToolbar,
                       ),
               );
-              final showSide = editing ? sidePanel : sideRail;
+              final showSide = sidePanel || sideRail;
               final besideArranged = sidePanel || widget.sideToolbar != null;
 
               Widget list() => ScrollConfiguration(
@@ -983,7 +980,7 @@ class _MixerPageState extends State<MixerPage> {
                 ),
               );
 
-              Widget withPanel(Widget strips) => !editing || sidePanel
+              Widget withPanel(Widget strips) => !panel || sidePanel
                   ? strips
                   : Stack(
                       children: [
@@ -1051,9 +1048,7 @@ class _MixerPageState extends State<MixerPage> {
                                 AppDesign.compactToolbarBreakpoint,
                             onOpenTools: widget.onHome,
                           ),
-                        if (!widget.personalMix && controller.spill != null)
-                          MonitorSpillBar(controller, controller.spill!)
-                        else if (arrangement != null && !editing)
+                        if (arrangement != null && !editing)
                           _ArrangementBar(controller: controller),
                         Expanded(
                           child: withPanel(

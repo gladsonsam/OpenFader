@@ -131,8 +131,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _syncChannelFocus() {
     final store = widget.store;
     final target = (
-      store.connectionEpoch, store.stripKey, store.bank, store.engine.driver,
-      store.tab, store.outputProcessingTarget,
+      store.connectionEpoch,
+      store.stripKey,
+      store.bank,
+      store.engine.driver,
+      store.tab,
+      store.outputProcessingTarget,
       store.outputEqSelector?.control.revision,
     );
     if (_channelFocusTarget == target &&
@@ -164,12 +168,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    widget.store.monitorVisibilityChanged(lifecycle == AppLifecycleState.resumed);
+    widget.store.monitorVisibilityChanged(
+      lifecycle == AppLifecycleState.resumed,
+    );
     widget.store.gainVisibilityChanged(lifecycle == AppLifecycleState.resumed);
     final host = widget.api;
     _recorder = ShellRecorderStore(
       host: host is HostTransport ? host : null,
-      controlAllowed: () => host is! RemoteHost ||
+      controlAllowed: () =>
+          host is! RemoteHost ||
           widget.store.engine.clientPolicy?.allowsSharedChanges != false,
       automaticContext: () {
         final app = widget.store;
@@ -182,8 +189,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             engine.locks.isNotEmpty) {
           return null;
         }
-        return (engine.session, engine.syncEpoch, engine.driver,
-            engine.clientId, app.controlAccessEpoch);
+        return (
+          engine.session,
+          engine.syncEpoch,
+          engine.driver,
+          engine.clientId,
+          app.controlAccessEpoch,
+        );
       },
       names: () => {
         for (final family in widget.store.engine.topology)
@@ -400,9 +412,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // A manual connection or a settings change supersedes startup.
       scheduleMicrotask(() {
         final prefs = PrefsService.instance;
-        if (mounted && _coldReconnectAddr == addr &&
+        if (mounted &&
+            _coldReconnectAddr == addr &&
             probe.run == _conn.connectionRun &&
-            prefs.reconnectLast && prefs.reconnectArmed &&
+            prefs.reconnectLast &&
+            prefs.reconnectArmed &&
             prefs.lastMixerAddr == addr &&
             engine.clientPolicy?.waiting != true) {
           _conn.probe(addr, mixerType: probe.type);
@@ -798,7 +812,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _scenes.suspendRecall();
     _leaveTab();
     setState(() {
-
       _tab = AppTab.mixer;
       _showStart = true;
     });
@@ -884,11 +897,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else if (_tab != AppTab.mixer) {
       _go(AppTab.mixer);
     } else if (_mixer.edit.active) {
-      final size = MediaQuery.sizeOf(context);
-      final panelOver =
-          size.width < AppDesign.compactToolbarBreakpoint &&
-          !AppDesign.landscapePhone(size);
-      if (panelOver && _mixer.edit.tab != null) {
+      if (_mixer.edit.tab != null) {
         _mixer.edit.open(null);
       } else {
         unawaited(cancelLayoutEdit(context, _mixer));
@@ -993,18 +1002,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           header: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_tab != AppTab.recorder && !_sideToolbar)
+              if (_tab == AppTab.recorder)
+                _recallBar()
+              else if (!_sideToolbar)
                 _workspaceToolbar(),
-              if (widget.api is HostTransport && _tab != AppTab.recorder)
-                _recorderBanner(),
-              SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes),
             ],
           ),
           bottomSafeArea:
               _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
           overlayOpen: _tab == AppTab.mixer || _tab == AppTab.channel,
-          overlay: _SendNotice(store.sendNotice,
-              banner: _tab == AppTab.mixer ? store.mixerBanner : null),
+          overlay: _SendNotice(
+            store.sendNotice,
+            banner: _tab == AppTab.mixer ? store.mixerBanner : null,
+          ),
           child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
         );
       },
@@ -1047,55 +1057,37 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
   );
 
-  Widget _recorderBanner() => ListenableBuilder(
-    listenable: _recorder,
-    builder: (context, _) {
-      final state = _recorder.state;
-      final mode = '${state['input_mode']}';
-      final recording = state['transport'] == 'recording';
-      final recovery = mode.contains('recovery');
-      if (!recording && mode != 'soundcheck' && !recovery) {
-        return const SizedBox.shrink();
-      }
-      return Row(
-        children: [
-          const SizedBox(width: 12),
-          Icon(
-            recording ? Icons.fiber_manual_record : Icons.play_arrow,
-            size: 16,
-            color: recording
-                ? ConsolePalette.of(context).meterRed
-                : ConsolePalette.of(context).accent,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              recording
-                  ? 'Recording'
-                  : recovery
-                  ? 'Routing recovery'
-                  : 'Playback',
-            ),
-          ),
-          if (!recording)
-            ConsoleIconButton(
-              label: 'Return to live inputs',
-              onPressed: _recorder.pending
-                  ? null
-                  : state['manual_routing'] == true || recovery
-                  ? () => _go(AppTab.recorder)
-                  : () => _recorder.command('return_live'),
-              child: const Icon(Icons.input),
-            ),
-          ConsoleIconButton(
-            label: 'Open recorder',
-            onPressed: () => _go(AppTab.recorder),
-            child: const Icon(Icons.audio_file_outlined),
-          ),
-        ],
+  /// A recording or playback in the background, named in the toolbar.
+  BarActivity? _activity(BuildContext context) {
+    if (widget.api is! HostTransport) return null;
+    final palette = ConsolePalette.of(context);
+    final state = _recorder.state;
+    final mode = '${state['input_mode']}';
+    void open() => _go(AppTab.recorder);
+    if (state['transport'] == 'recording') {
+      return (
+        label: 'Recording',
+        icon: Icons.fiber_manual_record,
+        color: palette.meterRed,
+        onOpen: open,
       );
-    },
-  );
+    }
+    if (mode.contains('recovery')) {
+      return (
+        label: 'Routing recovery',
+        icon: Icons.warning_amber_outlined,
+        color: palette.amber,
+        onOpen: open,
+      );
+    }
+    if (mode != 'soundcheck') return null;
+    return (
+      label: 'Playback',
+      icon: Icons.play_arrow,
+      color: palette.accent,
+      onOpen: open,
+    );
+  }
 
   void _channelTool(ChannelTool t) {
     switch (t) {
@@ -1142,8 +1134,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return (!engine.connected || _conn.waitingForView) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
-        const {AppTab.mixer, AppTab.channel, AppTab.fx, AppTab.routing}
-            .contains(tab);
+        const {
+          AppTab.mixer,
+          AppTab.channel,
+          AppTab.fx,
+          AppTab.routing,
+        }.contains(tab);
   }
 
   /// A phone on its side has the toolbar in the sidebar of the mixer.
@@ -1152,8 +1148,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       !_needsMixer(_tab) &&
       AppDesign.landscapePhone(MediaQuery.sizeOf(context));
 
-  Widget _workspaceToolbar({bool side = false}) => ListenableBuilder(
-    listenable: Listenable.merge([_mixer, _fx, _fxReadout, _channelFocus]),
+  Widget _recallBar() =>
+      SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
+
+  /// A recall in progress takes the place of the toolbar, with its Stop.
+  Widget _workspaceToolbar({bool side = false}) => Stack(
+    children: [
+      _toolbarKeys(side: side),
+      Positioned.fill(child: _recallBar()),
+    ],
+  );
+
+  Widget _toolbarKeys({required bool side}) => ListenableBuilder(
+    listenable: Listenable.merge([
+      _mixer,
+      _fx,
+      _fxReadout,
+      _channelFocus,
+      _recorder,
+    ]),
     builder: (context, _) {
       final compact =
           MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
@@ -1209,6 +1222,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         controller: _mixer,
         side: side,
         pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
+        activity: _activity(context),
         compact: compact,
         pageTitle: waiting
             ? _tab.label
@@ -1261,7 +1275,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_needsMixer(t)) {
       final recovering = _conn.recovering;
       final unavailable = _conn.viewUnavailable && store.engine.connected;
-      final loading = !unavailable &&
+      final loading =
+          !unavailable &&
           (recovering ||
               store.engine.linkState.isEmpty && !store.engine.capsReady);
       return ConsoleStatus(
@@ -1519,32 +1534,42 @@ class _SendNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder<String?>(
-      valueListenable: message,
-      builder: (context, text, _) {
-        if (text == null || text == banner) return const SizedBox.shrink();
-        final palette = ConsolePalette.of(context);
-        return IgnorePointer(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: Semantics(
-              liveRegion: true,
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
-                margin: AppDesign.panelPadding,
-                padding: AppDesign.controlPadding,
-                decoration: BoxDecoration(
-                    color: palette.errorContainer, borderRadius: AppDesign.radius),
-                child: Text(text,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: AppDesign.type(AppDesign.body,
-                        weight: FontWeight.w600, color: palette.onErrorContainer)),
+    valueListenable: message,
+    builder: (context, text, _) {
+      if (text == null || text == banner) return const SizedBox.shrink();
+      final palette = ConsolePalette.of(context);
+      return IgnorePointer(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: Semantics(
+            liveRegion: true,
+            child: Container(
+              constraints: const BoxConstraints(
+                maxWidth: AppDesign.dialogMaxWidth,
+              ),
+              margin: AppDesign.panelPadding,
+              padding: AppDesign.controlPadding,
+              decoration: BoxDecoration(
+                color: palette.errorContainer,
+                borderRadius: AppDesign.radius,
+              ),
+              child: Text(
+                text,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: AppDesign.type(
+                  AppDesign.body,
+                  weight: FontWeight.w600,
+                  color: palette.onErrorContainer,
+                ),
               ),
             ),
           ),
-        );
-      });
+        ),
+      );
+    },
+  );
 }
 
 // Backend banner: the boot-time verdict stays loud on the Link tab.

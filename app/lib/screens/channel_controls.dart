@@ -169,7 +169,7 @@ ChannelFocus _eqQFocus(ChannelStore store, int band) => _parameterFocus(
             .firstOrNull
             ?.q
             .toStringAsFixed(2) ??
-        'Loading…',
+        '–',
     (v) => store.setEqParam(band, 'q', v),
     compactLabel: '$band · Q');
 
@@ -183,7 +183,7 @@ String _timeAmount(double ms) {
 String _dynLiveText(ChannelStore store, DynKind kind, String prop) {
   final leaf = '${kind.name}_$prop';
   final value = store.paramNum(leaf);
-  if (value == null || !value.isFinite) return 'Loading…';
+  if (value == null || !value.isFinite) return '–';
   return _dynReadout(prop, value, store.paramMetadata(leaf));
 }
 

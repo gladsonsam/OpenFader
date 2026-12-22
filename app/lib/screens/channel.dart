@@ -23,7 +23,6 @@ import '../core/feedback_eq.dart';
 import '../core/gain_compensation.dart';
 import '../settings/prefs.dart';
 import '../mixer/geometry.dart';
-import '../widgets/processing_layout.dart';
 import '../widgets/channel/graph_node.dart';
 import '../widgets/channel/eq_shape_glyph.dart';
 import '../ui/console.dart';
@@ -727,11 +726,11 @@ class StripProcessorPanel extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, viewport) => SingleChildScrollView(
         controller: scrollController,
-        // Gate and Compressor share geometry and scroll position.
+        // The processors share their frame and scroll position.
         key: PageStorageKey(
-          selectedTab == ChannelTab.gate || selectedTab == ChannelTab.comp
-              ? 'processing-dynamics'
-              : 'processing-${selectedTab.name}',
+          selectedTab == ChannelTab.input
+              ? 'processing-input'
+              : 'processing-frame',
         ),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: viewport.maxHeight),

@@ -13,7 +13,9 @@ import '../controller.dart';
 import '../../u4law.dart';
 
 import '../../ui/console.dart';
+import '../surface_layout.dart' show BarItem;
 import 'banks.dart' show mixerSoloAction;
+import 'monitor_group.dart' show showMonitorGroups;
 
 class MixerToolbar extends StatelessWidget {
   final MixerController controller;
@@ -26,6 +28,7 @@ class MixerToolbar extends StatelessWidget {
   final VoidCallback? onSnapshotSteps;
   final Widget? readoutContent;
   final Widget? pendingAction;
+  final BarActivity? activity;
   final String? pageTitle;
   final bool compact;
 
@@ -42,6 +45,7 @@ class MixerToolbar extends StatelessWidget {
     this.onSnapshotSteps,
     this.readoutContent,
     this.pendingAction,
+    this.activity,
     this.pageTitle,
     required this.compact,
   });
@@ -73,25 +77,21 @@ class MixerToolbar extends StatelessWidget {
         children: [
           pair(
             _BrandButton(onHome: onHome, label: homeLabel),
-            ConsoleIconButton(
-              label: 'Tools',
-              filled: true,
-              onPressed: onOpenTools,
-              child: const Icon(Icons.apps, size: AppDesign.iconSize),
-            ),
+            _key(context, BarItem.tools),
           ),
-          pair(
-            _effects(),
-            MixerSettingsButton(
-              onPressed: () => onNavigate(MixerDestination.settings),
-            ),
-          ),
-          ?pendingAction,
-          box(_PageButton(controller)),
+          pair(_key(context, BarItem.effects), _key(context, BarItem.solo)),
+          box(_page()),
           box(
-            ValueListenableBuilder<MixerReadoutFocus>(
-              valueListenable: controller.readoutFocus,
-              builder: (context, focus, _) => _level(context, focus),
+            Stack(
+              fit: StackFit.expand,
+              children: [
+                ValueListenableBuilder<MixerReadoutFocus>(
+                  valueListenable: controller.readoutFocus,
+                  builder: (context, focus, _) => _level(context, focus),
+                ),
+                if (pendingAction case final action?)
+                  Align(alignment: Alignment.centerRight, child: action),
+              ],
             ),
           ),
         ],
@@ -99,13 +99,10 @@ class MixerToolbar extends StatelessWidget {
     );
   }
 
-  Widget _effects() => ConsoleIconButton(
-    label: 'Effects',
-    selected: pageTitle == 'FX',
-    filled: true,
-    onPressed: () => onNavigate(MixerDestination.fx),
-    child: const EffectsIcon(),
-  );
+  Widget _page() => switch (controller.spill) {
+    final spill? => _SpillButton(controller, spill),
+    null => _PageButton(controller),
+  };
 
   /// The value in use under its name, or what is wrong.
   Widget _level(BuildContext context, MixerReadoutFocus focus) {
@@ -154,7 +151,11 @@ class MixerToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (pageTitle == null && readoutContent == null && controller.edit.active) {
-      return LayoutEditBar(controller: controller, compact: compact || side);
+      return LayoutEditBar(
+        controller: controller,
+        compact: compact,
+        side: side,
+      );
     }
     final readout = ValueListenableBuilder<MixerReadoutFocus>(
       valueListenable: controller.readoutFocus,
@@ -163,7 +164,7 @@ class MixerToolbar extends StatelessWidget {
         if (readoutContent == null && pageTitle == null && _paged(context)) {
           return Row(
             children: [
-              Expanded(child: _PageButton(controller)),
+              Expanded(child: _page()),
               Container(
                 width: 1,
                 height: AppDesign.space2xl,
@@ -223,32 +224,35 @@ class MixerToolbar extends StatelessWidget {
                     children: [
                       // Equal constrained side lanes keep the numeric value centered
                       // in the box on both layouts. Long names stay in the left lane.
-                      Expanded(
-                        child: GestureDetector(
-                          onTap: channel == null || channel.master
-                              ? null
-                              : () {
-                                  controller.select(channel);
-                                  onNavigate(MixerDestination.channel);
-                                },
-                          behavior: HitTestBehavior.opaque,
-                          child: _readoutLabels(
-                            context,
-                            channel == null
-                                ? controller.connected
-                                      ? 'No channel selected'
-                                      : 'Connecting…'
-                                : _targetLabel(channel),
-                            _controlLabel(
-                              focus.control,
-                              sendMix: channel?.master == false
-                                  ? controller.sendsOnFadersBusName
-                                  : null,
+                      if (controller.spill case final spill?)
+                        Expanded(child: _SpillButton(controller, spill))
+                      else
+                        Expanded(
+                          child: GestureDetector(
+                            onTap: channel == null || channel.master
+                                ? null
+                                : () {
+                                    controller.select(channel);
+                                    onNavigate(MixerDestination.channel);
+                                  },
+                            behavior: HitTestBehavior.opaque,
+                            child: _readoutLabels(
+                              context,
+                              channel == null
+                                  ? controller.connected
+                                        ? 'No channel selected'
+                                        : 'Connecting…'
+                                  : _targetLabel(channel),
+                              _controlLabel(
+                                focus.control,
+                                sendMix: channel?.master == false
+                                    ? controller.sendsOnFadersBusName
+                                    : null,
+                              ),
+                              compact,
                             ),
-                            compact,
                           ),
                         ),
-                      ),
                       Expanded(
                         child: Center(
                           child: _SelectedLevel(
@@ -297,57 +301,184 @@ class MixerToolbar extends StatelessWidget {
       },
     );
     if (side) return ConsoleNoticeSlot(child: _side(context));
-    final gap = SizedBox(
-      width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
-    );
+    final keys = compact
+        ? const [BarItem.solo, BarItem.effects, BarItem.tools]
+        : const [BarItem.effects, BarItem.settings, BarItem.tools];
     return MixerBarFrame(
       compact: compact,
       onHome: onHome,
       homeLabel: homeLabel,
-      readout: readout,
-      actions: [
-        ?pendingAction,
-        // A narrow bar has room for one of them. Tools has Effects too.
-        if (pageTitle == null && _paged(context) && controller.hasSolo)
-          ConsoleIconButton(
-            label: controller.store.exclusiveSoloEnabled
-                ? 'Release solo'
-                : 'Clear solos',
-            onPressed: controller.store.canClearSolos
-                ? () => mixerSoloAction(context, controller)
-                : null,
-            child: Icon(
-              Icons.headset_off,
-              size: AppDesign.iconSize,
-              color: ConsolePalette.of(context).solo,
-            ),
-          )
-        else
-          _effects(),
-        gap,
-        MixerSettingsButton(
-          active: pageTitle == 'Settings',
-          onPressed: () => onNavigate(MixerDestination.settings),
-        ),
-        gap,
-        SizedBox(
-          width: compact ? 56 : 80,
-          height: AppDesign.touchTarget,
-          child: Semantics(
-            onLongPressHint: onSnapshotSteps == null ? null : 'Step snapshots',
-            onLongPress: onSnapshotSteps,
-            child: GestureDetector(
-              onLongPress: onSnapshotSteps,
-              child: ConsoleButton(
-                label: pageTitle == 'Tools' ? 'Mixer' : 'Tools',
-                onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
-                size: ConsoleButtonSize.regular,
-                padding: ConsoleButtonPadding.none,
+      readout: Stack(
+        fit: StackFit.expand,
+        children: [
+          readout,
+          if (activity != null && !compact)
+            Align(
+              alignment: Alignment.centerRight,
+              child: FractionallySizedBox(
+                widthFactor: .3,
+                heightFactor: 1,
+                child: _ActivityLane(activity!),
               ),
+            ),
+          if (pendingAction case final action?)
+            Align(alignment: Alignment.centerRight, child: action),
+        ],
+      ),
+      actions: [for (final item in keys) _key(context, item)],
+    );
+  }
+
+  /// The page of a key that is open closes with the same key, in its place.
+  Widget _key(BuildContext context, BarItem item) => switch (item) {
+    BarItem.solo => ConsoleIconButton(
+      label: !controller.hasSolo
+          ? 'No channel is soloed'
+          : controller.store.exclusiveSoloEnabled
+          ? 'Release solo'
+          : 'Clear solos',
+      filled: true,
+      onPressed: controller.hasSolo && controller.store.canClearSolos
+          ? () => mixerSoloAction(context, controller)
+          : null,
+      child: Icon(
+        Icons.headset_off,
+        size: AppDesign.iconSize,
+        color: controller.hasSolo
+            ? ConsolePalette.of(context).solo
+            : ConsolePalette.of(context).mutedText.withValues(alpha: .4),
+      ),
+    ),
+    BarItem.effects => ConsoleIconButton(
+      label: 'Effects',
+      selected: pageTitle == 'FX',
+      filled: true,
+      onPressed: pageTitle == 'FX'
+          ? onHome
+          : () => onNavigate(MixerDestination.fx),
+      child: const EffectsIcon(),
+    ),
+    BarItem.settings => MixerSettingsButton(
+      active: pageTitle == 'Settings',
+      onPressed: () => onNavigate(MixerDestination.settings),
+    ),
+    BarItem.tools => Semantics(
+      onLongPressHint: onSnapshotSteps == null ? null : 'Step snapshots',
+      onLongPress: onSnapshotSteps,
+      child: GestureDetector(
+        onLongPress: onSnapshotSteps,
+        child: ConsoleIconButton(
+          label: ['Tools', if (compact || side) ?activity?.label].join(', '),
+          selected: pageTitle == 'Tools',
+          filled: true,
+          onPressed: pageTitle == 'Tools' ? onHome : onOpenTools,
+          child: Badge(
+            isLabelVisible: activity != null && (compact || side),
+            backgroundColor: activity?.color,
+            smallSize: AppDesign.spaceSm,
+            child: Icon(
+              Icons.apps,
+              size: AppDesign.iconSize,
+              color: ConsolePalette.of(context).mutedText,
             ),
           ),
         ),
-      ],
+      ),
+    ),
+  };
+}
+
+/// Something that goes on in the background, such as a recording.
+typedef BarActivity = ({
+  String label,
+  IconData icon,
+  Color color,
+  VoidCallback onOpen,
+});
+
+/// In place of the connection at the end of the readout.
+class _ActivityLane extends StatelessWidget {
+  final BarActivity activity;
+  const _ActivityLane(this.activity);
+
+  @override
+  Widget build(BuildContext context) => Material(
+    color: ConsolePalette.of(context).panel,
+    child: InkWell(
+      onTap: activity.onOpen,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        spacing: AppDesign.spaceSm,
+        children: [
+          Icon(
+            activity.icon,
+            size: AppDesign.removeIconSize,
+            color: activity.color,
+          ),
+          Flexible(
+            child: ConsoleText(
+              activity.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+/// The monitor group on the faders, and the way back to the page.
+class _SpillButton extends StatelessWidget {
+  final MixerController controller;
+  final MonitorSpill spill;
+  const _SpillButton(this.controller, this.spill);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Material(
+      color: p.selected,
+      borderRadius: AppDesign.actionCorners,
+      child: Semantics(
+        button: true,
+        excludeSemantics: true,
+        label: 'Exit spill of ${spill.group.name}',
+        onTap: controller.endSpill,
+        child: InkWell(
+          borderRadius: AppDesign.actionCorners,
+          onTap: controller.endSpill,
+          onLongPress: () => showMonitorGroups(context, controller, spill.menu),
+          child: SizedBox(
+            height: AppDesign.touchTarget,
+            child: Row(
+              children: [
+                const SizedBox(width: AppDesign.spaceXs),
+                Icon(
+                  Icons.groups_outlined,
+                  size: AppDesign.removeIconSize,
+                  color: p.accent,
+                ),
+                const SizedBox(width: AppDesign.spaceXs),
+                Expanded(
+                  child: Text(
+                    spill.group.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: mixerType(
+                      context,
+                      AppDesign.caption,
+                      weight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                const Icon(Icons.close, size: AppDesign.removeIconSize),
+                const SizedBox(width: AppDesign.spaceXs),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -426,8 +557,7 @@ class MixerBarFrame extends StatelessWidget {
                 child: readout,
               ),
             ),
-            gap,
-            ...actions,
+            for (final action in actions) ...[gap, action],
           ],
         ),
       ),
@@ -523,7 +653,7 @@ TextStyle _valueStyle(BuildContext context, bool compact) => mixerType(
   compact ? AppDesign.compactParameterValue : AppDesign.parameterValue,
   color: ConsolePalette.of(context).accent,
   weight: FontWeight.w700,
-);
+).copyWith(fontFeatures: const [FontFeature.tabularFigures()]);
 
 String _targetLabel(MixerChannel channel) =>
     channel.master && channel.name == 'Main' ? 'Main LR' : channel.name;
@@ -842,6 +972,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         ),
       );
     }
+    final style = _valueStyle(context, compact);
     return Semantics(
       button: onEdit != null,
       excludeSemantics: true,
@@ -877,12 +1008,18 @@ class _SelectedLevelState extends State<_SelectedLevel> {
                       color: ConsolePalette.of(context).mutedText,
                     ),
                   ),
+                // Sized for the longest value, so it does not change with it.
                 FittedBox(
                   fit: BoxFit.scaleDown,
-                  child: Text(
-                    text,
-                    maxLines: 1,
-                    style: _valueStyle(context, compact),
+                  child: Stack(
+                    alignment: Alignment.center,
+                    children: [
+                      Visibility.maintain(
+                        visible: false,
+                        child: Text('-88.8 dB', style: style),
+                      ),
+                      Text(text, maxLines: 1, style: style),
+                    ],
                   ),
                 ),
               ],

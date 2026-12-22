@@ -699,12 +699,12 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                 text: () {
                   final live = store.sendParamNote(send.slot, 'level').value;
                   return live == null
-                      ? 'Loading…'
+                      ? '–'
                       : levelText(live, minDb.toDouble());
                 },
                 entryText: () {
                   final live = store.sendParamNote(send.slot, 'level').value;
-                  return live == null ? 'Loading…' : levelNumber(live);
+                  return live == null ? '–' : levelNumber(live);
                 },
                 min: minDb,
                 max: maxDb,
@@ -781,11 +781,11 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   editIdentity: () => entryContext(panField),
                   text: () {
                     final live = store.sendParamNote(send.slot, 'pan').value;
-                    return live == null ? 'Loading…' : panText(live / 100);
+                    return live == null ? '–' : panText(live / 100);
                   },
                   entryText: () {
                     final live = store.sendParamNote(send.slot, 'pan').value;
-                    return live == null ? 'Loading…' : live.toStringAsFixed(0);
+                    return live == null ? '–' : live.toStringAsFixed(0);
                   },
                   min: minPan,
                   max: maxPan,

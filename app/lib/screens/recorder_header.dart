@@ -155,11 +155,14 @@ class RecorderHeaderBar extends StatelessWidget {
                 children: [
                   Row(
                     children: [
-                      lead,
+                      if (box.maxWidth < AppDesign.phoneBreakpoint)
+                        Expanded(child: lead)
+                      else
+                        lead,
                       if (info != null && !tight) ...[
                         const SizedBox(width: AppDesign.spaceLg),
                         Expanded(child: info!),
-                      ] else
+                      ] else if (box.maxWidth >= AppDesign.phoneBreakpoint)
                         const Spacer(),
                       const SizedBox(width: AppDesign.spaceSm),
                       tools,
@@ -323,6 +326,8 @@ class RecorderStatusBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
+    final narrow =
+        MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
     return Container(
       constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
       padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
@@ -333,19 +338,25 @@ class RecorderStatusBar extends StatelessWidget {
       ),
       child: Row(
         children: [
-          ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 360),
-            child: ConsoleText(
-              device,
-              role: ConsoleTextRole.body,
-              tone: ConsoleTextTone.muted,
-              weight: FontWeight.w600,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          if (note == null || !narrow) ...[
+            Flexible(
+              fit: narrow ? FlexFit.tight : FlexFit.loose,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 360),
+                child: ConsoleText(
+                  device,
+                  role: ConsoleTextRole.body,
+                  tone: ConsoleTextTone.muted,
+                  weight: FontWeight.w600,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ),
-          ),
-          const SizedBox(width: AppDesign.spaceLg),
+            const SizedBox(width: AppDesign.spaceLg),
+          ],
           Expanded(
+            flex: narrow && note == null ? 0 : 1,
             child: note == null
                 ? const SizedBox.shrink()
                 : Tooltip(

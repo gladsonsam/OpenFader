@@ -30,6 +30,9 @@ class LayoutEdit {
   ({List<_EditState> states, int at, String page})? _start;
   EditTab? tab;
 
+  /// The part of the panel that was open last.
+  EditTab lastTab = EditTab.strips;
+
   /// Strip changes go to the open page only, or to every page.
   bool pageOnly = true;
 
@@ -117,12 +120,14 @@ class LayoutEdit {
     _scope = scope;
     _start = (states: _states, at: _at, page: _mixer.selectionKey);
     tab = open;
+    lastTab = open ?? EditTab.strips;
     _active = true;
     _mixer._layersChanged();
   }
 
   void open(EditTab? next) {
     tab = next;
+    lastTab = next ?? lastTab;
     _mixer._editChanged();
   }
 
@@ -561,7 +566,7 @@ class LayoutEdit {
   void addPage([MixerLayerTemplate? template]) {
     final keys =
         template?.resolve(_mixer.layerChannels).channelKeys ?? const <String>[];
-    tab = EditTab.channels;
+    tab = lastTab = EditTab.channels;
     _addPage(
       MixerLayer(
         id: MixerLayer.newId(),

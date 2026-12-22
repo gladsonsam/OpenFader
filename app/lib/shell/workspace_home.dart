@@ -128,6 +128,11 @@ class WorkspaceHome extends StatelessWidget {
                                 'Connect a mixer or work offline',
                                 Icons.router_outlined,
                                 onConnections),
+                            tile(
+                                'Settings',
+                                'App and mixer settings',
+                                Icons.settings_outlined,
+                                () => onNavigate(MixerDestination.settings)),
                           ]),
                       const SizedBox(height: AppDesign.spaceLg),
                       ConsoleFeedback(message: serverError),

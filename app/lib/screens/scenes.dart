@@ -512,9 +512,14 @@ class SceneRecallBar extends StatelessWidget {
         }
         final p = ConsolePalette.of(context);
         return ColoredBox(
-            color: notice.warning ? p.amber.withValues(alpha: .16) : p.panel,
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Row(children: [
+            color: notice.warning
+                ? Color.alphaBlend(p.amber.withValues(alpha: .16), p.panel)
+                : p.panel,
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+              Flexible(child: Row(children: [
                 const SizedBox(width: AppDesign.spaceMd),
                 Expanded(
                     child: ConstrainedBox(
@@ -536,7 +541,7 @@ class SceneRecallBar extends StatelessWidget {
                       label: 'Stop recall')
                 else
                   ConsoleIconButton(label: 'Dismiss recall result', onPressed: store.dismissRecallNotice, child: const Icon(Icons.close)),
-              ]),
+              ])),
               if (notice.pending) const LinearProgressIndicator(minHeight: 2),
             ]));
       });

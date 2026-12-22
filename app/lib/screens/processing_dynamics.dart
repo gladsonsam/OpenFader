@@ -202,12 +202,10 @@ class _DynTab extends StatelessWidget {
     }
 
     return LayoutBuilder(builder: (context, bounds) {
-      final scale = bounds.maxWidth / 1292;
       final p = ConsolePalette.of(context);
       final keySize = ConsoleDensity.of(context).largeTargets
           ? ConsoleKeySize.regular
           : ConsoleKeySize.compact;
-      const keyUnit = AppDesign.touchTarget;
       final kneeMeta = store.paramMetadata('comp_knee');
       final hasKnee = kind == DynKind.comp && kneeMeta?['hidden'] != true;
       final kneeChoices = hasKnee && parameterChoices(kneeMeta).isNotEmpty;
@@ -217,93 +215,25 @@ class _DynTab extends StatelessWidget {
         if (!kneeChoices && (knee != null || awaiting('knee')))
           knee ?? _KnobDef('Knee', 'knee', 0, 0, 1, 'Unavailable'),
       ];
-      final presetKey = ConsoleKey(
+      final power = ConsoleKey(
           expand: true,
-          label: 'Presets',
+          label: kind == DynKind.gate ? 'Gate' : 'Comp',
+          semanticLabel:
+              '$title ${d.on ? 'on' : 'bypassed'}, activate to ${d.on ? 'bypass' : 'enable'}',
+          toggle: true,
+          on: d.on,
+          tone: ConsoleKeyTone.accent,
           size: keySize,
-          glyph: const Row(mainAxisSize: MainAxisSize.min, children: [
-            Flexible(
-                child:
-                    Text('Presets', maxLines: 1, overflow: TextOverflow.ellipsis)),
-            Icon(Icons.arrow_drop_down, size: AppDesign.iconSize),
-          ]),
-          onPressed: () => showProcessorPresetLibrary(
-              context, store, presetKind, store.capturePresetTarget(presetKind)));
-      // Footer keys flow onto more rows when the card is narrow.
-      final footerKeys = <(double, Widget)>[
-        (
-          keyUnit * 3,
-          ConsoleKey(
-              expand: true,
-              label: title,
-              semanticLabel:
-                  '$title ${d.on ? 'on' : 'bypassed'}, activate to ${d.on ? 'bypass' : 'enable'}',
-              toggle: true,
-              on: d.on,
-              tone: ConsoleKeyTone.accent,
-              size: keySize,
-              onPressed: store.supports('${kind.name}_on')
-                  ? () {
-                      if (current() &&
-                          stillCurrent('on') &&
-                          store.paramBool('${kind.name}_on') == d.on) {
-                        store.setDynOn(kind, !d.on);
-                      }
-                    }
-                  : null)
-        ),
-        (keyUnit * 3, presetKey),
-        if (kneeChoices)
-          (
-            keyUnit * 3,
-            _ChoiceKey(
-                store: store,
-                leaf: 'comp_knee',
-                label: 'Knee',
-                size: keySize,
-                onChanged: (value) {
+          onPressed: store.supports('${kind.name}_on')
+              ? () {
                   if (current() &&
-                      stillCurrent('knee') &&
-                      store.supports('comp_knee')) {
-                    store.setDynParam(DynKind.comp, 'knee', value);
+                      stillCurrent('on') &&
+                      store.paramBool('${kind.name}_on') == d.on) {
+                    store.setDynOn(kind, !d.on);
                   }
-                })
-          ),
-        if (listen != null)
-          (keyUnit * 2, KeyListenButton(store: store, control: listen)),
-      ];
-      const footerInset = AppDesign.spaceMd * 2 + 2;
-      var rows = 1;
-      var lineWidth = 0.0;
-      for (final key in footerKeys) {
-        final next = lineWidth == 0 ? key.$1 : lineWidth + AppDesign.spaceSm + key.$1;
-        if (lineWidth != 0 && next > bounds.maxWidth - footerInset) {
-          rows++;
-          lineWidth = key.$1;
-        } else {
-          lineWidth = next;
-        }
-      }
-      final footerHeight = rows * keyUnit +
-          (rows - 1) * AppDesign.spaceXs +
-          AppDesign.spaceXs * 2 +
-          1;
-      final footer = Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(
-              horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceXs),
-          decoration: BoxDecoration(
-              border: Border(top: BorderSide(color: p.linePanel))),
-          child: Wrap(
-              spacing: AppDesign.spaceSm,
-              runSpacing: AppDesign.spaceXs,
-              children: [
-                for (final key in footerKeys)
-                  SizedBox(width: key.$1, child: key.$2),
-              ]));
-      final plot = Opacity(
-          opacity: d.on || p.isLight ? 1 : .55,
-          child: AnimatedBuilder(
+                }
+              : null);
+      final plot = AnimatedBuilder(
               animation: Listenable.merge([
                 store.levelDb,
                 store.dynamicsMeters,
@@ -342,37 +272,19 @@ class _DynTab extends StatelessWidget {
                       final knob = knobByProp[prop];
                       if (knob != null) apply(knob, v);
                     });
-              }));
-      return ProcessingLayout(
-          preferredGraphHeight:
-              (compact ? 282 : 700 * scale) + footerHeight,
-          minGraphHeight: 160 + footerHeight,
-          header: ValueListenableBuilder<ChannelDynamicsMetersVm?>(
-              valueListenable: store.dynamicsMeters,
-              builder: (context, _, _) {
-                final reason = store.dynamicsMetersUnavailableReason;
-                return reason == null
-                    ? const SizedBox.shrink()
-                    : Padding(
-                        padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-                        child: ConsoleText(reason,
-                            role: ConsoleTextRole.caption,
-                            tone: ConsoleTextTone.muted));
-              }),
-          graph: DecoratedBox(
-              decoration: BoxDecoration(
-                  color: p.panel,
-                  borderRadius: AppDesign.radius,
-                  border: Border.all(color: p.linePanel)),
-              child: ClipRRect(
-                  borderRadius: AppDesign.radius,
-                  child: Column(children: [
-                    Expanded(child: plot),
-                    footer,
-                  ]))),
+              });
+      return _ProcessorFrame(
+          store: store,
+          power: power,
+          presets: presetKind,
+          end: listen == null
+              ? null
+              : KeyListenButton(store: store, control: listen),
+          note: store.dynamicsMetersUnavailableReason,
+          dimmed: !d.on,
+          graph: plot,
           controls:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const SizedBox(height: AppDesign.spaceSm),
             if (controlKnobs.isNotEmpty)
               Container(
                   decoration: BoxDecoration(
@@ -400,6 +312,30 @@ class _DynTab extends StatelessWidget {
                                 child: control(knob))),
                     ]);
                   })),
+            if (kneeChoices)
+              Padding(
+                padding: const EdgeInsets.only(top: AppDesign.spaceSm),
+                child: Row(children: [
+                  Expanded(
+                    child: ConsoleText('Knee', role: ConsoleTextRole.body),
+                  ),
+                  SizedBox(
+                    width: AppDesign.touchTarget * 3,
+                    child: _ChoiceKey(
+                        store: store,
+                        leaf: 'comp_knee',
+                        label: 'Knee',
+                        size: keySize,
+                        onChanged: (value) {
+                          if (current() &&
+                              stillCurrent('knee') &&
+                              store.supports('comp_knee')) {
+                            store.setDynParam(DynKind.comp, 'knee', value);
+                          }
+                        }),
+                  ),
+                ]),
+              ),
             _AdvancedDynamics(
                 store: store, kind: kind, compact: compact, onFocus: onFocus),
           ]));
@@ -528,7 +464,7 @@ class _AdvancedDynamics extends StatelessWidget {
 
       String readout() {
         final live = store.paramNum(leaf);
-        return live == null || !live.isFinite ? 'Loading…' : format(live);
+        return live == null || !live.isFinite ? '–' : format(live);
       }
 
       void focus() => onFocus(_parameterFocus(

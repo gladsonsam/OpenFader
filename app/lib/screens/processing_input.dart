@@ -533,7 +533,7 @@ class _InputTab extends StatelessWidget {
           else
             _InputReadout(
               label: 'Source mode',
-              value: _choiceText(store, 'provider:input_mode', 'Loading…'),
+              value: _choiceText(store, 'provider:input_mode', '–'),
             ),
         ],
         if (store.paramApplies('provider:source_auto')) ...[
@@ -700,12 +700,19 @@ class _InputTab extends StatelessWidget {
               if (store.paramApplies('phantom')) phantomKey(context),
             ],
           ),
-        if (preampReasons.isNotEmpty)
-          ConsoleText(
-            preampReasons.join('. '),
-            role: ConsoleTextRole.caption,
-            tone: ConsoleTextTone.muted,
-          ),
+        // Keeps its two lines when there is nothing to say.
+        SizedBox(
+          height: MediaQuery.textScalerOf(context).scale(AppDesign.spaceXl * 1.5),
+          child: preampReasons.isEmpty
+              ? null
+              : ConsoleText(
+                  preampReasons.join('. '),
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+        ),
       ],
     );
 
@@ -756,7 +763,7 @@ class _InputTab extends StatelessWidget {
                 store: store,
                 leaf: leaf,
                 label: label,
-                fallback: 'Loading…',
+                fallback: '–',
                 compact: true,
                 onChanged: (value) => store.cmdParam(leaf, value),
               ),
@@ -768,16 +775,6 @@ class _InputTab extends StatelessWidget {
     final primary = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!wide) ...[
-          Text(
-            'Input',
-            style: AppDesign.type(
-              AppDesign.dialogTitle,
-              weight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
         if (hasSource) ...[
           _InputSection(title: 'Source', child: sourceControls),
           const SizedBox(height: 12),
@@ -820,7 +817,7 @@ class _InputTab extends StatelessWidget {
               store: store,
               leaf: 'provider:send_tap',
               label: 'Pre tap source',
-              fallback: 'Loading…',
+              fallback: '–',
               compact: true,
               onChanged: (value) => store.cmdParam('provider:send_tap', value),
             ),
@@ -1166,7 +1163,7 @@ class _InputDelayControl extends StatelessWidget {
           value: snapshot?.value ?? 0,
           min: snapshot?.min ?? 0,
           max: snapshot?.max ?? 1,
-          text: snapshot == null ? 'Loading…' : readout(snapshot),
+          text: snapshot == null ? '–' : readout(snapshot),
           enabled: snapshot?.editable == true,
           onFocus: focus,
           onChanged: (value) {
@@ -1180,7 +1177,7 @@ class _InputDelayControl extends StatelessWidget {
           store: store,
           leaf: 'provider:delay_unit',
           label: 'Delay unit',
-          fallback: 'Loading…',
+          fallback: '–',
           compact: true,
           onChanged: (value) => store.cmdParam('provider:delay_unit', value),
         ),
@@ -1239,13 +1236,13 @@ class _InputPreampControl extends StatelessWidget {
     final text =
         store.localAccessMessage(leaf) ??
         (!store.capabilitiesReady
-            ? 'Loading…'
+            ? '–'
             : leaf == 'gain' && store.preampGainAvailable == false
             ? store.preampGainReason ?? 'Unavailable for this source'
             : metadata == null
             ? 'Not supported'
             : value == null || !value.isFinite || !store.supports(leaf)
-            ? 'Loading…'
+            ? '–'
             : range == null || missingStep
             ? '${readout(value)}, range unavailable'
             : readout(value));
@@ -1262,7 +1259,7 @@ class _InputPreampControl extends StatelessWidget {
           () {
             if (dragged != null) return readout(dragged);
             final live = store.paramNum(leaf);
-            return live == null ? 'Loading…' : readout(live);
+            return live == null ? '–' : readout(live);
           },
           (v) => store.setPreamp(leaf, v),
           increment: increment,

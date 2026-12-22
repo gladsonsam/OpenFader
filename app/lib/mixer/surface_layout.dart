@@ -2,6 +2,9 @@ import 'dart:convert';
 
 import 'strip_layout.dart';
 
+/// Keys of the toolbar.
+enum BarItem { solo, effects, settings, tools }
+
 /// Parts of the sidebar, in the order it starts with.
 enum RailSection {
   groups('Mute groups'),

@@ -17,7 +17,15 @@ class MixerRail extends StatefulWidget {
   /// The toolbar of a phone on its side. The rest then scrolls below it, and
   /// the toolbar has the pages.
   final Widget? toolbar;
-  const MixerRail({super.key, required this.controller, this.toolbar});
+
+  /// Shown without taking input, as during an edit.
+  final bool locked;
+  const MixerRail({
+    super.key,
+    required this.controller,
+    this.toolbar,
+    this.locked = false,
+  });
   @override
   State<MixerRail> createState() => _MixerRailState();
 }
@@ -59,7 +67,8 @@ class _MixerRailState extends State<MixerRail> {
               outputs.firstWhere((o) => o.role == role).roleLabel ??
               _roleLabel(role);
           final hasSolo = controller.hasSolo;
-          final footer = hasSolo ? rowHeight : 0.0;
+          // Its place is kept while nothing is soloed.
+          final footer = rowHeight;
           // Outputs keep a filter row and at least two list rows. Mute groups
           // and pages share what remains.
           // Role labels need about 56 points each; a narrow rail stacks them.
@@ -166,18 +175,9 @@ class _MixerRailState extends State<MixerRail> {
             return Column(children: [
               toolbar,
               Expanded(
-                  child: ListView(padding: EdgeInsets.zero, children: [
-                if (hasSolo)
-                  grid([
-                    key(
-                        'Clear solos',
-                        controller.store.canClearSolos
-                            ? controller.store.clearSolos
-                            : null,
-                        tone: ConsoleKeyTone.solo,
-                        unavailableReason: 'No channel is soloed',
-                        on: true),
-                  ], 1),
+                  child: IgnorePointer(
+                      ignoring: widget.locked,
+                      child: ListView(padding: EdgeInsets.zero, children: [
                 for (final section in layout.sections)
                   if (section == RailSection.groups && groups > 0) ...[
                     heading('Mute'),
@@ -187,11 +187,11 @@ class _MixerRailState extends State<MixerRail> {
                     heading('Outputs'),
                     grid([for (final output in outputs) outputKey(output)], 1),
                   ],
-              ])),
+              ]))),
             ]);
           }
 
-          return Column(
+          return IgnorePointer(ignoring: widget.locked, child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 for (final section in layout.sections) ...switch (section) {
@@ -254,19 +254,18 @@ class _MixerRailState extends State<MixerRail> {
                     ])),
                 ],
                 },
-                if (hasSolo)
-                  Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: AppDesign.spaceXs),
-                      child: key(
-                          'Clear solos',
-                          controller.store.canClearSolos
-                              ? controller.store.clearSolos
-                              : null,
-                          tone: ConsoleKeyTone.solo,
-                          unavailableReason: 'No channel is soloed',
-                          on: true)),
-              ]);
+                Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: AppDesign.spaceXs),
+                    child: key(
+                        'Clear solos',
+                        hasSolo && controller.store.canClearSolos
+                            ? controller.store.clearSolos
+                            : null,
+                        tone: ConsoleKeyTone.solo,
+                        unavailableReason: 'No channel is soloed',
+                        on: hasSolo)),
+              ]));
         }));
   }
 
