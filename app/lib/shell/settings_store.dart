@@ -122,6 +122,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
           row.surface == 'link_policy' ||
           row.surface == 'usb_interface' ||
           row.surface == 'safe_levels' ||
+          row.surface == 'autosave' ||
           row.surface == 'clock_rate' ||
           row.surface == 'midi_setup' ||
           row.surface == 'mute_behavior'));

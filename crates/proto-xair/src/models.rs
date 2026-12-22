@@ -15,6 +15,16 @@ pub enum UsbPort {
     Storage,
 }
 
+/// What the console does with a new date and time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Calendar {
+    /// Dates the files on a USB stick.
+    Used,
+    Ignored,
+    /// No evidence for this model.
+    Unknown,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct ModelFacts {
     pub name: &'static str,
@@ -29,9 +39,10 @@ pub struct ModelFacts {
     /// OpenFader may switch USB routing for virtual soundcheck. Set it only
     /// after a review of that model, never because a sibling has it.
     pub soundcheck_routing: bool,
+    pub(crate) calendar: Calendar,
 }
 
-const fn full(name: &'static str, soundcheck_routing: bool) -> ModelFacts {
+const fn full(name: &'static str, soundcheck_routing: bool, calendar: Calendar) -> ModelFacts {
     ModelFacts {
         name,
         inputs: 16,
@@ -40,6 +51,7 @@ const fn full(name: &'static str, soundcheck_routing: bool) -> ModelFacts {
         ultranet: true,
         usb: UsbPort::Interface,
         soundcheck_routing,
+        calendar,
     }
 }
 
@@ -52,12 +64,13 @@ const fn twelve(name: &'static str) -> ModelFacts {
         ultranet: false,
         usb: UsbPort::Storage,
         soundcheck_routing: false,
+        calendar: Calendar::Used,
     }
 }
 
-static XR18: ModelFacts = full("XR18", true);
-static X18: ModelFacts = full("X18", false);
-static MR18: ModelFacts = full("MR18", true);
+static XR18: ModelFacts = full("XR18", true, Calendar::Ignored);
+static X18: ModelFacts = full("X18", false, Calendar::Ignored);
+static MR18: ModelFacts = full("MR18", true, Calendar::Unknown);
 static XR16: ModelFacts = ModelFacts {
     name: "XR16",
     inputs: 16,
@@ -66,6 +79,7 @@ static XR16: ModelFacts = ModelFacts {
     ultranet: false,
     usb: UsbPort::Storage,
     soundcheck_routing: false,
+    calendar: Calendar::Used,
 };
 static XR12: ModelFacts = twelve("XR12");
 static MR12: ModelFacts = twelve("MR12");
@@ -167,5 +181,10 @@ pub(crate) fn combined_rta_write(firmware: &str) -> bool {
 /// simulator that was measured on a 1.26 desk. 1.20 was not measured, so its
 /// link is switched without a list of the changes.
 pub(crate) fn bus_link_copies(firmware: &str) -> bool {
+    firmware == "1.26"
+}
+
+/// What a full reset changes is known. Same evidence as [`bus_link_copies`].
+pub(crate) fn known_reset(firmware: &str) -> bool {
     firmware == "1.26"
 }

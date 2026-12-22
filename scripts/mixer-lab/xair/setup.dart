@@ -1,5 +1,9 @@
+import 'dart:convert';
+
+import '../../../app/lib/engine_protocol.dart';
 import '../osc.dart';
 import 'client.dart';
+import 'faults.dart';
 import 'mixing.dart';
 
 /// Reviewed changes to setup the whole mixer shares.
@@ -7,6 +11,405 @@ extension XairSetup on XairProbe {
   Future<void> setupPass() async {
     await check('First full read finishes', loaded);
     await _busLinks();
+    await _preferences();
+    final proxy = await FaultProxy.start();
+    try {
+      await attach(FaultProxy.address);
+      await loaded();
+      await _wifi(proxy);
+      await _clock(proxy);
+      await _otherFirmware(proxy);
+    } finally {
+      await command(Cmds.disconnect());
+      await proxy.stop();
+    }
+    await attach();
+    await loaded();
+    await _reset();
+  }
+
+  Map? _action(String id) => (caps!['setup_actions'] as List)
+      .cast<Map>()
+      .where((a) => a['id'] == id)
+      .firstOrNull;
+
+  Future<Map<String, dynamic>> _reviewed(
+    String action, [
+    Map<String, String> values = const {},
+  ]) async {
+    final reply = await setup('preview', action, values);
+    require(reply['status'] == 'preview', '$action review: $reply');
+    return reply;
+  }
+
+  Future<void> _refusesSetup(
+    String action,
+    Map<String, String> values,
+    String reason,
+  ) async {
+    final reply = await setup('preview', action, values);
+    require(
+      reply['status'] == 'refused' && '${reply['message']}'.contains(reason),
+      'Expected "$reason": $reply',
+    );
+  }
+
+  Future<void> _preferences() async {
+    await check('Autosave is shown and cannot be changed', () async {
+      await externalRow(
+        '/-stat/autosave',
+        0,
+        'device_setup',
+        'autosave',
+        'autosave',
+        0, //
+      );
+      await externalRow(
+        '/-stat/autosave',
+        1,
+        'device_setup',
+        'autosave',
+        'autosave',
+        1, //
+      );
+      require(row('device_setup', 'autosave', 'autosave').readOnly, 'Editable');
+      await setRow('device_setup', 'autosave', 'autosave', 0, accepted: false);
+      await settles('/-stat/autosave', 1);
+    });
+    await check('MIDI setup lists the connections this mixer has', () async {
+      const path = '/-prefs/midiconfig';
+      await remember(path);
+      await native.write(path, 0x7f);
+      await settles(path, 0x7f);
+      for (final id in ['din_rx', 'din_tx', 'din_osc']) {
+        await shows('midi_setup', 'midi_setup', id, 1);
+      }
+      final ids = rows('midi_setup', 'midi_setup').map((r) => r.id).toList();
+      final expected = [
+        ...['din_rx', 'din_tx', 'din_osc'],
+        if (console.usbInterface) ...[
+          'usb_rx', 'usb_tx', 'usb_osc', 'pass_thru', //
+        ],
+      ];
+      require('$ids' == '$expected', 'Listed $ids');
+      // The other bits stay as they are.
+      await changeRow(path, 0x7d, 'midi_setup', 'midi_setup', 'din_tx', 0);
+      await changeRow(path, 0x7f, 'midi_setup', 'midi_setup', 'din_tx', 1);
+    });
+    await check('Inputs on USB return to analog', () async {
+      if (console.usbInterface) {
+        require(_action('analog_inputs') == null, 'Offered with USB audio');
+        return;
+      }
+      await _refusesSetup('analog_inputs', {}, 'analog already');
+      final paths = [
+        '/ch/03/preamp/rtnsw',
+        '/rtn/2/preamp/rtnsw',
+        '/rtn/aux/preamp/rtnsw',
+      ];
+      for (final path in paths) {
+        await remember(path);
+        await native.write(path, 1);
+        await settles(path, 1);
+      }
+      await holds(strip('ch', 3), 'source', 'USB 3');
+      final preview = await _reviewed('analog_inputs');
+      final listed = ((preview['review'] as Map)['changes'] as List)
+          .map((c) => (c as Map)['target'])
+          .toSet();
+      require(
+        listed.length == 3 &&
+            listed.containsAll([
+              stripKey('ch', 3),
+              stripKey('fxret', 2),
+              stripKey('aux', 1),
+            ]),
+        'Listed $listed',
+      );
+      final applied = await setup('apply', 'analog_inputs', null, preview);
+      require(applied['status'] == 'confirmed', '$applied');
+      for (final path in paths) {
+        await settles(path, 0);
+      }
+      await holds(strip('ch', 3), 'source', 'Mic 3');
+    });
+  }
+
+  Future<void> _wifi(FaultProxy proxy) async {
+    const secret = 'Zq7secretKey1';
+    Future<List<List<Object?>>> packets() => proxy.seen();
+    await check('Wi-Fi scan says why it is unavailable', () async {
+      require(_action('wifi_scan')?['unavailable'] is String, 'No reason');
+    });
+    for (final (action, root, security, long) in [
+      ('wifi_access_point', '/-prefs/ap', 'WEP', secret),
+      (
+        'wifi_client',
+        '/-prefs/is',
+        'WPA2',
+        '$secret long network key 0123456789',
+      ),
+    ]) {
+      final point = action == 'wifi_access_point';
+      final code = point ? 1 : 3;
+      await check('Store the $action settings after a review', () async {
+        for (final leaf in ['ssid', 'security', 'key', if (point) 'channel']) {
+          await remember('$root/$leaf');
+        }
+        await remember('/-stat/netmode');
+        await native.write('/-stat/netmode', 0);
+        await settles('/-stat/netmode', 0);
+        await native.write('$root/ssid', 'Old name');
+        await native.write('$root/security', 0);
+        await native.write('$root/key', 'oldky');
+        if (point) await native.write('$root/channel', 3);
+        await settles('$root/ssid', 'Old name');
+        await proxy.set({'watch': '/-'});
+        await packets();
+        final read = await setup('read', action);
+        require(read['status'] == 'read', '$read');
+        final fields = {
+          for (final f in (read['fields'] as List).cast<Map>()) f['id']: f,
+        };
+        require(
+          fields['name']!['value'] == 'Old name' &&
+              fields['security']!['value'] == 'Open' &&
+              fields['active']!['value'] == 'Ethernet' &&
+              fields['key']!['value'] == null &&
+              fields['key']!['kind'] == 'secret' &&
+              (!point || fields['channel']!['value'] == '3'),
+          'Read $fields',
+        );
+        final values = {
+          'name': 'Stage net',
+          'security': security,
+          'key': '${long.length}',
+          if (point) 'channel': '11',
+          'apply': 'Store only',
+        };
+        final preview = await _reviewed(action, values);
+        require(await native.read('$root/ssid') == 'Old name', 'Review wrote');
+        final review = preview['review'] as Map;
+        require(
+          (review['changes'] as List).length == (point ? 4 : 3) &&
+              review['destructive'] == false,
+          'Review $review',
+        );
+        final wrong = await setup('apply', action, null, preview, 'short');
+        require(wrong['status'] == 'refused', 'Unreviewed key: $wrong');
+        await settles('$root/key', 'oldky');
+        final again = await _reviewed(action, values);
+        final applied = await setup('apply', action, null, again, long);
+        require(applied['status'] == 'sent', '$applied');
+        await settles('$root/ssid', 'Stage net');
+        await settles('$root/security', code);
+        await settles('$root/key', long);
+        if (point) await settles('$root/channel', 11);
+        require(await native.read('/-stat/netmode') == 0, 'Network switched');
+
+        // Keep the key while another setting changes.
+        final rename = await _reviewed(action, {
+          ...values..remove('key'),
+          'name': 'Stage two',
+        });
+        final renamed = await setup('apply', action, null, rename);
+        require(renamed['status'] == 'confirmed', '$renamed');
+        await settles('$root/ssid', 'Stage two');
+        await settles('$root/key', long);
+
+        final sent = await packets();
+        for (final [path, value] in sent) {
+          // Only a write may name the key. A parent row would return it.
+          require(
+            !(path == '$root/key' && value == null) &&
+                path != root &&
+                path != '/-prefs' &&
+                path != '/node',
+            'The engine asked for the key: $path',
+          );
+          require(path != '/-action/updnet', 'Switched without a review');
+        }
+        require(
+          sent.where((p) => p[0] == '$root/key').length == 1,
+          'Key packets: ${sent.where((p) => p[0] == '$root/key').length}',
+        );
+      });
+      await check('Switch to $action only after a warning', () async {
+        await proxy.seen();
+        final values = {
+          'name': 'Stage two',
+          'security': security,
+          if (point) 'channel': '11',
+          'apply': 'Store and switch',
+        };
+        final preview = await _reviewed(action, values);
+        final review = preview['review'] as Map;
+        require(
+          review['destructive'] == true &&
+              '${review['warnings']}'.contains('connection may drop'),
+          'Review $review',
+        );
+        require(
+          !(await proxy.seen()).any((p) => p[0] == '/-action/updnet'),
+          'The review switched',
+        );
+        final applied = await setup('apply', action, null, preview);
+        require(applied['status'] == 'sent', '$applied');
+        final sent = [
+          for (final p in await proxy.seen())
+            if (p[0] == '/-action/updnet') p[1],
+        ];
+        require('$sent' == '[${point ? 3 : 2}]', 'Sent $sent');
+      });
+      await check('Invalid or stale $action settings change nothing', () async {
+        final base = {
+          'name': 'Stage two',
+          'security': security,
+          if (point) 'channel': '11',
+          'apply': 'Store only',
+        };
+        await _refusesSetup(action, base, 'Nothing to change');
+        for (final (change, reason) in [
+          ({'name': ''}, 'network name'),
+          ({'name': 'x' * 33}, 'network name'),
+          ({'security': 'Best'}, 'security'),
+          ({'key': '4'}, 'characters'),
+          ({'security': 'Open', 'key': '13'}, 'no key'),
+          if (point) ({'channel': '12'}, 'channel'),
+          if (!point) ({'security': 'WPA'}, 'Enter a key'),
+        ]) {
+          await _refusesSetup(action, {...base, ...change}, reason);
+        }
+        final stale = await _reviewed(action, {...base, 'name': 'Third'});
+        await native.write('$root/ssid', 'Someone else');
+        await settles('$root/ssid', 'Someone else');
+        final reply = await setup('apply', action, null, stale);
+        require(reply['status'] == 'refused', 'Stale review: $reply');
+        await settles('$root/ssid', 'Someone else');
+      });
+    }
+    await check('No answer from the engine contains a Wi-Fi key', () async {
+      require(
+        !jsonEncode([events, latest, errors]).contains(secret),
+        'A key came back',
+      );
+    });
+  }
+
+  Future<void> _clock(FaultProxy proxy) async {
+    await check('Set the clock where the mixer uses it', () async {
+      final action = _action('set_clock')!;
+      if (console.usbInterface) {
+        require(action['unavailable'] is String, 'Offered: $action');
+        final reply = await setup('preview', 'set_clock', {
+          'time': '2026-02-28T23:59:59',
+        });
+        require(reply['status'] == 'refused', '$reply');
+        return;
+      }
+      await proxy.set({'watch': '/-action/setclock'});
+      await proxy.seen();
+      for (final time in ['2026-02-29T10:00:00', '2026-13-01T10:00:00', '']) {
+        await _refusesSetup('set_clock', {'time': time}, 'Invalid');
+      }
+      final preview = await _reviewed('set_clock', {
+        'time': '2028-02-28T23:59:59',
+      });
+      require((await proxy.seen()).isEmpty, 'The review set the clock');
+      await Future<void>.delayed(const Duration(milliseconds: 1100));
+      final applied = await setup('apply', 'set_clock', null, preview);
+      require(applied['status'] == 'sent', '$applied');
+      final sent = await proxy.seen();
+      // The wait before the confirmation counts, here past midnight.
+      require(
+        sent.length == 1 &&
+            RegExp(r'^2028022900000\d$').hasMatch('${sent.single[1]}'),
+        'Sent $sent',
+      );
+    });
+  }
+
+  Future<void> _otherFirmware(FaultProxy proxy) async {
+    await check('Unmeasured firmware gets no reset or link review', () async {
+      await command(Cmds.disconnect());
+      await proxy.set({'firmware': '1.20'});
+      caps = null;
+      await attach(FaultProxy.address);
+      require(_action('bus_link') == null, 'Link review offered');
+      require(_action('reset')?['unavailable'] is String, 'Reset offered');
+      final reply = await setup('preview', 'reset', {});
+      require(reply['status'] == 'refused', '$reply');
+    });
+  }
+
+  /// Last, because it changes nearly every setting.
+  Future<void> _reset() async {
+    await check('Reset does what its review said', () async {
+      const lost = <String, Object>{
+        '/ch/02/mix/fader': 0.0,
+        '/ch/02/config/name': '',
+        '/ch/02/eq/1/g': 0.5,
+        '/ch/02/mix/03/level': 0.0,
+        '/bus/2/grp/dca': 0,
+        '/headamp/01/phantom': 0,
+        '/config/solo/mono': 0,
+        '/lr/mix/fader': 0.0,
+      };
+      const changed = <String, Object>{
+        '/ch/02/mix/fader': 0.75,
+        '/ch/02/config/name': 'Before',
+        '/ch/02/eq/1/g': 0.75,
+        '/ch/02/mix/03/level': 0.5,
+        '/bus/2/grp/dca': 4,
+        '/headamp/01/phantom': 1,
+        '/config/solo/mono': 1,
+        '/lr/mix/fader': 0.5,
+      };
+      const kept = <String, Object>{
+        '/-prefs/name': 'Stage left',
+        '/-prefs/midiconfig': 5,
+        '/-prefs/ponmute': 1,
+        '/-snap/07/name': 'Keep me',
+        '/-prefs/ap/ssid': 'Keep net',
+      };
+      for (final e in {...changed, ...kept}.entries) {
+        await remember(e.key);
+        await native.write(e.key, e.value);
+        await settles(e.key, await native.read(e.key));
+      }
+      final before = {for (final p in kept.keys) p: await native.read(p)};
+      require(before['/-snap/07/name'] == 'Keep me', 'Snapshot not stored');
+      await holds(strip('ch', 2), 'name', 'Before');
+      final preview = await _reviewed('reset');
+      final review = preview['review'] as Map;
+      require(
+        review['destructive'] == true &&
+            (review['lost'] as List).isNotEmpty &&
+            (review['kept'] as List).isNotEmpty,
+        'Review $review',
+      );
+      for (final e in changed.entries) {
+        require(
+          !same(await native.read(e.key), lost[e.key]),
+          'The review reset ${e.key}',
+        );
+      }
+      final applied = await setup('apply', 'reset', null, preview);
+      require(applied['status'] == 'confirmed', '$applied');
+      for (final e in {...lost, ...before}.entries) {
+        await settles(e.key, e.value);
+      }
+      final ch2 = strip('ch', 2);
+      await holds(ch2, 'name', '');
+      await holds(ch2, 'fader', 0);
+      await holds(ch2, 'send3_level', -90);
+      await until(
+        () => same(latest['main']?['value'] ?? 0, 0),
+        'Main fader ${latest['main']}',
+      );
+      final spent = await setup('apply', 'reset', null, preview);
+      require(spent['status'] == 'refused', 'Reset twice: $spent');
+    });
   }
 
   static const _bands = [

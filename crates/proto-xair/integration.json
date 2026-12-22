@@ -317,7 +317,7 @@
   "features": {
     "identity": {
       "state": "implemented",
-      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance. The driver accepts only the six models in its table, with an optional V2 or W suffix; any other name is refused and gets no controls.",
+      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance. The driver accepts only the six models in its table, with an optional V2 or W suffix; any other name is refused and gets no controls. Mixer setup shows autosave and offers reviewed changes. Stored Wi-Fi names, security, channels and keys can be changed, but the mixer cannot confirm a key and reports no scan results. Date and time are sent to the models that date USB files; XR18 and X18 ignore them and MR18 is not confirmed. A reset is offered on firmware 1.26, where the changed settings were measured in a simulator. Models without USB audio can return inputs from a USB bank to analog, and list no USB MIDI connections.",
       "public_note": "Mixer discovery and connection are implemented.",
       "references": [
         "app/lib/screens/start.dart",
@@ -340,13 +340,19 @@
         "crates/proto-xair/src/models.rs",
         "crates/proto-xair/src/lifecycle.rs",
         "crates/transport/src/discovery.rs",
-        "crates/engine/src/engine/discovery.rs"
+        "crates/engine/src/engine/discovery.rs",
+        "crates/proto-xair/src/setup.rs",
+        "crates/proto-xair/src/wifi.rs",
+        "crates/proto-xair/src/analog_inputs.rs",
+        "crates/proto-xair/src/prefs.rs",
+        "crates/proto-xair/src/midi_setup.rs"
       ],
       "acceptance": {
         "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently.",
         "local_automation": "CLI/MCP status exposes host readiness separately from mixer link, driver, epoch and authority. Explicit connect requires the registered driver and actual hardware address; disconnect/reconnect and provider replacement must invalidate stale writes and retained-state authority. A running local host without a mixer must not report mixer connectivity. Simulation-only hosts reject hardware connect; --direct is explicitly separate. Exact-model discovery, firmware and device acceptance remain independent.",
         "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action.",
-        "recovery": "Check discovery, a silent mixer, a restart, reconnect, refused offline edits, shared control with another client, and delayed, lost, repeated and reordered packets. No value may be shown as confirmed without a reading from the mixer."
+        "recovery": "Check discovery, a silent mixer, a restart, reconnect, refused offline edits, shared control with another client, and delayed, lost, repeated and reordered packets. No value may be shown as confirmed without a reading from the mixer.",
+        "setup_actions": "On each model and firmware: store both Wi-Fi networks and reconnect over them with a new key, set the clock and read the date of a recorded file, and compare every setting before and after a reset with the review."
       }
     },
     "catalogue": {
