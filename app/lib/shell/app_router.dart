@@ -1628,6 +1628,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       activity: _activity(context),
       talkback: _talkback,
       unavailable: {
+        if (_needsMixer(AppTab.mixer))
+          for (final item in const [
+            BarItem.effects,
+            BarItem.meters,
+            BarItem.routing,
+            BarItem.names,
+            BarItem.mixTools,
+          ])
+            item: 'Connect a mixer first.',
         if (known && engine.fx.isEmpty)
           BarItem.effects: 'This mixer has no effects.',
         if (known && engine.routingCaps['supported'] == false)

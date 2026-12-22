@@ -140,6 +140,15 @@ class PrefsService extends ChangeNotifier {
     await _saveAccess(accessPolicy.copyWith(passcode: ''));
   }
 
+  /// The mixer that was here last. Its layout stays while there is none.
+  String? get lastMixerScope => _prefs?.getString(_lastScopeKey);
+  static const _lastScopeKey = 'openfader.lastMixerScope';
+  void keepLastMixerScope(String scope) {
+    if (scope != lastMixerScope) {
+      unawaited(_prefs?.setString(_lastScopeKey, scope));
+    }
+  }
+
   /// Where layouts for this mixer are saved. The first call for a mixer
   /// copies what an earlier version saved under its network address.
   String mixerScope({
