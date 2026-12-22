@@ -692,6 +692,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     ) -> anyhow::Result<u64> {
         self.replace_fx_algorithm(edit, check).await
     }
+    async fn load_fx_slot(
+        &self,
+        seen: &openfader_core::fx::edit::Slot,
+        values: Option<&openfader_core::fx::FxPresetValues>,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        openfader_proto_xair::XAirDriver::load_fx_slot(self, seen, values, check).await
+    }
     fn fx_insert_supported(&self) -> bool { self.known_model() }
     async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         openfader_proto_xair::XAirDriver::get_fx_insert(self, slot).await
@@ -807,6 +815,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                         && p.min.is_finite() && p.max.is_finite() && p.min > 0.0 && p.min < p.max
                 }));
             out.push(crate::protocol::FxTypeCaps {
+                number: self.known_model().then_some(u32::from(index)),
                 tap_target,
                     slots: Vec::new(),
                 id: code.to_string(),

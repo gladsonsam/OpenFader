@@ -1098,6 +1098,10 @@ pub struct FxParamCaps {
 /// One `caps.fx` FX type row (R2).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FxTypeCaps {
+    /// Stable effect number for stored presets. Absent where the driver
+    /// cannot load a preset into a numbered slot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub slots: Vec<u8>,
     pub id: String,

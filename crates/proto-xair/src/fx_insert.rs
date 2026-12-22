@@ -1,6 +1,7 @@
 //! The rack's /fx/N/insert mode is independent of strip insert/on and
 //! insert/sel. No strip selector value is derived from a rack slot.
 use super::*;
+mod load;
 mod parameters;
 mod preset;
 mod replacement;
