@@ -93,12 +93,39 @@ class LastViewRecorder {
       if (type == 'link') _frames.remove('link');
     }
     if (type == 'link' && e['state'] != 'connected') return;
-    if (_once.contains(type)) {
+    if (type == 'destination_controls') {
+      _frames[type] = _keepKnown(_frames[type], e);
+    } else if (_once.contains(type)) {
       _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')) : e;
     } else if (_numbered.contains(type)) {
       final number = e['bus'] ?? e['group'] ?? e['index'] ?? e['id'] ?? e['key'];
       _frames['$type $number'] = e;
     }
+  }
+
+  /// The engine takes back values that a silent mixer does not renew, some
+  /// time before the connection counts as lost. The view shows the last ones.
+  static Map<String, dynamic> _keepKnown(
+    Map<String, dynamic>? before,
+    Map<String, dynamic> e,
+  ) {
+    final rows = e['controls'], old = before?['controls'];
+    bool known(Object? row) => row is Map && row['authority'] != null;
+    if (rows is! List || old is! List || rows.every(known)) return e;
+    final last = {
+      for (final row in old)
+        if (known(row)) ((row as Map)['target'], row['id']): row,
+    };
+    return {
+      ...e,
+      'controls': [
+        for (final row in rows)
+          if (row is Map && !known(row))
+            last[(row['target'], row['id'])] ?? row
+          else
+            row,
+      ],
+    };
   }
 
   /// Null until the whole mixer has been read.

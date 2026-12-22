@@ -230,8 +230,7 @@ pub(super) fn initial_load_priority(id: &str) -> u8 {
     match id {
         "fader" => 0,
         "mute" | "pan" | "balance" => 1,
-        "name" => 2,
-        "icon" | "color" => 3,
+        "name" | "color" | "icon" => 2,
         id if id.starts_with("eq") || id.starts_with("hpf_") => 4,
         _ => 5,
     }

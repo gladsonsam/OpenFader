@@ -216,7 +216,7 @@ impl Outbox {
                 self.gr.clear();
                 self.control.push_back(frame);
             }
-            E::OutputMeters { .. } => {
+            E::OutputMeters { .. } | E::OutputLevels { .. } => {
                 self.outputs = Some(frame);
             }
             E::Meters { .. } => {
