@@ -884,8 +884,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else if (_tab != AppTab.mixer) {
       _go(AppTab.mixer);
     } else if (_mixer.edit.active) {
+      final size = MediaQuery.sizeOf(context);
       final panelOver =
-          MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
+          size.width < AppDesign.compactToolbarBreakpoint &&
+          !AppDesign.landscapePhone(size);
       if (panelOver && _mixer.edit.tab != null) {
         _mixer.edit.open(null);
       } else {
@@ -910,6 +912,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Widget _screen(BuildContext context) {
     final store = widget.store;
+    final fullScreen =
+        !_showStart &&
+        (_tab == AppTab.mixer || _tab == AppTab.channel) &&
+        AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => AppWindow.fullScreen(mounted && fullScreen),
+    );
     // Front-door settings must not mount the mixer's FX, tools and
     // recorder shortcuts before a role is chosen.
     if (_showStart && _tab == AppTab.settings) return _pageFor(_tab, store);
@@ -984,7 +993,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           header: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (_tab != AppTab.recorder) _workspaceToolbar(),
+              if (_tab != AppTab.recorder && !_sideToolbar)
+                _workspaceToolbar(),
               if (widget.api is HostTransport && _tab != AppTab.recorder)
                 _recorderBanner(),
               SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes),
@@ -1136,7 +1146,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             .contains(tab);
   }
 
-  Widget _workspaceToolbar() => ListenableBuilder(
+  /// A phone on its side has the toolbar in the sidebar of the mixer.
+  bool get _sideToolbar =>
+      _tab == AppTab.mixer &&
+      !_needsMixer(_tab) &&
+      AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+
+  Widget _workspaceToolbar({bool side = false}) => ListenableBuilder(
     listenable: Listenable.merge([_mixer, _fx, _fxReadout, _channelFocus]),
     builder: (context, _) {
       final compact =
@@ -1191,6 +1207,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       return MixerToolbar(
         controller: _mixer,
+        side: side,
         pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
         compact: compact,
         pageTitle: waiting
@@ -1218,6 +1235,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _mixerPage() => MixerPage(
     controller: _mixer,
     embedded: true,
+    sideToolbar: _sideToolbar ? _workspaceToolbar(side: true) : null,
     onHome: () => _openConnectionsHome(),
     onNavigate: _navigateMixer,
   );

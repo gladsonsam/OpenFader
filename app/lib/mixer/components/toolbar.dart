@@ -28,8 +28,12 @@ class MixerToolbar extends StatelessWidget {
   final Widget? pendingAction;
   final String? pageTitle;
   final bool compact;
+
+  /// Stacked for the sidebar in place of a bar over the strips.
+  final bool side;
   const MixerToolbar({
     super.key,
+    this.side = false,
     required this.controller,
     required this.onNavigate,
     this.onHome,
@@ -45,6 +49,80 @@ class MixerToolbar extends StatelessWidget {
   /// Without the sidebar the bar shows the open page and opens the others.
   static bool _paged(BuildContext context) =>
       MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
+
+  Widget _side(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    Widget pair(Widget a, Widget b) =>
+        Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, children: [a, b]);
+    Widget box(Widget child) => Container(
+      height: AppDesign.touchTarget,
+      padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceSm),
+      decoration: BoxDecoration(
+        color: palette.panel,
+        borderRadius: AppDesign.radius,
+        border: Border.all(color: palette.line),
+      ),
+      child: child,
+    );
+    return Padding(
+      padding: const EdgeInsets.all(AppDesign.spaceXs),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        spacing: AppDesign.spaceXs,
+        children: [
+          pair(
+            _BrandButton(onHome: onHome, label: homeLabel),
+            ConsoleIconButton(
+              label: 'Tools',
+              filled: true,
+              onPressed: onOpenTools,
+              child: const Icon(Icons.apps, size: AppDesign.iconSize),
+            ),
+          ),
+          pair(
+            _effects(),
+            MixerSettingsButton(
+              onPressed: () => onNavigate(MixerDestination.settings),
+            ),
+          ),
+          ?pendingAction,
+          box(_PageButton(controller)),
+          box(
+            ValueListenableBuilder<MixerReadoutFocus>(
+              valueListenable: controller.readoutFocus,
+              builder: (context, focus, _) => _level(context, focus),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _effects() => ConsoleIconButton(
+    label: 'Effects',
+    selected: pageTitle == 'FX',
+    filled: true,
+    onPressed: () => onNavigate(MixerDestination.fx),
+    child: const EffectsIcon(),
+  );
+
+  /// The value in use under its name, or what is wrong.
+  Widget _level(BuildContext context, MixerReadoutFocus focus) {
+    if (controller.error.isNotEmpty) return _issue(context);
+    final channel = controller.readoutChannel;
+    return _SelectedLevel(
+      controller: controller,
+      channel: channel,
+      control: focus.control,
+      compact: true,
+      caption: channel == null
+          ? null
+          : focus.control == MixerReadoutControl.volume
+          ? _targetLabel(channel)
+          : '${_targetLabel(channel)} ${_controlLabel(focus.control)}',
+    );
+  }
 
   Widget _issue(BuildContext context) => ConsoleIconButton(
     label: 'Connection issue',
@@ -76,7 +154,7 @@ class MixerToolbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (pageTitle == null && readoutContent == null && controller.edit.active) {
-      return LayoutEditBar(controller: controller, compact: compact);
+      return LayoutEditBar(controller: controller, compact: compact || side);
     }
     final readout = ValueListenableBuilder<MixerReadoutFocus>(
       valueListenable: controller.readoutFocus,
@@ -96,24 +174,7 @@ class MixerToolbar extends StatelessWidget {
               ),
               SizedBox(
                 width: AppDesign.touchTarget + AppDesign.spaceMd,
-                child: controller.error.isNotEmpty
-                    ? _issue(context)
-                    : _SelectedLevel(
-                        controller: controller,
-                        channel: channel,
-                        control: focus.control,
-                        compact: compact,
-                        caption: channel == null
-                            ? null
-                            : switch (focus.control) {
-                                MixerReadoutControl.volume => _targetLabel(
-                                  channel,
-                                ),
-                                final control =>
-                                  '${_targetLabel(channel)} '
-                                      '${_controlLabel(control)}',
-                              },
-                      ),
+                child: _level(context, focus),
               ),
             ],
           );
@@ -235,6 +296,7 @@ class MixerToolbar extends StatelessWidget {
                   ));
       },
     );
+    if (side) return _side(context);
     final gap = SizedBox(
       width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
     );
@@ -261,13 +323,7 @@ class MixerToolbar extends StatelessWidget {
             ),
           )
         else
-          ConsoleIconButton(
-            label: 'Effects',
-            selected: pageTitle == 'FX',
-            filled: true,
-            onPressed: () => onNavigate(MixerDestination.fx),
-            child: const EffectsIcon(),
-          ),
+          _effects(),
         gap,
         MixerSettingsButton(
           active: pageTitle == 'Settings',

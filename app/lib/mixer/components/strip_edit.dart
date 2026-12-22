@@ -303,7 +303,7 @@ class StripEditOverlay extends StatelessWidget {
       kind: _kind,
       row: row,
       rect: Rect.fromLTRB(
-        AppDesign.spaceXs,
+        rows[row]!.rect.left + AppDesign.spaceXs,
         rows[row]!.rect.top,
         rows[row]!.rect.right - AppDesign.spaceXs,
         rows[row]!.rect.bottom,

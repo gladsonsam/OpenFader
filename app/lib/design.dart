@@ -115,6 +115,13 @@ abstract final class AppDesign {
   static const phoneBreakpoint = 700.0;
   static const mixerRailBreakpoint = 600.0;
   static const compactToolbarBreakpoint = 800.0;
+
+  /// Below this height the faders need every row they can get.
+  static const shortHeight = 480.0;
+
+  /// A phone on its side: short, but wide enough for the sidebar.
+  static bool landscapePhone(Size size) =>
+      size.height < shortHeight && size.width >= narrowBreakpoint;
   static const settingsSidebarBreakpoint = 900.0;
   static const menuConstraints = BoxConstraints(
     minWidth: 224,

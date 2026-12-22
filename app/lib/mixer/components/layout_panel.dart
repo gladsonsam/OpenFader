@@ -175,6 +175,9 @@ class LayoutPanel extends StatelessWidget {
   final LayoutDrag? Function(MixerChannel channel, Offset at) onCarry;
   final bool overlay;
   final double? height;
+
+  /// The edit bar, where the panel holds it.
+  final Widget? toolbar;
   const LayoutPanel({
     super.key,
     required this.controller,
@@ -182,6 +185,7 @@ class LayoutPanel extends StatelessWidget {
     required this.onCarry,
     this.overlay = false,
     this.height,
+    this.toolbar,
   });
 
   @override
@@ -241,6 +245,7 @@ class LayoutPanel extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
+          ?toolbar,
           if (!overlay) tabs,
           if (body != null)
             overlay

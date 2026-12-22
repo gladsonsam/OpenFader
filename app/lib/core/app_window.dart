@@ -5,6 +5,21 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 class AppWindow {
+  static bool _fullScreen = false;
+
+  /// Hides the system bars. A swipe from the edge shows them for a moment.
+  static void fullScreen(bool on) {
+    if (on == _fullScreen || kIsWeb) return;
+    if (defaultTargetPlatform != TargetPlatform.android &&
+        defaultTargetPlatform != TargetPlatform.iOS) {
+      return;
+    }
+    _fullScreen = on;
+    SystemChrome.setEnabledSystemUIMode(
+      on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+    );
+  }
+
   static const _channel = MethodChannel('openfader/app');
 
   /// Goes to the home screen like the Home button. The app keeps running, so

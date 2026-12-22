@@ -13,7 +13,11 @@ import 'layout_panel.dart' show showMixerPages;
 /// here assumes a mixer model or a count.
 class MixerRail extends StatefulWidget {
   final MixerController controller;
-  const MixerRail({super.key, required this.controller});
+
+  /// The toolbar of a phone on its side. The rest then scrolls below it, and
+  /// the toolbar has the pages.
+  final Widget? toolbar;
+  const MixerRail({super.key, required this.controller, this.toolbar});
   @override
   State<MixerRail> createState() => _MixerRailState();
 }
@@ -123,6 +127,19 @@ class _MixerRailState extends State<MixerRail> {
                       expand: true,
                       horizontalPadding: AppDesign.spaceXs));
 
+          Widget muteKey(int g) => key(controller.muteGroupLabel(g),
+              () => controller.toggleMuteGroup(g),
+              on: controller.store.engine.muteGroups[g] == true,
+              toggle: true,
+              tone: ConsoleKeyTone.mute,
+              semanticLabel: 'Mute group ${g + 1}');
+
+          Widget outputKey(MixerBusRow output) =>
+              key(output.name, () => controller.store.selectBus(output.id),
+                  on: output.active,
+                  toggle: true,
+                  semanticLabel: 'Output ${output.name}');
+
           Widget grid(List<Widget> keys, int cols) => Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
               child: Column(children: [
@@ -145,6 +162,35 @@ class _MixerRailState extends State<MixerRail> {
               if (activeFilter == null || o.role == activeFilter) o,
           ];
 
+          if (widget.toolbar case final toolbar?) {
+            return Column(children: [
+              toolbar,
+              Expanded(
+                  child: ListView(padding: EdgeInsets.zero, children: [
+                if (hasSolo)
+                  grid([
+                    key(
+                        'Clear solos',
+                        controller.store.canClearSolos
+                            ? controller.store.clearSolos
+                            : null,
+                        tone: ConsoleKeyTone.solo,
+                        unavailableReason: 'No channel is soloed',
+                        on: true),
+                  ], 1),
+                for (final section in layout.sections)
+                  if (section == RailSection.groups && groups > 0) ...[
+                    heading('Mute'),
+                    grid([for (var g = 0; g < groups; g++) muteKey(g)],
+                        groupCols),
+                  ] else if (section == RailSection.outputs) ...[
+                    heading('Outputs'),
+                    grid([for (final output in outputs) outputKey(output)], 1),
+                  ],
+              ])),
+            ]);
+          }
+
           return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -153,13 +199,7 @@ class _MixerRailState extends State<MixerRail> {
                   if (groups > 0) ...[
                   heading('Mute'),
                   grid([
-                    for (var g = 0; g < shownGroups; g++)
-                      key(controller.muteGroupLabel(g),
-                          () => controller.toggleMuteGroup(g),
-                          on: controller.store.engine.muteGroups[g] == true,
-                          toggle: true,
-                          tone: ConsoleKeyTone.mute,
-                          semanticLabel: 'Mute group ${g + 1}'),
+                    for (var g = 0; g < shownGroups; g++) muteKey(g),
                     if (moreGroups)
                       Builder(
                           builder: (anchor) => key('More',
@@ -178,8 +218,17 @@ class _MixerRailState extends State<MixerRail> {
                         semanticLabel: 'Page ${pages[i].page.name}'),
                   if (morePages)
                     Builder(
-                        builder: (anchor) => key('More',
-                            () => showMixerPages(anchor, controller))),
+                        builder: (anchor) {
+                          // The open page keeps its name in sight.
+                          final hidden = pages.indexWhere(
+                                  (page) => page.key == selection) >=
+                              shownPages;
+                          return key(
+                              hidden ? controller.activeLayer.name : 'More',
+                              () => showMixerPages(anchor, controller),
+                              on: hidden,
+                              semanticLabel: 'More pages');
+                        }),
                 ], pageCols),
                 ],
                 RailSection.outputs => [
@@ -201,12 +250,7 @@ class _MixerRailState extends State<MixerRail> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: AppDesign.spaceXs),
                         children: [
-                      for (final output in listed)
-                        key(output.name,
-                            () => controller.store.selectBus(output.id),
-                            on: output.active,
-                            toggle: true,
-                            semanticLabel: 'Output ${output.name}'),
+                      for (final output in listed) outputKey(output),
                     ])),
                 ],
                 },

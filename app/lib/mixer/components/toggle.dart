@@ -60,6 +60,7 @@ class MixerToggleCell extends StatelessWidget {
             label: !isMaster && controller.store.sendsOnFaders
                 ? 'Ch mute'
                 : 'Mute',
+            initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
                 : isMaster ||
@@ -91,6 +92,7 @@ class MixerToggleCell extends StatelessWidget {
           builder: (context, solo, _) => MixerToggle(
             key: ValueKey(layer),
             label: 'Solo',
+            initial: 'S',
             unavailableReason: ready & 8 != 0
                 ? null
                 : controller.store.soloUnavailableReason(
@@ -118,6 +120,7 @@ class MixerToggleCell extends StatelessWidget {
 /// the strip density, and screen readers receive both name and toggle state.
 class MixerToggle extends StatelessWidget {
   final String label, channelName;
+  final String? initial;
   final String? unavailableReason;
   final String? mutedBy;
   final bool on;
@@ -127,6 +130,7 @@ class MixerToggle extends StatelessWidget {
   const MixerToggle(
       {super.key,
       required this.label,
+      this.initial,
       required this.channelName,
       this.unavailableReason,
       this.mutedBy,
@@ -214,7 +218,11 @@ class MixerToggle extends StatelessWidget {
                               ),
                               child:
                                   ExcludeSemantics(
-                                      child: Text(label,
+                                      // One letter where the word is cut off.
+                                      child: Text(
+                                          bounds.maxWidth < AppDesign.controlHeight
+                                              ? initial ?? label
+                                              : label,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis))));
                           }))))));

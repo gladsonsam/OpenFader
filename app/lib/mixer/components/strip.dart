@@ -161,7 +161,7 @@ class _MixerStripState extends State<MixerStrip> {
       final saved = personal
           ? controller.setup.strip(kind)
           : controller.stripLayout(kind);
-      final layout = personal && !channel.master
+      final chosen = personal && !channel.master
           ? saved.copyWith(
               visible: {
                 StripElement.fader,
@@ -175,6 +175,10 @@ class _MixerStripState extends State<MixerStrip> {
               showNumber: false,
             )
           : saved;
+      // On a phone on its side the height goes to the fader: no icon, and
+      // Mute and Solo share a row.
+      final short = box.maxHeight < AppDesign.shortHeight;
+      final layout = short ? chosen.copyWith(showArtwork: false) : chosen;
       final ch = channel;
       final shortSurface = box.maxHeight < 800;
       final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
@@ -206,9 +210,19 @@ class _MixerStripState extends State<MixerStrip> {
       // while still allowing the compact dynamics rack at short heights.
       // Rows someone added may take more of the travel than the usual ones.
       final added = visible.any((row) => row.optional);
+      final paired =
+          short &&
+          visible.contains(StripElement.mute) &&
+          visible.contains(StripElement.solo) &&
+          box.maxWidth >= AppDesign.touchTarget * 2 - AppDesign.spaceSm;
+      if (paired) heights[StripElement.solo] = 0;
       var minimumFaderHeight = math.max(
         200.0,
-        box.maxHeight * (added ? .3 : .45),
+        added
+            ? box.maxHeight * .3
+            : short
+            ? box.maxHeight * .5 + AppDesign.touchTarget + AppDesign.spaceLg
+            : box.maxHeight * .45,
       );
       double fixedHeight() =>
           visible.fold<double>(0, (sum, el) => sum + (heights[el] ?? 0));
@@ -286,6 +300,10 @@ class _MixerStripState extends State<MixerStrip> {
                   !previews.contains(preview))
                 preview,
         });
+      }
+      if (paired) {
+        visible.remove(StripElement.solo);
+        heights.remove(StripElement.solo);
       }
       // On a landscape phone, keep the name and the cap in the same
       // viewport after previews and pan have yielded their space.
@@ -459,7 +477,7 @@ class _MixerStripState extends State<MixerStrip> {
         nameHeight = nameRoom - identityHeight;
         for (final el in faces.keys) {
           faces[el] = math.min(
-            heights[el]! - AppDesign.spaceSm,
+            (heights[el] ?? heights[StripElement.mute]!) - AppDesign.spaceSm,
             adjust(
               el,
               toggleHeight,
@@ -491,7 +509,19 @@ class _MixerStripState extends State<MixerStrip> {
         final height = element == StripElement.fader
             ? contentHeight - fixed - spacing
             : heights[element] ?? 0;
-        positions[element] = Rect.fromLTWH(0, y, box.maxWidth, height);
+        final row = Rect.fromLTWH(0, y, box.maxWidth, height);
+        if (paired && element == StripElement.mute) {
+          final alone =
+              ch.channel == null &&
+              !(ch.master && controller.store.showMasterSolo);
+          final half = row.width / 2;
+          positions[element] = alone ? row : Rect.fromLTWH(0, y, half, height);
+          if (!alone) {
+            positions[StripElement.solo] = Rect.fromLTWH(half, y, half, height);
+          }
+        } else {
+          positions[element] = row;
+        }
         y += height;
       }
       Widget place(
@@ -517,7 +547,7 @@ class _MixerStripState extends State<MixerStrip> {
             row: element,
             lead: leadingHitInset,
             rect: Rect.fromLTWH(
-              inset,
+              rect.left + inset,
               rect.top,
               rect.width - 2 * inset,
               rect.height,
@@ -526,8 +556,8 @@ class _MixerStripState extends State<MixerStrip> {
           );
         }
         return Positioned(
-          left: inset,
-          right: inset,
+          left: rect.left + inset,
+          width: rect.width - inset * 2,
           top: rect.top - leadingHitInset,
           height: rect.height + leadingHitInset,
           child: child,

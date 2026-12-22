@@ -34,6 +34,9 @@ class MixerPage extends StatefulWidget {
   /// Return to the Mixer workspace home.
   final VoidCallback? onHome;
   final bool embedded;
+
+  /// Goes in the sidebar, on a phone on its side.
+  final Widget? sideToolbar;
   final bool personalMix;
   final bool Function()? personalMixValid;
   const MixerPage({
@@ -42,6 +45,7 @@ class MixerPage extends StatefulWidget {
     required this.onNavigate,
     this.onHome,
     this.embedded = false,
+    this.sideToolbar,
     this.personalMix = false,
     this.personalMixValid,
   });
@@ -597,7 +601,8 @@ class _MixerPageState extends State<MixerPage> {
         builder: (context, constraints) {
           final controller = widget.controller;
           final mobile = constraints.maxWidth < AppDesign.narrowBreakpoint;
-          final sideRail = !mobile && !widget.personalMix;
+          final sideRail =
+              !mobile && !widget.personalMix || widget.sideToolbar != null;
           return ListenableBuilder(
             // Rebuild on prefs too so large-targets/interface changes
             // apply without reopening the screen (rare notifications).
@@ -684,7 +689,8 @@ class _MixerPageState extends State<MixerPage> {
               // Strip sizes stay as they are without it.
               final sidePanel =
                   editing &&
-                  constraints.maxWidth >= AppDesign.compactToolbarBreakpoint;
+                  (constraints.maxWidth >= AppDesign.compactToolbarBreakpoint ||
+                      widget.sideToolbar != null);
               final bottomInset = MediaQuery.paddingOf(context).bottom;
               final bodyHeight = constraints.maxHeight - bottomInset;
               _gestures.zoom = !editing || sidePanel
@@ -898,10 +904,15 @@ class _MixerPageState extends State<MixerPage> {
                         controller: controller,
                         gestures: _gestures,
                         onCarry: carry,
+                        toolbar: widget.sideToolbar,
                       )
-                    : MixerRail(controller: controller),
+                    : MixerRail(
+                        controller: controller,
+                        toolbar: widget.sideToolbar,
+                      ),
               );
               final showSide = editing ? sidePanel : sideRail;
+              final besideArranged = sidePanel || widget.sideToolbar != null;
 
               Widget list() => ScrollConfiguration(
                 behavior: const MaterialScrollBehavior().copyWith(
@@ -1051,7 +1062,8 @@ class _MixerPageState extends State<MixerPage> {
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
                                     children: [
-                                      if (sidePanel && layout.railLeft) rail(),
+                                      if (besideArranged && layout.railLeft)
+                                        rail(),
                                       Expanded(
                                         child: IgnorePointer(
                                           ignoring: editing,
@@ -1065,13 +1077,19 @@ class _MixerPageState extends State<MixerPage> {
                                           ),
                                         ),
                                       ),
-                                      if (sidePanel && !layout.railLeft) rail(),
+                                      if (besideArranged && !layout.railLeft)
+                                        rail(),
                                     ],
                                   )
                                 : !widget.personalMix &&
                                       controller.store.engine.strips.isEmpty &&
                                       !editing
-                                ? emptyState()
+                                ? Row(
+                                    children: [
+                                      Expanded(child: emptyState()),
+                                      if (widget.sideToolbar != null) rail(),
+                                    ],
+                                  )
                                 : Row(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.stretch,
