@@ -716,6 +716,12 @@ class _Ladder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    // A factory name such as "Bus 3" puts its number on the second line.
+    final numbered = ladder.sub.isEmpty
+        ? RegExp(r'^(.+) (\S+)$').firstMatch(ladder.label ?? '')
+        : null;
+    final name = numbered?[1] ?? ladder.label ?? '-';
+    final number = numbered?[2] ?? ladder.sub;
     return SizedBox(
       width: width,
       child: Column(
@@ -731,7 +737,7 @@ class _Ladder extends StatelessWidget {
           ),
           const SizedBox(height: AppDesign.spaceMd),
           Text(
-            ladder.label ?? '-',
+            name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
@@ -742,7 +748,7 @@ class _Ladder extends StatelessWidget {
             ),
           ),
           Text(
-            ladder.sub.isEmpty ? " " : ladder.sub,
+            number.isEmpty ? " " : number,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,

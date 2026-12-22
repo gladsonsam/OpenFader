@@ -31,6 +31,7 @@ import '../core/mixer_name.dart';
 import '../core/native_library.dart';
 import '../core/routing_access.dart';
 import '../core/scene_file.dart';
+import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
 import '../settings/prefs.dart';
 import '../settings/monitor_presets.dart';
@@ -88,6 +89,7 @@ part 'app_store_mixer_name.dart';
 part 'app_store_native_library.dart';
 part 'app_store_scene_file.dart';
 part 'app_store_lan.dart';
+part 'app_store_setup_action.dart';
 part 'app_store_appearance.dart';
 part 'app_store_assignments.dart';
 part 'app_store_presets.dart';
@@ -159,6 +161,7 @@ abstract class _AppStoreContext extends ChangeNotifier
         _AppStoreNativeLibraryContract,
         _AppStoreSceneFileContract,
         _AppStoreLanContract,
+        _AppStoreSetupActionContract,
         _AppStoreAppearanceContract,
         _AppStoreAssignmentsContract,
         _AppStorePresetsContract,
@@ -216,6 +219,7 @@ class AppStore extends _AppStoreContext
         _AppStoreNativeLibrary,
         _AppStoreSceneFiles,
         _AppStoreLan,
+        _AppStoreSetupAction,
         _AppStoreAppearance,
         _AppStoreAssignments,
         _AppStorePresets,
@@ -348,6 +352,7 @@ class AppStore extends _AppStoreContext
     _interruptSendTaps();
     _closeSceneFiles();
     closeStoredLan();
+    closeSetup();
     closeMixerName();
     _interruptForgetSavedMixers('The engine was closed.');
     _libraryRequests.clear();

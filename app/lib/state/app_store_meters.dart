@@ -194,7 +194,8 @@ mixin _AppStoreMeters on _AppStoreContext {
         _clearAudioSpectrumPeaks();
       }
       _lastPeakFrame = measured;
-      _audioSpectrumPeaks.value = _audioSpectrumPeaks.value.include(measured);
+      _audioSpectrumPeaks.value = _audioSpectrumPeaks.value
+          .include(measured, seconds: spectrumPeakHold);
     }
   }
 
@@ -687,6 +688,15 @@ mixin _AppStoreMeters on _AppStoreContext {
   @override
   ValueNotifier<AudioSpectrumPeaks> get audioSpectrumPeaks =>
       _audioSpectrumPeaks;
+
+  @override
+  int get spectrumPeakHold => PrefsService.instance.spectrumPeakHold;
+
+  @override
+  Future<void> setSpectrumPeakHold(int seconds) async {
+    await PrefsService.instance.setSpectrumPeakHold(seconds);
+    resetAudioSpectrumPeaks();
+  }
 
   @override
   bool get hasDynamicsMeters => engine.dynamicsMetersSupported;

@@ -222,13 +222,13 @@ impl Engine {
         true
     }
 
-    /// Drain ready initial-read deltas under the same barrier as attach and
+    /// Publish changed values under the same barrier as attach and
     /// invalidation. Read current verified cache values here: a newer push or
     /// write eviction must win over a value read earlier in the ready batch.
-    fn publish_initial_params(
+    pub(super) fn publish_params<K: AsRef<str>>(
         &self,
         generation: u64,
-        pending: &BTreeMap<u16, HashSet<&str>>,
+        pending: &BTreeMap<u16, HashSet<K>>,
     ) -> bool {
         let _sync = self.sync_state.lock().unwrap();
         if self.connection_gen.load(Ordering::Acquire) != generation
@@ -241,7 +241,7 @@ impl Engine {
             let Some(row) = cache.get(&ch) else { continue };
             let values: BTreeMap<String, Value> = fields
                 .iter()
-                .filter_map(|id| row.get(*id).map(|value| ((*id).to_string(), value.clone())))
+                .filter_map(|id| Some((id.as_ref().to_string(), row.get(id.as_ref())?.clone())))
                 .collect();
             if values.is_empty() {
                 continue;
@@ -525,7 +525,7 @@ impl Engine {
                         break;
                     }
                 }
-                if !self.publish_initial_params(generation, &pending) {
+                if !self.publish_params(generation, &pending) {
                     return;
                 }
                 if stop {

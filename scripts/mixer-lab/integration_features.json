@@ -26,7 +26,11 @@
         "crates/engine/src/engine/broadcast.rs",
         "crates/engine/src/engine/commands/native_library.rs",
         "crates/engine/src/engine/hydration.rs",
-        "crates/engine/src/engine/cache.rs"
+        "crates/engine/src/engine/cache.rs",
+        "app/lib/core/setup_action.dart",
+        "app/lib/widgets/setup_action_dialog.dart",
+        "crates/core/src/setup_action.rs",
+        "crates/engine/src/engine/commands/setup_action.rs"
       ],
       "engine_contracts": [
         "claims_device",
@@ -47,9 +51,12 @@
         "mixer_name_changes",
         "name",
         "needs_hydration",
+        "prepare_setup",
         "probe_table",
         "query_info",
         "read_lan",
+        "read_setup",
+        "setup_actions",
         "write_lan"
       ],
       "required_hooks": [
@@ -66,7 +73,8 @@
         "local_automation": "CLI/MCP status exposes host readiness separately from mixer link, driver, epoch and authority. Explicit connect requires the registered driver and actual hardware address; disconnect/reconnect and provider replacement must invalidate stale writes and retained-state authority. A running local host without a mixer must not report mixer connectivity. Simulation-only hosts reject hardware connect; --direct is explicitly separate. Exact-model discovery, firmware and device acceptance remain independent.",
         "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action.",
         "automation_session": "A local command checks its snapshot epoch after acquiring the engine session boundary; normal writes retain their provider across awaits while GUI/CLI connection intents wait. Latest connection intent and cancellation remain safe. Persistent CLI sessions preserve client-owned locks and subscriptions; one-shot commands detach. Verify concurrent GUI/CLI connect and controls without cross-provider writes.",
-        "initial_hydration": "Initial control hydration coalesces only immediately ready read completions into verified per-strip parameter deltas; pending network reads must stream without an added wait. Preserve provider read limits, connection epochs, per-key query/push ordering, write eviction, typed/group publications, phase cache replays and atomic attach snapshots. Measure full control readiness, initial frame traffic and steady state independently across differing provider descriptors; physical-device acceptance never transfers between models."
+        "initial_hydration": "Initial control hydration coalesces only immediately ready read completions into verified per-strip parameter deltas; pending network reads must stream without an added wait. Preserve provider read limits, connection epochs, per-key query/push ordering, write eviction, typed/group publications, phase cache replays and atomic attach snapshots. Measure full control readiness, initial frame traffic and steady state independently across differing provider descriptors; physical-device acceptance never transfers between models.",
+        "setup_actions": "Optional reviewed changes to settings the whole mixer shares: Wi-Fi, clock, reset and bus links. The review names every change or loss before anything is sent, is spent by one attempt, and needs access to the whole mixer. Read back what the mixer reports and say when it cannot confirm. A stored key is only written: it never reaches the app, a log, a saved file or an error. Leave an action out, or give a reason, where this model and firmware give no evidence."
       },
       "required_evidence": [
         "unit",

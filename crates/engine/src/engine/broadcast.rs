@@ -145,6 +145,7 @@ impl Engine {
         self.monitor_groups.lock().unwrap().revoke(id);
         self.gain_reviews.revoke(id);
         self.input_links.revoke(id);
+        self.setup_actions.revoke(id);
         self.feedback_eq.lock().unwrap().revoke(id, true);
         // Drop can run after the runtime is gone; asynchronous cleanup is best effort.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {

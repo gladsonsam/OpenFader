@@ -63,6 +63,7 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollSendTaps(now);
     _pollSceneFiles(now);
     _pollLan(now);
+    _pollSetup(now);
     _pollMixerName(now);
     _pollFeedbackEq(now);
     _pollGain();
@@ -228,6 +229,10 @@ mixin _AppStorePoll on _AppStoreContext {
         }
         if (e['type'] == 'fx_param_result' || e['type'] == 'fx_type_result') {
           _receiveFxResult(e);
+          continue;
+        }
+        if (e['type'] == 'setup_action_result') {
+          _receiveSetup(e);
           continue;
         }
         if (e['type'] == 'lan_result') {

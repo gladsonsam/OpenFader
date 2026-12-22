@@ -12,6 +12,7 @@ import 'core/provider_diagnostics.dart';
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
 import 'core/destination_controls.dart';
+import 'core/setup_action.dart';
 import 'core/output_relationships.dart';
 import 'core/fx_presets.dart';
 import 'core/fx_edit.dart';
@@ -742,6 +743,7 @@ class EngineState {
 
   List<List<int>> stereoPairs = const [];
   bool inputLinkPreview = false;
+  List<SetupAction> setupActions = const [];
   Map<String, dynamic> routingCaps = {};
   List<Map<String, dynamic>> fxTypes = [];
   bool fxStateControls = false;
@@ -992,6 +994,7 @@ class EngineState {
     topology = [];
     stereoPairs = const [];
     inputLinkPreview = false;
+    setupActions = const [];
     routingCaps = {};
     fxTypes = [];
     fxStateControls = false;
@@ -1482,6 +1485,11 @@ class EngineState {
         }
         stereoPairs = validPairs ? List.unmodifiable(parsedPairs) : const [];
         inputLinkPreview = validPairs && e['input_link_preview'] == true;
+        final setup = e['setup_actions'];
+        setupActions = List.unmodifiable([
+          if (setup is List)
+            for (final action in setup) ?SetupAction.parse(action),
+        ]);
         final ps = e['params'];
         if (ps is List) {
           parameterMetadata = Map.unmodifiable({

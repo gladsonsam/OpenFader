@@ -864,6 +864,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     _interruptSendTaps();
     closeMixerName();
     closeStoredLan();
+    closeSetup();
     _stopNativeLibrary();
     // Queued writes and captured preset editors must not outlive permission.
     _coalescer.clear();
@@ -932,7 +933,7 @@ mixin _AppStoreAccess on _AppStoreContext {
                           command['resume'] == true))) {
         return false;
       }
-      if (const {'mixer_name', 'lan_read', 'lan_write'}.contains(cmd) &&
+      if (const {'mixer_name', 'lan_read', 'lan_write', 'setup_action'}.contains(cmd) &&
           !engine.serverSetupAllowed) {
         return false;
       }
@@ -964,6 +965,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (cmd == 'monitor_group') return _monitorCommandAllowed(command);
     if (cmd == 'send_tap_batch') return _sendTapCommandAllowed(command);
     if (cmd == 'input_link') return _ownsInputLink(command);
+    if (cmd == 'setup_action') return _ownsSetup(command);
     if (cmd == 'route_step') {
       if (!_ownsRouteStep(command)) return false;
       return (command['rows'] as List).every((row) =>
@@ -1208,6 +1210,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         !json.contains('"field"') &&
         !json.contains('"route_step"') &&
         !json.contains('"input_link"') &&
+        !json.contains('"setup_action"') &&
         !json.contains('"layer_action"') &&
         !json.contains('"fx_param_guarded"') &&
         !json.contains('"fx_set_type_guarded"') &&

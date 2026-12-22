@@ -38,6 +38,7 @@ const _connectors = <String, (Object, Object)>{
   '/routing/p16/01/src': (27, 0),
   '/routing/usb/01/src': (28, 0),
   '/rtn/1/config/rtnsrc': (4, 0),
+  '/config/solo/source': (5, 1),
   '/ch/02/preamp/rtnsw': (1, 0),
   '/headamp/09/gain': (0.5, 0.25),
 };
@@ -318,6 +319,8 @@ extension XairScenes on XairProbe {
           _ => from.usbInterface,
         };
         for (final path in _connectors.keys) {
+          // Smaller mixers save a monitor source too, just not this one.
+          if (path == '/config/solo/source' && !from.usbInterface) continue;
           if (!_has(path) || !had(path)) await settles(path, before[path]!);
         }
         final skipped = (result['skipped'] as List? ?? const []).cast<String>();
@@ -328,6 +331,7 @@ extension XairScenes on XairProbe {
           if (from.usbInterface && !console.usbInterface) ...[
             'USB send 1-18',
             'USB return sources',
+            'Monitor source',
             'Source of channel 2',
           ],
           if (from.micPreamps > console.micPreamps)
