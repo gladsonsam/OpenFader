@@ -52,15 +52,39 @@ class ConsoleIconButton extends StatelessWidget {
                     onTap: onPressed,
                     borderRadius: AppDesign.actionCorners,
                     child: Center(
-                        child: AnimatedOpacity(
-                            duration: MediaQuery.disableAnimationsOf(context)
-                                ? Duration.zero
-                                : ConsoleMotion.state,
-                            opacity: onPressed == null ? .4 : 1,
+                        child: ConsoleDimmed(
+                            dimmed: onPressed == null,
                             child: child))),
               )),
         ),
       ),
+    );
+  }
+}
+
+/// Dims [child]. A lone icon takes the fade in its color, because an opacity
+/// layer costs an extra pass in every frame of the page.
+class ConsoleDimmed extends StatelessWidget {
+  final bool dimmed;
+  final Widget child;
+  const ConsoleDimmed({super.key, this.dimmed = true, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : ConsoleMotion.state;
+    final opacity = dimmed ? .4 : 1.0;
+    if (child is! Icon) {
+      return AnimatedOpacity(
+          duration: duration, opacity: opacity, child: child);
+    }
+    return TweenAnimationBuilder<double>(
+      duration: duration,
+      tween: Tween(end: opacity),
+      child: child,
+      builder: (context, value, icon) => IconTheme.merge(
+          data: IconThemeData(opacity: value), child: icon!),
     );
   }
 }
