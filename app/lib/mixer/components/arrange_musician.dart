@@ -72,20 +72,28 @@ class _EditorState extends State<_Editor> {
     super.initState();
     final mix = widget.catalog.activeMix;
     final sources = widget.catalog.mixes[mix]?.sources;
-    final keys = widget.layer.channelKeys.where((key) => sources?.contains(key) ?? false);
+    final keys = widget.layer.channelKeys.where((key) => sources?.contains(key) ?? false).toList();
+    const height = 3;
+    const most = MusicianLayout.columns * (MusicianLayout.maxRows ~/ height);
+    if (widget.layer.arrangementFor(widget.catalog.endpoint) == null) {
+      final left = widget.layer.channelKeys.length - keys.take(most).length;
+      if (left > 0) {
+        error = '$left ${left == 1 ? 'channel has' : 'channels have'} no level in this mix.';
+      }
+    }
     layout =
-        widget.layer.arrangements[widget.catalog.endpoint] ??
+        widget.layer.arrangementFor(widget.catalog.endpoint) ??
         MusicianLayout([
           if (mix != null)
-            for (final (x, key) in keys.take(MusicianLayout.columns).indexed)
+            for (final (i, key) in keys.take(most).indexed)
               MusicianTile(
                 control: MusicianControl.level,
                 mix: mix,
                 strip: key,
-                x: x,
-                y: 0,
+                x: i % MusicianLayout.columns,
+                y: i ~/ MusicianLayout.columns * height,
                 width: 1,
-                height: 3,
+                height: height,
               ),
         ]);
   }
@@ -187,7 +195,7 @@ class _EditorState extends State<_Editor> {
     final p = ConsolePalette.of(context);
     final removing = layout.tiles.isEmpty;
     final canSave = removing
-        ? widget.layer.arrangements.containsKey(widget.catalog.endpoint)
+        ? widget.layer.arrangementFor(widget.catalog.endpoint) != null
         : layout.valid;
     return PopScope(
       canPop: !saving,

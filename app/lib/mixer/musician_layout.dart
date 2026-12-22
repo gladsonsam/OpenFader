@@ -92,8 +92,7 @@ class MusicianTile {
       _key(mix) &&
       (actions.isEmpty ||
           (control == MusicianControl.shortcut &&
-              actions.length <=
-                  MusicianLayout.columns * MusicianLayout.maxRows &&
+              actions.length <= MusicianLayout.maxActions &&
               actions.every((step) => _key(step.strip) && step.field != LayerField.pan) &&
               actions.map((step) => step.strip).toSet().length ==
                   actions.length)) &&
@@ -159,7 +158,7 @@ class MusicianTile {
       final raw = data['actions'];
       if (raw is! List ||
           raw.isEmpty ||
-          raw.length > MusicianLayout.columns * MusicianLayout.maxRows) {
+          raw.length > MusicianLayout.maxActions) {
         return null;
       }
       for (final value in raw) {
@@ -185,7 +184,8 @@ class MusicianTile {
 
 class MusicianLayout {
   static const columns = 4;
-  static const maxRows = 12;
+  static const maxRows = 48;
+  static const maxActions = 48;
   final List<MusicianTile> tiles;
 
   MusicianLayout(Iterable<MusicianTile> tiles)
