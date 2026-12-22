@@ -7,10 +7,8 @@ Future<void> _reviewGain(
 ) async {
   final opened = store.openGainReview(allMonitors: true);
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       barrierDismissible: false,
-      animationStyle: AnimationStyle.noAnimation,
       builder: (_) => opened
           ? ValueListenableBuilder<GainReview?>(
               valueListenable: store.gainReview,
@@ -59,8 +57,8 @@ class _GainDialogState extends State<_GainDialog> {
             spacing: AppDesign.spaceSm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Text(label, style: AppDesign.type(15, weight: FontWeight.w600)),
-              Text(detail, style: AppDesign.type(13, color: palette.mutedText)),
+              Text(label, style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(fontWeight: FontWeight.w600)),
+              Text(detail, style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: palette.mutedText)),
             ],
           ),
           const SizedBox(height: 4),
@@ -71,7 +69,7 @@ class _GainDialogState extends State<_GainDialog> {
               children: [
                 Text(
                   _db(before),
-                  style: AppDesign.type(16, color: palette.mutedText),
+                  style: consoleTextStyle(context, ConsoleTextRole.controlLabel).copyWith(color: palette.mutedText),
                 ),
                 const Padding(
                   padding: EdgeInsets.symmetric(horizontal: 10),
@@ -79,11 +77,7 @@ class _GainDialogState extends State<_GainDialog> {
                 ),
                 Text(
                   next == null ? '—' : _db(next),
-                  style: AppDesign.type(
-                    18,
-                    color: palette.accent,
-                    weight: FontWeight.w600,
-                  ),
+                  style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(color: palette.accent, fontWeight: FontWeight.w600),
                 ),
                 if (confirmed != null) ...[
                   const SizedBox(width: 6),
@@ -172,17 +166,10 @@ class _GainDialogState extends State<_GainDialog> {
                     for (final delta in options)
                       Semantics(
                         selected: preview == delta,
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            backgroundColor: preview == delta
-                                ? palette.accent
-                                : palette.control,
-                            foregroundColor: preview == delta
-                                ? palette.onAccent
-                                : palette.text,
-                          ),
+                        child: ConsoleButton(
+                          label: _db(delta, sign: true),
+                          selected: preview == delta,
                           onPressed: () => setState(() => _selected = delta),
-                          child: Text(_db(delta, sign: true)),
                         ),
                       ),
                   ],
@@ -205,12 +192,9 @@ class _GainDialogState extends State<_GainDialog> {
                       Expanded(
                         child: Text(
                           message,
-                          style: AppDesign.type(
-                            15,
-                            color: moving || loading
+                          style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: moving || loading
                                 ? palette.text
-                                : palette.amber,
-                          ),
+                                : palette.amber),
                         ),
                       ),
                     ],

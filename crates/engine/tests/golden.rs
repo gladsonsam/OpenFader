@@ -52,6 +52,7 @@ fn examples() -> Vec<(String, Value)> {
                 main_fader: Some(0.8),
                 output_meter_targets: Vec::new(),
                 by: Some("client-1".to_string()),
+                repeats_params: false,
             },
         ),
         (
@@ -120,6 +121,7 @@ fn examples() -> Vec<(String, Value)> {
                 factory_processor_presets: Vec::new(),
                 guarded_processor_targets: None,
                 input_link_preview: false,
+                setup_actions: Vec::new(),
                 input_processor_guard: false,
                 channel_processing_guard: false,
                 stereo_pairs: Vec::new(),
@@ -163,6 +165,7 @@ fn examples() -> Vec<(String, Value)> {
                     color_default: 2,
                     params_scope: vec!["in".to_string()],
                     strip_keys: vec![],
+                    connected: None,
                 }],
                 meter_taps: vec![
                     "in".to_string(),
@@ -175,6 +178,7 @@ fn examples() -> Vec<(String, Value)> {
                 fx: openfader_engine::protocol::FxCaps {
                     slots: 8,
                     types: vec![openfader_engine::protocol::FxTypeCaps {
+                number: None,
                         tap_target: None,
                         slots: Vec::new(),
                         id: "hall".to_string(),
@@ -267,6 +271,7 @@ fn examples() -> Vec<(String, Value)> {
             "recalled",
             Event::Recalled {
                 overrode_locks: vec![1],
+                skipped: Vec::new(),
             },
         ),
         (

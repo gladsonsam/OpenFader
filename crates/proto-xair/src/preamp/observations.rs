@@ -6,7 +6,7 @@ use super::*;
 pub(crate) struct Observations {
     links: [Option<bool>; 8],
     preamp_link: Option<bool>,
-    gains: [Option<f32>; addrs::XR18_CHANNELS as usize],
+    gains: [Option<f32>; addrs::INPUT_CHANNELS as usize],
     selectors: [[Option<i32>; 3]; 16],
 }
 
@@ -21,7 +21,7 @@ fn changed<T: Copy + PartialEq>(slot: &mut Option<T>, next: Option<T>) -> bool {
 #[derive(Default)]
 pub(crate) struct PhysicalReads {
     gains: [Option<f32>; 18],
-    phantom: [Option<bool>; addrs::XR18_CHANNELS as usize],
+    phantom: [Option<bool>; addrs::INPUT_CHANNELS as usize],
 }
 
 fn invalidates<T: Copy + PartialEq>(slot: &mut Option<T>, value: Option<T>, matched: bool) -> bool {
@@ -51,7 +51,8 @@ impl PhysicalReads {
             mode: 0,
             index: head - 1,
         };
-        let Ok(target) = source.preamp() else {
+        // Track every address the family answers, on any model.
+        let Ok(target) = source.preamp(Some(models::offline())) else {
             return true;
         };
         let index = source.index as usize;
@@ -99,6 +100,16 @@ impl Observations {
             _ => return None,
         };
         changed(self.gains.get_mut(i)?, value).then_some(i)
+    }
+
+    /// The channel a selector reply belongs to and the mic input it now
+    /// listens to, or -1.
+    pub(crate) fn listening(&self, addr: &str) -> Option<(usize, i32)> {
+        let (ch, _) = addr.strip_prefix("/ch/")?.split_once('/')?;
+        let ch = ch.parse::<usize>().ok()?.checked_sub(1)?;
+        let [analog, _, bank] = self.selectors.get(ch)?;
+        let head = analog.filter(|_| *bank == Some(0)).unwrap_or(-1);
+        Some((ch, head))
     }
 
     /// First observations establish a baseline. Invalidate on a change or

@@ -20,8 +20,7 @@ Future<void> showMixCopy(
   MixCopyStore store,
   MixCopyMenu menu, {
   MixPresetReview? preset,
-}) => showDialog<void>(
-  context: context,
+}) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _CopyDialog(store, menu, preset),
 );
@@ -207,10 +206,7 @@ class _CopyState extends State<_CopyDialog> {
                             !copied &&
                             current &&
                             !applying)
-                          IconButton(
-                            icon: const Icon(Icons.arrow_back),
-                            tooltip: 'Choose destination',
-                            onPressed: busy
+                          ConsoleIconButton(label: 'Choose destination', onPressed: busy
                                 ? null
                                 : () => setState(() {
                                     destination = null;
@@ -219,8 +215,7 @@ class _CopyState extends State<_CopyDialog> {
                                     preview = null;
                                     roster = const [];
                                     message = null;
-                                  }),
-                          )
+                                  }), child: const Icon(Icons.arrow_back))
                         else
                           const SizedBox(width: 12),
                         Expanded(
@@ -268,20 +263,15 @@ class _CopyState extends State<_CopyDialog> {
                           ),
                         ),
                         if (applying)
-                          TextButton.icon(
+                          ConsoleButton(
+                            label: 'Stop',
+                            icon: Icons.stop_rounded,
+                            variant: ConsoleButtonVariant.quiet,
+                            accent: palette.amber,
                             onPressed: stopping ? null : () => _stop(item),
-                            icon: const Icon(Icons.stop_rounded, size: 20),
-                            label: const Text('Stop'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: palette.amber,
-                            ),
                           )
                         else
-                          IconButton(
-                            tooltip: 'Close',
-                            icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.pop(context),
-                          ),
+                          ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                       ],
                     ),
                   ),
@@ -319,16 +309,12 @@ class _CopyState extends State<_CopyDialog> {
                                     target != null &&
                                     current &&
                                     !busy)
-                                  IconButton(
-                                    tooltip: 'Review again',
-                                    icon: const Icon(Icons.refresh),
-                                    onPressed: () => _read(
+                                  ConsoleIconButton(label: 'Review again', onPressed: () => _read(
                                       target,
                                       strips: saved != null || selected.isEmpty
                                           ? null
                                           : selected,
-                                    ),
-                                  ),
+                                    ), child: const Icon(Icons.refresh)),
                               ],
                             ),
                             if (current && !copied)
@@ -349,21 +335,9 @@ class _CopyState extends State<_CopyDialog> {
                         mainAxisExtent: 54,
                         children: [
                           for (final key in menu.destinations)
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                backgroundColor: palette.well,
-                                foregroundColor: palette.text,
-                                shape: const RoundedRectangleBorder(
-                                  borderRadius: AppDesign.radius,
-                                ),
-                              ),
+                            ConsoleButton(
+                              label: menu.title(menu.mixes[key]!),
                               onPressed: () => _read(key),
-                              child: Text(
-                                menu.title(menu.mixes[key]!),
-                                maxLines: 2,
-                                textAlign: TextAlign.center,
-                                overflow: TextOverflow.ellipsis,
-                              ),
                             ),
                         ],
                       ),
@@ -387,10 +361,7 @@ class _CopyState extends State<_CopyDialog> {
                         padding: const EdgeInsets.all(10),
                         child: SizedBox(
                           width: double.infinity,
-                          child: FilledButton(
-                            onPressed: busy || changes == 0 ? null : _apply,
-                            child: Text(
-                              stopping
+                          child: ConsoleButton(label: stopping
                                   ? 'Stopping…'
                                   : busy
                                   ? applying
@@ -407,9 +378,7 @@ class _CopyState extends State<_CopyDialog> {
                                         : 'Mute & apply $count'
                                   : saved == null
                                   ? 'Copy $count'
-                                  : 'Apply $count',
-                            ),
-                          ),
+                                  : 'Apply $count', variant: ConsoleButtonVariant.primary, onPressed: busy || changes == 0 ? null : _apply),
                         ),
                       ),
                   ],
@@ -756,16 +725,11 @@ class _ChangeState extends State<_Change> {
                     width: 30,
                     height: 38,
                     child: visible
-                        ? IconButton(
-                            padding: EdgeInsets.zero,
-                            tooltip: 'Strip details',
-                            onPressed: () => setState(() => details = !details),
-                            icon: Icon(
+                        ? ConsoleIconButton(label: 'Strip details', onPressed: () => setState(() => details = !details), child: Icon(
                               details ? Icons.expand_less : Icons.expand_more,
                               size: 17,
                               color: p.mutedText,
-                            ),
-                          )
+                            ))
                         : null,
                   ),
                 ],

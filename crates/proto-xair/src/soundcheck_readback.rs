@@ -5,6 +5,7 @@
 //! readback. OSC does not provide an atomic snapshot; two matching passes
 //! bound the observation but cannot detect changes that revert between reads.
 use super::*;
+use input_routing::InputRoute;
 use std::sync::atomic::Ordering;
 
 /// The verified raw capture patch uses a single fixed source and tap on
@@ -48,8 +49,9 @@ impl XAirDriver {
                 "incomplete mixer info"
             );
             anyhow::ensure!(
-                matches!(info[2].as_str(), "XR18" | "MR18"),
-                "This model has no configured multichannel USB audio interface"
+                models::soundcheck_routing(&info[2]),
+                "{}",
+                models::soundcheck_refusal(&info[2])
             );
             let mut sends = Vec::with_capacity(18);
             for n in 1..=18 {
@@ -85,7 +87,7 @@ impl XAirDriver {
             }
             // A paired switch is one journal entry. With preamp linking off
             // it would change just one side and leave an untracked partial edit.
-            if self.has_xr18_profile()
+            if self.known_model()
                 && input_links.iter().enumerate().any(|(pair, linked)| {
                     *linked
                         && inputs[pair * 2..pair * 2 + 2]
@@ -164,53 +166,6 @@ impl XAirDriver {
         );
         Ok(route)
     }
-
-    pub async fn soundcheck_aux_write(
-        &self,
-        expected: [i32; 2],
-        index: usize,
-        desired: i32,
-        check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
-    ) -> anyhow::Result<[i32; 2]> {
-        anyhow::ensure!(
-            index < 2 && (0..=if index == 0 { 8 } else { 1 }).contains(&desired),
-            "Invalid aux routing selector"
-        );
-        let _lane = self.preamp_write.lock().await;
-        let generation = self.connection_generation.load(Ordering::Acquire);
-        let members = [StripId(35)];
-        check(&members)?;
-        anyhow::ensure!(
-            self.soundcheck_aux_route().await? == expected,
-            "Aux routing changed"
-        );
-        let session = self.session().await?.as_ref().unwrap().clone();
-        check(&members)?;
-        anyhow::ensure!(
-            self.connection_generation.load(Ordering::Acquire) == generation,
-            "Connection changed"
-        );
-        let address = if index == 0 {
-            "/rtn/aux/config/rtnsrc"
-        } else {
-            "/rtn/aux/preamp/rtnsw"
-        };
-        if expected[index] != desired {
-            session.send(address, vec![OscType::Int(desired)]).await?;
-        }
-        let mut next = expected;
-        next[index] = desired;
-        anyhow::ensure!(
-            self.soundcheck_aux_route().await? == next,
-            "Aux routing sent without confirmed readback; recovery required"
-        );
-        check(&members)?;
-        anyhow::ensure!(
-            self.connection_generation.load(Ordering::Acquire) == generation,
-            "Connection changed; recovery required"
-        );
-        Ok(next)
-    }
 }
 
 impl XAirDriver {
@@ -254,8 +209,10 @@ impl XAirDriver {
             "Soundcheck USB, aux or linked routing changed"
         );
         for (channel, actual) in readback["inputs"].as_array().unwrap().iter().enumerate() {
+            // The row also carries a revision, which the plan does not store.
+            let route = InputRoute::from_json(actual, "Incomplete input readback")?;
             anyhow::ensure!(
-                state["expected"][channel.to_string()] == *actual,
+                state["expected"][channel.to_string()] == route.to_json(),
                 "Input {channel} routing changed"
             );
         }

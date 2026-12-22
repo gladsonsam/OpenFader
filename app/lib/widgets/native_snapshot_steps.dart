@@ -21,8 +21,7 @@ VoidCallback? snapshotStepShortcut(
         !store.nativeWritable) {
       return;
     }
-    showDialog<void>(
-      context: context,
+    showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _SnapshotSteps(store, endpoint, disarm),
     );
@@ -248,23 +247,16 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
     final mask = row?['scope'] as String?;
     final enabled = mask?.split('').where((flag) => flag == '+').length;
     Widget arrow(String label, IconData icon, Map<String, dynamic>? target) =>
-        IconButton(
-          tooltip: label,
-          icon: Icon(icon),
-          onPressed: target == null || _reviewing
+        ConsoleIconButton(label: label, onPressed: target == null || _reviewing
               ? null
-              : () => setState(() => _position = target['slot'] as int),
-        );
+              : () => setState(() => _position = target['slot'] as int), child: Icon(icon));
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         if (row != null && _position == view.guard['last_slot'])
           Text(
             'Last reported',
-            style: AppDesign.type(
-              13,
-              color: ConsolePalette.of(context).mutedText,
-            ),
+            style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: ConsolePalette.of(context).mutedText),
           ),
         Row(
           children: [
@@ -275,7 +267,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                 child: Text(
                   row == null ? 'Choose a slot' : '$_position · ${row["name"]}',
                   textAlign: TextAlign.center,
-                  style: AppDesign.type(18, weight: FontWeight.w600),
+                  style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
             ),
@@ -283,13 +275,9 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
           ],
         ),
         if (row != null)
-          TextButton.icon(
-            icon: const Icon(Icons.tune, size: 18),
-            onPressed: _reviewing
+          ConsoleButton(label: 'Scope · $enabled/${mask!.length}', variant: ConsoleButtonVariant.quiet, onPressed: _reviewing
                 ? null
-                : () => _scope(context, view, row, readOnly: true),
-            label: Text('Scope · $enabled/${mask!.length}'),
-          ),
+                : () => _scope(context, view, row, readOnly: true), leading: const Icon(Icons.tune, size: 18)),
       ],
     );
   }
@@ -308,19 +296,14 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
       final row = available ? _selected : null;
       return PopScope(
         canPop: !_reviewing && !_reading,
-        child: AlertDialog(
-          backgroundColor: ConsolePalette.of(context).panel,
-          scrollable: true,
+        child: ConsoleDialog(
+          title: 'Snapshots',
           insetPadding: const EdgeInsets.all(16),
-          constraints: const BoxConstraints(maxWidth: 380),
-          title: Row(
+          maxWidth: 380,
+          titleWidget: Row(
             children: [
-              const Expanded(child: Text('Snapshots')),
-              IconButton(
-                tooltip: 'Refresh snapshots',
-                onPressed: _ready && !_reading && !_reviewing ? _refresh : null,
-                icon: const Icon(Icons.refresh),
-              ),
+              const Expanded(child: ConsoleText('Snapshots', role: ConsoleTextRole.dialogTitle)),
+              ConsoleIconButton(label: 'Refresh snapshots', onPressed: _ready && !_reading && !_reviewing ? _refresh : null, child: const Icon(Icons.refresh)),
             ],
           ),
           content: SizedBox(
@@ -346,7 +329,10 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                   ),
           ),
           actions: [
-            TextButton(
+            ConsoleButton(
+              label: 'Close',
+              variant: ConsoleButtonVariant.quiet,
+              size: ConsoleButtonSize.regular,
               onPressed: _reviewing
                   ? null
                   : () {
@@ -358,17 +344,15 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                       }
                       Navigator.pop(context);
                     },
-              child: const Text('Close'),
             ),
             if (row != null)
-              FilledButton(
+              ConsoleButton(
+                label: 'Recall…',
+                variant: ConsoleButtonVariant.primary,
+                size: ConsoleButtonSize.regular,
                 onPressed: _reviewing ? null : () => _recall(row),
-                child: const Text('Recall…'),
               ),
           ],
-          shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-          actionsOverflowButtonSpacing: AppDesign.spaceSm,
-          buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
         ),
       );
     },

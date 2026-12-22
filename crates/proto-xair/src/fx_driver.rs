@@ -1,7 +1,62 @@
 //! FX slot queries and commands.
 use super::*;
 
+/// Effect index and 0-based parameters of a stored rack row.
+pub fn scene_parameters(
+    fx_type: &str,
+    params: &std::collections::BTreeMap<String, f32>,
+) -> anyhow::Result<(u8, Vec<(u8, f32)>)> {
+    let effect = fx::fx_effect_index(fx_type)
+        .ok_or_else(|| anyhow::anyhow!("xair: unknown FX type {fx_type:?}"))?;
+    let mut values = std::collections::BTreeMap::new();
+    for (id, value) in params {
+        let idx = openfader_core::fx::parse_par_id(id)
+            .ok_or_else(|| anyhow::anyhow!("xair: invalid FX parameter {id:?}"))?;
+        fx::check_value(*value)?;
+        anyhow::ensure!(
+            fx::fx_param_def(effect, idx + 1).is_some(),
+            "xair: {id} unavailable for {fx_type}"
+        );
+        anyhow::ensure!(
+            values.insert(idx, *value).is_none(),
+            "Duplicate FX parameter"
+        );
+    }
+    Ok((effect, values.into_iter().collect()))
+}
+
 impl XAirDriver {
+    /// Load the stored effect, wait until the mixer reports it, then send its
+    /// parameters.
+    pub async fn apply_fx_row(
+        &self,
+        slot: u8,
+        fx_type: &str,
+        params: &std::collections::BTreeMap<String, f32>,
+    ) -> anyhow::Result<()> {
+        let (effect, values) = scene_parameters(fx_type, params)?;
+        if self.get_fx_type(slot).await? != effect {
+            self.set_fx_type(slot, effect).await?;
+            let mut confirmed = false;
+            for _ in 0..20 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                if self.get_fx_type(slot).await? == effect {
+                    confirmed = true;
+                    break;
+                }
+            }
+            anyhow::ensure!(
+                confirmed,
+                "xair: FX {slot} type change unconfirmed; parameters were not sent"
+            );
+        }
+        for (idx, value) in values {
+            self.set_fx_param_checked(slot, idx, value, Some(effect))
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Single-query FX param read when the loaded effect index is already
     /// known (connect burst / poller fast path): skips the per-param
     /// `/fx/N/type` re-query in the trait `get_fx_param`. `None`
@@ -14,8 +69,7 @@ impl XAirDriver {
         effect: Option<u8>,
     ) -> anyhow::Result<f32> {
         let addr = fx::fx_param(slot, param)?;
-        let guard = self.session().await?;
-        let session = guard.as_ref().unwrap();
+        let session = self.live_session().await?;
         let def = effect.and_then(|t| fx::fx_param_def(t, param + 1));
         let reply = session.query(&addr).await?;
         fx::parse_fx_param(&reply.args, def.as_ref())
@@ -28,8 +82,8 @@ impl XAirDriver {
     /// Out-of-range slots bail locally, never hitting the desk.
     pub async fn get_fx_type(&self, slot: u8) -> anyhow::Result<u8> {
         let addr = fx::fx_type(slot)?;
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(&addr).await?;
         fx::parse_fx_type(&reply.args)
     }
 
@@ -56,9 +110,9 @@ impl XAirDriver {
     /// locally, never hitting the desk.
     pub async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         let addr = fx::fx_insert(slot)?;
-        let guard = self.session().await?;
-        anyhow::ensure!(self.has_xr18_fx_strips(), "FX insert mode unavailable");
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let session = self.live_session().await?;
+        anyhow::ensure!(self.known_model(), "FX insert mode unavailable");
+        let reply = session.query(&addr).await?;
         fx_insert::parse_mode(&reply.args)
             .ok_or_else(|| anyhow::anyhow!("FX {slot} insert mode requires an integer 0 or 1"))
     }
@@ -69,7 +123,7 @@ impl XAirDriver {
         let addr = fx::fx_insert(slot)?;
         let _lane = self.fx_slot_write.lock().await;
         let session = self.session().await?.as_ref().unwrap().clone();
-        anyhow::ensure!(self.has_xr18_fx_strips(), "FX insert mode unavailable");
+        anyhow::ensure!(self.known_model(), "FX insert mode unavailable");
         self.send_fx_route(
             &session,
             fx_routes::Change::Slot(slot),
@@ -164,10 +218,8 @@ impl XAirDriver {
         // type falls back to raw decode (`None` def); plain floats stay
         // bit-exact either way (baseline §6 row 5).
         let effect = match self
-            .session()
+            .live_session()
             .await?
-            .as_ref()
-            .unwrap()
             .query(&fx::fx_type(slot)?)
             .await
         {

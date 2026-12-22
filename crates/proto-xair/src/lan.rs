@@ -1,4 +1,4 @@
-//! XR18 stored LAN preferences. Readback does not establish the active IP address.
+//! Stored LAN preferences. Readback does not establish the active IP address.
 use super::*;
 use std::{sync::atomic::Ordering, time::Duration};
 
@@ -7,11 +7,10 @@ pub use openfader_core::lan::*;
 impl XAirDriver {
     pub(super) fn connected_lan_profile(&self) -> Option<LanCapabilities> {
         // The configured model can differ from the /info reply on the wire.
-        (self.connected.load(Ordering::Acquire) && self.xr18_profile.load(Ordering::Acquire))
-            .then_some(LanCapabilities {
-                guarded_modes: &[LanMode::Static, LanMode::Dhcp, LanMode::DhcpServer],
-                apply: true,
-            })
+        (self.connected.load(Ordering::Acquire) && self.known_model()).then_some(LanCapabilities {
+            guarded_modes: &[LanMode::Static, LanMode::Dhcp, LanMode::DhcpServer],
+            apply: true,
+        })
     }
 
     fn lan_valid(&self, generation: u64) -> bool {

@@ -21,16 +21,49 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       .where((r) => r.target == target && r.surface == 'fx')
       .toList();
 
+  /// A numbered slot has no rows of its own for the effect and its values.
+  FxPresetSlot? _fxNumbered(String target) {
+    final slot = engine.fx
+        .where((s) => s.controlTarget == target)
+        .singleOrNull;
+    final algorithm = slot?.algorithm;
+    final effect = engine.fxTypes
+        .where((t) => t['id'] == slot?.type)
+        .singleOrNull?['number'];
+    if (slot == null || algorithm == null || effect is! int) return null;
+    final fields = (slot.guard as Map)['preset_fields'];
+    return (
+      target: target,
+      epoch: algorithm.epoch,
+      slot: slot.slot,
+      algorithm: slot.type,
+      effect: effect,
+      guard: slot.guard!,
+      params: Map.unmodifiable(slot.params),
+      fields: fields is List ? List.unmodifiable(fields.cast<String>()) : const [],
+    );
+  }
+
   @override
   FxPresetTarget? captureFxPresetTarget(String target) {
     final rows = _fxRows(target);
     if (rows.isEmpty) return null;
-    final captured = FxPresetTarget(
-      engine.driver,
-      engine.session,
-      controlAccessEpoch,
-      rows,
-    );
+    final slot = rows.any((r) => r.id == 'algorithm')
+        ? null
+        : _fxNumbered(target);
+    final captured = slot != null
+        ? FxPresetTarget.numbered(
+            engine.driver,
+            engine.session,
+            controlAccessEpoch,
+            slot,
+          )
+        : FxPresetTarget(
+            engine.driver,
+            engine.session,
+            controlAccessEpoch,
+            rows,
+          );
     _fxTargets[captured] = true;
     return fxPresetTargetError(captured) == null ? captured : null;
   }
@@ -50,6 +83,17 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       return 'FX connection or access changed. Reopen presets.';
     }
     if (_fxBusy.contains(target.target)) return 'An FX operation is pending.';
+    if (target.slot case final slot?) {
+      final now = engine.fx.where((s) => s.slot == slot.slot).singleOrNull;
+      return now == null ||
+              now.type != slot.algorithm ||
+              now.controlTarget != slot.target ||
+              jsonEncode(now.guard) != jsonEncode(slot.guard) ||
+              !mapEquals(now.params, slot.params) ||
+              !fxTypeEditable(now)
+          ? 'FX settings changed. Reopen presets.'
+          : null;
+    }
     final rows = _fxRows(target.target);
     if (!listEquals(rows, target.controls)) {
       return 'FX settings changed. Reopen presets.';
@@ -71,6 +115,12 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   String? fxPresetCaptureError(FxPresetTarget target) {
     final error = fxPresetTargetError(target);
     if (error != null) return error;
+    if (target.slot case final slot?) {
+      return slot.fields.isEmpty ||
+              slot.fields.any((id) => !slot.params.containsKey(id))
+          ? 'This effect has no values to store.'
+          : null;
+    }
     final fields = target.controls.where((r) => r.preset).toList();
     if (fields.length < 2 ||
         !fields.any((r) => r.id == 'algorithm') ||
@@ -90,6 +140,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
   String? resetFxError(FxPresetTarget target) {
     final error = fxPresetTargetError(target);
     if (error != null) return error;
+    if (target.slot != null) return fxPresetCaptureError(target);
     if (!engine.fxResetTargets.contains(target.target)) {
       return 'Verified reset values are unavailable for this FX algorithm.';
     }
@@ -103,13 +154,20 @@ mixin _AppStoreFxPresets on _AppStoreContext {
     return _runFxTransaction(target, (id) => Cmds.fxReset(id, target), 'reset');
   }
 
-  FxPresetValues _fxValues(FxPresetTarget target) => FxPresetValues(
-    target.controls.firstWhere((r) => r.id == 'algorithm').value!.toInt(),
-    {
-      for (final r in target.controls)
-        if (r.preset && r.id != 'algorithm') r.id: r.value!,
-    },
-  );
+  FxPresetValues _fxValues(FxPresetTarget target) {
+    if (target.slot case final slot?) {
+      return FxPresetValues(slot.effect, {
+        for (final id in slot.fields) id: slot.params[id]!,
+      });
+    }
+    return FxPresetValues(
+      target.controls.firstWhere((r) => r.id == 'algorithm').value!.toInt(),
+      {
+        for (final r in target.controls)
+          if (r.preset && r.id != 'algorithm') r.id: r.value!,
+      },
+    );
+  }
 
   void _requireFxTarget(FxPresetTarget target) {
     final error = fxPresetTargetError(target);

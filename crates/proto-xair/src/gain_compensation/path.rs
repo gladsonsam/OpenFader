@@ -85,6 +85,7 @@ fn choices(trim: f32, monitors: &[Monitor], physical: bool) -> Result<Vec<f32>> 
 }
 
 pub(super) async fn capture(
+    model: Option<&'static models::ModelFacts>,
     session: &Arc<OscSession>,
     strip: StripId,
     physical: bool,
@@ -92,7 +93,10 @@ pub(super) async fn capture(
     let root = strip_root(strip.0)?.1;
     let mut sample = Sample::default();
     // Keep the mode in the ordered observer as well as each fresh capture.
-    sample.row(prefs::require_full_usb(session).await?, "b")?;
+    // A model without a USB interface has no mode to keep.
+    if model.is_some_and(|m| m.usb_audio()) {
+        sample.row(prefs::require_full_usb(session).await?, "b")?;
+    }
     let bank = session
         .query_timeout(addrs::SOLO_SW, Duration::from_millis(350))
         .await?;
@@ -136,7 +140,7 @@ pub(super) async fn capture(
         rows.push((format!("{path}/grpon"), "b"));
     }
     // Another input or bus can use this signal as an external detector.
-    for ch in 1..=addrs::XR18_CHANNELS {
+    for ch in 1..=addrs::INPUT_CHANNELS {
         if ch != strip.0 + 1 {
             rows.push((format!("/ch/{ch:02}/gate/keysrc"), "i"));
             rows.push((format!("/ch/{ch:02}/dyn/keysrc"), "i"));
@@ -145,24 +149,25 @@ pub(super) async fn capture(
     for n in 1..=mix::AUX_SENDS {
         rows.push((format!("/bus/{n}/dyn/keysrc"), "i"));
     }
-    for port in output_routing::direct_paths() {
+    for port in output_routing::direct_paths(model) {
         rows.push((port.into(), "ii"));
     }
     if physical {
-        analog::rows(strip, &mut rows)?;
+        analog::rows(model, strip, &mut rows)?;
     }
     sample
         .query(session, rows)
         .await
         .context("Incomplete signal path")?;
     if physical {
-        analog::pin(session, &mut sample, strip).await?;
+        analog::pin(model, session, &mut sample, strip).await?;
     }
     Ok(sample)
 }
 
 impl Path {
     pub(super) fn from_sample(
+        model: Option<&models::ModelFacts>,
         strip: StripId,
         sample: &Sample,
         all_monitors: bool,
@@ -207,7 +212,7 @@ impl Path {
             );
             ensure!(key != i32::from(strip.0 + 1), "Input feeds a sidechain");
         }
-        for port in output_routing::direct_paths() {
+        for port in output_routing::direct_paths(model) {
             let source = sample.int(&format!("{port}/src"))?;
             let tap = sample.int(&format!("{port}/pos"))?;
             ensure!((0..=10).contains(&tap), "Unknown output tap");
@@ -223,13 +228,13 @@ impl Path {
             (
                 level,
                 db,
-                input::source_label(0, i32::from(head - 1)),
+                input::source_label(model, 0, i32::from(head - 1)),
                 "gain",
             )
         } else {
             let level = format!("{root}/preamp/rtntrim");
             let db = input::return_trim_db(wire(sample, &level)?)?;
-            (level, db, input::source_label(1, usb), "trim")
+            (level, db, input::source_label(model, 1, usb), "trim")
         };
         let mut monitors = Vec::new();
         let mut sends = Vec::new();

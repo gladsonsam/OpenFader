@@ -99,6 +99,31 @@ impl Engine {
         Ok(check)
     }
 
+    /// A preset or reset of a numbered slot. `target` names its return.
+    pub(super) async fn load_fx_slot(
+        &self,
+        writer: &str,
+        request_id: &str,
+        epoch: u64,
+        target: &str,
+        seen: &openfader_core::fx::edit::Slot,
+        values: Option<&openfader_core::fx::FxPresetValues>,
+    ) -> anyhow::Result<()> {
+        let guard = &seen.guard;
+        let driver = self.active_drv();
+        anyhow::ensure!(
+            guard.slot == Some(seen.slot)
+                && guard.epoch == epoch
+                && driver.fx_control_target(seen.slot).as_deref() == Some(target),
+            "FX slot changed. Reopen presets."
+        );
+        let check =
+            self.fx_edit_check(writer, request_id, seen.slot, &guard.driver, epoch, false)?;
+        driver.load_fx_slot(seen, values, &check).await?;
+        self.note_writer_activity(writer);
+        Ok(())
+    }
+
     pub(super) async fn apply_processing(
         &self,
         cmd: Cmd,

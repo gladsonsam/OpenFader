@@ -67,15 +67,23 @@ impl Engine {
                 }
             }
             if let Some(wanted) = wanted {
-                // Local scenes cannot currently present the native pairing
-                // side effects. Stop before the first global/strip write.
-                anyhow::ensure!(
-                    self.read_scene_input_link(driver, pair, check).await? == wanted,
-                    "Review inputs {}–{} before recalling this scene",
-                    pair[0] + 1, pair[1] + 1
-                );
                 result.push(InputLink { pair, wanted });
             }
+        }
+        // Local scenes cannot currently present the native pairing
+        // side effects. Stop before the first global/strip write.
+        let states = futures::future::try_join_all(
+            result
+                .iter()
+                .map(|link| self.read_scene_input_link(driver, link.pair, check)),
+        )
+        .await?;
+        for (link, state) in result.iter().zip(states) {
+            anyhow::ensure!(
+                state == link.wanted,
+                "Review inputs {}–{} before recalling this scene",
+                link.pair[0] + 1, link.pair[1] + 1
+            );
         }
         Ok(result)
     }
@@ -87,10 +95,14 @@ impl Engine {
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<bool> {
         let mut state = None;
-        for member in pair {
-            check()?;
-            let value = self.drv(driver).get_param(StripId(member), "link").await?;
-            check()?;
+        let drv = self.drv(driver);
+        check()?;
+        let values = futures::future::try_join_all(
+            pair.map(|member| drv.get_param(StripId(member), "link")),
+        )
+        .await?;
+        check()?;
+        for value in values {
             let ParamValue::Bool(value) = value else {
                 anyhow::bail!("snapshot input link unavailable");
             };
@@ -112,11 +124,18 @@ impl Engine {
         out: &mut Vec<Event>,
     ) -> anyhow::Result<()> {
         let (driver, writer) = driver_writer;
-        for link in links {
+        // Never apply a stale link on an operator's behalf.
+        let states = futures::future::try_join_all(
+            links
+                .iter()
+                .map(|link| self.read_scene_input_link(driver, link.pair, check)),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}; mixer may be partly changed"))?;
+        for (link, state) in links.iter().zip(states) {
             let operation = async {
-                // Never apply a stale link on an operator's behalf.
                 anyhow::ensure!(
-                    self.read_scene_input_link(driver, link.pair, check).await? == link.wanted,
+                    state == link.wanted,
                     "Inputs {}–{} changed. Review the pair again.",
                     link.pair[0] + 1, link.pair[1] + 1
                 );
@@ -174,11 +193,14 @@ impl Engine {
         links: &[InputLink],
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        for link in links {
-            let state = self
-                .read_scene_input_link(driver, link.pair, check)
-                .await
-                .map_err(|e| anyhow::anyhow!("{e}; mixer may be partly changed"))?;
+        let states = futures::future::try_join_all(
+            links
+                .iter()
+                .map(|link| self.read_scene_input_link(driver, link.pair, check)),
+        )
+        .await
+        .map_err(|e| anyhow::anyhow!("{e}; mixer may be partly changed"))?;
+        for (link, state) in links.iter().zip(states) {
             anyhow::ensure!(
                 state == link.wanted,
                 "snapshot input link final readback changed; mixer may be partly changed"

@@ -36,7 +36,9 @@ pub mod output_meters;
 pub mod output_relationships;
 pub mod params;
 pub mod routing;
+pub mod setup_action;
 pub mod solo;
+pub mod soundcheck_selectors;
 pub use output_meters::{OutputMeterFrame, OutputMeterSnapshot};
 pub mod input_processors;
 pub mod mixer_name;
@@ -323,6 +325,14 @@ pub struct MixerInfo {
     pub addr: String,
 }
 
+/// What a mixer reports about itself that its controls depend on. The name is
+/// left out: people change it on the same mixer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixerIdentity {
+    pub model: String,
+    pub firmware: String,
+}
+
 /// Generic parameter value for [`MixerDriver::set_param`]/[`MixerDriver::get_param`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParamValue {
@@ -443,6 +453,52 @@ pub fn clamp_fader(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
 
+/// How a mixer rounds a normalized fader write to its own steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FaderRounding {
+    /// Multiplies in f32 by this scale, then drops the fraction.
+    Truncate(f32),
+    Nearest,
+}
+
+/// Fader steps of the connected mixer. It reports a step as `step / intervals`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaderGrid {
+    pub intervals: u16,
+    pub rounding: FaderRounding,
+}
+
+impl FaderGrid {
+    pub fn valid(&self) -> bool {
+        let steps = f32::from(self.intervals);
+        self.intervals > 0
+            && match self.rounding {
+                FaderRounding::Truncate(scale) => (steps..steps + 1.).contains(&scale),
+                FaderRounding::Nearest => true,
+            }
+    }
+
+    /// Position the mixer reports after `written`.
+    pub fn readback(&self, written: f32) -> f32 {
+        let steps = f32::from(self.intervals);
+        let step = match self.rounding {
+            FaderRounding::Truncate(scale) => (written * scale).trunc(),
+            FaderRounding::Nearest => {
+                (f64::from(written) * f64::from(self.intervals)).round() as f32
+            }
+        };
+        step.min(steps) / steps
+    }
+
+    /// Identifies the rounding in saved drafts. Zero is never a valid scale.
+    pub fn scale_bits(&self) -> u32 {
+        match self.rounding {
+            FaderRounding::Truncate(scale) => scale.to_bits(),
+            FaderRounding::Nearest => 0,
+        }
+    }
+}
+
 pub fn validate_fader(v: f32) -> anyhow::Result<f32> {
     if !v.is_finite() {
         anyhow::bail!("fader must be finite, got {v}");
@@ -527,6 +583,7 @@ pub trait MixerDriver: Send + Sync {
             unavailable_reason: Some(
                 "Native console controls are not available for this provider.".into(),
             ),
+            self_contained: false,
         }
     }
     async fn console_controls_node(
@@ -593,8 +650,8 @@ pub trait MixerDriver: Send + Sync {
     }
 
     // ---- channel strips ----
-    /// Convert canonical send dB to the provider's normalized access-policy
-    /// scale. An unregistered law must never grant a capped send write.
+    /// Position of a send level on the fader scale, which places the main mix
+    /// limit of a role. Without a known law, limited fader writes are refused.
     fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {
         anyhow::bail!("send level conversion unavailable")
     }
@@ -955,6 +1012,13 @@ pub trait MixerDriver: Send + Sync {
     /// Exact strips with independent IN/GR/OUT telemetry for at least one processor.
     /// None means coverage is undeclared, not that every strip is supported.
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>> {
+        None
+    }
+
+    /// Input channels with a connector on this model, counted from the first.
+    /// The others stay in the topology because the mixer answers them. None
+    /// means every channel has one.
+    fn connected_inputs(&self) -> Option<usize> {
         None
     }
 

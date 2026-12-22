@@ -357,21 +357,11 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                                       if (item == surface && eq != null)
                                         _modePicker(context, eq)
                                       else
-                                        TextButton(
-                                          style: TextButton.styleFrom(
-                                            minimumSize: const Size(
-                                                48, AppDesign.touchTarget),
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: AppDesign.spaceMd),
-                                            foregroundColor: item == surface
-                                                ? palette.accent
-                                                : palette.textSecondary,
-                                            backgroundColor: item == surface
-                                                ? palette.selectionFill
-                                                : null,
-                                          ),
+                                        ConsoleButton(
+                                          label: labels[item] ?? item,
+                                          variant: ConsoleButtonVariant.quiet,
+                                          selected: item == surface,
                                           onPressed: () => _selectSurface(item),
-                                          child: Text(labels[item] ?? item),
                                         ),
                                   ]),
                                 ),
@@ -393,21 +383,16 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                               child: ConsoleActionGroup(children: [
                                 if (eq?.active == OutputEqKind.graphic &&
                                     strip != null)
-                                  IconButton(
-                                    tooltip: strip.paramBool('eq_on') == true
+                                  ConsoleIconButton(label: strip.paramBool('eq_on') == true
                                         ? 'Bypass EQ'
-                                        : 'Enable EQ',
-                                    color: strip.paramBool('eq_on') == true
-                                        ? palette.accent
-                                        : palette.mutedText,
-                                    onPressed: !_modePending &&
+                                        : 'Enable EQ', onPressed: !_modePending &&
                                             strip.supports('eq_on') &&
                                             strip.paramBool('eq_on') != null
                                         ? () => strip.setEqOn(
                                             strip.paramBool('eq_on') != true)
-                                        : null,
-                                    icon: const Icon(Icons.power_settings_new),
-                                  ),
+                                        : null, child: IconTheme.merge(data: IconThemeData(color: strip.paramBool('eq_on') == true
+                                        ? palette.accent
+                                        : palette.mutedText), child: const Icon(Icons.power_settings_new))),
                                 OutputProcessorPresetActions(
                                     store: store, surface: surface),
                                 if (surface == 'output_geq' &&
@@ -582,7 +567,12 @@ class _ControlTileState extends State<_ControlTile> {
         widget.store.destinationControlIsCurrent(control);
     if (control.insertSource && control.choices.isNotEmpty) {
       final store = widget.store;
-      return TextButton(
+      return ConsoleButton(
+        label: control.label,
+        variant: ConsoleButtonVariant.quiet,
+        alignment: MainAxisAlignment.start,
+        subtitle: control.valueLabel ?? 'Unavailable',
+        trailing: const Icon(Icons.expand_more),
         onPressed: enabled
             ? () => showConsoleDialog<void>(context,
                 builder: (_) => DestinationControlEditor(
@@ -597,14 +587,6 @@ class _ControlTileState extends State<_ControlTile> {
                         store.destinationControlIsCurrent(row),
                     apply: store.setDestinationControl))
             : null,
-        child: Row(children: [
-          Text(control.label),
-          const SizedBox(width: 8),
-          Expanded(
-              child: Text(control.valueLabel ?? 'Unavailable',
-                  overflow: TextOverflow.ellipsis, textAlign: TextAlign.end)),
-          const Icon(Icons.expand_more),
-        ]),
       );
     }
     final value = _draft ?? control.value;

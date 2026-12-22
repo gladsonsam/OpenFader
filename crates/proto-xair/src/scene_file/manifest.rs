@@ -151,7 +151,7 @@ impl Comparison {
             return None;
         }
         Some(json!({
-            "label": "XR18 · X AIR Edit 1.8",
+            "label": "X AIR Edit 1.8",
             "records": WIDTHS.len(),
             "absent": self.absent,
             "different": self.different,

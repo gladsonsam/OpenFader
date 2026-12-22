@@ -218,6 +218,8 @@ impl Engine {
             Cmd::Hello {
                 binary_meters,
                 taps,
+                meter_batches,
+                strip_params,
             } => {
                 if let Some(v) = binary_meters {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
@@ -227,6 +229,16 @@ impl Engine {
                 if let Some(v) = taps {
                     if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
                         entry.taps = v;
+                    }
+                }
+                if let Some(v) = meter_batches {
+                    if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
+                        entry.meter_batches = v;
+                    }
+                }
+                if let Some(v) = strip_params {
+                    if let Some(entry) = self.clients.write().unwrap().get_mut(writer) {
+                        entry.strip_params = v;
                     }
                 }
                 // Slim-caps completion (see `caps_slim_message`): attach
@@ -252,6 +264,18 @@ impl Engine {
                 Ok(Some(Event::Hello {
                     binary_meters: self.client_binary_meters(writer),
                     taps: self.client_taps(writer),
+                    meter_batches: self
+                        .clients
+                        .read()
+                        .unwrap()
+                        .get(writer)
+                        .is_some_and(|e| e.meter_batches),
+                    strip_params: self
+                        .clients
+                        .read()
+                        .unwrap()
+                        .get(writer)
+                        .is_some_and(|e| e.strip_params),
                 }))
             }
 

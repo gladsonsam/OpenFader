@@ -134,41 +134,36 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         formats.every((f) => f.capture == null)) {
       return (formats: formats, capture: false);
     }
-    return showDialog<_OpenChoice>(
-      context: context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Scenes & presets'),
-        children: [
-          if (mixer != null && formats.every((f) => f.capture == null))
-            ListTile(
-              enabled: false,
-              leading: const Icon(Icons.tune),
-              title: const Text('From mixer'),
-              subtitle: Text('Unavailable on $mixer'),
+    return showConsoleSelection<_OpenChoice>(
+      context,
+      title: 'Scenes & presets',
+      options: [
+        if (mixer != null && formats.every((f) => f.capture == null))
+          ConsoleSelectionOption(
+            label: 'From mixer',
+            detail: 'Unavailable on $mixer',
+            icon: Icons.tune,
+            enabled: false,
+            value: (formats: formats, capture: true),
+          ),
+        for (final format in formats)
+          if (format.capture case final source?)
+            ConsoleSelectionOption(
+              label: 'From mixer',
+              detail: '${source.label} · Read only',
+              icon: Icons.tune,
+              value: (formats: [format], capture: true),
             ),
-          for (final format in formats)
-            if (format.capture case final source?)
-              ListTile(
-                leading: const Icon(Icons.tune),
-                title: const Text('From mixer'),
-                subtitle: Text('${source.label} · Read only'),
-                onTap: () =>
-                    Navigator.pop(context, (formats: [format], capture: true)),
-              ),
-          for (final group in groups)
-            ListTile(
-              leading: const Icon(Icons.folder_open_outlined),
-              title: const Text('Open file'),
-              subtitle: Text(
-                distinct
-                    ? extensions.map((ext) => '.$ext').join(' · ')
-                    : group.single.label,
-              ),
-              onTap: () =>
-                  Navigator.pop(context, (formats: group, capture: false)),
-            ),
-        ],
-      ),
+        for (final group in groups)
+          ConsoleSelectionOption(
+            label: 'Open file',
+            detail: distinct
+                ? extensions.map((ext) => '.$ext').join(' · ')
+                : group.single.label,
+            icon: Icons.folder_open_outlined,
+            value: (formats: group, capture: false),
+          ),
+      ],
     );
   }
 
@@ -303,8 +298,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
 
   Future<void> _edit(SceneFileReport report, _Row field) async {
     if (_busy || !identical(report, _current)) return;
-    final next = await showDialog<Object>(
-      context: context,
+    final next = await showConsoleDialog<Object>(context,
       builder: (_) => _FieldDialog(field: field, strip: _strips[field['key']]!),
     );
     if (!mounted || next == null) return;
@@ -397,11 +391,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
           backgroundColor: p.panel,
           foregroundColor: p.text,
           titleSpacing: AppDesign.spaceXs,
-          leading: IconButton(
-            onPressed: _busy ? null : _exit,
-            tooltip: 'Close',
-            icon: const Icon(Icons.close),
-          ),
+          leading: ConsoleIconButton(label: 'Close', onPressed: _busy ? null : _exit, child: const Icon(Icons.close)),
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -429,29 +419,17 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             if (report != null && report.format.transferFrom.isNotEmpty)
               _fileActions(report)
             else if (report != null && report.format.canCompare)
-              IconButton(
-                tooltip: 'Compare with mixer · Read only',
-                icon: const Icon(Icons.compare_arrows),
-                onPressed: _busy ? null : () => _compare(report),
-              ),
+              ConsoleIconButton(label: 'Compare with mixer · Read only', onPressed: _busy ? null : () => _compare(report), child: const Icon(Icons.compare_arrows)),
             if (report != null && _undo.isNotEmpty)
-              IconButton(
-                tooltip: 'Undo',
-                icon: const Icon(Icons.undo),
-                onPressed: _busy
+              ConsoleIconButton(label: 'Undo', onPressed: _busy
                     ? null
-                    : () => _patch(report, _undo.last, undo: true),
-              ),
+                    : () => _patch(report, _undo.last, undo: true), child: const Icon(Icons.undo)),
             if (report != null)
               Builder(
-                builder: (anchor) => IconButton(
-                  tooltip: share ? 'Share a copy' : 'Save a copy',
-                  icon: Icon(
+                builder: (anchor) => ConsoleIconButton(label: share ? 'Share a copy' : 'Save a copy', onPressed: _busy ? null : () => _export(anchor, report), child: Icon(
                     share ? Icons.ios_share : Icons.save_alt,
                     color: p.accent,
-                  ),
-                  onPressed: _busy ? null : () => _export(anchor, report),
-                ),
+                  )),
               ),
           ],
         ),
@@ -510,14 +488,12 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
       if (delta.different > 0) '${delta.different} different',
       if (delta.extra > 0) '${delta.extra} extra',
     ].join(' · ');
-    return TextButton.icon(
-      icon: Icon(Icons.info_outline, size: 18, color: p.amber),
-      label: Text(
-        'Layout · $summary',
-        style: AppDesign.type(AppDesign.smallLabel, color: p.amber),
-      ),
-      onPressed: () => showDialog<void>(
-        context: context,
+    return ConsoleButton(
+      icon: Icons.info_outline,
+      label: 'Layout · $summary',
+      variant: ConsoleButtonVariant.quiet,
+      accent: p.amber,
+      onPressed: () => showConsoleDialog<void>(context,
         builder: (context) => ConsoleDialog(
           title: 'Compare layouts',
           content: Column(
@@ -554,10 +530,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             ],
           ),
           actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Done'),
-            ),
+            ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
           ],
         ),
       ),
@@ -599,10 +572,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             else if (_view == _View.changes && _changes.length > 1)
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: _busy ? null : () => _revertAll(report),
-                  child: const Text('Revert all'),
-                ),
+                child: ConsoleButton(label: 'Revert all', variant: ConsoleButtonVariant.quiet, onPressed: _busy ? null : () => _revertAll(report)),
               ),
           ],
         );
@@ -723,19 +693,12 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
               },
               suffixIcon: _search.text.isEmpty
                   ? null
-                  : IconButton(
-                      onPressed: () => setState(_search.clear),
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.clear),
-                    ),
+                  : ConsoleIconButton(label: 'Clear search', onPressed: () => setState(_search.clear), child: const Icon(Icons.clear)),
             ),
           ),
         ),
         if (_view == _View.changes && _changes.isNotEmpty)
-          TextButton(
-            onPressed: _busy ? null : () => _revertAll(report),
-            child: const Text('Revert all'),
-          ),
+          ConsoleButton(label: 'Revert all', variant: ConsoleButtonVariant.quiet, onPressed: _busy ? null : () => _revertAll(report)),
       ],
     ),
   );
@@ -886,13 +849,9 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         '${_value(field, change['from'])} → ${_value(field, change['to'])}',
         style: AppDesign.type(AppDesign.body, color: p.accent),
       ),
-      trailing: IconButton(
-        tooltip: 'Revert this edit',
-        icon: const Icon(Icons.restore),
-        onPressed: _busy
+      trailing: ConsoleIconButton(label: 'Revert this edit', onPressed: _busy
             ? null
-            : () => _patch(report, {id: change['from'] as Object}),
-      ),
+            : () => _patch(report, {id: change['from'] as Object}), child: const Icon(Icons.restore)),
     );
   }
 
@@ -1105,11 +1064,9 @@ class _FieldDialogState extends State<_FieldDialog> {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final current = _numeric ? _parsed : null;
-    return AlertDialog(
-      backgroundColor: ConsolePalette.of(context).panel,
-      constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
-      scrollable: true,
-      title: Column(
+    return ConsoleDialog(
+      title: field['label'] as String,
+      titleWidget: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
@@ -1135,13 +1092,9 @@ class _FieldDialogState extends State<_FieldDialog> {
             Row(
               children: [
                 if (_numeric)
-                  IconButton(
-                    tooltip: 'Decrease',
-                    icon: const Icon(Icons.remove),
-                    onPressed: current != null && current <= field['min']
+                  ConsoleIconButton(label: 'Decrease', onPressed: current != null && current <= field['min']
                         ? null
-                        : () => _bump(-1),
-                  ),
+                        : () => _bump(-1), child: const Icon(Icons.remove)),
                 Expanded(
                   child: TextField(
                     controller: _input,
@@ -1163,13 +1116,9 @@ class _FieldDialogState extends State<_FieldDialog> {
                   ),
                 ),
                 if (_numeric)
-                  IconButton(
-                    tooltip: 'Increase',
-                    icon: const Icon(Icons.add),
-                    onPressed: current != null && current >= field['max']
+                  ConsoleIconButton(label: 'Increase', onPressed: current != null && current >= field['max']
                         ? null
-                        : () => _bump(1),
-                  ),
+                        : () => _bump(1), child: const Icon(Icons.add)),
               ],
             ),
             if (_numeric)
@@ -1184,15 +1133,14 @@ class _FieldDialogState extends State<_FieldDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        ConsoleButton(
+          label: 'Cancel',
+          variant: ConsoleButtonVariant.quiet,
+          size: ConsoleButtonSize.regular,
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
         ),
-        ConsoleButton(label: 'Set', variant: ConsoleButtonVariant.primary, onPressed: _submit),
+        ConsoleButton(label: 'Set', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: _submit),
       ],
-      shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-      actionsOverflowButtonSpacing: AppDesign.spaceSm,
-      buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     );
   }
 }

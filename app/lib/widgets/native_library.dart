@@ -115,9 +115,7 @@ mixin _SlotActions {
   }) {
     final optional = message != null;
     var draft = optional ? '' : initial;
-    return showDialog<String>(
-        context: context,
-        animationStyle: AnimationStyle.noAnimation,
+    return showConsoleDialog<String>(context,
         builder: (dialog) => StatefulBuilder(builder: (context, setState) {
           final error = limit != null && utf8.encode(draft).length > limit
               ? 'Use up to $limit UTF-8 bytes.'
@@ -142,9 +140,7 @@ mixin _SlotActions {
                     onChanged: (value) => setState(() => draft = value)),
               ]),
             actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(dialog),
-                    child: const Text('Cancel')),
+                ConsoleButton(label: 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(dialog)),
                 ConsoleButton(
                     label: confirm,
                     variant: optional ? ConsoleButtonVariant.destructive : ConsoleButtonVariant.primary,
@@ -163,9 +159,7 @@ mixin _SlotActions {
     final captured = store.nativeContext;
     final fields = view.scopeFields!;
     final draft = (slot['scope'] as String).split('');
-    final result = await showDialog<String>(
-      animationStyle: AnimationStyle.noAnimation,
-      context: context,
+    final result = await showConsoleDialog<String>(context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) {
           return ConsoleDialog(
@@ -196,16 +190,10 @@ mixin _SlotActions {
               ),
             ),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(readOnly ? 'Done' : 'Cancel'),
-              ),
+              ConsoleButton(label: readOnly ? 'Done' : 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
               if (!readOnly)
-                TextButton(
-                  onPressed: draft.join() == slot['scope']
-                      ? null : () => Navigator.pop(context, draft.join()),
-                  child: const Text('Save scope'),
-                ),
+                ConsoleButton(label: 'Save scope', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: draft.join() == slot['scope']
+                      ? null : () => Navigator.pop(context, draft.join())),
             ],
             scrollable: false,
           );
@@ -549,8 +537,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Future<void> _details(BuildContext context) async {
     final view = store.nativeLibrary;
     final status = store.nativeStatus;
-    await showDialog<void>(
-        context: context,
+    await showConsoleDialog<void>(context,
         builder: (dialog) => ConsoleDialog(
           title: view?.label ?? 'Mixer snapshots',
           content: Column(
@@ -569,9 +556,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                       ],
                     ]),
           actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(dialog),
-                      child: const Text('Done')),
+                  ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(dialog)),
                 ],
         ));
   }
@@ -683,8 +668,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
       return (view: next, notice: notice);
     }
 
-    final invalid = await showDialog<bool>(
-        context: context,
+    final invalid = await showConsoleDialog<bool>(context,
         builder: (_) => _SlotBrowser(
             view: view,
             policy: policy,
@@ -752,22 +736,18 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                           if (summary != null)
                             Text(summary, maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 12,
-                                    color: issue ? palette.amber : palette.mutedText)),
+                                style: consoleTextStyle(
+                                        context, ConsoleTextRole.caption)
+                                    .copyWith(
+                                        color: issue ? palette.amber : palette.mutedText)),
                         ])),
                     if (hasSlots)
                       Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
                   ]))))),
       if (view != null || issue)
-        IconButton(
-            tooltip: 'Snapshot details',
-            icon: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
-                size: 20, color: issue ? palette.amber : palette.mutedText),
-            onPressed: () => _details(context)),
-      IconButton(
-          tooltip: busy ? 'Cancel waiting' : 'Refresh snapshots',
-          onPressed: busy ? store.cancelNativeAction : () => _load(context),
-          icon: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
+        ConsoleIconButton(label: 'Snapshot details', onPressed: () => _details(context), child: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
+                size: 20, color: issue ? palette.amber : palette.mutedText)),
+      ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
     ]);
   }
 
@@ -1060,7 +1040,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
       childrenPadding: const EdgeInsets.only(bottom: 10, right: 8),
       minTileHeight: 48,
       title: Text('Unnamed · $range',
-          style: AppDesign.type(14, color: palette.mutedText)),
+          style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
       children: [
         _SlotNumbers(
           count: rows.length,
@@ -1080,8 +1060,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                 child: Center(
                   child: ExcludeSemantics(
                     child: Text('$number'.padLeft(2, '0'),
-                        style: AppDesign.type(15,
-                            color: enabled ? palette.text : palette.mutedText)),
+                        style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: enabled ? palette.text : palette.mutedText)),
                   ),
                 ),
               ),
@@ -1112,12 +1091,8 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleMedium))),
                     if (view.readOnlyRefresh)
-                      IconButton(
-                          tooltip: 'Refresh snapshots',
-                          icon: const Icon(Icons.refresh),
-                          onPressed: _busy ? null : _refresh),
-                    IconButton(tooltip: 'Close', icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context)),
+                      ConsoleIconButton(label: 'Refresh snapshots', onPressed: _busy ? null : _refresh, child: const Icon(Icons.refresh)),
+                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                   ]),
                   if (view.displaySlots.length > 8)
                     Padding(

@@ -122,7 +122,9 @@ impl Cache {
     // A monitor mix reads both selectors directly. Track intervening
     // ownership changes without adding a requirement for a USB trim read.
     pub(crate) fn selector_revision(&self, strip: StripId) -> u64 {
-        self.rows.get(&strip.0).map_or(0, |row| row.selector_revision)
+        self.rows
+            .get(&strip.0)
+            .map_or(0, |row| row.selector_revision)
     }
 
     pub(crate) fn selectors(&self, strip: StripId) -> Option<(ReturnRoute, u64)> {
@@ -201,7 +203,7 @@ impl XAirDriver {
     pub(crate) fn require_return_review(&self, strip: StripId, review: ReturnReview) -> Result<()> {
         let mut cache = self.return_reviews.lock().unwrap();
         ensure!(
-            self.supports_return_routing()
+            self.observes_returns()
                 && self.connected.load(Ordering::Acquire)
                 && self.connection_generation.load(Ordering::Acquire) == review.generation
                 && cache.current(strip) == Some(review),

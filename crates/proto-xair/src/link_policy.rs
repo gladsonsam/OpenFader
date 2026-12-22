@@ -235,13 +235,13 @@ impl XAirDriver {
                 "Link policies changed; reopen the control"
             );
         }
-        let xr18_preamp = self.has_xr18_profile() && id == "preamp";
-        let preamp = if xr18_preamp && expected == 0.0 && value == 1.0 {
+        let preamp_link = self.known_model() && id == "preamp";
+        let preamp = if preamp_link && expected == 0.0 && value == 1.0 {
             Some(preamp_rejoin::Review::prepare(self, &session).await?)
         } else {
             None
         };
-        let rejoin = if self.has_xr18_profile() && id == "fdrmute" && expected == 0.0 && value == 1.0 {
+        let rejoin = if self.known_model() && id == "fdrmute" && expected == 0.0 && value == 1.0 {
             Some(mute_group::Rejoin::review(&session).await?)
         } else {
             None
@@ -250,7 +250,7 @@ impl XAirDriver {
             check() && self.link_policy_controls() == snapshot,
             "Link policies changed; reopen the control"
         );
-        if xr18_preamp && value == expected {
+        if preamp_link && value == expected {
             // A verified no-op must never reassert a potentially copying switch.
             return Ok(snapshot[index].clone());
         }
@@ -339,9 +339,10 @@ impl XAirDriver {
                     );
                 }
                 if let Some(review) = &rejoin {
-                    review.verify(&session, true).await.map_err(|error| {
-                        anyhow::anyhow!("Fader/Mute result uncertain. {error}")
-                    })?;
+                    review
+                        .verify(&session, true)
+                        .await
+                        .map_err(|error| anyhow::anyhow!("Fader/Mute result uncertain. {error}"))?;
                     anyhow::ensure!(
                         check() && self.connected.load(Ordering::Acquire),
                         "Fader/Mute result uncertain. Access or session changed."

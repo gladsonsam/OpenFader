@@ -33,7 +33,8 @@ impl XAirDriver {
         ensure!(!strips.is_empty(), "No draft inputs");
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut rx = session.subscribe_received_updates();
-        let sample = Arc::new(read_scope(&session, &strips, true, false).await?);
+        let sample =
+            Arc::new(read_scope(self.model_facts(), &session, &strips, true, false).await?);
         let inputs: Vec<_> = strips
             .iter()
             .map(|s| scope(&sample, *s, None))
@@ -151,7 +152,14 @@ impl DraftReview {
         // Recheck the entire review before touching the first input. Later
         // steps recheck their own path under the same continuous observer.
         let reread = |all| if all { self.strips.as_slice() } else { &member };
-        let fresh = read_scope(&session, reread(self.first), true, false).await?;
+        let fresh = read_scope(
+            driver.model_facts(),
+            &session,
+            reread(self.first),
+            true,
+            false,
+        )
+        .await?;
         ensure!(
             fresh
                 .values
@@ -179,7 +187,7 @@ impl DraftReview {
             "Unconfirmed control"
         );
         let receipt = observed.pop().unwrap();
-        let fresh = read_scope(&session, reread(last), true, false).await?;
+        let fresh = read_scope(driver.model_facts(), &session, reread(last), true, false).await?;
         ensure!(
             fresh
                 .values

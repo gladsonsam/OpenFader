@@ -46,11 +46,11 @@ impl LibraryPolicy for XAirLibraryPolicy {
                     !(-15.0..=15.0).contains(g) || (g * 2.0 - (g * 2.0).round()).abs() > 1e-4
                 })
             {
-                return Err(format!("{what}: invalid XR18 output EQ"));
+                return Err(format!("{what}: invalid output EQ"));
             }
         }
         if eq.targets.len() != 7 {
-            return Err(format!("{what}: incomplete XR18 output EQ roster"));
+            return Err(format!("{what}: incomplete output EQ roster"));
         }
         Ok(())
     }
@@ -68,17 +68,17 @@ impl LibraryPolicy for XAirLibraryPolicy {
                 "level" | "trim" | "dim_gain" => None,
                 "source" => Some(14.0),
                 "channel_mode" | "bus_mode" | "dim" | "mono" | "mute" | "dim_pfl" => Some(1.0),
-                _ => return Err(format!("{what}: unknown XR18 monitor ID")),
+                _ => return Err(format!("{what}: unknown monitor ID")),
             };
             if match max {
                 Some(max) => row.value.fract() != 0.0 || !(0.0..=max).contains(&row.value),
                 None => !(0.0..=1.0).contains(&row.value),
             } {
-                return Err(format!("{what}: invalid XR18 monitor value"));
+                return Err(format!("{what}: invalid monitor value"));
             }
         }
         if monitor.values.len() != 10 {
-            return Err(format!("{what}: incomplete XR18 monitor roster"));
+            return Err(format!("{what}: incomplete monitor roster"));
         }
         Ok(())
     }
@@ -93,7 +93,7 @@ impl LibraryPolicy for XAirLibraryPolicy {
     fn mute_groups(&self, groups: &StoredMuteGroups, what: &str) -> Result<(), String> {
         if groups.masters.len() != 4 || groups.memberships.len() != 31 {
             return Err(format!(
-                "{what}: XR18 requires four masters and 31 strip memberships"
+                "{what}: X Air requires four masters and 31 strip memberships"
             ));
         }
         Ok(())

@@ -15,6 +15,11 @@ class ConsoleDialog extends StatelessWidget {
   final List<Widget> actions;
   final double maxWidth;
   final bool scrollable;
+
+  /// Replaces the plain [title] text, for example to add a close control.
+  /// [title] is still required as the dialog's accessible name.
+  final Widget? titleWidget;
+  final EdgeInsets? insetPadding;
   const ConsoleDialog({
     super.key,
     required this.title,
@@ -23,6 +28,8 @@ class ConsoleDialog extends StatelessWidget {
     this.actions = const [],
     this.maxWidth = AppDesign.dialogMaxWidth,
     this.scrollable = true,
+    this.titleWidget,
+    this.insetPadding,
   }) : assert(content == null || message == null);
 
   @override
@@ -31,7 +38,8 @@ class ConsoleDialog extends StatelessWidget {
     scrollable: scrollable,
     constraints: BoxConstraints(maxWidth: maxWidth),
     shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-    title: ConsoleText(title, role: ConsoleTextRole.dialogTitle),
+    insetPadding: insetPadding ?? const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+    title: titleWidget ?? ConsoleText(title, role: ConsoleTextRole.dialogTitle),
     content:
         content ??
         (message == null
@@ -77,10 +85,12 @@ Future<T?> showConsoleDialog<T>(
   BuildContext context, {
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  bool useSafeArea = true,
 }) => showDialog<T>(
   context: context,
   animationStyle: AnimationStyle.noAnimation,
   barrierDismissible: barrierDismissible,
+  useSafeArea: useSafeArea,
   builder: builder,
 );
 

@@ -124,7 +124,7 @@ impl X32Driver {
         let (model, firmware) = addrs::info_model_firmware(&strings);
         anyhow::ensure!(
             addrs::is_x32_model(&model),
-            "not an X32/M32 mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
+            "not an X32 family mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
         );
         let info = MixerInfo {
             name: strings.get(1).cloned().unwrap_or_default(),
@@ -285,5 +285,28 @@ impl X32Driver {
             .await?;
         self.ensure_current(&session)?;
         Ok(())
+    }
+
+    pub fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        let link = self.link.read().unwrap();
+        link.as_ref().map(|link| openfader_core::MixerIdentity {
+            model: link.info.model.clone(),
+            firmware: link.info.firmware.clone(),
+        })
+    }
+
+    pub fn hold_writes(&self, hold: bool) {
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.session.hold_writes(hold);
+        }
+    }
+
+    pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        let reply = self
+            .session()?
+            .query_timeout(addrs::INFO, Duration::from_secs(1))
+            .await?;
+        let (model, firmware) = addrs::info_model_firmware(&osc::string_args(&reply));
+        Ok(openfader_core::MixerIdentity { model, firmware })
     }
 }

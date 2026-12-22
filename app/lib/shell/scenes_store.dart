@@ -188,12 +188,16 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
           1 => ' · 1 lock overridden',
           final n => ' · $n locks overridden',
         };
+        final skipped = result.skipped.isEmpty
+            ? ''
+            : ' · Not on this mixer: ${result.skipped.join(', ')}';
         _finish(switch (result.status) {
-          LocalRecallStatus.success => '$target · Recall sent$locks',
+          LocalRecallStatus.success => '$target · Recall sent$locks$skipped',
           LocalRecallStatus.refused => 'Recall refused · ${result.message}',
           LocalRecallStatus.partial => 'Partial recall · Check levels and routing.',
           LocalRecallStatus.unconfirmed => 'Recall unconfirmed · Check the mixer.',
-        }, warning: result.status != LocalRecallStatus.success || result.overrides > 0);
+        }, warning: result.status != LocalRecallStatus.success ||
+            result.overrides > 0 || result.skipped.isNotEmpty);
       }
     } catch (_) {
       if (!isDisposed && run == _runId) {

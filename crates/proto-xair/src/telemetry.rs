@@ -80,7 +80,9 @@ impl XAirDriver {
         // Keep the receiver/drain and watchdog installed even after an
         // initial send failure; its same-session retry can then recover.
         if let Err(error) = self.subscribe_meters_once().await {
-            openfader_core::diagnostic!("xair: initial stream subscribe failed: {error}; watchdog will retry");
+            openfader_core::diagnostic!(
+                "xair: initial stream subscribe failed: {error}; watchdog will retry"
+            );
         }
         Ok(rx)
     }
@@ -98,10 +100,8 @@ impl XAirDriver {
         // the stream id AS A STRING ARG to bare `/meters` — NOT an empty
         // query to `/meters/1` (desk is silent there, baseline T4).
         //
-        // INFERRED, not owner-rig verified: the subscription reportedly
-        // expires after ~10 s (xr-meters re-issues every 9 s) and needs the
-        // `/xremote` keepalive (every ~5 s, already running via `connect`)
-        // alongside. Rig-verified 2026-10-20: every `/meters/N` blob is a
+        // A subscription expires after 5 s on firmware 1.26 (see
+        // `addrs::METER_RENEW_INTERVAL`). Rig-verified 2026-10-20: every `/meters/N` blob is a
         // 4-byte LE i32 sample count + that many LE i16 dBFSx256 samples
         // (`/meters/1` = 84 B = 40 samples); transport's
         // `parse_xair_meter_blob` strips the count word and decodes
@@ -149,7 +149,7 @@ impl XAirDriver {
             )
             .await
             .map_err(|e| anyhow::anyhow!("input meter subscribe: {e}"))?;
-        if self.has_xr18_fx_strips() {
+        if self.known_model() {
             session
                 .send(
                     addrs::METER_REQUEST,
@@ -169,8 +169,7 @@ impl XAirDriver {
     }
 
     /// Spawn the meter renewal loop: re-send `/xremote` and all `/meters`
-    /// subscribes every `interval` so the desk (suspected ~10 s expiry,
-    /// INFERRED) keeps streaming. Fire-and-forget detached task over a
+    /// subscribes every `interval` so the desk keeps streaming. Fire-and-forget detached task over a
     /// cloned [`std::sync::Arc`] socket — no driver/session lock held, so
     /// renewals never block queries and tolerate resubscribes.
     pub(super) async fn spawn_meter_renewal(
@@ -206,7 +205,7 @@ impl XAirDriver {
             vec![OscType::String(INPUT_METER_STREAM.to_string())],
         )?;
         let sub_fx = self
-            .has_xr18_fx_strips()
+            .known_model()
             .then(|| {
                 osc::encode_message(
                     addrs::METER_REQUEST,
@@ -222,7 +221,7 @@ impl XAirDriver {
         let link_writes = self.link_writes.clone();
         let bus_links = self.bus_link_cache.clone();
         let bus_pending = self.bus_link_pending.clone();
-        let renew_links = self.has_xr18_profile();
+        let renew_links = self.known_model();
         let link_queries = ["1-2", "3-4", "5-6"]
             .into_iter()
             .filter(|_| !renew_links)
@@ -234,7 +233,7 @@ impl XAirDriver {
             .collect::<anyhow::Result<Vec<_>>>()?;
         // Link changes can copy the entire EQ without leaf notifications.
         let eq_queries = super::output_geq::addresses()
-            .filter(|_| self.has_xr18_profile())
+            .filter(|_| self.known_model())
             .map(|address| osc::query_message(&address))
             .collect::<anyhow::Result<Vec<_>>>()?;
         let mut eq_half = 0;
@@ -253,7 +252,7 @@ impl XAirDriver {
         ];
         let safe_query = osc::query_message("/-prefs/ponmute")?;
         let fx_queries = (fx::SLOT_MIN..=fx::SLOT_MAX)
-            .filter(|_| self.has_xr18_fx_strips())
+            .filter(|_| self.known_model())
             .flat_map(|slot| [fx::fx_type(slot), fx::fx_insert(slot)])
             .map(|address| osc::query_message(&address?))
             .collect::<anyhow::Result<Vec<_>>>()?;
@@ -261,24 +260,24 @@ impl XAirDriver {
         let solo_query = osc::query_message(addrs::SOLO_SW)?;
         let automix_queries = super::automix_settings::PARENTS
             .into_iter()
-            .filter(|_| self.has_xr18_profile())
+            .filter(|_| self.known_model())
             .map(osc::query_message)
             .collect::<anyhow::Result<Vec<_>>>()?;
         let monitor_query = self
-            .has_xr18_profile()
+            .known_model()
             .then(|| osc::query_message(super::monitor_settings::PARENT))
             .transpose()?;
         let key_listen_query = self
-            .has_xr18_profile()
+            .known_model()
             .then(|| osc::query_message(super::key_listen::ADDRESS))
             .transpose()?;
         let midi_query = osc::query_message("/-prefs/midiconfig")?;
-        let is_xr18 = self.model == addrs::XAirModel::Xr18;
+        let known_model = self.known_model();
         let task = tokio::spawn(async move {
             let mut ticker = openfader_transport::session::keepalive_ticker(
                 interval.min(std::time::Duration::from_secs(1)),
             );
-            if is_xr18 {
+            if known_model {
                 for query in &fx_queries {
                     let _ = sock.send(query).await;
                 }
@@ -318,9 +317,12 @@ impl XAirDriver {
                     let _ = sock.send(query).await;
                 }
                 mask_phase = (mask_phase + 1) % 3;
-                if links_renewed.elapsed() >= std::time::Duration::from_secs(2) {
+                // A recall relies on this evidence throughout. Refresh it on
+                // every tick then, so a few lost replies cannot expire it.
+                let period = std::time::Duration::from_secs(2);
+                if session.logging_writes() || links_renewed.elapsed() >= period {
                     links_renewed = std::time::Instant::now();
-                    if is_xr18 {
+                    if known_model {
                         for query in &fx_queries {
                             let _ = sock.send(query).await;
                         }
@@ -392,7 +394,9 @@ impl XAirDriver {
                     .await
                     .as_ref()
                     .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_millis(500));
-                if renewed.elapsed() < interval && !stale_levels && !stale_dyn {
+                // A timer tick can land just before the interval is over.
+                let due = renewed.elapsed() + std::time::Duration::from_millis(200) >= interval;
+                if !due && !stale_levels && !stale_dyn {
                     continue;
                 }
                 renewed = std::time::Instant::now();
@@ -510,11 +514,11 @@ impl XAirDriver {
             "Meter session changed"
         );
         *self.receive_since.lock().unwrap() = std::time::Instant::now();
-        if self.has_xr18_profile() {
+        if self.known_model() {
             // Do not carry an earlier firmware's port proof across suspension.
             let mut banks = self.meter_banks.lock().unwrap();
             if banks.generation == generation {
-                banks.layout = info.as_ref().ok().and_then(meter_banks::Layout::from_info);
+                banks.layout = info.as_ref().ok().and_then(meter_banks::layout);
             }
             drop(banks);
             // A peer's rename may have been missed while suspended.
@@ -554,7 +558,7 @@ impl XAirDriver {
         let mut levels = vec![0.0f32; XAIR_STRIPS];
         let inputs = latest.len().min(meter_banks::INPUT_COUNT);
         levels[..inputs].copy_from_slice(&latest[..inputs]);
-        if self.has_xr18_profile() && latest.len() == meter_banks::PRIMARY_COUNT {
+        if self.known_model() && latest.len() == meter_banks::PRIMARY_COUNT {
             levels[35] = latest[16].max(latest[17]);
             if let Some(returns) = fx_return_pairs(latest) {
                 for (i, [left, right]) in returns.into_iter().enumerate() {
@@ -580,7 +584,7 @@ impl XAirDriver {
 
     /// One stable /rtn/N strip per FX slot. The separate aux return has no slot.
     pub fn fx_return_targets(&self) -> impl Iterator<Item = (u8, String)> {
-        let supported = self.has_xr18_fx_strips();
+        let supported = self.known_model();
         (fx::SLOT_MIN..=fx::SLOT_MAX)
             .filter(move |_| supported)
             .map(|slot| (slot, openfader_core::strip_key("fxret", slot.into())))
@@ -605,8 +609,7 @@ impl XAirDriver {
 
     /// Age of the actual primary sample and its stereo returns in slot order.
     pub fn fx_return_sample(&self) -> Option<(u64, FxReturnPairs)> {
-        if !self.has_xr18_fx_strips() || !self.connected.load(std::sync::atomic::Ordering::Acquire)
-        {
+        if !self.known_model() || !self.connected.load(std::sync::atomic::Ordering::Acquire) {
             return None;
         }
         let since = *self.receive_since.lock().unwrap();
@@ -631,7 +634,10 @@ impl XAirDriver {
             age_ms: 0,
             frames: Vec::new(),
         };
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        let Some(facts) = self.model_facts() else {
+            return snapshot;
+        };
+        if !self.connected.load(Ordering::Acquire) {
             return snapshot;
         }
         if let Some((age, returns)) = self.fx_return_sample() {
@@ -674,13 +680,13 @@ impl XAirDriver {
                 snapshot.frames.push(openfader_core::OutputMeterFrame {
                     target,
                     levels: vec![level],
-                    inferred: true,
+                    inferred: banks.layout != Some(models::MeterLayout::V126),
                     compressor_gr: None,
                 });
             }
         }
-        meter_banks::OUTPUTS.append(&banks.output, banks.layout, since, &mut snapshot);
-        meter_banks::INPUTS.append(&banks.input, banks.layout, since, &mut snapshot);
+        meter_banks::OUTPUTS.append(facts, &banks.output, banks.layout, since, &mut snapshot);
+        meter_banks::INPUTS.append(facts, &banks.input, banks.layout, since, &mut snapshot);
         snapshot
     }
 

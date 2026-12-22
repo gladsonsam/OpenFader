@@ -110,9 +110,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
     final db = frame.binsDb[frame.feedbackCandidateBin!].toStringAsFixed(1);
     final review = _review = ValueNotifier(true);
     try {
-      final select = await showDialog<bool>(
-        context: context,
-        animationStyle: AnimationStyle.noAnimation,
+      final select = await showConsoleDialog<bool>(context,
         builder: (dialog) => ValueListenableBuilder(
           valueListenable: review,
           builder: (context, current, _) => ConsoleDialog(
@@ -124,7 +122,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
                     children: [
                       Text(
                         '$range · $db dB',
-                        style: AppDesign.type(18, weight: FontWeight.w600),
+                        style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(fontWeight: FontWeight.w600),
                       ),
                       Text('${frame.source} · ${frame.position}'),
                       const SizedBox(height: AppDesign.spaceSm),
@@ -231,7 +229,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
             rect: rect,
             child: Tooltip(
               message: 'Possible feedback · $_range',
-              child: TextButton(
+              child: ConsoleButton(
                 key: ValueKey((
                   widget.frame.ch,
                   widget.frame.source,
@@ -240,29 +238,12 @@ class _FeedbackHintState extends State<_FeedbackHint> {
                   _low,
                   _high,
                 )),
+                label: label,
+                variant: ConsoleButtonVariant.quiet,
+                size: ConsoleButtonSize.dense,
+                accent: palette.amber,
+                padding: ConsoleButtonPadding.tight,
                 onPressed: _open,
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  foregroundColor: palette.amber,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: AppDesign.radius,
-                    color: palette.panel,
-                    border: Border.all(color: palette.amber),
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      style: AppDesign.type(13, weight: FontWeight.w600),
-                    ),
-                  ),
-                ),
               ),
             ),
           ),

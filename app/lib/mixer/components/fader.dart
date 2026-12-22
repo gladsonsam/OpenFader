@@ -4,8 +4,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
-import '../../palette.dart';
-import '../../ui/density.dart';
+import '../../ui/console.dart';
 
 import 'dart:math' as math;
 
@@ -16,7 +15,6 @@ import '../controller.dart';
 import '../../u4law.dart';
 import '../design.dart';
 import 'meter.dart';
-import '../../design.dart';
 
 /// A direct-send tile uses the provider's physical travel. Its adjustments
 /// are exact adjacent settings, distinct from pointer drag updates.
@@ -567,13 +565,12 @@ class _MixerFaderState extends State<MixerFader> {
                       child: Center(
                         child: SizedBox.square(
                           dimension: AppDesign.touchTarget,
-                          child: IconButton(
-                            tooltip: '${up ? 'Raise' : 'Lower'} ${ch.name}',
-                            padding: EdgeInsets.zero,
+                          child: ConsoleIconButton(
+                            label: '${up ? 'Raise' : 'Lower'} ${ch.name}',
                             onPressed: adjacent(up) == null
                                 ? null
                                 : () => adjust(up),
-                            icon: Container(
+                            child: Container(
                               width: AppDesign.touchTarget - 10,
                               height: AppDesign.touchTarget - 10,
                               decoration: BoxDecoration(
@@ -641,6 +638,9 @@ class MixerFaderCell extends StatelessWidget {
     bool current() =>
         controller.onStripLayer(layer) && personalMixValid?.call() != false;
     final enabled = ready & 1 != 0 && faderScope != null;
+    final locked = enabled || isMaster || chIndex == null
+        ? null
+        : controller.store.faderLockedReason(chIndex);
     return ListenableBuilder(
       listenable: controller.muteNoteOf(chIndex, isMaster),
       builder: (context, _) {
@@ -724,7 +724,9 @@ class MixerFaderCell extends StatelessWidget {
             if (!enabled)
               Center(
                 child: Text(
-                  '-',
+                  locked ?? '-',
+                  textAlign: TextAlign.center,
+                  semanticsLabel: locked == null ? null : '${ch.name} $locked',
                   style: AppDesign.type(
                     AppDesign.body,
                     color: ConsolePalette.of(context).mutedText,

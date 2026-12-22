@@ -3,8 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/musician_target.dart';
-import '../../design.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../../widgets/inline_feedback.dart';
 import '../controller.dart';
 import '../musician_layout.dart';
@@ -168,10 +167,10 @@ class _TargetFaderState extends State<MusicianTargetFader> {
                 Expanded(
                   child: Center(
                     child: input == null || level == null
-                        ? IconButton(
-                            tooltip: why,
+                        ? ConsoleIconButton(
+                            label: why ?? 'Level unavailable',
                             onPressed: _check,
-                            icon: Icon(
+                            child: Icon(
                               retry ? Icons.refresh : Icons.lock_outline,
                               color: p.mutedText,
                             ),

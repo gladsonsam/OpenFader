@@ -264,7 +264,7 @@ impl XAirDriver {
         let follows = link.as_ref().is_some_and(|l| l.follows);
         let authorize = || {
             ensure!(
-                self.has_xr18_profile()
+                self.known_model()
                     && self.connected.load(Ordering::Acquire)
                     && self.connection_generation.load(Ordering::Acquire) == generation,
                 "Group session changed"

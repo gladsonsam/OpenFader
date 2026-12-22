@@ -826,3 +826,24 @@ pub fn fx_position_def(algorithm: u8, parameter: u8) -> Option<FxPositionDef> {
         registered_label,
     })
 }
+
+/// Name shown for a parameter. Its bank is added where two banks share a name,
+/// and a question mark marks a name the mixer has not confirmed.
+pub fn fx_param_label(effect: u8, par: u8) -> Option<String> {
+    let def = super::fx_param_def(effect, par)?;
+    let position = fx_position_def(effect, par);
+    let mut label = position
+        .and_then(|p| p.registered_label)
+        .unwrap_or(def.label)
+        .to_string();
+    if let Some(bank) = def.bank {
+        if position.is_none() || !label.ends_with(bank) {
+            label.push(' ');
+            label.push_str(bank);
+        }
+    }
+    if def.inferred && position.is_none() {
+        label.push('?');
+    }
+    Some(label)
+}

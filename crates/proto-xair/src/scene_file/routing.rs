@@ -39,15 +39,20 @@ static ANALOG: LazyLock<Vec<Choice>> = LazyLock::new(|| {
             18 => "OFF".into(),
             _ => format!("In{:02}", index + 1),
         };
-        (token, input::source_label(0, index))
+        (
+            token,
+            input::source_label(Some(crate::models::offline()), 0, index),
+        )
     }))
 });
 
 static USB: LazyLock<Vec<Choice>> = LazyLock::new(|| {
-    choices(
-        (input::RTNSRC_MIN..=input::RTNSRC_MAX)
-            .map(|index| (format!("U{:02}", index + 1), input::source_label(1, index))),
-    )
+    choices((input::RTNSRC_MIN..=input::RTNSRC_MAX).map(|index| {
+        (
+            format!("U{:02}", index + 1),
+            input::source_label(Some(crate::models::offline()), 1, index),
+        )
+    }))
 });
 
 static PAIRS: LazyLock<Vec<Choice>> =
@@ -146,7 +151,7 @@ fn sources(groups: &[(&str, &str, usize)]) -> Vec<Choice> {
 }
 
 static PLANES: LazyLock<Vec<(OutputPlane, Vec<Choice>)>> = LazyLock::new(|| {
-    output_routing::planes()
+    output_routing::family_planes()
         .into_iter()
         .map(|plane| {
             let options = sources(&plane.sources);
@@ -154,7 +159,7 @@ static PLANES: LazyLock<Vec<(OutputPlane, Vec<Choice>)>> = LazyLock::new(|| {
         })
         .collect()
 });
-static STEREO: LazyLock<Vec<Choice>> = LazyLock::new(|| sources(&output_routing::stereo_sources()));
+static STEREO: LazyLock<Vec<Choice>> = LazyLock::new(|| sources(&output_routing::family_stereo_sources()));
 static TAPS: LazyLock<Vec<Choice>> = LazyLock::new(|| {
     let tokens = [
         "AIN", "AIN+M", "IN", "IN+M", "PREEQ", "PREEQ+M", "POSTEQ", "POSTEQ+M", "PRE", "PRE+M",
@@ -172,7 +177,7 @@ fn slot(text: &str, last: u16) -> Result<u16> {
     let n = text.parse::<u16>().context("invalid slot identifier")?;
     ensure!(
         (1..=last).contains(&n) && text == format!("{n:02}"),
-        "invalid XR18 slot identifier"
+        "invalid slot identifier"
     );
     Ok(n)
 }
@@ -196,8 +201,10 @@ pub(super) fn layout(family: &str, rest: &str, count: usize) -> Result<Layout> {
         row.key = format!("headamp/{id}");
         let label = match n {
             1..=16 => "Mic gain",
-            17 => "Aux L gain",
-            18 => "Aux R gain",
+            // Headamp 17 sets both aux sides. The mixer stores 18 as well,
+            // but it has no function.
+            17 => "Aux gain",
+            18 => "Unused gain",
             _ => "File-only gain",
         };
         field(

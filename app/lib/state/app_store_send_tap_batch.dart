@@ -79,17 +79,6 @@ mixin _AppStoreSendTaps on _AppStoreContext, _AppStoreMixCopy, _AppStoreStrips {
           !_accessParamAllowed(ch, field)) {
         return null;
       }
-      final policy = engine.clientPolicy;
-      if (policy != null && policy.maxFader < 1) {
-        final level = _maps.confirmed[ch]?[_mixRoute!.level];
-        final law = lawForDriver(engine.driver);
-        if (level is! num ||
-            !level.isFinite ||
-            law == null ||
-            !policy.allowsFader(law.fromDb(level.toDouble()))) {
-          return null;
-        }
-      }
       members.add(source.key);
       final name = source.name.trim();
       if (name.isNotEmpty && name != _mixStripLabel(source.key)) {

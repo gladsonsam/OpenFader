@@ -1,6 +1,7 @@
 //! The rack's /fx/N/insert mode is independent of strip insert/on and
 //! insert/sel. No strip selector value is derived from a rack slot.
 use super::*;
+mod load;
 mod parameters;
 mod preset;
 mod replacement;
@@ -80,7 +81,7 @@ impl XAirDriver {
     /// The recovery fill rereads every bank. A queued second step must
     /// not inherit the previous review, even when the bank is unchanged.
     pub fn expire_fx_guards(&self) {
-        if self.has_xr18_fx_strips() {
+        if self.known_model() {
             let generation = self.connection_generation.load(Ordering::Acquire);
             invalidate(&self.fx_insert, generation);
             // Input and output insert approvals have an independent
@@ -115,9 +116,9 @@ pub(super) fn record(
     }
     let state = &mut cache.slots[usize::from(slot - 1)];
     if !matches!(leaf, "" | "type" | "insert") {
-        return state.effect.is_some_and(|effect| {
-            state.parameters.observe(effect, leaf, &msg.args, at)
-        });
+        return state
+            .effect
+            .is_some_and(|effect| state.parameters.observe(effect, leaf, &msg.args, at));
     }
     let mut changed = false;
     let mut initialized = false;
@@ -231,7 +232,9 @@ impl XAirDriver {
                 && state.mode == Some(false),
             "FX {slot} Send mode unconfirmed"
         );
-        let effect = state.effect.ok_or_else(|| anyhow::anyhow!("FX type unknown"))?;
+        let effect = state
+            .effect
+            .ok_or_else(|| anyhow::anyhow!("FX type unknown"))?;
         Ok((state.mode_revision(owners), effect))
     }
 
@@ -250,21 +253,31 @@ impl XAirDriver {
                 .fx_slot_target(slot)
                 .ok_or_else(|| anyhow::anyhow!("FX destination unavailable"))?;
             let state = &cache.slots[usize::from(slot - 1)];
-            anyhow::ensure!(!state.pending && state.fresh(), "FX {slot} mode unconfirmed");
+            anyhow::ensure!(
+                !state.pending && state.fresh(),
+                "FX {slot} mode unconfirmed"
+            );
             Ok::<_, anyhow::Error>((key, state.mode_revision(owners)))
         };
         let (from, left) = row(source)?;
         let (to, right) = row(target)?;
-        Ok(serde_json::to_string(&(from, to, generation, left, right, assignments))?)
+        Ok(serde_json::to_string(&(
+            from,
+            to,
+            generation,
+            left,
+            right,
+            assignments,
+        ))?)
     }
 
     pub fn fx_slot_target(&self, slot: u8) -> Option<String> {
-        (self.has_xr18_fx_strips() && fx::check_slot(slot).is_ok())
+        (self.known_model() && fx::check_slot(slot).is_ok())
             .then(|| openfader_core::strip_key("fx", slot.into()))
     }
 
     pub(super) fn fx_insert_controls(&self) -> Vec<DestinationControl> {
-        if !self.has_xr18_fx_strips() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return Vec::new();
         }
         let generation = self.connection_generation.load(Ordering::Acquire);
@@ -307,7 +320,8 @@ impl XAirDriver {
                     target_name: state.effect.and_then(fx::fx_effect_name).map(str::to_owned),
                     send_slot: None,
                     surface: "fx".into(),
-                    description: assignments.as_ref()
+                    description: assignments
+                        .as_ref()
                         .map(|rows| rows[usize::from(slot - 1)].clone())
                         .unwrap_or_else(|| "Insert assignments unavailable".into()),
                     id: "insert_mode".into(),
@@ -339,6 +353,31 @@ impl XAirDriver {
             .collect()
     }
 
+    /// The slot controls after reading every slot again. The periodic refresh
+    /// alone can be lost for longer than its evidence lasts.
+    pub(super) async fn fresh_fx_insert_controls(
+        &self,
+        session: &OscSession,
+    ) -> anyhow::Result<Vec<DestinationControl>> {
+        let slots = fx::SLOT_MIN..=fx::SLOT_MAX;
+        let paths = slots
+            .flat_map(|slot| [fx::fx_type(slot), fx::fx_insert(slot)])
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        session.query_all(&paths, TIMEOUT).await?;
+        let received = self.fx_insert.lock().unwrap().received.clone();
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let next = received.notified();
+                if self.fx_insert.lock().unwrap().slots.iter().all(Slot::fresh) {
+                    return self.fx_insert_controls();
+                }
+                next.await;
+            }
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("FX mode unconfirmed"))
+    }
+
     /// Use the algorithm query as a barrier before reading the mode. Wait for
     /// the ordered receive loop to process both replies so a direct query
     /// cannot jump past a peer's intervening change and its reversal.
@@ -349,17 +388,16 @@ impl XAirDriver {
         row: &DestinationControl,
         mode: bool,
     ) -> anyhow::Result<Instant> {
-        let (effect_at, effect) = session
-            .query_received_timeout(&fx::fx_type(slot)?, TIMEOUT)
-            .await?;
+        let (type_path, mode_path) = (fx::fx_type(slot)?, fx::fx_insert(slot)?);
+        let ((effect_at, effect), (mode_at, reply)) = tokio::try_join!(
+            session.query_received_timeout(&type_path, TIMEOUT),
+            session.query_received_timeout(&mode_path, TIMEOUT)
+        )?;
         let effect = fx::parse_fx_type(&effect.args)?;
         anyhow::ensure!(
             fx::fx_effect_name(effect) == row.target_name.as_deref(),
             "FX algorithm changed"
         );
-        let (mode_at, reply) = session
-            .query_received_timeout(&fx::fx_insert(slot)?, TIMEOUT)
-            .await?;
         anyhow::ensure!(
             parse_mode(&reply.args) == Some(mode),
             "FX insert mode did not match the requested state"

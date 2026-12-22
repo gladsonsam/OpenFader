@@ -99,7 +99,11 @@ final class GainEligibility {
   }) {
     if (raw is! Map) return null;
     final field = _text(raw['field']), source = _text(raw['source_field']);
-    final sources = _keys(raw['sources']);
+    // Empty when the mixer has no source of this kind, such as USB audio.
+    final listed = raw['sources'];
+    final sources = listed is List && listed.isEmpty
+        ? const <String>[]
+        : _keys(listed);
     final control = _sourceControl(raw['source_control']);
     if ((raw.containsKey('all_monitors') && raw['all_monitors'] is! bool) ||
         (raw.containsKey('source_control') && control == null) ||

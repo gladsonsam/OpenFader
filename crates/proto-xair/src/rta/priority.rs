@@ -78,10 +78,7 @@ impl Priority {
         let bank = self.bank.filter(|b| b.fresh())?;
         let strip = match bank.mask.count_ones() {
             0 => self.base,
-            1 => StripId(solo_strip(
-                bank.mask.trailing_zeros() as usize,
-                crate::addrs::XAirModel::Xr18,
-            )?),
+            1 => StripId(solo_strip(bank.mask.trailing_zeros() as usize)?),
             _ => return None,
         };
         let source = strip_source(strip).ok()?;

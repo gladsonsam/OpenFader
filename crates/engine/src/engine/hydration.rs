@@ -181,6 +181,7 @@ impl Engine {
         self.connection_changed.notify_waiters();
         self.hydrating.store(0, Ordering::Release);
         self.focus_queue.write().unwrap().clear();
+        self.settle_reads.lock().unwrap().clear();
         generation
     }
 
@@ -201,13 +202,34 @@ impl Engine {
         true
     }
 
-    /// Drain ready initial-read deltas under the same barrier as attach and
+    /// Take and send the snapshot under one lock. A push landing between the
+    /// two would otherwise be sent first, then replaced by its older value.
+    fn replay_initial_params(&self, generation: u64, sampled: Instant) -> bool {
+        let sync = self.sync_state.lock().unwrap();
+        if self.connection_gen.load(Ordering::Acquire) != generation
+            || self.reads_suspended.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        if !sync
+            .master_recovery
+            .as_ref()
+            .is_some_and(|m| sampled < m.since)
+        {
+            for event in self.params_snapshot() {
+                self.broadcast_reconciled(event, &sync, sampled);
+            }
+        }
+        true
+    }
+
+    /// Publish changed values under the same barrier as attach and
     /// invalidation. Read current verified cache values here: a newer push or
     /// write eviction must win over a value read earlier in the ready batch.
-    fn publish_initial_params(
+    pub(super) fn publish_params<K: AsRef<str>>(
         &self,
         generation: u64,
-        pending: &BTreeMap<u16, HashSet<&str>>,
+        pending: &BTreeMap<u16, HashSet<K>>,
     ) -> bool {
         let _sync = self.sync_state.lock().unwrap();
         if self.connection_gen.load(Ordering::Acquire) != generation
@@ -220,7 +242,7 @@ impl Engine {
             let Some(row) = cache.get(&ch) else { continue };
             let values: BTreeMap<String, Value> = fields
                 .iter()
-                .filter_map(|id| row.get(*id).map(|value| ((*id).to_string(), value.clone())))
+                .filter_map(|id| Some((id.as_ref().to_string(), row.get(id.as_ref())?.clone())))
                 .collect();
             if values.is_empty() {
                 continue;
@@ -504,7 +526,7 @@ impl Engine {
                         break;
                     }
                 }
-                if !self.publish_initial_params(generation, &pending) {
+                if !self.publish_params(generation, &pending) {
                     return;
                 }
                 if stop {
@@ -513,10 +535,8 @@ impl Engine {
             }
             // Replay each completed phase from verified cache only. Individual
             // reads already stream; this also covers attach/initial-caps gaps.
-            for event in self.params_snapshot() {
-                if !self.publish_initial(generation, event, start) {
-                    return;
-                }
+            if !self.replay_initial_params(generation, start) {
+                return;
             }
             if phase == 0 {
                 openfader_core::diagnostic!(

@@ -62,6 +62,9 @@ class MixerBusRow {
   final bool muted;
   final bool active;
   final MixerBusRole role;
+
+  /// The mixer's own word for this kind of output, when it reports one.
+  final String? roleLabel;
   final bool insert;
   final ValueNotifier<double> meter; // 0..1 fill fraction
 
@@ -74,6 +77,7 @@ class MixerBusRow {
     this.insert = false,
     required this.meter,
     this.role = MixerBusRole.other,
+    this.roleLabel,
   });
 }
 
@@ -129,6 +133,9 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   ValueNotifier<double> mixerFaderOf(int ch);
   void setMixerFader(int ch, double value);
   ValueNotifier<bool> muteOf(int ch);
+
+  /// Fires when the frequency, gain or Q of an EQ band on the strip moves.
+  ValueListenable<int> eqChangesOf(int ch);
   ValueNotifier<double> panNoteOf(int ch);
   ValueNotifier<bool> soloNoteOf(int ch);
   ValueNotifier<double> get masterFaderNote;

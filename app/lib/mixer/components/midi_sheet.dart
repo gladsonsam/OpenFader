@@ -5,6 +5,9 @@ import '../controller.dart';
 import '../design.dart';
 import '../musician_layout.dart';
 
+/// Narrowest row that keeps the label beside its controls.
+const _minRowWidth = 144.0;
+
 /// Only arranged faders expose MIDI. An armed controller is always stoppable
 /// in one tap, even while a physical knob is waiting for pickup.
 class MidiSurfaceButton extends StatelessWidget {
@@ -22,7 +25,17 @@ class MidiSurfaceButton extends StatelessWidget {
         final match = midi.armed && pickup != null && !pickup.captured;
         final label = match ? 'CC ${pickup.address.cc} → ${pickup.target}' : 'MIDI';
         final hint = midi.armed ? 'Disarm MIDI' : midi.error ?? 'MIDI controls';
-        return TextButton.icon(
+        return Tooltip(
+          message: hint,
+          child: ConsoleButton(
+          label: label,
+          variant: ConsoleButtonVariant.quiet,
+          accent: match || midi.error != null
+              ? colors.amber
+              : midi.armed
+              ? colors.accent
+              : colors.mutedText,
+          icon: midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
           onPressed: midi.armed
               ? midi.disarm
               : () => showModalBottomSheet<void>(
@@ -34,22 +47,7 @@ class MidiSurfaceButton extends StatelessWidget {
                   sheetAnimationStyle: AnimationStyle.noAnimation,
                   builder: (_) => _MidiSheet(controller),
                 ),
-          style: TextButton.styleFrom(
-            foregroundColor: match || midi.error != null
-                ? colors.amber
-                : midi.armed
-                ? colors.accent
-                : colors.mutedText,
-            minimumSize: const Size(60, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-          ),
-          icon: Icon(
-            midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
-            size: 19,
-            semanticLabel: hint,
-          ),
-          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        );
+        ));
       },
     );
   }
@@ -292,7 +290,7 @@ class _MidiSheetState extends State<_MidiSheet> {
       final source = _port('Input', midi.inputs, input, _selectInput);
       final feedback = _port('Feedback', midi.outputs, output, (port) => output = port);
       final labelSize = MediaQuery.textScalerOf(context).scale(16);
-      if (bounds.maxWidth < 144 + 12 * labelSize) {
+      if (bounds.maxWidth < _minRowWidth + 12 * labelSize) {
         return Column(children: [source, const SizedBox(height: 8), feedback]);
       }
       return Row(
@@ -333,16 +331,11 @@ class _MidiSheetState extends State<_MidiSheet> {
 
   Widget _learnButton(_Draft row) {
     final active = midi.learning && listening == row;
-    return IconButton(
-      tooltip: active ? 'Cancel MIDI Learn' : 'Learn MIDI CC',
-      icon: Icon(active ? Icons.stop_circle_outlined : Icons.hearing_outlined, size: 20),
-      color: active ? ConsolePalette.of(context).accent : ConsolePalette.of(context).mutedText,
-      onPressed: active
+    return ConsoleIconButton(label: active ? 'Cancel MIDI Learn' : 'Learn MIDI CC', onPressed: active
           ? midi.disarm
           : locked
           ? null
-          : () => _learn(row),
-    );
+          : () => _learn(row), child: IconTheme.merge(data: IconThemeData(color: active ? ConsolePalette.of(context).accent : ConsolePalette.of(context).mutedText), child: Icon(active ? Icons.stop_circle_outlined : Icons.hearing_outlined, size: 20)));
   }
 
   Widget _address(_Draft row, bool feedback) => Padding(
@@ -421,11 +414,7 @@ class _MidiSheetState extends State<_MidiSheet> {
                 ),
               ),
               if (drafts.length > 1)
-                IconButton(
-                  tooltip: 'Remove mapping',
-                  onPressed: locked ? null : () => setState(() => drafts.remove(draft)),
-                  icon: const Icon(Icons.remove_circle_outline, size: 21),
-                ),
+                ConsoleIconButton(label: 'Remove mapping', onPressed: locked ? null : () => setState(() => drafts.remove(draft)), child: const Icon(Icons.remove_circle_outline, size: 21)),
             ],
           ),
           _address(draft, false),
@@ -479,19 +468,11 @@ class _MidiSheetState extends State<_MidiSheet> {
                         if (midi.busy)
                           const SizedBox.square(dimension: 22, child: CircularProgressIndicator())
                         else if (!midi.learning && blocked == null && midi.inputs.isNotEmpty)
-                          IconButton(
-                            onPressed: _refresh,
-                            icon: const Icon(Icons.refresh),
-                            tooltip: 'Refresh ports',
-                          ),
-                        IconButton(
-                          onPressed: () {
+                          ConsoleIconButton(label: 'Refresh ports', onPressed: _refresh, child: const Icon(Icons.refresh)),
+                        ConsoleIconButton(label: 'Close MIDI', onPressed: () {
                             if (opening || midi.learning) midi.disarm();
                             Navigator.pop(context);
-                          },
-                          icon: const Icon(Icons.close),
-                          tooltip: 'Close MIDI',
-                        ),
+                          }, child: const Icon(Icons.close)),
                       ],
                     ),
                     if (blocked == null && midi.inputs.isNotEmpty)

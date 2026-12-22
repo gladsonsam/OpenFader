@@ -11,12 +11,16 @@ import '../../core/feedback_eq.dart';
 import '../feedback_eq.dart';
 import '../../ui/controls/console_button.dart';
 import '../../ui/overlays/console_dialogs.dart';
+import '../../ui/text/console_text.dart';
 import 'graph_touch_surface.dart';
 import 'graph_node.dart';
 
 part 'feedback_hint.dart';
 
-double _handleRadius(Size size) => size.width < 500 ? 15 : 22;
+/// Graph widths below this use smaller handles and fewer frequency labels.
+const _compactGraphWidth = 500.0;
+
+double _handleRadius(Size size) => size.width < _compactGraphWidth ? 15 : 22;
 
 // Always sample the actual summed curve. Handles move only enough to remain
 // individually selectable. The leader still points to the configured frequency.
@@ -215,7 +219,7 @@ class EqCurvePainter extends CustomPainter {
           Offset(-24, y));
     }
     for (final f in _freqTicks) {
-      if (size.width < 500 && ![20, 100, 1000, 10000, 20000].contains(f)) {
+      if (size.width < _compactGraphWidth && ![20, 100, 1000, 10000, 20000].contains(f)) {
         continue;
       }
       final x = (EqGraphGeom.xOf(f) * sx).clamp(6.0, size.width - 8);
@@ -379,7 +383,7 @@ class EqCurvePainter extends CustomPainter {
       paintGraphNode(canvas, palette, point,
           label: band == 0 ? 'H' : '$band',
           ringColor: color,
-          compact: size.width < 500,
+          compact: size.width < _compactGraphWidth,
           dimmed: !on,
           state: held.value == band
               ? GraphNodeState.held

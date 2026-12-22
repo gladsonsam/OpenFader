@@ -8,7 +8,7 @@ use std::{
 };
 use tokio::sync::oneshot;
 
-mod changes;
+pub(crate) mod changes;
 pub(crate) mod sample;
 use sample::{capture, Sample};
 
@@ -37,7 +37,12 @@ impl Drop for WindowGuard<'_> {
     }
 }
 impl SurfaceWindow {
-    pub(crate) fn open(&self, generation: u64, members: [StripId; 2], permit: Permit) -> WindowGuard<'_> {
+    pub(crate) fn open(
+        &self,
+        generation: u64,
+        members: [StripId; 2],
+        permit: Permit,
+    ) -> WindowGuard<'_> {
         *self.active.lock().unwrap() = Some(ActivePair {
             generation,
             members,
@@ -83,7 +88,10 @@ impl Observer {
     pub(crate) fn start(rx: Receives, sample: Arc<Sample>) -> Self {
         let (stop, stopped) = oneshot::channel();
         let monitor = tokio::spawn(watch(rx, sample, stopped));
-        Self { stop: Some(stop), monitor }
+        Self {
+            stop: Some(stop),
+            monitor,
+        }
     }
 
     pub(crate) async fn finish(mut self) -> Result<Receives> {
@@ -129,7 +137,7 @@ async fn watch(
 
 impl XAirDriver {
     pub fn supports_input_link_review(&self) -> bool {
-        self.has_xr18_profile() && self.connected.load(Ordering::Acquire)
+        self.known_model() && self.connected.load(Ordering::Acquire)
     }
 
     fn link_session(&self, generation: u64) -> Result<()> {
@@ -154,11 +162,12 @@ impl XAirDriver {
         let generation = self.connection_generation.load(Ordering::Acquire);
         self.link_session(generation)?;
         check(&members)?;
+        let model = self.model_facts().context("Unknown mixer model")?;
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut rx = session.subscribe_received_updates();
         let mix_revisions = members.map(|m| self.input_mix_lanes[usize::from(m.0)].revision());
-        let before = Arc::new(capture(&session, members, &address, linked).await?);
-        let (after, changes) = changes::predict(&self, members, &address, linked, &before)?;
+        let before = Arc::new(capture(&session, members, &address, linked, model).await?);
+        let (after, changes) = changes::predict(&self, members, &address, linked, &before, model)?;
         drain(&mut rx, &before)?;
         self.link_session(generation)?;
         check(&members)?;
@@ -197,6 +206,7 @@ impl Review {
             check(&members)
         };
         authorize()?;
+        let model = driver.model_facts().context("Unknown mixer model")?;
         let permit = Arc::new(driver.bus_dispatch.clone().write_owned().await);
         let _window = driver.input_link_window.open(generation, members, permit);
         let _processor = driver.processor_lane.write().await;
@@ -213,7 +223,7 @@ impl Review {
             "Stereo pair changed. Review again."
         );
         ensure!(
-            capture(&session, members, &address, linked).await? == *before,
+            capture(&session, members, &address, linked, model).await? == *before,
             "Pair changed. Review again."
         );
         // Retain the session lock only for the final check and dispatch.
@@ -247,7 +257,7 @@ impl Review {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let started = Instant::now();
         ensure!(
-            capture(&session, members, &address, linked).await? == after,
+            capture(&session, members, &address, linked, model).await? == after,
             "Stereo pair readback differs. Check both inputs."
         );
         let read = session

@@ -7,28 +7,33 @@ use std::{sync::atomic::Ordering, time::Duration};
 
 impl XAirDriver {
     pub fn linked_control(&self, param: &str) -> Option<LinkedControl> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return None;
         }
         match param {
             "name" | "pan" | "gate_key_src" | "comp_key_src" => Some(LinkedControl::Independent),
             "color" => Some(LinkedControl::Shared),
             p if matches!(p, "fader" | "mute" | "lr_assign")
-                || inbound::DCA_ASSIGN_IDS.contains(&p) => Some(LinkedControl::Policy {
-                target: "link_policies",
-                control: "fdrmute",
-                shared: 1.0,
-                independent: 0.0,
-            }),
+                || inbound::DCA_ASSIGN_IDS.contains(&p) =>
+            {
+                Some(LinkedControl::Policy {
+                    target: "link_policies",
+                    control: "fdrmute",
+                    shared: 1.0,
+                    independent: 0.0,
+                })
+            }
             // Both assignments and weights follow the pair regardless of
             // the preamp, EQ, dynamics or fader/mute link preferences.
             "automix_group" | "automix_weight" => Some(LinkedControl::Shared),
-            p if p.starts_with("eq") && !self.linked_edit_fields(p).is_empty() => Some(LinkedControl::Policy {
-                target: "link_policies",
-                control: "eq",
-                shared: 1.0,
-                independent: 0.0,
-            }),
+            p if p.starts_with("eq") && !self.linked_edit_fields(p).is_empty() => {
+                Some(LinkedControl::Policy {
+                    target: "link_policies",
+                    control: "eq",
+                    shared: 1.0,
+                    independent: 0.0,
+                })
+            }
             p if !self.linked_edit_fields(p).is_empty() => Some(LinkedControl::Policy {
                 target: "link_policies",
                 control: "dyn",
@@ -90,7 +95,7 @@ impl XAirDriver {
         );
         // Routing preflight addresses one selector. The guarded writer
         // resolves and authorizes actual peers and physical listeners.
-        if param == "source" && self.has_xr18_profile() {
+        if param == "source" && self.known_model() {
             return Ok(vec![strip]);
         }
         if param.ends_with("_pan") && self.send_edit_fields(param).is_some() {

@@ -274,6 +274,7 @@ fn binary_golden_fixtures() {
         main_fader: None,
         output_meter_targets: Vec::new(),
         by: None,
+        repeats_params: false,
     }
     .to_binary(0, 0)
     .is_none());

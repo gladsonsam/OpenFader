@@ -40,10 +40,13 @@ mixin _AppStoreLayerActions on _AppStoreContext, _AppStoreMixCopy, _AppStoreStri
     LayerField field = LayerField.mute,
     String? partner,
     bool shared = false,
+    bool readOnly = false,
   ]) {
     if (_transportError.isNotEmpty ||
         !_mixMemberAvailable(strip.key) ||
-        !canEditControl(strip.ch, field.name) ||
+        !(readOnly
+            ? _controlReadable(strip.ch, field.name)
+            : canEditControl(strip.ch, field.name)) ||
         const [
           'mute',
           'fader',

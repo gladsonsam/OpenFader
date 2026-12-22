@@ -237,6 +237,9 @@ pub(super) fn rt_slot_key(event: &Event) -> Option<RtSlot> {
         Event::AudioSpectrum { ch, .. } => Some(RtSlot::Audio(ch.unwrap_or(u16::MAX))),
         Event::Gr { ch, .. } => Some(RtSlot::Gr(*ch)),
         Event::AutomixGain { ch, .. } => Some(RtSlot::Automix(*ch)),
+        // A client gets either the batch or the per-channel frames.
+        Event::GrBatch { .. } => Some(RtSlot::Gr(u16::MAX)),
+        Event::AutomixGainBatch { .. } => Some(RtSlot::Automix(u16::MAX)),
         Event::OutputMeters { .. } => Some(RtSlot::Outputs),
         Event::DynamicsMeters { .. } => Some(RtSlot::Dynamics),
         _ => None,
@@ -374,6 +377,12 @@ pub(super) struct ClientEntry {
     /// WS BINARY type 3 in the adapter). Set by `hello {"taps":true}`;
     /// default off so old clients see no new traffic.
     pub(super) taps: bool,
+    /// One reduction and one automix frame per tick instead of one per
+    /// channel. Set by `hello {"meter_batches":true}`; default off.
+    pub(super) meter_batches: bool,
+    /// No full `state` after a name, fader or mute write. Set by
+    /// `hello {"strip_params":true}`; default off.
+    pub(super) strip_params: bool,
     /// Whether this client already holds the full `caps` catalogue. Attach
     /// queues the slim caps (essentials lane only, see
     /// [`Engine::caps_slim_message`]); the first `hello` completes it with

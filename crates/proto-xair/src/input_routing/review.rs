@@ -86,7 +86,7 @@ impl XAirDriver {
     /// an unrelated edit on the other channel. A coupled switch needs both.
     pub async fn input_pair_review(&self, first: StripId) -> Result<[InputReview; 2]> {
         ensure!(
-            self.has_xr18_profile() && first.0 < addrs::XR18_CHANNELS && first.0.is_multiple_of(2),
+            self.known_model() && first.0 < addrs::INPUT_CHANNELS && first.0.is_multiple_of(2),
             "Invalid input pair"
         );
         let strips = [first, StripId(first.0 + 1)];
@@ -101,7 +101,7 @@ impl XAirDriver {
         )?;
         let preamp = linked && self.input_bank_link_enabled().await?;
         ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && self.connected.load(Ordering::Acquire)
                 && generation == self.connection_generation.load(Ordering::Acquire)
                 && revisions() == before,
@@ -134,26 +134,24 @@ impl XAirDriver {
         }
         let mut first = Vec::new();
         for pass in 0..2 {
-            for s in (0..addrs::XR18_CHANNELS).step_by(2) {
-                let (a, b) = tokio::try_join!(
-                    self.active_source(StripId(s)),
-                    self.active_source(StripId(s + 1))
-                )?;
-                for (ch, source) in [(s, a), (s + 1, b)] {
-                    if pass == 0 {
-                        if source.mode == 0
-                            && physical.contains(&source.index)
-                            && !members.contains(&StripId(ch))
-                        {
-                            members.push(StripId(ch));
-                        }
-                        first.push(source);
-                    } else {
-                        ensure!(
-                            first[usize::from(ch)] == source,
-                            "Shared input route changed"
-                        );
+            let sources = futures::future::try_join_all(
+                (0..addrs::INPUT_CHANNELS).map(|ch| self.active_source(StripId(ch))),
+            )
+            .await?;
+            for (ch, source) in (0..).zip(sources) {
+                if pass == 0 {
+                    if source.mode == 0
+                        && physical.contains(&source.index)
+                        && !members.contains(&StripId(ch))
+                    {
+                        members.push(StripId(ch));
                     }
+                    first.push(source);
+                } else {
+                    ensure!(
+                        first[usize::from(ch)] == source,
+                        "Shared input route changed"
+                    );
                 }
             }
         }
@@ -171,6 +169,10 @@ impl XAirDriver {
         guard: &Value,
         check: &Check<'_>,
     ) -> Result<()> {
+        ensure!(
+            target == "analog" || self.usb_audio(),
+            "This mixer has no USB audio"
+        );
         let _dispatch = self.bus_dispatch.read().await;
         let _preamp = self.preamp_write.lock().await;
         let before = self.input_review(strip).await?;
@@ -240,7 +242,7 @@ impl XAirDriver {
         );
         let current = || {
             ensure!(
-                self.has_xr18_profile()
+                self.known_model()
                     && self.connected.load(Ordering::Acquire)
                     && self.connection_generation.load(Ordering::Acquire) == before.generation,
                 "Input routing session changed"

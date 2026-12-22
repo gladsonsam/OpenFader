@@ -1,5 +1,6 @@
 //! Reuse the processor history's ordered receive cursor. Each member
-//! holds only the gain or trim of its own active source.
+//! holds only the gain or trim of its own active source. Without either, the
+//! caller's own check of the source selectors is enough.
 use super::*;
 use preamp::signal::Level;
 
@@ -40,17 +41,19 @@ impl Signal {
         generation: u64,
         strip: StripId,
         source: &preamp::ActiveSource,
-    ) -> Result<Self> {
-        let level = Level::new(strip, source)?;
+    ) -> Result<Option<Self>> {
+        let Some(level) = Level::new(driver.model_facts(), strip, source)? else {
+            return Ok(None);
+        };
         let before = revision(driver, generation, &level.path, None)?;
         let value = level.read(driver).await?;
         let revision = revision(driver, generation, &level.path, Some(&value))?;
         ensure!(revision.wrapping_sub(before) <= 1, "Input gain changed");
-        Ok(Self {
+        Ok(Some(Self {
             level,
             value,
             revision,
-        })
+        }))
     }
 
     pub(super) fn current(&self, driver: &XAirDriver, generation: u64) -> Result<()> {
@@ -73,13 +76,14 @@ impl Signal {
 impl XAirDriver {
     /// A pull can be the first use of this driver's ordered processor
     /// history. Keep the active gain revision private to the live capture.
+    /// `None` when the source has no gain or trim.
     pub(crate) async fn reviewed_input_level(
         &self,
         session: &OscSession,
         generation: u64,
         strip: StripId,
         source: &preamp::ActiveSource,
-    ) -> Result<(String, u64, u32)> {
+    ) -> Result<Option<(String, u64, u32)>> {
         {
             let mut state = self.processor_history.lock().unwrap();
             ensure!(
@@ -90,10 +94,12 @@ impl XAirDriver {
                 *state = Some(History::new(session, generation));
             }
         }
-        let signal = Signal::capture(self, generation, strip, source).await?;
+        let Some(signal) = Signal::capture(self, generation, strip, source).await? else {
+            return Ok(None);
+        };
         let OscType::Float(raw) = signal.value else {
             anyhow::bail!("Missing input level");
         };
-        Ok((signal.level.path, signal.revision, raw.to_bits()))
+        Ok(Some((signal.level.path, signal.revision, raw.to_bits())))
     }
 }

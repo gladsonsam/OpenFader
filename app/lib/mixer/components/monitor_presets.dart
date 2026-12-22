@@ -11,8 +11,7 @@ Future<void> showMonitorPresets(
   BuildContext context,
   MonitorPresetStore store,
   MixCopyMenu menu,
-) => showDialog<void>(
-  context: context,
+) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _Presets(store, menu),
 );
@@ -196,16 +195,8 @@ class _PresetsState extends State<_Presets> {
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Import preset',
-                          icon: const Icon(Icons.file_open_outlined, size: 20),
-                          onPressed: enabled ? _importFile : null,
-                        ),
-                        IconButton(
-                          tooltip: 'Close',
-                          icon: const Icon(Icons.close),
-                          onPressed: busy ? null : () => Navigator.pop(context),
-                        ),
+                        ConsoleIconButton(label: 'Import preset', onPressed: enabled ? _importFile : null, child: const Icon(Icons.file_open_outlined, size: 20)),
+                        ConsoleIconButton(label: 'Close', onPressed: busy ? null : () => Navigator.pop(context), child: const Icon(Icons.close)),
                       ],
                     ),
                   ),
@@ -313,11 +304,7 @@ class _PresetsState extends State<_Presets> {
                       padding: const EdgeInsets.all(10),
                       child: SizedBox(
                         width: double.infinity,
-                        child: FilledButton.icon(
-                          onPressed: enabled ? () => _name() : null,
-                          icon: const Icon(Icons.add, size: 18),
-                          label: const Text('Save current mix'),
-                        ),
+                        child: ConsoleButton(label: 'Save current mix', variant: ConsoleButtonVariant.primary, onPressed: enabled ? () => _name() : null, leading: const Icon(Icons.add, size: 18)),
                       ),
                     ),
                 ],

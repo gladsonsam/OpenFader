@@ -10,7 +10,7 @@ impl XAirDriver {
         let (kind, root) = strip_root(strip.0)?;
         if param == input::RETURN_TRIM_ID {
             anyhow::ensure!(
-                self.has_xr18_profile() && input::RETURN_TRIM_DEF.scopes.contains(&kind),
+                self.known_model() && input::RETURN_TRIM_DEF.scopes.contains(&kind),
                 "xair: USB return trim requires a stereo return"
             );
         }
@@ -19,12 +19,12 @@ impl XAirDriver {
             "automix_on" | "automix_group" | "automix_weight" | "xair:automix_gain"
         ) {
             anyhow::ensure!(
-                self.has_xr18_profile() && kind == openfader_core::StripKind::In,
+                self.known_model() && kind == openfader_core::StripKind::In,
                 "xair: automix unavailable on this strip"
             );
         }
         if openfader_core::params::find(param).is_some() {
-            check_scope(param, kind, strip.0, self.has_xr18_profile())?;
+            check_scope(param, kind, strip.0, self.known_model())?;
         }
         let ch = || self.check_channel(strip.0);
         if let Some(suffix) = param.strip_prefix("_node/") {
@@ -50,18 +50,16 @@ impl XAirDriver {
                     .and_then(|s| s.parse::<u8>().ok())
                     .is_some_and(|n| (1..=10).contains(&n));
             anyhow::ensure!(allowed, "unsupported node query");
-            let guard = self.session().await?;
-            guard
-                .as_ref()
-                .unwrap()
+            let session = self.live_session().await?;
+            session
                 .query(&format!("{root}/{suffix}"))
                 .await?;
             // The ordered receive plane expands the complete typed reply.
             return Ok(ParamValue::Bool(true));
         }
         if let Some(addr) = sync_decode::address(strip.0, param) {
-            let guard = self.session().await?;
-            let reply = guard.as_ref().unwrap().query(&addr).await?;
+            let session = self.live_session().await?;
+            let reply = session.query(&addr).await?;
             return sync_decode::decode(param, &reply);
         }
         match param {
@@ -72,19 +70,15 @@ impl XAirDriver {
             "xair:preamp_state" => self.active_preamp_state(strip).await.map(ParamValue::Text),
             preamp::stage::ID => self.input_stage_state(strip).await,
             "color" => {
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&look::strip_color(&root))
                     .await?;
                 look::color_from_msg(&reply).map(|i| ParamValue::Float(i as f32))
             }
             "icon" => {
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&look::strip_icon(&root))
                     .await?;
                 look::int_from_msg(&reply, look::ICON_MIN, look::ICON_MAX, "icon")
@@ -94,29 +88,23 @@ impl XAirDriver {
             "gain" | "phantom" => self.read_active_preamp(strip, param).await,
             "hpf_on" => {
                 let ch = ch()?;
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&input::preamp_hpf_on(ch))
                     .await?;
                 osc::is_on(&reply).map(ParamValue::Bool)
             }
             "hpf_freq" => {
                 let ch = ch()?;
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&input::preamp_hpf(ch))
                     .await?;
                 input::hpf_wire_to_hz(osc::fader_value(&reply)?).map(ParamValue::Float)
             }
             "automix_group" => {
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&automix::group_address(&root))
                     .await?;
                 Ok(ParamValue::Float(automix::group_leaf(&reply)? as f32))
@@ -124,10 +112,8 @@ impl XAirDriver {
             "automix_on" => {
                 // No standalone leaf (the desk is silent on
                 // `{root}/automix/on`): read the container and take pos0.
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&automix::automix(&root))
                     .await?;
                 let (group, _) = automix::automix_group_from_msg(&reply)?;
@@ -139,50 +125,42 @@ impl XAirDriver {
                 // whose root answers the leaf — channels, FX returns,
                 // buses and FX-send masters; main/DCA are silent there).
                 let group = dca_assign(p)?;
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&groups::grp_dca(&root))
                     .await?;
                 let mask = groups::mask_from_msg(&reply)?;
                 groups::mask_has(mask, group, "dca").map(ParamValue::Bool)
             }
             "insert_on" => {
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&insert::insert_on(&root))
                     .await?;
                 osc::is_on(&reply).map(ParamValue::Bool)
             }
             "insert_sel" => {
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&insert::insert_sel(&root))
                     .await?;
                 insert::sel_from_msg(&reply).map(|i| ParamValue::Float(i as f32))
             }
             "pan" => {
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
+                let session = self.live_session().await?;
+                let reply = session
                     .query(&format!("{root}/mix/pan"))
                     .await?;
                 mix::strip_pan(&reply).map(ParamValue::Float)
             }
             "lr_assign" => {
-                let guard = self.session().await?;
-                let reply = guard.as_ref().unwrap().query(&mix::mix_lr(&root)).await?;
+                let session = self.live_session().await?;
+                let reply = session.query(&mix::mix_lr(&root)).await?;
                 osc::is_on(&reply).map(ParamValue::Bool)
             }
             "eq_on" => {
-                let guard = self.session().await?;
-                let reply = guard.as_ref().unwrap().query(&eq::eq_on_r(&root)).await?;
+                let session = self.live_session().await?;
+                let reply = session.query(&eq::eq_on_r(&root)).await?;
                 osc::is_on(&reply).map(ParamValue::Bool)
             }
             // GR reads ride the param path (DYN blob cache; no desk query
@@ -193,8 +171,7 @@ impl XAirDriver {
             p if p.starts_with("eq") => {
                 let (band, leaf) = eq_leaf(p)?;
                 check_eq_band(kind, band)?;
-                let guard = self.session().await?;
-                let session = guard.as_ref().unwrap();
+                let session = self.live_session().await?;
                 match leaf {
                     "gain" => {
                         let reply = session.query(&eq::eq_gain_r(&root, band)?).await?;
@@ -218,22 +195,16 @@ impl XAirDriver {
             p if p.starts_with("aux") => {
                 let n = aux_send(p)?;
                 let ch = ch()?;
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
-                    .query(&mix::send_level(ch, mix::aux_slot(n)?)?)
+                let session = self.live_session().await?;
+                let reply = session.query(&mix::send_level(ch, mix::aux_slot(n)?)?)
                     .await?;
                 mix::wire_to_send_db(mix::send_level_value(&reply)?).map(ParamValue::Float)
             }
             p if p.starts_with("fx") => {
                 let n = fx_send(p)?;
                 let ch = ch()?;
-                let guard = self.session().await?;
-                let reply = guard
-                    .as_ref()
-                    .unwrap()
-                    .query(&mix::send_level(ch, mix::fx_slot(n)?)?)
+                let session = self.live_session().await?;
+                let reply = session.query(&mix::send_level(ch, mix::fx_slot(n)?)?)
                     .await?;
                 mix::wire_to_send_db(mix::send_level_value(&reply)?).map(ParamValue::Float)
             }
@@ -244,8 +215,7 @@ impl XAirDriver {
                 let (n, leaf) = generic_send(p)?;
                 let ch = ch()?;
                 let slot = mix::generic_send_slot(n)?;
-                let guard = self.session().await?;
-                let session = guard.as_ref().unwrap();
+                let session = self.live_session().await?;
                 match leaf {
                     "level" => {
                         let reply = session.query(&mix::send_level(ch, slot)?).await?;

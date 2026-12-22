@@ -239,11 +239,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                         ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Close',
-                      icon: const Icon(Icons.close),
-                      onPressed: () => Navigator.pop(context),
-                    ),
+                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                   ],
                 ),
               ),
@@ -720,6 +716,12 @@ class _Ladder extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    // A factory name such as "Bus 3" puts its number on the second line.
+    final numbered = ladder.sub.isEmpty
+        ? RegExp(r'^(.+) (\S+)$').firstMatch(ladder.label ?? '')
+        : null;
+    final name = numbered?[1] ?? ladder.label ?? '-';
+    final number = numbered?[2] ?? ladder.sub;
     return SizedBox(
       width: width,
       child: Column(
@@ -735,7 +737,7 @@ class _Ladder extends StatelessWidget {
           ),
           const SizedBox(height: AppDesign.spaceMd),
           Text(
-            ladder.label ?? '-',
+            name,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
@@ -746,7 +748,7 @@ class _Ladder extends StatelessWidget {
             ),
           ),
           Text(
-            ladder.sub.isEmpty ? " " : ladder.sub,
+            number.isEmpty ? " " : number,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
@@ -984,28 +986,20 @@ class _MonitorPositionState extends State<_MonitorPosition> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (step != null)
-                  IconButton(
-                    tooltip: 'Decrease ${row.label}',
-                    onPressed: position > min
+                  ConsoleIconButton(label: 'Decrease ${row.label}', onPressed: position > min
                         ? () => change((position - step).clamp(min, max))
-                        : null,
-                    icon: const Icon(Icons.remove),
-                  ),
+                        : null, child: const Icon(Icons.remove)),
                 Expanded(
                   child: Text(
                     label(position),
                     textAlign: TextAlign.center,
-                    style: AppDesign.type(22, weight: FontWeight.w600),
+                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
                 if (step != null)
-                  IconButton(
-                    tooltip: 'Increase ${row.label}',
-                    onPressed: position < max
+                  ConsoleIconButton(label: 'Increase ${row.label}', onPressed: position < max
                         ? () => change((position + step).clamp(min, max))
-                        : null,
-                    icon: const Icon(Icons.add),
-                  ),
+                        : null, child: const Icon(Icons.add)),
               ],
             ),
             Slider(

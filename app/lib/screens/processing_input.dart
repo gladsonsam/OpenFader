@@ -376,8 +376,18 @@ class _InputTab extends StatelessWidget {
         (store.preampPhantomAvailable == false
             ? preampScope?.linked == true
                 ? '48V read-only on linked inputs'
-                : '48V unavailable for this source'
+                : store.preampPhantomReason ??
+                    '48V unavailable for this source'
             : null);
+    final gainReason = store.localAccessMessage('gain') ??
+        (store.preampGainAvailable == false
+            ? store.preampGainReason ?? 'Gain unavailable for this source'
+            : null);
+    // Dimmed controls say why; one reason that covers both is shown once.
+    final preampReasons = {
+      if (store.paramApplies('gain')) ?gainReason,
+      if (store.paramApplies('phantom')) ?phantomReason,
+    };
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
     final gainLabel = pair != null
@@ -561,10 +571,7 @@ class _InputTab extends StatelessWidget {
     );
     final compensate = compensation == null || compensationField == null
         ? null
-        : IconButton(
-            tooltip: 'Gain compensation',
-            icon: const Icon(Icons.balance_outlined, size: 21),
-            onPressed: () {
+        : ConsoleIconButton(label: 'Gain compensation', onPressed: () {
               if (input !=
                       (
                         store.connectionEpoch,
@@ -575,8 +582,7 @@ class _InputTab extends StatelessWidget {
                 return;
               }
               _reviewGain(context, compensation, store.displayName);
-            },
-          );
+            }, child: const Icon(Icons.balance_outlined, size: 21));
 
     final preampControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -689,8 +695,27 @@ class _InputTab extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (store.paramApplies('phantom') && !store.paramApplies('trim'))
-          Align(alignment: Alignment.centerLeft, child: phantomKey(context)),
+        if (store.paramApplies('phantom') &&
+            !store.paramApplies('trim'))
+          Row(
+            children: [
+              const Expanded(
+                child: ConsoleText(
+                  'Phantom',
+                  role: ConsoleTextRole.body,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              phantomKey(context),
+            ],
+          ),
+        if (preampReasons.isNotEmpty)
+          ConsoleText(
+            preampReasons.join('. '),
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
+          ),
       ],
     );
 
@@ -891,9 +916,7 @@ class _InsertRowState extends State<_InsertRow> {
     if (!_current(row)) return;
     final store = widget.store;
     setState(() => _error = null);
-    showDialog<void>(
-        animationStyle: AnimationStyle.noAnimation,
-        context: context,
+    showConsoleDialog<void>(context,
         builder: (_) => DestinationControlEditor(
             quickChoice: true,
             changes: store,
@@ -957,18 +980,14 @@ class _InsertRowState extends State<_InsertRow> {
             enabled: enabled,
             toggled: verified ? active : null,
             onTap: change,
-            child: IconButton(
-                tooltip: label,
-                onPressed: change,
-                color: active ? palette.accent : palette.textSecondary,
-                icon: _pending
+            child: ConsoleIconButton(label: label, onPressed: change, child: IconTheme.merge(data: IconThemeData(color: active ? palette.accent : palette.textSecondary), child: _pending
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(verified ? Icons.power_settings_new : Icons.sync))),
+                    : Icon(verified ? Icons.power_settings_new : Icons.sync)))),
       ]),
       if (_error != null)
-        Text(_error!, style: AppDesign.type(13, color: palette.meterAmber)),
+        Text(_error!, style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: palette.meterAmber)),
     ]);
   }
 }
@@ -1236,7 +1255,7 @@ class _InputPreampControl extends StatelessWidget {
         (!store.capabilitiesReady
             ? 'Loading…'
             : leaf == 'gain' && store.preampGainAvailable == false
-            ? 'Unavailable for this source'
+            ? store.preampGainReason ?? 'Unavailable for this source'
             : metadata == null
             ? 'Not supported'
             : value == null || !value.isFinite || !store.supports(leaf)
@@ -1244,7 +1263,9 @@ class _InputPreampControl extends StatelessWidget {
             : range == null || missingStep
             ? '${readout(value)}, range unavailable'
             : readout(value));
-    void focusPreamp() {
+    // A guarded edit waits for its readback, so it commits once on release.
+    final release = scope != null || stage != null;
+    void focusPreamp([double? dragged]) {
       if (!enabled) return;
       onFocus(
         _parameterFocus(
@@ -1253,6 +1274,7 @@ class _InputPreampControl extends StatelessWidget {
           section,
           label,
           () {
+            if (dragged != null) return readout(dragged);
             final live = store.paramNum(leaf);
             return live == null ? 'Loading…' : readout(live);
           },
@@ -1260,6 +1282,17 @@ class _InputPreampControl extends StatelessWidget {
           increment: increment,
         ),
       );
+    }
+
+    void commit(double v) {
+      if (stage != store.inputStageContext(leaf)) return;
+      if (scope != null &&
+          (scope.context != store.preampScope?.context ||
+              scope.gain != store.preampScope?.gain)) {
+        return;
+      }
+      store.setPreamp(leaf, increment?.snap(v) ?? v);
+      focusPreamp();
     }
 
     return ConsoleSlider(
@@ -1294,16 +1327,10 @@ class _InputPreampControl extends StatelessWidget {
       text: text,
       enabled: enabled,
       onFocus: enabled ? focusPreamp : null,
-      onChanged: (v) {
-        if (stage != store.inputStageContext(leaf)) return;
-        if (scope != null &&
-            (scope.context != store.preampScope?.context ||
-                scope.gain != store.preampScope?.gain)) {
-          return;
-        }
-        store.setPreamp(leaf, increment?.snap(v) ?? v);
-        focusPreamp();
-      },
+      onChanged: release
+          ? (v) => focusPreamp(increment?.snap(v) ?? v)
+          : commit,
+      onChangeEnd: release ? commit : null,
       trailing: trailing,
     );
   }

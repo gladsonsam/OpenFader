@@ -16,8 +16,8 @@ enum _GroupAction { edit, create, thresholds }
 Future<void> showLocalGroups(BuildContext context, LocalGroupStore store, LocalGroupMenu menu) async {
   if (!store.localGroupsCurrent(menu)) return;
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(
+      context,
       barrierDismissible: false,
       builder: (_) => _InputGroups(store, menu),
     );

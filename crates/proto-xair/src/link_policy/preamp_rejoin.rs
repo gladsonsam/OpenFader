@@ -1,7 +1,7 @@
 //! XR18 1.20 re-enabling Preamp copies each linked odd channel's complete
 //! input stage and its selected mic gain, even with the USB bank active.
 use super::*;
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{anyhow, ensure, Context, Result};
 use std::{
     collections::BTreeMap,
     sync::Mutex as StdMutex,
@@ -16,10 +16,15 @@ pub(super) struct Review {
     revision: u64,
 }
 
-struct Member {
-    mic: u16,
+struct Mic {
+    number: u16,
     gain: f32,
     phantom: bool,
+}
+
+struct Member {
+    /// `None` for a line input: it has no gain or 48 V to compare.
+    mic: Option<Mic>,
     bank: i32,
     stage: [ParamValue; 4],
 }
@@ -46,6 +51,7 @@ async fn read(session: &OscSession, path: &str) -> Result<OscMessage> {
 
 impl Review {
     pub(super) async fn prepare(driver: &XAirDriver, session: &OscSession) -> Result<Self> {
+        let model = driver.model_facts().context("Unknown mixer model")?;
         let mut review = Self {
             rows: BTreeMap::new(),
             updates: StdMutex::new(session.subscribe_received_updates()),
@@ -65,19 +71,29 @@ impl Review {
             if !linked {
                 continue;
             }
-            let left = review.member(session, a).await?;
-            let right = review.member(session, b).await?;
-            let (l, r) = (left.mic, right.mic);
-            // Checking every edge also covers shared heads across several pairs.
-            // Linked phantom propagation is unknown. Do not risk unequal power.
-            ensure!(
-                left.phantom == right.phantom,
-                "48 V differs on Mic {l}/{r}. Leave Preamp unlinked."
-            );
-            ensure!(
-                left.gain == right.gain,
-                "Match gain on Mic {l}/{r} before linking Preamp."
-            );
+            let left = review.member(session, model, a).await?;
+            let right = review.member(session, model, b).await?;
+            match (&left.mic, &right.mic) {
+                (Some(left), Some(right)) => {
+                    let (l, r) = (left.number, right.number);
+                    // Checking every edge also covers shared heads across several pairs.
+                    // Linked phantom propagation is unknown. Do not risk unequal power.
+                    ensure!(
+                        left.phantom == right.phantom,
+                        "48 V differs on Mic {l}/{r}. Leave Preamp unlinked."
+                    );
+                    ensure!(
+                        left.gain == right.gain,
+                        "Match gain on Mic {l}/{r} before linking Preamp."
+                    );
+                }
+                // The line input's stored gain would be copied to the mic.
+                (None, Some(right)) => anyhow::bail!(
+                    "Gain on Mic {} could change. Leave Preamp unlinked.",
+                    right.number
+                ),
+                (_, None) => {}
+            }
             ensure!(
                 left.bank == right.bank,
                 "Match the input bank on CH {a}/{b} before linking Preamp."
@@ -96,19 +112,37 @@ impl Review {
         Ok(review)
     }
 
-    async fn member(&mut self, session: &OscSession, ch: u16) -> Result<Member> {
+    async fn member(
+        &mut self,
+        session: &OscSession,
+        model: &crate::models::ModelFacts,
+        ch: u16,
+    ) -> Result<Member> {
         let config = self
             .sample(session, format!("/ch/{ch:02}/config"), &["insrc", "rtnsrc"])
             .await?;
         let [OscType::Int(source @ 0..=15), OscType::Int(0..=17)] = config.args.as_slice() else {
-            anyhow::bail!("Cannot verify a mic input on CH {ch}. Leave Preamp unlinked.");
+            anyhow::bail!("Cannot verify the input on CH {ch}. Leave Preamp unlinked.");
         };
-        let mic = *source as u16 + 1;
-        let head = self
-            .sample(session, format!("/headamp/{mic:02}"), &["gain", "phantom"])
-            .await?;
-        let [OscType::Float(wire), OscType::Int(on @ 0..=1)] = head.args.as_slice() else {
-            anyhow::bail!("Invalid Mic {mic} readback");
+        let mic = if model.has_mic_preamp(*source) {
+            let number = *source as u16 + 1;
+            let head = self
+                .sample(
+                    session,
+                    format!("/headamp/{number:02}"),
+                    &["gain", "phantom"],
+                )
+                .await?;
+            let [OscType::Float(wire), OscType::Int(on @ 0..=1)] = head.args.as_slice() else {
+                anyhow::bail!("Invalid Mic {number} readback");
+            };
+            Some(Mic {
+                number,
+                gain: preamp::mic_gain_db(*wire)?,
+                phantom: *on == 1,
+            })
+        } else {
+            None
         };
         let stage = self
             .sample(
@@ -122,8 +156,6 @@ impl Review {
         };
         Ok(Member {
             mic,
-            gain: preamp::mic_gain_db(*wire)?,
-            phantom: *on == 1,
             bank,
             stage: preamp::stage::stage_values(&stage, bank)?,
         })
@@ -181,7 +213,7 @@ impl Review {
 
     pub(super) fn before_send(&self, driver: &XAirDriver) -> Result<()> {
         ensure!(
-            driver.has_xr18_profile()
+            driver.known_model()
                 && driver.preamp_scope.changes.load(Ordering::Acquire) == self.revision,
             "Input routing changed. Reopen the control."
         );

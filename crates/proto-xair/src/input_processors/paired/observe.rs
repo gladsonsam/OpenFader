@@ -14,7 +14,9 @@ pub(in super::super) fn valid_group(msg: &OscMessage) -> bool {
         // An aggregate update on a monitored line head invalidates its leaf.
         Some(("/headamp", number)) => {
             number.len() == 2
-                && number.parse::<u16>().is_ok_and(|n| (1..=addrs::XR18_CHANNELS).contains(&n))
+                && number
+                    .parse::<u16>()
+                    .is_ok_and(|n| (1..=addrs::INPUT_CHANNELS).contains(&n))
                 && matches!(args, [F(_), I(0..=1)])
         }
         Some((_, "config")) => matches!(args, [S(name), I(0..=15), I(0..=18), I(0..=17)]

@@ -1,4 +1,4 @@
-//! XR18 bus/main insert selection and main stereo balance.
+//! Bus/main insert selection and main stereo balance.
 //! Readback uses the existing OSC session and no page-owned ticker.
 use super::*;
 mod assignment;
@@ -128,7 +128,10 @@ fn decode(root: &str, index: usize, msg: &OscMessage) -> Option<f32> {
     }
 }
 fn observe(cache: &Shared, generation: u64, at: Instant, msg: &OscMessage) {
-    if msg.addr.contains("/insert") || msg.addr.starts_with("/config/") || msg.addr.starts_with("/fx/") {
+    if msg.addr.contains("/insert")
+        || msg.addr.starts_with("/config/")
+        || msg.addr.starts_with("/fx/")
+    {
         let mut cache = cache.lock().unwrap();
         if cache.generation != generation {
             return;
@@ -177,7 +180,9 @@ async fn hydrate(
 ) {
     if guarded {
         for path in ["/config/chlink", "/config/buslink", "/config/linkcfg/dyn"] {
-            if active.load(Ordering::Acquire) != generation { return; }
+            if active.load(Ordering::Acquire) != generation {
+                return;
+            }
             let _ = session.query_timeout(path, TIMEOUT).await;
         }
     }
@@ -193,7 +198,7 @@ async fn hydrate(
 impl XAirDriver {
     pub(super) fn start_output_misc(&self, session: Arc<OscSession>, generation: u64) {
         let cache = self.output_misc.clone();
-        let guarded = self.has_xr18_profile();
+        let guarded = self.known_model();
         *cache.lock().unwrap() = Cache {
             generation,
             serial: 0,
@@ -231,7 +236,9 @@ impl XAirDriver {
                         }
                         let session = recovery_session.clone();
                         let active = recovery_active.clone();
-                        tokio::spawn(async move { hydrate(session, active, generation, guarded).await });
+                        tokio::spawn(
+                            async move { hydrate(session, active, generation, guarded).await },
+                        );
                     }
                     Err(_) => break,
                 }
@@ -254,7 +261,7 @@ impl XAirDriver {
             }
         }
         let active = self.connection_generation.clone();
-        let guarded = self.has_xr18_profile();
+        let guarded = self.known_model();
         let task = tokio::spawn(async move { hydrate(session, active, generation, guarded).await });
         self.tasks.lock().unwrap().push(task);
     }
@@ -465,7 +472,11 @@ impl XAirDriver {
                 .get(target)
                 .ok_or_else(|| anyhow::anyhow!("Output control unavailable"))?;
             anyhow::ensure!(
-                current.cells.iter().zip(snapshot).enumerate()
+                current
+                    .cells
+                    .iter()
+                    .zip(snapshot)
+                    .enumerate()
                     .filter(|(i, _)| cache.matrix.is_none() || *i == index)
                     .map(|(_, pair)| pair)
                     .all(|(cell, row)| !cell.pending

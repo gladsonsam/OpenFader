@@ -34,7 +34,7 @@ impl Stage {
     }
 
     fn current(&self, driver: &XAirDriver) -> bool {
-        driver.has_xr18_profile()
+        driver.known_model()
             && driver.connected.load(Ordering::Acquire)
             && driver.connection_generation.load(Ordering::Acquire) == self.generation
             && driver.preamp_scope.changes.load(Ordering::Acquire) == self.revision
@@ -122,14 +122,14 @@ impl XAirDriver {
     /// Only the typed interactive command requires client state. Processor
     /// presets have a separate whole-block guard and authorization policy.
     pub fn input_stage_guard(&self, param: &str) -> Option<&'static str> {
-        (self.has_xr18_profile() && FIELDS.contains(&param)).then_some(ID)
+        (self.known_model() && FIELDS.contains(&param)).then_some(ID)
     }
 
     async fn read_input_stage(&self, strip: StripId) -> anyhow::Result<Stage> {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let revision = self.preamp_scope.changes.load(Ordering::Acquire);
         anyhow::ensure!(
-            self.has_xr18_profile() && strip.0 < addrs::XR18_CHANNELS,
+            self.known_model() && strip.0 < addrs::INPUT_CHANNELS,
             "xair: channel preamp unavailable"
         );
         let (linked, route) =
@@ -182,6 +182,10 @@ impl XAirDriver {
             .iter()
             .position(|id| *id == param)
             .ok_or_else(|| anyhow::anyhow!("xair: unknown channel preamp control"))?;
+        anyhow::ensure!(
+            param != "trim" || self.usb_audio(),
+            "xair: this mixer has no USB audio"
+        );
         let desired = canonical(param, &value)?;
         let _dispatch = self.bus_dispatch.read().await;
         let _processor = self.processor_lane.write().await;

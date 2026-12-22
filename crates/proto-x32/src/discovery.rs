@@ -31,10 +31,6 @@ impl X32Driver {
     }
 
     pub fn discovered_name(device: &DiscoveredDevice) -> String {
-        if device.model.to_uppercase().starts_with("M32") {
-            format!("Midas {}", device.model)
-        } else {
-            format!("Behringer {}", device.model)
-        }
+        format!("{} {}", addrs::brand(&device.model), device.model)
     }
 }

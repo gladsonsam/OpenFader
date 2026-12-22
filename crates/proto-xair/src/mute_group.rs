@@ -23,15 +23,18 @@ const COUNT: usize = addrs::MUTE_GROUPS as usize;
 const FRESH: Duration = Duration::from_secs(8);
 const TIMEOUT: Duration = Duration::from_millis(350);
 
+/// Strips that carry a mute-group mask.
+pub const MEMBER_KINDS: [StripKind; 4] = [
+    StripKind::In,
+    StripKind::Ret,
+    StripKind::Bus,
+    StripKind::FxSnd,
+];
+
 fn eligible() -> impl Iterator<Item = usize> {
     XAIR_TOPOLOGY
         .iter()
-        .filter(|f| {
-            matches!(
-                f.kind,
-                StripKind::In | StripKind::Ret | StripKind::Bus | StripKind::FxSnd
-            )
-        })
+        .filter(|f| MEMBER_KINDS.contains(&f.kind))
         .flat_map(|f| f.first..f.first + f.count)
 }
 
@@ -199,7 +202,7 @@ impl XAirDriver {
     pub(super) fn mute_group_controls(&self) -> Vec<DestinationControl> {
         let c = self.mute_group.lock().unwrap();
         if !self.connected.load(Ordering::Acquire)
-            || !self.has_xr18_profile()
+            || !self.known_model()
             || c.generation != self.connection_generation.load(Ordering::Acquire)
         {
             return vec![];

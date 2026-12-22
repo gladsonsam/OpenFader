@@ -1,4 +1,3 @@
-use super::super::models::send_slot_number;
 use super::*;
 
 #[test]
@@ -133,18 +132,8 @@ fn new_param_id_shapes_need_no_allowlist() {
     // param path (`Cmd::Param` passes `field` straight to the driver
     // no match-list gates it). These pure helpers must already classify
     // the new id shapes correctly so zero engine changes are needed:
-    // `sendN_grpon` rides the send slot-number rule into the bus/FX
-    // send recall groups; desk-global ids fall back to `config` (never
-    // silently dropped from a partial recall).
-    assert_eq!(send_slot_number("send1_grpon"), Some(1));
-    assert_eq!(send_slot_number("send10_grpon"), Some(10));
-    assert_eq!(send_slot_number("aux3_grpon"), Some(3));
-    assert_eq!(send_slot_number("fx2_grpon"), Some(2));
-    assert_eq!(send_slot_number("lr_assign"), None);
-    assert_eq!(param_scope_group("send1_grpon"), "sends_bus");
-    assert_eq!(param_scope_group("send1_tap"), "sends_bus");
-    assert_eq!(param_scope_group("send7_grpon"), "sends_fx");
-    assert_eq!(param_scope_group("send10_grpon"), "sends_fx");
+    // desk-global ids fall back to `config` (never silently dropped from a
+    // partial recall). Drivers classify their own sends.
     assert_eq!(param_scope_group("lr_assign"), "config");
     assert_eq!(param_scope_group("automix_weight"), "config");
     assert!(is_priority_id("send1_grpon"));

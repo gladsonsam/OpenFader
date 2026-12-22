@@ -115,7 +115,49 @@ impl Engine {
         received: Instant,
         query_started: Option<Instant>,
     ) {
-        self.apply_received_inner(ch, param, pv, received, query_started, true);
+        self.apply_received_inner(ch, param, pv, received, query_started, &mut |ch, param| {
+            // Desk-evidenced by construction (poll read or desk push
+            // `apply_received` is never called with a write fallback): every
+            // emitted key is explicitly marked `verified` (see `authority`).
+            // Absent/unknown is NEVER verified, the field is optional only
+            // for backward compatibility with old frames.
+            let authority = [(param.to_string(), "verified".to_string())];
+            self.broadcast(Event::Params {
+                ch,
+                values: [(param.to_string(), param_value_json(pv))].into(),
+                key: self.active_strip_key(ch),
+                authority: Some(authority.into()),
+            });
+        });
+    }
+
+    /// Apply desk updates in order, then publish the changed values of each
+    /// strip as one event.
+    pub(super) fn apply_inbound_batch(
+        &self,
+        driver: &str,
+        updates: Vec<openfader_core::ParamUpdate>,
+    ) {
+        let generation = self.connection_gen.load(Ordering::Acquire);
+        let mut changed = BTreeMap::<u16, HashSet<String>>::new();
+        for update in updates {
+            if self.active_driver() != driver || self.reads_suspended.load(Ordering::Acquire) {
+                continue;
+            }
+            self.apply_received_inner(
+                update.strip.0,
+                &update.param,
+                &update.value,
+                update.received_at,
+                None,
+                &mut |strip, param| {
+                    changed.entry(strip).or_default().insert(param.to_string());
+                },
+            );
+        }
+        if !changed.is_empty() {
+            self.publish_params(generation, &changed);
+        }
     }
 
     /// Initial-fill batches defer only generic parameter delivery. Cache
@@ -128,7 +170,7 @@ impl Engine {
         received: Instant,
         query_started: Instant,
     ) {
-        self.apply_received_inner(ch, param, pv, received, Some(query_started), false);
+        self.apply_received_inner(ch, param, pv, received, Some(query_started), &mut |_, _| {});
     }
 
     fn apply_received_inner(
@@ -138,7 +180,7 @@ impl Engine {
         pv: &ParamValue,
         received: Instant,
         query_started: Option<Instant>,
-        publish_params: bool,
+        publish: &mut dyn FnMut(u16, &str),
     ) {
         if param.starts_with("_node/") {
             return;
@@ -172,7 +214,7 @@ impl Engine {
                     self.invalidate_preamp(strip, received, param == "_preamp_routes_dirty", false);
                 }
             } else if usize::from(ch) < count {
-                self.invalidate_preamp(ch, received, true, false);
+                self.invalidate_preamp(ch, received, param == "_preamp_routes_dirty", false);
             }
             return;
         }
@@ -292,7 +334,7 @@ impl Engine {
             && self.param_cache.read().unwrap().get(&ch)
                 .and_then(|values| values.get("source"))
                 .is_some_and(|old| *old != v);
-        let changed = cache_store(&mut self.param_cache.write().unwrap(), ch, param, v.clone());
+        let changed = cache_store(&mut self.param_cache.write().unwrap(), ch, param, v);
         if changed && self.active_drv().routing_param_ids().contains(&param) {
             self.routing_dirty.store(true, Ordering::Release);
         }
@@ -310,23 +352,8 @@ impl Engine {
             }
             return;
         }
-        if changed && publish_params {
-            // Desk-evidenced by construction (poll read or desk push
-            // `apply_received` is never called with a write fallback): every
-            // emitted key is explicitly marked `verified` (see `authority`).
-            // Absent/unknown is NEVER verified, the field is optional only
-            // for backward compatibility with old frames.
-            let authority = Some(
-                [(param.to_string(), "verified".to_string())]
-                    .into_iter()
-                    .collect(),
-            );
-            self.broadcast(Event::Params {
-                ch,
-                values: [(param.to_string(), v)].into_iter().collect(),
-                key: self.active_strip_key(ch),
-                authority,
-            });
+        if changed {
+            publish(ch, param);
         }
         if source_changed {
             drop(sync);

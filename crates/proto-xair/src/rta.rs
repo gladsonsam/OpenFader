@@ -23,6 +23,8 @@ use priority::{Bank, Priority};
 
 type Authorization = Arc<dyn Fn() -> bool + Send + Sync>;
 const SELECTOR: &str = "/-stat/rta";
+const SOURCE: &str = "/-stat/rta/source";
+const POSITION: &str = "/-stat/rta/pos";
 const POSITIONS: [&str; 2] = ["pre EQ", "post EQ"];
 const TIMEOUT: Duration = Duration::from_millis(300);
 const SETTLE: Duration = Duration::from_millis(250);
@@ -125,8 +127,8 @@ fn selector_node(msg: &OscMessage) -> bool {
 fn matches_selector(msg: &OscMessage, expected: (i32, i32)) -> bool {
     match msg.addr.as_str() {
         SELECTOR => selector(msg) == Some(expected),
-        "/-stat/rta/source" => matches!(msg.args.as_slice(), [OscType::Int(v)] if *v == expected.0),
-        "/-stat/rta/pos" => matches!(msg.args.as_slice(), [OscType::Int(v)] if *v == expected.1),
+        SOURCE => matches!(msg.args.as_slice(), [OscType::Int(v)] if *v == expected.0),
+        POSITION => matches!(msg.args.as_slice(), [OscType::Int(v)] if *v == expected.1),
         "/node" => !selector_node(msg),
         _ => true,
     }
@@ -202,6 +204,7 @@ async fn dispatch(
     before: (i32, i32),
     value: (i32, i32),
     bank: Option<Bank>,
+    combined: bool,
     check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
 ) -> anyhow::Result<()> {
     if before == value {
@@ -209,19 +212,32 @@ async fn dispatch(
         return unchanged(updates, before, bank);
     }
     let cursor = Mutex::new(updates);
-    session
-        .send_checked(
-            SELECTOR,
-            vec![OscType::Int(value.0), OscType::Int(value.1)],
-            &|| {
-                check()?;
-                if bank.is_some_and(|b| !b.fresh()) {
-                    return Err(anyhow::Error::msg(SoloChanged));
-                }
-                unchanged(&mut cursor.lock().unwrap(), before, bank)
-            },
-        )
-        .await
+    let ready = || {
+        check()?;
+        if bank.is_some_and(|b| !b.fresh()) {
+            return Err(anyhow::Error::msg(SoloChanged));
+        }
+        unchanged(&mut cursor.lock().unwrap(), before, bank)
+    };
+    if combined {
+        let both = vec![OscType::Int(value.0), OscType::Int(value.1)];
+        return session.send_checked(SELECTOR, both, &ready).await;
+    }
+    let mut leaves = Vec::new();
+    if before.0 != value.0 {
+        leaves.push((SOURCE, value.0));
+    }
+    if before.1 != value.1 {
+        leaves.push((POSITION, value.1));
+    }
+    for (i, (leaf, value)) in leaves.into_iter().enumerate() {
+        // One check covers the move. Half a move must not look like a refusal.
+        let first = || if i == 0 { ready() } else { Ok(()) };
+        session
+            .send_checked(leaf, vec![OscType::Int(value)], &first)
+            .await?;
+    }
+    Ok(())
 }
 
 async fn confirm(session: &OscSession, value: (i32, i32)) -> anyhow::Result<()> {
@@ -242,6 +258,7 @@ struct Lease {
     selected: (i32, i32),
     priority: Option<Priority>,
     authorize: Authorization,
+    combined: bool,
 }
 
 impl Lease {
@@ -287,8 +304,16 @@ impl Lease {
             return Ok(None);
         };
         if target != before {
-            if let Err(error) =
-                dispatch(session, updates, before, target, priority.bank, authorized).await
+            if let Err(error) = dispatch(
+                session,
+                updates,
+                before,
+                target,
+                priority.bank,
+                self.combined,
+                authorized,
+            )
+            .await
             {
                 // A solo can change independently of the shared selector.
                 // Keep its restore obligation, then wait for a fresh bank.
@@ -315,6 +340,7 @@ impl Lease {
                 self.selected,
                 self.original,
                 None,
+                self.combined,
                 &|| Ok(()),
             )
             .await?;
@@ -325,7 +351,12 @@ impl Lease {
 }
 
 impl RtaStream {
-    pub fn start(session: Arc<OscSession>, generation: u64, live: Arc<AtomicU64>) -> Self {
+    pub fn start(
+        session: Arc<OscSession>,
+        generation: u64,
+        live: Arc<AtomicU64>,
+        combined: bool,
+    ) -> Self {
         let (tx, mut requests) = mpsc::channel::<Request>(16);
         let cache: Cache = Arc::new(Mutex::new(None));
         let shared = cache.clone();
@@ -341,7 +372,7 @@ impl RtaStream {
             let mut epoch = generation << 32;
             let mut check = tokio::time::interval(Duration::from_millis(500));
             check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            let mut renewal = tokio::time::interval(Duration::from_secs(5));
+            let mut renewal = tokio::time::interval(crate::addrs::METER_RENEW_INTERVAL);
             renewal.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {
                 tokio::select! {
@@ -479,7 +510,7 @@ impl RtaStream {
                             current = None;
                             epoch += 1;
                             session.send("/meters", vec![OscType::String("/meters/4".into())]).await?;
-                            if let Err(error) = dispatch(&session, &mut updates, before, selected, bank, &authorized).await {
+                            if let Err(error) = dispatch(&session, &mut updates, before, selected, bank, combined, &authorized).await {
                                 if !error.is::<SoloChanged>() && authorized().is_ok() {
                                     if let Some(old) = lease.take() { suspended.insert(old.owner); }
                                 }
@@ -489,7 +520,7 @@ impl RtaStream {
                             // command can create a compare-and-restore obligation.
                             lease = Some(Lease {
                                 owner: req.owner.clone(), epoch, original, selected, priority,
-                                authorize: req.authorize.clone(),
+                                authorize: req.authorize.clone(), combined,
                             });
                             if selected != before { confirm(&session, selected).await?; }
                             let verified = read(&session).await?;
@@ -687,7 +718,7 @@ impl super::XAirDriver {
     }
 
     pub fn feedback_spectrum_eligible(&self, frame: &AudioSpectrum) -> bool {
-        self.has_xr18_profile() && frame.priority_base.is_none() && frame.position == POSITIONS[0]
+        self.known_model() && frame.priority_base.is_none() && frame.position == POSITIONS[0]
     }
 }
 

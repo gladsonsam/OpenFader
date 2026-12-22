@@ -4,9 +4,7 @@ import '../core/stored_lan.dart';
 import '../ui/console.dart';
 
 Future<void> showStoredLan(BuildContext context, StoredLanStore store) =>
-    showDialog<void>(
-      context: context,
-      animationStyle: AnimationStyle.noAnimation,
+    showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _StoredLanDialog(store),
     );
@@ -181,8 +179,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: _busy && !_reading
+            ConsoleButton(label: current && review != null ? 'Back' : 'Close', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: _busy && !_reading
                   ? null
                   : () {
                       if (current && review != null) {
@@ -193,9 +190,7 @@ class _StoredLanDialogState extends State<_StoredLanDialog> {
                       } else {
                         Navigator.pop(context);
                       }
-                    },
-              child: Text(current && review != null ? 'Back' : 'Close'),
-            ),
+                    }),
             if (!_busy && !current && widget.store.lanUnavailable == null)
               ConsoleButton(label: 'Read again', onPressed: _read)
             else if (current && snapshot.editable)

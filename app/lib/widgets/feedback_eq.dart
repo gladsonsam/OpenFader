@@ -1,11 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/feedback_eq.dart';
-import '../design.dart';
+import '../ui/console.dart';
 import '../engine.dart' show AudioSpectrumFrame;
-import '../palette.dart';
-import '../ui/controls/console_button.dart';
-import '../ui/controls/console_icon_button.dart';
 
 /// Existing workspace toolbar, with no reserved space when nothing is pending.
 class PendingFeedbackEqButton extends StatelessWidget {
@@ -45,9 +42,7 @@ Future<bool> showFeedbackEq(
 }) async {
   if (!store.openFeedbackReview(frame)) return false;
   try {
-    return await showDialog<bool>(
-          context: context,
-          animationStyle: AnimationStyle.noAnimation,
+    return await showConsoleDialog<bool>(context,
           builder: (dialog) => ValueListenableBuilder(
             valueListenable: store.feedbackReview,
             builder: (context, view, _) {
@@ -112,16 +107,12 @@ class _FeedbackDialog extends StatelessWidget {
       variant: primary ? ConsoleButtonVariant.primary : ConsoleButtonVariant.secondary,
       onPressed: () => store.feedbackAction(view, action),
     );
-    return AlertDialog(
-      backgroundColor: ConsolePalette.of(context).panel,
-      scrollable: true,
-      title: Row(
+    return ConsoleDialog(
+      title: title,
+      titleWidget: Row(
         children: [
           Expanded(
-            child: Text(
-              title,
-              style: AppDesign.type(18, weight: FontWeight.w600),
-            ),
+            child: ConsoleText(title, role: ConsoleTextRole.sectionTitle),
           ),
           if (view.pending || working)
             ConsoleIconButton(
@@ -138,7 +129,7 @@ class _FeedbackDialog extends StatelessWidget {
           Text(cut == null ? view.strip : '${view.strip} · Band ${cut.band}'),
           Text(
             cut == null ? range : '${cut.frequency.round()} Hz · $range',
-            style: AppDesign.type(14, color: palette.mutedText),
+            style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText),
           ),
           if (cut != null) ...[
             const SizedBox(height: AppDesign.spaceSm),
@@ -152,16 +143,12 @@ class _FeedbackDialog extends StatelessWidget {
                 children: [
                   Text(
                     _db(cut.before),
-                    style: AppDesign.type(22, color: palette.mutedText),
+                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(color: palette.mutedText),
                   ),
                   Icon(Icons.arrow_forward, color: palette.mutedText, size: 18),
                   Text(
                     '${_db(cut.after)} dB',
-                    style: AppDesign.type(
-                      22,
-                      weight: FontWeight.w600,
-                      color: palette.amber,
-                    ),
+                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(color: palette.amber, fontWeight: FontWeight.w600),
                   ),
                 ],
               ),
@@ -174,7 +161,7 @@ class _FeedbackDialog extends StatelessWidget {
             const SizedBox(height: AppDesign.spaceSm),
             Text(
               view.message ?? 'A steady note can look similar.',
-              style: AppDesign.type(14, color: palette.mutedText),
+              style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText),
             ),
           ],
         ],
@@ -211,9 +198,6 @@ class _FeedbackDialog extends StatelessWidget {
               }.contains(view.phase))
                 action('Dismiss', FeedbackEqAction.dismiss),
             ],
-      shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-      actionsOverflowButtonSpacing: AppDesign.spaceSm,
-      buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     );
   }
 }

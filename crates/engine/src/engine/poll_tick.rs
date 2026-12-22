@@ -40,16 +40,10 @@ impl Engine {
         if self.repair_dirty.swap(false, Ordering::AcqRel) {
             let list = self.static_poll_list(&driver);
             let mut queue = self.focus_queue.write().unwrap();
-            for (ch, id) in &list {
-                if !queue
-                    .iter()
-                    .any(|(d, s, p, _)| d == &driver && s == ch && p == id)
-                {
-                    queue.push_back((driver.clone(), *ch, id.to_string(), String::new()));
-                }
-            }
+            Self::queue_missing(&mut queue, &driver, list.iter());
             openfader_core::diagnostic!("engine: {driver} reconciliation queued {} keys; regular query budget, no snapshot reset", list.len());
         }
+        self.queue_settled(&driver);
         let mut batch: Vec<(u16, String)> = Vec::with_capacity(n);
         if n > 0 {
             if let Some(read) = self.sync_state.lock().unwrap().master_recovery.as_mut()

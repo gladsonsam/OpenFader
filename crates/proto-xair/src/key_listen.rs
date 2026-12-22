@@ -1,4 +1,4 @@
-//! XR18 sidechain audition. The firmware's /-stat/keysolo enumeration is
+//! Sidechain audition. The firmware's /-stat/keysolo enumeration is
 //! OFF, G01..G16, D01..D16, DB1..DB6, DLR. It is a single monitor selector,
 //! independent of the channel solo bank. Never restore an earlier selection.
 use super::*;
@@ -202,12 +202,7 @@ impl XAirDriver {
         expected: u8,
     ) -> anyhow::Result<()> {
         let info = session.query_timeout(addrs::INFO, TIMEOUT).await?;
-        anyhow::ensure!(
-            osc::string_args(&info)
-                .get(2)
-                .is_some_and(|m| m.eq_ignore_ascii_case("XR18")),
-            "Key listen mixer changed"
-        );
+        anyhow::ensure!(self.same_model(&info), "Key listen mixer changed");
         let (at, reply) = session.query_received_timeout(ADDRESS, TIMEOUT).await?;
         anyhow::ensure!(
             decode(&reply) == Some(expected),

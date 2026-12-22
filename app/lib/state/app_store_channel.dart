@@ -528,6 +528,8 @@ mixin _AppStoreChannel on _AppStoreContext {
     _invalidateDerived(); // optimistic send reads feed sends
     if (_AppStorePoll._sendHotField.hasMatch(desk)) {
       _syncSendParamNotes();
+    } else if (_AppStorePoll._eqHotField.hasMatch(desk)) {
+      _noteEq(ch, desk);
     } else {
       notifyListeners();
     }
@@ -784,6 +786,9 @@ mixin _AppStoreChannel on _AppStoreContext {
           ? null
           : paramNum(mixerProviderPolicy(engine.driver).eqBandCountLeaf!),
       paramApplies('eq6_gain'));
+
+  @override
+  ValueListenable<int> get eqChanges => eqChangesOf(_channel);
 
   @override
   ChannelEqVm get eq => ChannelEqVm(

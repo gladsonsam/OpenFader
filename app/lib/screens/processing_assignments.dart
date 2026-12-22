@@ -148,15 +148,14 @@ class _InputAssignments extends StatelessWidget {
             collapsedShape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
             title: Row(children: [
               Text('Groups',
-                  style: AppDesign.type(16, weight: FontWeight.w600)),
+                  style: consoleTextStyle(context, ConsoleTextRole.controlLabel).copyWith(fontWeight: FontWeight.w600)),
               const SizedBox(width: 8),
               Expanded(
                   child: Text(selected.join(' · '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       textAlign: TextAlign.right,
-                      style: AppDesign.type(12,
-                          color: ConsolePalette.of(context).mutedText))),
+                      style: consoleTextStyle(context, ConsoleTextRole.caption).copyWith(color: ConsolePalette.of(context).mutedText))),
             ]),
             children: [
               for (final row in rows)
@@ -200,7 +199,7 @@ class _AssignmentRow extends StatelessWidget {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(title,
-            style: AppDesign.type(14, color: ConsolePalette.of(context).mutedText)),
+            style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText)),
         if (linked) const _LinkedEditIcon(),
       ],
     );
@@ -287,9 +286,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
 
     void edit(DestinationControlVm control) {
       if (!current(control)) return;
-      showDialog<void>(
-          animationStyle: AnimationStyle.noAnimation,
-          context: context,
+      showConsoleDialog<void>(context,
           builder: (_) => DestinationControlEditor(
               changes: store,
               accessEpoch: () => store.controlAccessEpoch,
@@ -302,7 +299,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
         spacing: 5,
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
-          Text('Automix', style: AppDesign.type(14, color: palette.mutedText)),
+          Text('Automix', style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
           if (store.linkedEditContext(leaf)?.paired == true)
             const _LinkedEditIcon(),
           if (settings.isNotEmpty)
@@ -348,7 +345,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
           ]),
       if (!enabled)
         Text(store.localAccessMessage(leaf) ?? 'Assignment unavailable',
-            style: AppDesign.type(12, color: palette.mutedText)),
+            style: consoleTextStyle(context, ConsoleTextRole.caption).copyWith(color: palette.mutedText)),
       if (_expanded && settings.isNotEmpty) ...[
         const SizedBox(height: 8),
         LayoutBuilder(builder: (context, box) {
@@ -377,14 +374,11 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                                   child: Row(children: [
                                     Expanded(
                                         child: Text(control.label,
-                                            style: AppDesign.type(14,
-                                                color: palette.mutedText))),
+                                            style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText))),
                                     Text(control.valueLabel ?? '–',
-                                        style: AppDesign.type(14,
-                                            weight: FontWeight.w600,
-                                            color: current(control)
+                                        style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: current(control)
                                                 ? palette.accent
-                                                : palette.mutedText)),
+                                                : palette.mutedText, fontWeight: FontWeight.w600)),
                                   ])))))),
           ]);
         }),
@@ -392,6 +386,26 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
     ]);
   }
 }
+
+bool _fitsInlineLabel(BoxConstraints box) =>
+    box.maxWidth >=
+    AppDesign.inlineLabelWidth + AppDesign.spaceSm + AppDesign.touchTarget * 4;
+
+/// A narrow card gives the whole row to the slider.
+Widget _labelAbove(String label, Widget slider) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ConsoleText(
+          label,
+          role: ConsoleTextRole.body,
+          tone: ConsoleTextTone.muted,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: AppDesign.spaceXs),
+        slider,
+      ],
+    );
 
 class _AutomixWeight extends StatelessWidget {
   final ChannelStore store;
@@ -501,20 +515,27 @@ class _AutomixWeight extends StatelessWidget {
       }
     }
 
-    return ConsoleSlider(
-      key: ValueKey(captured),
-      label: 'Weight',
-      compact: true,
-      inline: true,
-      showValue: true,
-      value: shown(live),
-      min: low,
-      max: high,
-      text: text(),
-      resetValue: reset,
-      onFocus: focus,
-      onChanged: release ? (_) {} : commit,
-      onChangeEnd: release ? commit : null,
+    return LayoutBuilder(
+      builder: (context, box) {
+        final inlineLabel = _fitsInlineLabel(box);
+        final slider = ConsoleSlider(
+          key: ValueKey(captured),
+          label: 'Weight',
+          compact: true,
+          inline: true,
+          showLabel: inlineLabel,
+          showValue: true,
+          value: shown(live),
+          min: low,
+          max: high,
+          text: text(),
+          resetValue: reset,
+          onFocus: focus,
+          onChanged: release ? (_) {} : commit,
+          onChangeEnd: release ? commit : null,
+        );
+        return inlineLabel ? slider : _labelAbove('Weight', slider);
+      },
     );
   }
 }
@@ -666,7 +687,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
     final minInlineWidth = AppDesign.inlineLabelWidth + AppDesign.spaceSm +
         AppDesign.touchTarget * 4 +
         choices.length * (AppDesign.compactSelectMaxWidth + AppDesign.spaceSm);
-    Widget content(bool inlineSelectors) => Column(
+    Widget content(bool inlineSelectors, bool inlineLabel) => Column(
         crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       ValueListenableBuilder<double?>(
           valueListenable: store.sendParamNote(send.slot, 'level'),
@@ -677,7 +698,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
             // native engineering dB, including values below the visual floor.
             if (db == null || range == null) {
               final disabled =
-                  AppDesign.type(14, color: ConsolePalette.of(context).mutedText);
+                  consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText);
               final tapEnabled = position != null && store.supports(tapField);
               return ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 44),
@@ -727,11 +748,12 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   store.cmdParam(levelField, v.clamp(live.first, live.last));
                 }));
 
-            return ConsoleSlider(
+            final slider = ConsoleSlider(
                 key: ValueKey((rowKey, levelField)),
                 label: send.destName,
                 compact: !wide,
                 inline: true,
+                showLabel: inlineLabel,
                 value: dbToPos(db),
                 resetEnabled: canResetLevelToUnity(db,
                     muted: send.muted, min: minDb, max: maxDb),
@@ -757,6 +779,9 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                   ],
                   mute ?? (linked ? const _LinkedEditIcon() : const SizedBox()),
                 ]));
+            return inlineLabel
+                ? slider
+                : _labelAbove(send.destName, slider);
           }),
       if (!inlineSelectors && selectors.isNotEmpty)
         Padding(
@@ -838,8 +863,7 @@ class _ProcessingSendState extends State<_ProcessingSend> {
         Row(children: [
           Expanded(
               child: Text('Group',
-                  style: AppDesign.type(14,
-                      color: ConsolePalette.of(context).mutedText))),
+                  style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))),
           assignment,
         ]),
       if (store.supports('send${send.slot}_pre'))
@@ -883,7 +907,10 @@ class _ProcessingSendState extends State<_ProcessingSend> {
                     : null)),
     ]);
     return LayoutBuilder(builder: (context, box) =>
-        content(box.maxWidth >= minInlineWidth));
+        content(
+          box.maxWidth >= minInlineWidth,
+          position == null || _fitsInlineLabel(box),
+        ));
   }
 }
 
@@ -1054,7 +1081,7 @@ class _AutomixGainMeter extends StatelessWidget {
                         const BoxConstraints(minHeight: AppDesign.touchTarget),
                     child: Row(children: [
                       Text('Gain',
-                          style: AppDesign.type(14, color: palette.mutedText)),
+                          style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText)),
                       const SizedBox(width: 12),
                       Expanded(
                           child: level == null
@@ -1066,8 +1093,7 @@ class _AutomixGainMeter extends StatelessWidget {
                                   color: palette.accent)),
                       const SizedBox(width: 12),
                       Text(text,
-                          style: AppDesign.type(14,
-                              color: level == null
+                          style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: level == null
                                   ? palette.mutedText
                                   : palette.text)),
                     ]))));

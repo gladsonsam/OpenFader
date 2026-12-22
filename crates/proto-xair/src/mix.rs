@@ -140,30 +140,29 @@ pub(super) fn strip_pan(msg: &rosc::OscMessage) -> anyhow::Result<f32> {
 // XR18 1.20, measured on input, return, bus, FX master, DCA and LR.
 // The desk multiplies *in f32*, then truncates, but reports the detent
 // over the full interval count. This is independent of the dB law.
+// `models::fader_grid` picks the rounding for the connected firmware.
 pub(crate) const FADER_INTERVALS: u16 = 1023;
-const FADER_WRITE_SCALE: f32 = FADER_INTERVALS as f32 + 0.5;
+pub(crate) const FADER_WRITE_SCALE: f32 = FADER_INTERVALS as f32 + 0.5;
 
 impl crate::XAirDriver {
-    pub fn fader_quantization(&self) -> Option<(u16, f32)> {
-        self.xr18_v120
-            .load(std::sync::atomic::Ordering::Acquire)
-            .then_some((FADER_INTERVALS, FADER_WRITE_SCALE))
+    pub fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
+        *self.fader_grid.read().unwrap()
     }
 
     pub fn strip_fader_matches(&self, id: &str, read: f32, written: f32) -> Option<bool> {
         if id != "fader" {
             return None;
         }
-        let (intervals, scale) = self.fader_quantization()?;
+        let grid = self.fader_grid()?;
         if !(0.0..=1.0).contains(&written) || !(0.0..=1.0).contains(&read) {
             return Some(false);
         }
-        let detent = (written * scale).trunc() / f32::from(intervals);
+        let detent = grid.readback(written);
         Some(read == detent || (detent > 0.0 && read.to_bits().abs_diff(detent.to_bits()) == 1))
     }
 
     pub fn strip_pan_matches(&self, id: &str, read: f32, written: f32) -> Option<bool> {
-        if id != "pan" || !self.has_xr18_profile() {
+        if id != "pan" || !self.known_model() {
             return None;
         }
         Some(nearest_pan(written).is_ok_and(|pan| pan == read))

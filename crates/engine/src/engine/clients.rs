@@ -20,6 +20,7 @@ impl Engine {
                 strips: Vec::new(),
                 main_fader: None,
                 by: None,
+                repeats_params: false,
             };
             return (state, None, None, Vec::new());
         }
@@ -112,10 +113,8 @@ impl Engine {
                 let fx = self.fx_message_cached();
                 let mut clients = self.clients.write().unwrap();
                 self.policy_revisions.write().unwrap().insert(id.clone(), 0);
-                self.live_edits.attach(
-                    &id,
-                    stable && !self.reads_suspended.load(Ordering::Acquire),
-                );
+                self.live_edits
+                    .attach(&id, stable && !self.reads_suspended.load(Ordering::Acquire));
                 clients.insert(
                     id.clone(),
                     ClientEntry {
@@ -125,9 +124,11 @@ impl Engine {
                         label: clean.clone(),
                         connected_at: Instant::now(),
                         last_write: None,
-                        policy,
+                        policy: self.with_level_limit(policy),
                         binary_meters: false,
                         taps: false,
+                        meter_batches: false,
+                        strip_params: false,
                         caps_full: false,
                     },
                 );
@@ -223,6 +224,13 @@ impl Engine {
         let attached = self.clients.read().unwrap().contains_key(client_id);
         if !attached {
             return;
+        }
+        if self.active_drv().is_hardware() && self.can_snapshot_desk() {
+            // The app may have slept through a swap of the mixer.
+            let drv = self.active_drv();
+            if matches!(self.mixer_replaced(drv.as_ref()).await, Ok(true)) {
+                self.hold_replaced(drv.as_ref());
+            }
         }
         if self.active_drv().is_hardware() && self.can_snapshot_desk() {
             // Explicit native resync is a generation boundary, unlike
@@ -332,7 +340,7 @@ impl Engine {
 
     // Hold the clients lock through enqueue so no older hello/resync can
     // overtake a policy replacement. Never put this frame on the shared bus.
-    fn queue_client_policy(&self, id: &str, entry: &ClientEntry) {
+    pub(super) fn queue_client_policy(&self, id: &str, entry: &ClientEntry) {
         let policy = &entry.policy;
         let role = match policy.role {
             Role::Admin => "admin",
@@ -351,10 +359,11 @@ impl Engine {
                 role: role.to_owned(),
                 allowed_strips,
                 allow_main: policy.allow_main,
+                allow_main_faders: policy.allow_main_faders,
                 allow_rename: policy.allow_rename,
                 allow_recall: policy.allow_recall,
                 allow_files: policy.allow_files,
-                max_fader: policy.max_fader,
+                max_fader: policy.max_fader.unwrap_or(0.0),
             }),
         );
         self.notify.notify_one();
@@ -389,7 +398,7 @@ impl Engine {
                 .entry(id.to_owned())
                 .or_default() += 1;
             self.monitor_groups.lock().unwrap().revoke(id);
-            entry.policy = policy;
+            entry.policy = self.with_level_limit(policy);
             self.queue_client_policy(id, entry);
             let mut locks = self.locks.write().unwrap();
             let before = locks.len();

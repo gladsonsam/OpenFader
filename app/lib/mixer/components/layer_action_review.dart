@@ -3,8 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layer_action.dart';
-import '../../design.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../design.dart';
 
 part 'scene_remap_review.dart';
@@ -15,8 +14,7 @@ Future<void> showLayerActionReview(
   String main,
   String focus,
   bool Function() visible,
-) => showDialog<void>(
-  context: context,
+) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _Review(initial: handle, main: main, focus: focus, visible: visible),
 );
@@ -26,8 +24,7 @@ Future<void> showSelectiveRecall(
   required String scene,
   required Future<SceneRecallMenu> Function() load,
   required bool Function() visible,
-}) => showDialog<void>(
-  context: context,
+}) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _Review(scene: scene, load: load, visible: visible),
 );
@@ -483,11 +480,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                         ),
                       ),
                       if (options?.loadRemap != null && !readingRemap)
-                        IconButton(
-                          tooltip: mapped == null ? 'Remap inputs' : 'Back to inputs',
-                          onPressed: mapped == null ? _openRemap : _backToInputs,
-                          icon: Icon(mapped == null ? Icons.alt_route : Icons.arrow_back, size: 21),
-                        ),
+                        ConsoleIconButton(label: mapped == null ? 'Remap inputs' : 'Back to inputs', onPressed: mapped == null ? _openRemap : _backToInputs, child: Icon(mapped == null ? Icons.alt_route : Icons.arrow_back, size: 21)),
                     ],
                   ),
                   if (!readingRemap && notice != null)
@@ -566,21 +559,11 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       alignment: WrapAlignment.end,
                       children: [
                         if (running)
-                          FilledButton.icon(
-                            onPressed: handle?.cancelActions,
-                            icon: const Icon(Icons.stop, size: 18),
-                            label: const Text('Stop'),
-                          )
+                          ConsoleButton(label: 'Stop', variant: ConsoleButtonVariant.primary, onPressed: handle?.cancelActions, leading: const Icon(Icons.stop, size: 18))
                         else
-                          TextButton(
-                            onPressed: _close,
-                            child: Text(
-                              ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done',
-                            ),
-                          ),
+                          ConsoleButton(label: ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done', variant: ConsoleButtonVariant.quiet, onPressed: _close),
                         if (choosing)
-                          FilledButton(
-                            onPressed: selectedCount == 0
+                          ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, onPressed: selectedCount == 0
                                 ? null
                                 : () {
                                     if (field != chosenField ||
@@ -593,20 +576,13 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                                           ? options!.choose?.call(field, selected)
                                           : mapped.choose(field, mapping),
                                     );
-                                  },
-                            child: const Text('Review'),
-                          )
+                                  })
                         else if (ready)
-                          FilledButton(
-                            onPressed: () => handle?.runActions(shown),
-                            child: Text(
-                              changes.isEmpty
+                          ConsoleButton(label: changes.isEmpty
                                   ? 'Verify'
                                   : widget.scene == null
                                   ? 'Run'
-                                  : 'Recall $label',
-                            ),
-                          ),
+                                  : 'Recall $label', variant: ConsoleButtonVariant.primary, onPressed: () => handle?.runActions(shown)),
                       ],
                     ),
                   ),

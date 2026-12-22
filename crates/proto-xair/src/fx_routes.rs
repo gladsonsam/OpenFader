@@ -1,4 +1,4 @@
-//! XR18 FX-return feedback interlock. Never infer silence from a fader,
+//! FX-return feedback interlock. Never infer silence from a fader,
 //! mute, tap, USB bank or insert bypass. The only absent edge is level(161)
 //! zero with the subgroup switch off. Every proof is scoped to one write.
 use super::{fx, insert, mix, return_routing::ReturnRoute, sync_decode, OscSession, XAirDriver};
@@ -236,7 +236,7 @@ fn assigned(value: &OscType) -> Result<u8> {
 }
 
 pub(super) fn insert_roots() -> impl Iterator<Item = String> {
-    (1..=super::addrs::XR18_CHANNELS)
+    (1..=super::addrs::INPUT_CHANNELS)
         .map(|n| format!("/ch/{n:02}"))
         .chain((1..=mix::AUX_SENDS).map(|n| format!("/bus/{n}")))
         .chain(std::iter::once("/lr".to_owned()))
@@ -309,14 +309,14 @@ impl ModeOwners {
     // The desk reports a second, paired representation of each strip.
     // Require it to agree with both observed leaves on both sides of a write.
     pub(super) async fn confirm(&self, session: &OscSession) -> Result<()> {
-        for root in insert_roots() {
-            let msg = session
-                .query_timeout(&format!("{root}/insert"), TIMEOUT)
-                .await?;
+        let roots: Vec<_> = insert_roots().collect();
+        let paths: Vec<_> = roots.iter().map(|root| format!("{root}/insert")).collect();
+        let replies = session.query_all(&paths, TIMEOUT).await?;
+        for (root, (_, msg)) in roots.iter().zip(replies) {
             ensure!(
                 matches!(msg.args.as_slice(), [on, sel]
-                    if *on == self.expected[&insert::insert_on(&root)]
-                        && *sel == self.expected[&insert::insert_sel(&root)]),
+                    if *on == self.expected[&insert::insert_on(root)]
+                        && *sel == self.expected[&insert::insert_sel(root)]),
                 "Insert assignments changed at {root}"
             );
         }
@@ -476,7 +476,7 @@ impl XAirDriver {
     /// same decoder as desk readback. Each run starts at the previous end.
     pub fn send_level_detents(&self, field: &str) -> Vec<(f32, u16)> {
         if !field.starts_with("send")
-            || !self.has_xr18_profile()
+            || !self.known_model()
             || !matches!(super::generic_send(field), Ok((_, "level")))
         {
             return vec![];
@@ -504,7 +504,7 @@ impl XAirDriver {
     /// Aux and FX sends are level(161), with nonuniform dB spacing. A continuous
     /// gesture and its exact physical detent are the same mixer setting.
     pub fn send_level_matches(&self, field: &str, read: f32, written: f32) -> Option<bool> {
-        if !self.has_xr18_profile() || !matches!(super::generic_send(field), Ok((_, "level"))) {
+        if !self.known_model() || !matches!(super::generic_send(field), Ok((_, "level"))) {
             return None;
         }
         let actual = mix::send_db_to_wire(read).ok()?;
@@ -552,7 +552,7 @@ impl XAirDriver {
             !matches!(change, Change::Insert(_)) || !self.guarded_inserts(),
             "Insert changes require the current control guard."
         );
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             ensure!(
                 !matches!(
                     change,
@@ -720,7 +720,9 @@ impl XAirDriver {
             }
             Change::Assignment(ref plan) => {
                 ensure!(
-                    plan.expected.iter().all(|(path, value)| state[path] == OscType::Int(*value)),
+                    plan.expected
+                        .iter()
+                        .all(|(path, value)| state[path] == OscType::Int(*value)),
                     "Insert or link changed. Reopen the control."
                 );
             }

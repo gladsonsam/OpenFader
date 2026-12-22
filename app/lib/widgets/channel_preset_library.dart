@@ -201,7 +201,6 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   }
 
   Widget _sectionPicker() {
-    final palette = ConsolePalette.of(context);
     final sections = _item?.segments ?? _menu!.segments;
     Widget button(ChannelSegment section, double width) {
       final selected = _chosen.contains(section);
@@ -210,20 +209,14 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
         child: MergeSemantics(
           child: Semantics(
             selected: selected,
-            child: TextButton(
-              style: TextButton.styleFrom(
-                minimumSize: const Size(0, AppDesign.touchTarget),
-                foregroundColor: selected ? palette.onAccent : palette.text,
-                backgroundColor: selected ? palette.accent : palette.control,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceXs,
-                ),
-              ),
+            child: ConsoleButton(
+              label: section.label,
+              selected: selected,
+              padding: ConsoleButtonPadding.tight,
               onPressed: () => setState(() {
                 _error = _message = null;
                 selected ? _chosen.remove(section) : _chosen.add(section);
               }),
-              child: Text(section.label),
             ),
           ),
         ),
@@ -256,46 +249,21 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   Widget _libraryEntry(SavedChannelPreset item) => Row(
     children: [
       Expanded(
-        child: TextButton(
+        child: ConsoleButton(
+          label: item.name,
+          subtitle: item.segments.map((s) => s.label).join(' · '),
+          variant: ConsoleButtonVariant.quiet,
+          alignment: MainAxisAlignment.start,
           onPressed: () => _open(_Page.recall, item),
-          style: TextButton.styleFrom(
-            alignment: Alignment.centerLeft,
-            padding: AppDesign.controlPadding,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(item.name),
-              Text(
-                item.segments.map((s) => s.label).join(' · '),
-                style: AppDesign.type(
-                  AppDesign.smallLabel,
-                  color: ConsolePalette.of(context).mutedText,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
       if (_managing == item) ...[
-        IconButton(
-          tooltip: 'Rename',
-          icon: const Icon(Icons.edit_outlined),
-          onPressed: () => _open(_Page.rename, item),
-        ),
-        IconButton(
-          tooltip: 'Delete',
-          icon: const Icon(Icons.delete_outline),
-          onPressed: () => _open(_Page.delete, item),
-        ),
+        ConsoleIconButton(label: 'Rename', onPressed: () => _open(_Page.rename, item), child: const Icon(Icons.edit_outlined)),
+        ConsoleIconButton(label: 'Delete', onPressed: () => _open(_Page.delete, item), child: const Icon(Icons.delete_outline)),
       ],
-      IconButton(
-        tooltip: _managing == item ? 'Hide actions' : 'Manage ${item.name}',
-        onPressed: () => setState(() {
+      ConsoleIconButton(label: _managing == item ? 'Hide actions' : 'Manage ${item.name}', onPressed: () => setState(() {
           _managing = _managing == item ? null : item;
-        }),
-        icon: Icon(_managing == item ? Icons.close : Icons.more_horiz),
-      ),
+        }), child: Icon(_managing == item ? Icons.close : Icons.more_horiz)),
     ],
   );
 
@@ -309,16 +277,12 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
         children: [
           const LinearProgressIndicator(),
           if (_applying)
-            TextButton.icon(
-              onPressed: _stopping
+            ConsoleButton(label: _stopping ? 'Stopping…' : 'Stop', variant: ConsoleButtonVariant.quiet, onPressed: _stopping
                   ? null
                   : () {
                       setState(() => _stopping = true);
                       _store.cancelChannelProcessing();
-                    },
-              icon: const Icon(Icons.stop),
-              label: Text(_stopping ? 'Stopping…' : 'Stop'),
-            ),
+                    }, icon: Icons.stop),
         ],
       );
     }
@@ -343,11 +307,7 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
           const Text('Channel changed. Reopen presets.'),
         if (valid) ...[
           if (_page == _Page.library) ...[
-            OutlinedButton.icon(
-              onPressed: () => _open(_Page.save),
-              icon: const Icon(Icons.add),
-              label: const Text('Save current'),
-            ),
+            ConsoleButton(label: 'Save current', variant: ConsoleButtonVariant.secondary, onPressed: () => _open(_Page.save), icon: Icons.add),
             for (final item in _items) _libraryEntry(item),
           ] else if (_page == _Page.rename || _page == _Page.save) ...[
             TextField(
@@ -361,40 +321,30 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
               onSubmitted: _chosen.isEmpty ? null : (_) => _save(),
             ),
             if (_page == _Page.save) _sectionPicker(),
-            FilledButton(
-              onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
+            ConsoleButton(label: _page == _Page.save ? 'Save' : 'Rename', variant: ConsoleButtonVariant.primary, onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
                   ? null
-                  : _save,
-              child: Text(_page == _Page.save ? 'Save' : 'Rename'),
-            ),
+                  : _save),
           ] else if (_page == _Page.delete) ...[
             Text('Delete “${_item!.name}” from this device?'),
             const SizedBox(height: AppDesign.spaceMd),
-            FilledButton(
+            ConsoleButton(
+              label: 'Delete',
+              variant: ConsoleButtonVariant.destructive,
               onPressed: _delete,
-              style: FilledButton.styleFrom(backgroundColor: p.mute),
-              child: const Text('Delete'),
             ),
           ] else if (_page == _Page.recall) ...[
             Text(_item!.name),
             _sectionPicker(),
-            FilledButton(
-              onPressed: _chosen.isEmpty ? null : _preview,
-              child: const Text('Review'),
-            ),
+            ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, onPressed: _chosen.isEmpty ? null : _preview),
           ] else if (_page == _Page.review) ...[
             if (_store.channelPresetReviewCurrent(_review!)) ...[
               ChannelPasteReview(_review!),
               const SizedBox(height: AppDesign.spaceMd),
-              FilledButton(onPressed: _apply, child: const Text('Apply')),
+              ConsoleButton(label: 'Apply', variant: ConsoleButtonVariant.primary, onPressed: _apply),
             ] else ...[
               const Text('Processing changed'),
               const SizedBox(height: AppDesign.spaceMd),
-              OutlinedButton.icon(
-                onPressed: _preview,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Review again'),
-              ),
+              ConsoleButton(label: 'Review again', variant: ConsoleButtonVariant.secondary, onPressed: _preview, icon: Icons.refresh),
             ],
           ],
         ],

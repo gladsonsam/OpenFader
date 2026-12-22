@@ -132,6 +132,15 @@ pub fn is_x32_model(model: &str) -> bool {
     )
 }
 
+/// The two brands ship the same desks under different model names.
+pub fn brand(model: &str) -> &'static str {
+    if model.to_uppercase().starts_with("M32") {
+        "Midas"
+    } else {
+        "Behringer"
+    }
+}
+
 /// `/info` → `(model, firmware)`; index 0 is the protocol revision,
 /// index 1 the console name. Short replies yield empties, never guesses.
 pub fn info_model_firmware(strings: &[String]) -> (String, String) {

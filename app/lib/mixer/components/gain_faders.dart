@@ -22,11 +22,9 @@ Future<void> showGainFaders(
   if (session == null || !store.gainFadersAvailable) return;
   store.setGainFadersActive(true);
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       useSafeArea: false,
       barrierDismissible: false,
-      animationStyle: AnimationStyle.noAnimation,
       builder: (context) => ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
@@ -82,14 +80,10 @@ class _GainBankState extends State<_GainBank> {
           children: [
             Row(
               children: [
-                IconButton(
-                  tooltip: 'Back to mix',
-                  onPressed: () {
+                ConsoleIconButton(label: 'Back to mix', onPressed: () {
                     widget.store.cancelGainFaders();
                     Navigator.pop(context);
-                  },
-                  icon: const Icon(Icons.close),
-                ),
+                  }, child: const Icon(Icons.close)),
                 Icon(Icons.mic_none, color: p.phantom, size: 20),
                 const SizedBox(width: 6),
                 Expanded(
@@ -99,20 +93,12 @@ class _GainBankState extends State<_GainBank> {
                   ),
                 ),
                 if (prev != null || next != null) ...[
-                  IconButton(
-                    tooltip: 'Previous inputs',
-                    onPressed: prev,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
+                  ConsoleIconButton(label: 'Previous inputs', onPressed: prev, child: const Icon(Icons.chevron_left)),
                   Text(
                     '${first + 1}–$end / ${strips.length}',
                     style: mixerType(context, 14),
                   ),
-                  IconButton(
-                    tooltip: 'Next inputs',
-                    onPressed: next,
-                    icon: const Icon(Icons.chevron_right),
-                  ),
+                  ConsoleIconButton(label: 'Next inputs', onPressed: next, child: const Icon(Icons.chevron_right)),
                 ],
               ],
             ),
@@ -247,9 +233,7 @@ class _GainLaneState extends State<_GainLane> {
     final readings = widget.readings;
     final step = edit.step;
     var db = edit.db;
-    final choice = await showDialog<double>(
-      context: context,
-      animationStyle: AnimationStyle.noAnimation,
+    final choice = await showConsoleDialog<double>(context,
       builder: (context) => StatefulBuilder(
         builder: (context, update) => ValueListenableBuilder(
           valueListenable: readings,
@@ -284,16 +268,10 @@ class _GainLaneState extends State<_GainLane> {
                 ],
               ),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: valid && db != edit.db
+                ConsoleButton(label: 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
+                ConsoleButton(label: 'Apply', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: valid && db != edit.db
                       ? () => Navigator.pop(context, db)
-                      : null,
-                  child: const Text('Apply'),
-                ),
+                      : null),
               ],
             );
           },

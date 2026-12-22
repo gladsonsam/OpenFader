@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/fx_preset_store.dart';
 import '../core/fx_presets.dart';
 import '../ui/console.dart';
 import 'inline_feedback.dart';
@@ -92,8 +93,11 @@ class FxPresetActions extends StatelessWidget {
                     role: ConsoleTextRole.sectionTitle,
                   ),
                   const SizedBox(height: AppDesign.spaceSm),
-                  const ConsoleText(
-                    'Restore native reset values and select None for this FX slot?',
+                  ConsoleText(
+                    captured.slot == null
+                        ? 'Restore native reset values and select None for this FX slot?'
+                        : 'Load the default settings of this effect? Power, '
+                              'freeze, solo and link controls do not change.',
                   ),
                   const SizedBox(height: AppDesign.spaceSm),
                   ConsoleActionGroup(

@@ -73,9 +73,15 @@ impl InputMix {
         self.revision.load(Ordering::Acquire)
     }
 
-    pub(super) async fn reviewed(&self, expected: u64) -> anyhow::Result<tokio::sync::MutexGuard<'_, ()>> {
+    pub(super) async fn reviewed(
+        &self,
+        expected: u64,
+    ) -> anyhow::Result<tokio::sync::MutexGuard<'_, ()>> {
         let guard = self.dispatch.lock().await;
-        anyhow::ensure!(self.revision() == expected, "Input changed. Review the pair again.");
+        anyhow::ensure!(
+            self.revision() == expected,
+            "Input changed. Review the pair again."
+        );
         self.revision.fetch_add(1, Ordering::AcqRel);
         Ok(guard)
     }
@@ -117,7 +123,7 @@ impl XAirDriver {
         strip: StripId,
         kind: openfader_core::StripKind,
     ) -> anyhow::Result<Option<tokio::sync::MutexGuard<'_, ()>>> {
-        if !matches!(kind, StripKind::In | StripKind::Ret) || !self.has_xr18_profile() {
+        if !matches!(kind, StripKind::In | StripKind::Ret) || !self.known_model() {
             return Ok(None);
         }
         if kind == StripKind::In {
@@ -133,7 +139,7 @@ impl XAirDriver {
     }
 
     pub fn layer_actions_available(&self) -> bool {
-        self.has_xr18_profile() && self.connected.load(Ordering::Acquire)
+        self.known_model() && self.connected.load(Ordering::Acquire)
     }
 
     async fn layer_links(
@@ -394,7 +400,7 @@ impl XAirDriver {
                     state: State {
                         setting,
                         name: name.clone(),
-                        source: source.label(),
+                        source: source.label(self.model_facts()),
                         companion: Some(companion),
                         identity: serde_json::json!([generation, lanes[i].1, source.identity()]),
                     },

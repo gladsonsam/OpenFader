@@ -3,16 +3,14 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/mix_draft.dart';
-import '../../design.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../design.dart';
 
 /// A draft is local. Only the selected rows of a fresh comparison can
 /// leave this editor and go to the mixer.
 Future<void> showMixDraft(BuildContext context, MixDraftStore store) async {
   try {
-    await showDialog<void>(
-      context: context,
+    await showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _DraftView(store),
     );
@@ -53,29 +51,16 @@ class _DraftViewState extends State<_DraftView> {
     if (!discard && !state.canPull) return;
     final previous = state.draft;
     if (previous != null && (discard || previous.changes > 0)) {
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(discard ? 'Discard draft?' : 'Replace draft?'),
-          content: Text(
-            discard
-                ? 'The live mix stays as it is.'
-                : 'Read Main again and replace local edits.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(discard ? 'Discard' : 'Replace'),
-            ),
-          ],
-        ),
+      final confirmed = await showConsoleConfirmation(
+        context,
+        title: discard ? 'Discard draft?' : 'Replace draft?',
+        message: discard
+            ? 'The live mix stays as it is.'
+            : 'Read Main again and replace local edits.',
+        confirmLabel: discard ? 'Discard' : 'Replace',
       );
       if (!mounted ||
-          confirmed != true ||
+          !confirmed ||
           current.busy ||
           !identical(current.draft, previous)) {
         return;
@@ -144,25 +129,14 @@ class _DraftViewState extends State<_DraftView> {
     String title,
   ) async {
     if (!identical(current.rebase, preview) || current.busy) return;
-    final accepted = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Discard this edit?'),
-        content: Text(title),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
+    final accepted = await showConsoleConfirmation(
+      context,
+      title: 'Discard this edit?',
+      message: title,
+      confirmLabel: 'Discard',
     );
     if (!mounted ||
-        accepted != true ||
+        !accepted ||
         current.busy ||
         !identical(current.rebase, preview) ||
         !identical(current.draft, draft)) {
@@ -187,7 +161,7 @@ class _DraftViewState extends State<_DraftView> {
         final progress = state.progress;
         final receipt = page == _DraftPage.compare && progress != null;
         final reviewing = comparing && review != null && !receipt;
-        final rows = draft?.rows ?? state.blockedRows;
+        final rows = state.listed;
         final selected = state.selected;
         final label = checking
             ? 'Review mixer'
@@ -232,11 +206,7 @@ class _DraftViewState extends State<_DraftView> {
                   Row(
                     children: [
                       if (comparing && !backInFooter)
-                        IconButton(
-                          onPressed: state.applying ? null : _back,
-                          tooltip: 'Back to draft',
-                          icon: const Icon(Icons.arrow_back),
-                        )
+                        ConsoleIconButton(label: 'Back to draft', onPressed: state.applying ? null : _back, child: const Icon(Icons.arrow_back))
                       else if (!comparing)
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 14),
@@ -273,11 +243,7 @@ class _DraftViewState extends State<_DraftView> {
                           ],
                         ),
                       if (!state.applying)
-                        IconButton(
-                          tooltip: 'Close',
-                          onPressed: () => Navigator.of(context).pop(),
-                          icon: const Icon(Icons.close),
-                        ),
+                        ConsoleIconButton(label: 'Close', onPressed: () => Navigator.of(context).pop(), child: const Icon(Icons.close)),
                     ],
                   ),
                   SizedBox(
@@ -309,7 +275,7 @@ class _DraftViewState extends State<_DraftView> {
                       ),
                       (null, _) when rows.isNotEmpty => ListView.builder(
                         itemCount: rows.length,
-                        itemBuilder: (_, i) => _blocked(rows[i], i),
+                        itemBuilder: (_, i) => _blocked(rows[i].$2, rows[i].$1),
                       ),
                       (null, _) => Center(
                         child: SingleChildScrollView(
@@ -340,68 +306,37 @@ class _DraftViewState extends State<_DraftView> {
                       width: double.infinity,
                       height: 48,
                       child: switch (state) {
-                        _ when state.applying => OutlinedButton(
-                          onPressed: stopping ? null : _back,
-                          child: Text(stopping ? 'Stopping…' : 'Stop'),
-                        ),
-                        _ when receipt => FilledButton(
-                          onPressed: _back,
-                          child: const Text('Done'),
-                        ),
+                        _ when state.applying => ConsoleButton(label: stopping ? 'Stopping…' : 'Stop', variant: ConsoleButtonVariant.secondary, onPressed: stopping ? null : _back),
+                        _ when receipt => ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.primary, onPressed: _back),
                         _ when preview != null && preview.canAccept =>
-                          FilledButton(
-                            onPressed: state.canRebase
-                                ? () => _keepEdits(preview)
-                                : null,
-                            child: Text(
-                              preview.rows.every(
+                          ConsoleButton(label: preview.rows.every(
                                     (row) =>
                                         row.status ==
                                         MixDraftDifferenceStatus.matched,
                                   )
                                   ? 'Use mixer values'
-                                  : 'Keep edits',
-                            ),
-                          ),
+                                  : 'Keep edits', variant: ConsoleButtonVariant.primary, onPressed: state.canRebase
+                                ? () => _keepEdits(preview)
+                                : null),
                         _ when checking || detached && state.canRebase =>
-                          FilledButton(
-                            onPressed: state.canRebase ? _reviewMixer : null,
-                            child: Text(
-                              checking ? 'Review again' : 'Review mixer',
-                            ),
-                          ),
+                          ConsoleButton(label: checking ? 'Review again' : 'Review mixer', variant: ConsoleButtonVariant.primary, onPressed: state.canRebase ? _reviewMixer : null),
                         _ when reviewing && review.selectable.isNotEmpty =>
-                          FilledButton(
-                            onPressed:
-                                !state.busy &&
+                          ConsoleButton(label: selected.isEmpty
+                                  ? 'Select inputs'
+                                  : 'Apply · ${selected.length}', variant: ConsoleButtonVariant.primary, onPressed: !state.busy &&
                                     state.canApply &&
                                     selected.isNotEmpty
                                 ? () => store.applyMixDraft(review)
-                                : null,
-                            child: Text(
-                              selected.isEmpty
-                                  ? 'Select inputs'
-                                  : 'Apply · ${selected.length}',
-                            ),
-                          ),
-                        _ when reviewing => OutlinedButton(
-                          onPressed: _back,
-                          child: const Text('Back to draft'),
-                        ),
-                        _ when draft == null => FilledButton(
-                          onPressed: state.canPull && !state.busy
+                                : null),
+                        _ when reviewing => ConsoleButton(label: 'Back to draft', variant: ConsoleButtonVariant.secondary, onPressed: _back),
+                        _ when draft == null => ConsoleButton(label: 'Read Main', variant: ConsoleButtonVariant.primary, onPressed: state.canPull && !state.busy
                               ? () => _action(_DraftAction.pull)
-                              : null,
-                          child: const Text('Read Main'),
-                        ),
+                              : null),
                         _
                             when detached &&
                                 state.canPull &&
                                 draft.changes == 0 =>
-                          FilledButton(
-                            onPressed: () => _action(_DraftAction.pull),
-                            child: const Text('Read Main again'),
-                          ),
+                          ConsoleButton(label: 'Read Main again', variant: ConsoleButtonVariant.primary, onPressed: () => _action(_DraftAction.pull)),
                         _ when detached => Center(
                           child: Text(
                             state.canPull
@@ -410,18 +345,13 @@ class _DraftViewState extends State<_DraftView> {
                             style: mixerType(context, 14, color: p.mutedText),
                           ),
                         ),
-                        _ => FilledButton(
-                          onPressed: state.canCompare && !state.busy
-                              ? _compare
-                              : null,
-                          child: Text(
-                            comparing
+                        _ => ConsoleButton(label: comparing
                                 ? 'Compare again'
                                 : draft.changes == 0
                                 ? 'Compare'
-                                : 'Compare · ${draft.changes}',
-                          ),
-                        ),
+                                : 'Compare · ${draft.changes}', variant: ConsoleButtonVariant.primary, onPressed: state.canCompare && !state.busy
+                              ? _compare
+                              : null),
                       },
                     ),
                   ),
@@ -464,7 +394,7 @@ class _DraftViewState extends State<_DraftView> {
 
   Widget _editor(MixDraftState state, MixDraft draft) {
     final p = ConsolePalette.of(context);
-    final rows = draft.rows;
+    final rows = state.listed;
     return ListView.separated(
       key: ValueKey(draft.captureId),
       padding: EdgeInsets.zero,
@@ -472,11 +402,11 @@ class _DraftViewState extends State<_DraftView> {
       separatorBuilder: (_, _) =>
           Divider(height: 1, thickness: 1, color: p.line),
       itemBuilder: (_, i) {
-        final row = rows[i];
-        if (row.blocked != null) return _blocked(row, i);
+        final (index, row) = rows[i];
+        if (row.blocked != null) return _blocked(row, index);
         final tick = row.tick!, muted = row.muted!;
         final open = active == row.key;
-        final label = _label(row, i);
+        final label = _label(row, index);
         final value = draft.labelAt(tick);
         void expand() {
           if (state.busy || current.draft?.captureId != draft.captureId) return;
@@ -574,15 +504,11 @@ class _DraftViewState extends State<_DraftView> {
       if (currentInput()) store.editMixDraftFader(row.key, next.round());
     }
 
-    Widget step(int by) => IconButton(
-      tooltip: by < 0 ? 'Lower one step' : 'Raise one step',
-      onPressed: state.canEdit && draft.grid.valid(tick + by)
+    Widget step(int by) => ConsoleIconButton(label: by < 0 ? 'Lower one step' : 'Raise one step', onPressed: state.canEdit && draft.grid.valid(tick + by)
           ? () {
               if (identical(current.draft, draft)) move((tick + by).toDouble());
             }
-          : null,
-      icon: Icon(by < 0 ? Icons.remove : Icons.add),
-    );
+          : null, child: Icon(by < 0 ? Icons.remove : Icons.add));
     return Padding(
       padding: const EdgeInsets.fromLTRB(3, 0, 3, 5),
       child: Column(
@@ -625,21 +551,21 @@ class _DraftViewState extends State<_DraftView> {
                 ),
               ),
               if (row.changed)
-                IconButton(
-                  tooltip: 'Reset input',
-                  icon: const Icon(Icons.undo),
-                  onPressed: state.canEdit
+                ConsoleIconButton(label: 'Reset input', onPressed: state.canEdit
                       ? () {
                           if (currentInput() &&
                               identical(current.draft, draft)) {
                             store.resetMixDraftInput(row.key);
                           }
                         }
-                      : null,
-                ),
-              IconButton(
-                tooltip: muted ? 'Unmute in draft' : 'Mute in draft',
-                icon: Icon(
+                      : null, child: const Icon(Icons.undo)),
+              ConsoleIconButton(label: muted ? 'Unmute in draft' : 'Mute in draft', onPressed: state.canEditMute
+                    ? () {
+                        if (currentInput() && identical(current.draft, draft)) {
+                          store.editMixDraftMute(row.key, !muted);
+                        }
+                      }
+                    : null, child: Icon(
                   muted ? Icons.volume_off : Icons.volume_up_outlined,
                   color: !state.canEditMute
                       ? p.mutedText
@@ -648,15 +574,7 @@ class _DraftViewState extends State<_DraftView> {
                       : muted
                       ? p.mute
                       : p.text,
-                ),
-                onPressed: state.canEditMute
-                    ? () {
-                        if (currentInput() && identical(current.draft, draft)) {
-                          store.editMixDraftMute(row.key, !muted);
-                        }
-                      }
-                    : null,
-              ),
+                )),
             ],
           ),
         ],
@@ -751,13 +669,9 @@ class _DraftViewState extends State<_DraftView> {
             ),
           ),
           if (blocked)
-            IconButton(
-              tooltip: 'Discard edit for $label',
-              onPressed: current.canEdit && !current.busy
+            ConsoleIconButton(label: 'Discard edit for $label', onPressed: current.canEdit && !current.busy
                   ? () => _discardEdit(draft, preview, row, label)
-                  : null,
-              icon: const Icon(Icons.undo),
-            ),
+                  : null, child: const Icon(Icons.undo)),
         ],
       ),
     );

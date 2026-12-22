@@ -8,7 +8,7 @@ description: Which mixers work and what each one supports.
 | Mixer | Status |
 | --- | --- |
 | Behringer X Air (XR18, XR16) | Supported. Tested on an XR18 with firmware 1.20. |
-| Behringer XR12, Midas MR18 | Accepted, not tested. |
+| Behringer X18, XR12, Midas MR18, MR12 | Accepted, not tested. |
 | Mackie DL32S | Supported. |
 | Behringer X32, Midas M32 | Testing needed. Built from the published protocol and an emulator, not yet tried on a real desk. |
 | Behringer WING | Testing needed. Built from Behringer's protocol document, not yet tried on a real desk. |

@@ -381,9 +381,9 @@ impl RecallScope {
 
 /// Catalogue param id -> recall scope group (the desk Edit-Snapshots
 /// columns). `fader`/`pan` ride Fdr-Pan, `mute` rides Mute, `name`/
-/// `link`/`color` ride Config; send ids split by slot number (1..6 bus,
-/// 7..10 FX) across all send suffixes (`level`, `tap`, `pan`, `on`);
-/// anything unrecognized falls back to Config (never silently dropped
+/// `link`/`color` ride Config. Send numbering differs between mixers, so
+/// each driver classifies its own sends in `param_recall_group`.
+/// Anything unrecognized falls back to Config (never silently dropped
 /// from a partial recall, Config off excludes it like the rest).
 pub fn param_scope_group(id: &str) -> &'static str {
     if id == "fader" || id == "pan" || id == "balance" {
@@ -404,30 +404,15 @@ pub fn param_scope_group(id: &str) -> &'static str {
     if id == "link" || id == "color" || id == "name" {
         return "config";
     }
-    if id.starts_with("eq_") || id.starts_with("hpf_") || id == "eq_on" || id == "hpf_on" {
+    // Bands are numbered, e.g. eq1_gain.
+    let band = |rest: &str| rest.starts_with(|c: char| c == '_' || c.is_ascii_digit());
+    if id.strip_prefix("eq").is_some_and(band) || id.starts_with("hpf_") {
         return "eq";
     }
     if id.starts_with("gate_") || id.starts_with("comp_") || id.starts_with("dyn_") {
         return "dyn";
     }
-    if let Some(n) = send_slot_number(id) {
-        return if n <= 6 { "sends_bus" } else { "sends_fx" };
-    }
     "config"
-}
-
-/// Numeric send slot behind `auxN_*` / `fxN_*` / `sendN_*` ids (`None`
-/// when the id is not a send leaf).
-pub(super) fn send_slot_number(id: &str) -> Option<u8> {
-    let rest = id
-        .strip_prefix("aux")
-        .or_else(|| id.strip_prefix("fx"))
-        .or_else(|| id.strip_prefix("send"))?;
-    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
-    if digits.is_empty() || !rest[digits.len()..].starts_with('_') {
-        return None;
-    }
-    digits.parse::<u8>().ok()
 }
 
 /// One FX slot's contribution to a [`StoredScene`].
@@ -482,6 +467,14 @@ pub(super) fn strip_is_kind(
 
 pub(super) type ReadFailures = HashMap<(String, u16, String), (u8, Instant)>;
 
+/// Output relationships, resettable FX targets and factory FX presets, as last
+/// sent beside the destination controls.
+pub(super) type DestinationExtras = (
+    Vec<openfader_core::output_relationships::OutputRelationship>,
+    Vec<String>,
+    Vec<openfader_core::fx::FxFactoryPreset>,
+);
+
 /// Receive ordering and snapshot publication share one short, non-async lock.
 pub(super) struct SyncState {
     pub(super) epoch: Instant,
@@ -492,7 +485,7 @@ pub(super) struct SyncState {
     pub(super) destination_controls: Vec<openfader_core::destinations::DestinationControl>,
     pub(super) destination_sample: Option<Instant>,
     pub(super) destination_refresh: bool,
-    pub(super) destination_extras: Option<serde_json::Value>,
+    pub(super) destination_extras: Option<DestinationExtras>,
 }
 impl Default for SyncState {
     fn default() -> Self {

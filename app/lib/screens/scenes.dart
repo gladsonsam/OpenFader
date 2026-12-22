@@ -297,8 +297,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         Expanded(
             child: shows.isEmpty
                 ? Text('No shows',
-                    style: AppDesign.type(14,
-                        color: ConsolePalette.of(context).mutedText))
+                    style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))
                 : Builder(
                     builder: (anchor) => Semantics(
                       button: choose,
@@ -319,15 +318,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                               if (choose) const Icon(Icons.expand_more, size: 18),
                             ])))))),
         if (widget.onOpenSceneFile != null)
-          IconButton(
-              tooltip: 'Open scene or preset',
-              onPressed: store.busy ? null : widget.onOpenSceneFile,
-              icon: const Icon(Icons.folder_open_outlined, size: 21)),
+          ConsoleIconButton(label: 'Open scene or preset', onPressed: store.busy ? null : widget.onOpenSceneFile, child: const Icon(Icons.folder_open_outlined, size: 21)),
         if (store.showLibraryActions)
-          IconButton(
-              tooltip: store.show == null ? 'New show' : 'Capture scene',
-              onPressed: _ready ? () => _capture() : null,
-              icon: const Icon(Icons.add)),
+          ConsoleIconButton(label: store.show == null ? 'New show' : 'Capture scene', onPressed: _ready ? () => _capture() : null, child: const Icon(Icons.add)),
       ]),
     );
   }
@@ -359,12 +352,10 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   label: 'Save snapshot')))
         else if (entries.isEmpty)
           Expanded(child: Text('No local snapshots',
-              style: AppDesign.type(14, color: ConsolePalette.of(context).mutedText))),
+              style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))),
         if (store.showLibraryActions && entries.isNotEmpty)
           Builder(
-              builder: (anchor) => IconButton(
-                  tooltip: 'Manage snapshots',
-                  onPressed: !_ready
+              builder: (anchor) => ConsoleIconButton(label: 'Manage snapshots', onPressed: !_ready
                       ? null
                       : () async {
                           final captured = store.actionContext;
@@ -382,13 +373,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                               store.validateActionContext(captured)) {
                             await _clear();
                           }
-                        },
-                  icon: const Icon(Icons.more_horiz))),
+                        }, child: const Icon(Icons.more_horiz))),
         if (store.showLibraryActions && !compact)
-          IconButton(
-              tooltip: 'Save snapshot',
-              onPressed: _ready ? save : null,
-              icon: const Icon(Icons.add)),
+          ConsoleIconButton(label: 'Save snapshot', onPressed: _ready ? save : null, child: const Icon(Icons.add)),
       ]),
     );
   }
@@ -413,7 +400,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
 
   Widget _libraries(BuildContext context) => LayoutBuilder(
       builder: (context, box) {
-        if (box.maxWidth >= 700) {
+        if (box.maxWidth >= AppDesign.phoneBreakpoint) {
           return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Expanded(child: _shows(context, compact: false)),
             const SizedBox(width: AppDesign.spaceLg),
@@ -428,18 +415,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           return Expanded(
               child: Semantics(
                   selected: selected,
-                  child: TextButton(
-                      onPressed: () => setState(() => _localTab = local),
-                      style: TextButton.styleFrom(
-                          minimumSize: const Size(0, AppDesign.touchTarget),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          shape: const RoundedRectangleBorder(
-                              borderRadius: AppDesign.radius),
-                          backgroundColor: selected ? palette.selected : null,
-                          foregroundColor:
-                              selected ? palette.accent : palette.mutedText),
-                      child: FittedBox(
-                          fit: BoxFit.scaleDown, child: Text(label)))));
+                  child: ConsoleButton(
+                      label: label,
+                      variant: ConsoleButtonVariant.quiet,
+                      selected: selected,
+                      padding: ConsoleButtonPadding.tight,
+                      onPressed: () => setState(() => _localTab = local))));
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           DecoratedBox(
@@ -471,14 +452,14 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             padding: const EdgeInsets.only(top: AppDesign.spaceSm),
             child: Semantics(
                 liveRegion: true, child: Text(status,
-                    style: AppDesign.type(14, color: p.textSecondary)))),
+                    style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: p.textSecondary)))),
       if (store.busy && store.recallNotice?.pending != true)
         const LinearProgressIndicator(minHeight: 2),
       if (!store.busy && (!store.online || status == null) && description != null)
         Padding(
             padding: const EdgeInsets.only(top: AppDesign.spaceSm),
             child: Text(description,
-                style: AppDesign.type(13, color: p.mutedText))),
+                style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: p.mutedText))),
     ]);
   }
 
@@ -554,10 +535,7 @@ class SceneRecallBar extends StatelessWidget {
                       icon: Icons.stop,
                       label: 'Stop recall')
                 else
-                  IconButton(
-                      tooltip: 'Dismiss recall result',
-                      onPressed: store.dismissRecallNotice,
-                      icon: const Icon(Icons.close)),
+                  ConsoleIconButton(label: 'Dismiss recall result', onPressed: store.dismissRecallNotice, child: const Icon(Icons.close)),
               ]),
               if (notice.pending) const LinearProgressIndicator(minHeight: 2),
             ]));
