@@ -136,7 +136,7 @@ impl XAirDriver {
             "read_only_refresh":true, "save_unnamed_as":true,
             "unnamed_warning":"This slot may already contain a snapshot.",
             "refresh_description":"Read names and recall scopes for slots 1–63. Slot 64 is skipped because Mixing Station may use it for bus password protection.",
-            "limitations":"An empty name does not prove a slot is empty. Slot 64 requires a separate review. Saves and recalls are sent once and their audio or full contents are not independently verified. Refresh after changes."
+            "limitations":"A slot without a name can still hold a snapshot. After a save or recall, check the result on the mixer."
         });
         if names.is_some() && cache.last_slot == Some(RESERVED_SLOT) {
             inventory["operations"]
