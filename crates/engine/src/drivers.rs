@@ -943,6 +943,16 @@ pub trait DynDriver: Send + Sync {
         Ok(true)
     }
 
+    /// A saved setting that has no effect beside the others saved with it.
+    /// Recall leaves it alone.
+    fn scene_param_inert(
+        &self,
+        _params: &std::collections::HashMap<String, serde_json::Value>,
+        _param: &str,
+    ) -> bool {
+        false
+    }
+
     /// Fresh capture override for shared/dynamically read-only hardware fields.
     /// None keeps the existing cache/display capture path. An error omits the
     /// value rather than turning unavailable hardware state into a recall write.
@@ -3598,7 +3608,21 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             && matches!(param, "trim" | openfader_proto_xair::input::RETURN_TRIM_ID) {
             return true;
         }
+        // FX sends have no subgroup. The desk answers, but there is nothing to restore.
+        if self.known_model() && matches!(param, "send7_grpon" | "send8_grpon" | "send9_grpon" | "send10_grpon") {
+            return true;
+        }
         matches!(param, "automix_on" | "source" | "xair:automix_gain" | "xair:preamp_state" | "xair:input_stage" | "usbreturn")
+    }
+    fn scene_param_inert(&self, params: &std::collections::HashMap<String, serde_json::Value>, param: &str) -> bool {
+        if self.send_pan_inert(param) {
+            return true;
+        }
+        // The subgroup switch works only while the send tap is Sub Group.
+        param.strip_suffix("_grpon").is_some_and(|send| {
+            params.get(&format!("{send}_tap")).and_then(serde_json::Value::as_f64)
+                != Some(f64::from(openfader_proto_xair::mix::TAP_MAX))
+        })
     }
     fn send_mode_control(&self, slot: u16) -> Option<(&'static str, i32, Option<&'static str>)> {
         self.fx_send_master_key(slot).map(|_| ("insert_mode", 0, Some("insert_sel")))

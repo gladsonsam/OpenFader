@@ -235,6 +235,17 @@ impl XAirDriver {
         }
     }
 
+    /// A send pan has no effect while its two buses are confirmed unlinked.
+    pub fn send_pan_inert(&self, field: &str) -> bool {
+        let Ok((slot, "pan")) = generic_send(field) else {
+            return false;
+        };
+        slot <= mix::AUX_SENDS
+            && self.bus_link_cache.lock().unwrap()[usize::from((slot - 1) / 2)]
+                .1
+                .is_some_and(|(at, linked)| at.elapsed() <= Duration::from_secs(5) && !linked)
+    }
+
     fn send_scope(&self, strip: StripId, field: &str) -> Result<Scope> {
         let (slot, leaf) = generic_send(field)?;
         let linked = if strip.0 < addrs::INPUT_CHANNELS && leaf != "pan" {
