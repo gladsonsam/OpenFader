@@ -9,6 +9,7 @@ import '../core/access_limits.dart';
 import '../core/destination_controls.dart';
 import '../core/talkback_gesture.dart';
 import '../core/mixer_name.dart';
+import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
@@ -105,6 +106,8 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   @override
   StoredLanStore get storedLan => app;
   @override
+  SetupActionStore get setup => app;
+  @override
   MixerNameStore get mixerName => app;
   @override
   List<DestinationControlVm> get mixerSetupControls =>
@@ -119,6 +122,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
           row.surface == 'link_policy' ||
           row.surface == 'usb_interface' ||
           row.surface == 'safe_levels' ||
+          row.surface == 'autosave' ||
           row.surface == 'clock_rate' ||
           row.surface == 'midi_setup' ||
           row.surface == 'mute_behavior'));
@@ -305,6 +309,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         'keepAwake': prefs.keepAwake,
         'meterRate': prefs.meterRate,
         'peakHold': prefs.peakHold,
+        'spectrumPeakHold': prefs.spectrumPeakHold,
         'holdClips': prefs.holdClips,
         'largeTargets': prefs.largeTargets,
         'autoBackup': prefs.autoBackup,

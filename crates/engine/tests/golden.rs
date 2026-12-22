@@ -120,6 +120,7 @@ fn examples() -> Vec<(String, Value)> {
                 factory_processor_presets: Vec::new(),
                 guarded_processor_targets: None,
                 input_link_preview: false,
+                setup_actions: Vec::new(),
                 input_processor_guard: false,
                 channel_processing_guard: false,
                 stereo_pairs: Vec::new(),

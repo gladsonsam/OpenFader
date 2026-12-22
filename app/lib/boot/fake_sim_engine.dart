@@ -496,6 +496,17 @@ class FakeSimEngine implements EngineApi {
           'message': 'Pair review unavailable.',
         }));
         return;
+      case 'setup_action':
+        _mailbox.add(jsonEncode({
+          'type': 'setup_action_result',
+          for (final key in const [
+            'request_id', 'driver', 'epoch', 'action', 'operation',
+          ])
+            key: c[key],
+          'status': 'refused',
+          'message': 'Setup action unavailable.',
+        }));
+        return;
       case 'route_step':
         _mailbox.add(jsonEncode({
           'type': 'route_step_result',
