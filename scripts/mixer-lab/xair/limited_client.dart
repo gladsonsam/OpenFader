@@ -17,7 +17,11 @@ extension LimitedClient on XairProbe {
     // The host makes its own certificate, and the lab has only loopback.
     final http = HttpClient()
       ..badCertificateCallback = (_, host, _) => host == '127.0.0.1';
-    Future<Map> post(Uri target, [Map body = const {}]) async {
+    Future<Map> post(
+      Uri target, [
+      Map body = const {},
+      bool accepted = true,
+    ]) async {
       final request = await http.postUrl(target);
       request.headers
         ..set(HttpHeaders.authorizationHeader, 'Bearer $token')
@@ -25,7 +29,10 @@ extension LimitedClient on XairProbe {
       request.write(jsonEncode(body));
       final response = await request.close();
       final reply = jsonDecode(await utf8.decodeStream(response)) as Map;
-      require(response.statusCode == 200, '${target.path} failed: $reply');
+      require(
+        (response.statusCode == 200) == accepted,
+        '${target.path} failed: $reply',
+      );
       return reply;
     }
 
@@ -60,7 +67,15 @@ extension LimitedClient on XairProbe {
         jsonDecode(await utf8.decodeStream(await request.close())) as Map;
     final access = view['access'] as Map,
         catalogue = access['catalogue'] as Map;
-    await admin('access', {
+    final offered = [
+      for (final target in catalogue['targets'] as List)
+        if ((target as Map)['kind'] == 'in') target['key'],
+    ];
+    require(
+      offered.length == console.inputs,
+      'Inputs offered for access: $offered',
+    );
+    Map grant(List<String> strips) => {
       'revision': access['revision'],
       'scope': 'client',
       'client_id': paired['client_id'],
@@ -70,7 +85,16 @@ extension LimitedClient on XairProbe {
       'strips': strips,
       'main_faders': ?mainFaders,
       'protect_new': true,
-    });
+    };
+    if (console.inputs < 16) {
+      // A channel without a connector cannot be granted either.
+      await post(
+        uri.replace(scheme: 'http', path: '/api/remote/v1/access'),
+        grant([...strips, stripKey('ch', console.inputs + 1)]),
+        false,
+      );
+    }
+    await admin('access', grant(strips));
     // A read-only client reports the same role, without strips.
     await until(
       () =>

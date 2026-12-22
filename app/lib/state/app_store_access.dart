@@ -4,6 +4,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   String _processingTargetForAccessBus(String id);
   bool accessFamilyAllowed(AccessFamily family);
   bool accessTargetAllowed(String target);
+  bool _mixViewAllowed(String id);
   bool? reviewedInputAllowed(Map? route);
   (String, String?)? _sendDestination(int slot);
   bool _accessParamAllowed(int ch, String field, {Map? command});
@@ -128,6 +129,24 @@ mixin _AppStoreAccess on _AppStoreContext {
       }
     }
     return true;
+  }
+
+  /// Whether a mix can be shown on the faders. A client limited to some strips
+  /// can view Main to move or mute them there. Its master stays locked.
+  @override
+  bool _mixViewAllowed(String id) {
+    final target = _processingTargetForAccessBus(id);
+    if (accessTargetAllowed(target)) return true;
+    final policy = engine.clientPolicy;
+    return id == 'main' &&
+        policy != null &&
+        !_targetMembers(target).any(_targetBlocked) &&
+        engine.strips.any(
+          (s) =>
+              engine.hasConnector(s.ch) &&
+              _directEditAllowed(s.ch) &&
+              (policy.allowMainFaders || _accessParamAllowed(s.ch, 'mute')),
+        );
   }
 
   @override

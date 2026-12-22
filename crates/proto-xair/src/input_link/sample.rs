@@ -1,6 +1,7 @@
 //! Channel containers are the source of the reviewed values. Flatten
 //! them in wire order to also catch individual leaf edits during review.
 use super::*;
+use crate::models::ModelFacts;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Default, PartialEq)]
@@ -208,6 +209,7 @@ pub(super) async fn capture(
     members: [StripId; 2],
     address: &str,
     linking: bool,
+    model: &ModelFacts,
 ) -> Result<Sample> {
     let mut sample = Sample::default();
     let mut rows = vec![
@@ -233,10 +235,12 @@ pub(super) async fn capture(
             "Unknown input patch"
         );
         if source >= 16 {
-            ensure!(!linking, "Select two mic inputs before linking");
+            ensure!(!linking, "Select two mic or line inputs before linking");
             continue;
         }
-        if !heads.contains(&source) {
+        // The mixer also stores a gain and 48 V for sources without a preamp.
+        // They change nothing there and are not part of the review.
+        if model.has_mic_preamp(source) && !heads.contains(&source) {
             heads.push(source);
         }
     }

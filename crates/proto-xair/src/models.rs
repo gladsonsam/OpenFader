@@ -126,6 +126,12 @@ impl ModelFacts {
         self.usb_audio()
     }
 
+    /// A mic preamp with remote gain and phantom power feeds this analog
+    /// source. Line inputs and the stereo source have none.
+    pub(crate) fn has_mic_preamp(&self, source: i32) -> bool {
+        (0..i32::from(self.mic_preamps)).contains(&source)
+    }
+
     /// USB return sources, USB trim and the USB interface mode exist.
     pub fn usb_audio(&self) -> bool {
         self.usb == UsbPort::Interface

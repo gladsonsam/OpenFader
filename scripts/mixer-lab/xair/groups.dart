@@ -9,6 +9,7 @@ extension XairGroups on XairProbe {
   Future<void> groupsPass() async {
     await check('First full read finishes', loaded);
     await _channelLinks();
+    await _linkPreamps();
     await _linkPolicies();
     await _policyOff();
     await _busLinks();
@@ -114,6 +115,74 @@ extension XairGroups on XairProbe {
       await settles(path, 0);
       await refuses(path, Cmds.param(strip('ch', 1), 'link', true));
     });
+  }
+
+  /// Only mic preamps have a gain and 48 V to compare. The mixer still stores
+  /// both for line inputs.
+  Future<void> _linkPreamps() async {
+    Future<void> set(String path, Object wire) async {
+      await remember(path);
+      await native.write(path, wire);
+      await settles(path, wire);
+    }
+
+    Future<Map<String, dynamic>> preview() => review(
+      'input_link',
+      'input_link_result',
+      {'key': 'ch/05', 'linked': true, 'operation': 'preview'},
+    );
+    void refused(Map<String, dynamic> reply, String reason) => require(
+      reply['status'] == 'refused' && '$reply'.contains(reason),
+      'Expected "$reason": $reply',
+    );
+    void showsNoGain(Map<String, dynamic> reply) => require(
+      reply['status'] == 'preview' &&
+          !'$reply'.contains(RegExp(r'Mic \d+ gain')),
+      'Pair without a second mic: $reply',
+    );
+    // Channels 5 and 6 on their own inputs, with different gain and 48 V.
+    Future<void> prepare(int left, int right) async {
+      await _rememberChannels(5);
+      await set('/ch/05/config/insrc', left);
+      await set('/ch/06/config/insrc', right);
+      for (final (source, gain, phantom) in [
+        (left, 0.25, 1),
+        (right, 0.5, 0),
+      ]) {
+        final head = '/headamp/${'${source + 1}'.padLeft(2, '0')}';
+        await set('$head/gain', gain);
+        await set('$head/phantom', phantom);
+      }
+    }
+
+    final lines = console.micPreamps < 6;
+    await check('Preamps of a new pair are compared only for mics', () async {
+      await prepare(4, 5);
+      if (!lines) return refused(await preview(), '48 V differs');
+      showsNoGain(await preview());
+      await linkChannels(5, true);
+      // Linking Preamp again checks the same pair.
+      await _policy('preamp', false);
+      await _policy('preamp', true);
+      await linkChannels(5, false);
+    });
+    await check(
+      'A mic and a line input link without a mic gain change',
+      () async {
+        if (!lines) throw Blocked('Every input on this model has a mic preamp');
+        await prepare(4, 1);
+        refused(await preview(), 'Mic gain could change');
+        await prepare(1, 5);
+        final mic = await native.read('/headamp/02/gain');
+        showsNoGain(await preview());
+        await linkChannels(5, true);
+        await settles('/headamp/02/gain', mic);
+        await linkChannels(5, false);
+        for (final (n, source) in [(5, 4), (6, 5)]) {
+          await set('/ch/0$n/config/insrc', source);
+        }
+      },
+    );
   }
 
   Future<void> _linkPolicies() async {
