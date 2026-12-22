@@ -508,73 +508,78 @@ class StartFrame extends StatelessWidget {
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     // A phone on its side has room for the card or the brand, not both.
     final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
-    return Stack(
-      children: [
-        Column(
-          children: [
-            Expanded(
-              child: LayoutBuilder(
-                builder: (context, box) {
-                  final content = Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (!short) ...[
-                        _Brand(wide: wide),
-                        SizedBox(height: wide ? 56 : 36),
+    final footerHeight = short
+        ? AppDesign.touchTarget
+        : wide
+        ? 112.0
+        : 100.0;
+    return LayoutBuilder(
+      builder: (context, window) => Stack(
+        children: [
+          Column(
+            children: [
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final content = Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!short) ...[
+                          _Brand(wide: wide),
+                          SizedBox(height: wide ? 56 : 36),
+                        ],
+                        ...children,
                       ],
-                      ...children,
-                    ],
-                  );
-                  if (short) {
-                    return Center(
-                      child: ConsoleMoreBelow(
-                        surface: ConsolePalette.of(context).background,
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(AppDesign.spaceSm),
-                          child: content,
+                    );
+                    if (short) {
+                      return Center(
+                        child: ConsoleMoreBelow(
+                          surface: ConsolePalette.of(context).background,
+                          child: SingleChildScrollView(
+                            padding: const EdgeInsets.all(AppDesign.spaceSm),
+                            child: content,
+                          ),
                         ),
+                      );
+                    }
+                    // The place of the brand depends on the window alone, not
+                    // on how much is under it.
+                    final room =
+                        box.maxHeight - (wide ? _wideContent : _content);
+                    return Align(
+                      alignment: Alignment.topCenter,
+                      child: SingleChildScrollView(
+                        padding: EdgeInsets.fromLTRB(
+                          wide ? 32 : 24,
+                          math.max(wide ? 60 : 72, room / 2),
+                          wide ? 32 : 24,
+                          wide ? 40 : 20,
+                        ),
+                        child: content,
                       ),
                     );
-                  }
-                  // The place of the brand depends on the window alone, not
-                  // on how much is under it.
-                  final room = box.maxHeight - (wide ? _wideContent : _content);
-                  return Align(
-                    alignment: Alignment.topCenter,
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.fromLTRB(
-                        wide ? 32 : 24,
-                        math.max(wide ? 60 : 72, room / 2),
-                        wide ? 32 : 24,
-                        wide ? 40 : 20,
-                      ),
-                      child: content,
-                    ),
-                  );
-                },
+                  },
+                ),
               ),
-            ),
-            SizedBox(
-              height: short
-                  ? AppDesign.touchTarget
-                  : wide
-                  ? 112
-                  : 100,
-              child: Center(child: footer),
-            ),
-          ],
-        ),
-        Positioned(
-          top: wide ? 32 : 18,
-          right: wide ? 40 : 18,
-          child: Flex(
-            direction: short ? Axis.vertical : Axis.horizontal,
-            mainAxisSize: MainAxisSize.min,
-            spacing: wide ? 12 : 6,
-            children: corner,
+              SizedBox(
+                // A window can be lower than this while it opens or is resized.
+                height: math.min(footerHeight, window.maxHeight),
+                child: Center(child: footer),
+              ),
+            ],
           ),
-        ),
-      ],
+          Positioned(
+            top: wide ? 32 : 18,
+            right: wide ? 40 : 18,
+            child: Flex(
+              direction: short ? Axis.vertical : Axis.horizontal,
+              mainAxisSize: MainAxisSize.min,
+              spacing: wide ? 12 : 6,
+              children: corner,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

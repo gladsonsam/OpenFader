@@ -210,8 +210,7 @@ class _MixerStripState extends State<MixerStrip> {
       final paired =
           short &&
           visible.contains(StripElement.mute) &&
-          visible.contains(StripElement.solo) &&
-          box.maxWidth >= AppDesign.touchTarget * 2 - AppDesign.spaceSm;
+          visible.contains(StripElement.solo);
       if (paired) heights[StripElement.solo] = 0;
       var minimumFaderHeight = math.max(
         200.0,
@@ -326,7 +325,8 @@ class _MixerStripState extends State<MixerStrip> {
           (visible.contains(StripElement.mute) ? extraToggleHeight : 0) +
           (visible.contains(StripElement.solo) ? extraToggleHeight : 0);
       final roomy =
-          box.maxWidth >= AppDesign.touchTarget * 2 &&
+          // A width may not move the rows of a short strip.
+          (short || box.maxWidth >= AppDesign.touchTarget * 2) &&
           !faderNeedsSpace(extraHeight);
       final largerIdentity =
           roomy &&
@@ -519,9 +519,18 @@ class _MixerStripState extends State<MixerStrip> {
               ch.channel == null &&
               !(ch.master && controller.store.showMasterSolo);
           final half = row.width / 2;
-          positions[element] = alone ? row : Rect.fromLTWH(0, y, half, height);
+          // Each half has an inset of its own; one gap between them is enough.
+          const lap = AppDesign.spaceXs / 2;
+          positions[element] = alone
+              ? row
+              : Rect.fromLTWH(0, y, half + lap, height);
           if (!alone) {
-            positions[StripElement.solo] = Rect.fromLTWH(half, y, half, height);
+            positions[StripElement.solo] = Rect.fromLTWH(
+              half - lap,
+              y,
+              half + lap,
+              height,
+            );
           }
         } else {
           positions[element] = row;
