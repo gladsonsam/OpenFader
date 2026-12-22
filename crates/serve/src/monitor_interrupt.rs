@@ -12,11 +12,21 @@ const MAX_WAITING: usize = 32;
 const MAX_QUEUED: usize = 256;
 const MAX_BYTES: usize = 256 * 1024;
 
+/// Why nothing more comes in. The sender of this ends with the inbox.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Gone {
+    Not,
+    /// The client said goodbye. What it sent before still runs.
+    Closed,
+    Lost,
+}
+
 pub(super) struct Inbox {
     rx: SplitStream<WebSocket>,
     waiting: VecDeque<Waiting>,
     /// When the frame that was handed out last came in.
     received: Instant,
+    gone: tokio::sync::watch::Sender<Gone>,
 }
 
 struct Waiting {
@@ -89,13 +99,25 @@ impl Inbox {
             rx,
             waiting: VecDeque::new(),
             received: Instant::now(),
+            gone: tokio::sync::watch::Sender::new(Gone::Not),
         }
+    }
+
+    pub(super) fn gone(&self) -> tokio::sync::watch::Receiver<Gone> {
+        self.gone.subscribe()
+    }
+
+    fn open(&self) -> bool {
+        *self.gone.borrow() == Gone::Not
     }
 
     pub(super) async fn next(&mut self) -> Option<Result<Message, axum::Error>> {
         if let Some(frame) = self.waiting.pop_front() {
             self.received = frame.received;
             return Some(Ok(Message::Text(frame.text)));
+        }
+        if !self.open() {
+            return None;
         }
         let frame = self.rx.next().await;
         self.received = Instant::now();
@@ -135,17 +157,18 @@ impl Inbox {
         writer: &str,
         text: &str,
         work: impl std::future::Future<Output = ()>,
-    ) -> bool {
+    ) {
         tokio::pin!(work);
         // Read only once a move waits, not for every fader command.
         let mut active = None;
         loop {
+            let open = self.open();
             let full = self.waiting.len() >= MAX_QUEUED
                 || self.waiting.iter().map(|frame| frame.text.len()).sum::<usize>() >= MAX_BYTES;
             tokio::select! {
                 biased;
-                () = &mut work => return true,
-                frame = self.rx.next(), if !full => match frame {
+                () = &mut work => return,
+                frame = self.rx.next(), if open && !full => match frame {
                     Some(Ok(Message::Text(newer))) => {
                         let Some(control) = self.keep(newer) else {
                             continue;
@@ -157,9 +180,11 @@ impl Inbox {
                             engine.note_newer_move(writer, control);
                         }
                     }
-                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
-                        work.await;
-                        return false;
+                    Some(Ok(Message::Close(_))) => {
+                        self.gone.send_replace(Gone::Closed);
+                    }
+                    Some(Err(_)) | None => {
+                        self.gone.send_replace(Gone::Lost);
                     }
                     Some(Ok(_)) => {}
                 },
@@ -170,15 +195,16 @@ impl Inbox {
     pub(super) async fn dispatch(&mut self, engine: &Engine, writer: &str, text: &str) -> bool {
         let work = engine.handle_json_made(writer, text, self.received);
         let Some(active) = monitor_write(text) else {
-            return self.run(engine, writer, text, work).await;
+            self.run(engine, writer, text, work).await;
+            return true;
         };
         tokio::pin!(work);
         let mut bytes = self.waiting.iter().map(|frame| frame.text.len()).sum::<usize>();
         // This operation and its stop may both have queued behind a write.
         let mut stop = self.waiting.iter().position(|frame| stops(&active, &frame.text));
-        let mut connected = true;
+        let mut connected = self.open();
         let mut remaining = MAX_WAITING.saturating_sub(self.waiting.len());
-        while stop.is_none() && remaining > 0 && bytes < MAX_BYTES {
+        while connected && stop.is_none() && remaining > 0 && bytes < MAX_BYTES {
             remaining -= 1;
             tokio::select! {
                 biased;
@@ -195,6 +221,7 @@ impl Inbox {
                         });
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                        self.gone.send_replace(Gone::Lost);
                         connected = false;
                         break;
                     }
