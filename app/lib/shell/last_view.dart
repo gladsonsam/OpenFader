@@ -66,9 +66,10 @@ class LastViewRecorder {
 
   final _frames = <String, Map<String, dynamic>>{};
 
-  /// The view when the connection was lost.
-  String? lost;
-  bool _complete = false;
+  /// The view when the connection was lost. Only a mixer that was read to the
+  /// end is worth keeping for the next start.
+  ({String view, bool complete})? lost;
+  bool _levels = false, _complete = false;
 
   void dispose() => app.onFrame = null;
 
@@ -76,15 +77,18 @@ class LastViewRecorder {
     final type = e['type'];
     if (type is! String) return;
     if (type == 'load_progress') {
-      if (e['stage'] == 'done') _complete = true;
+      final at = LoadProgress.read(e);
+      _levels = _levels || at.levelsReady;
+      _complete = _complete || at.finished;
       return;
     }
     final link = _frames['link'];
     if (type == 'link' && e['state'] != 'connected' && link != null ||
         type == 'sync_epoch' && e['epoch'] != _frames['sync_epoch']?['epoch']) {
       // The engine drops its values on this frame.
-      lost = capture() ?? lost;
-      _complete = false;
+      final view = _levels ? _capture() : null;
+      if (view != null) lost = (view: view, complete: _complete);
+      _levels = _complete = false;
       if (type == 'sync_epoch') _frames.clear();
       if (type == 'link') _frames.remove('link');
     }
@@ -98,10 +102,12 @@ class LastViewRecorder {
   }
 
   /// Null until the whole mixer has been read.
-  String? capture() {
+  String? capture() => _complete ? _capture() : null;
+
+  String? _capture() {
     final engine = app.engine;
     final link = _frames['link'], caps = _frames['caps'];
-    if (!_complete || link == null || caps == null || engine.driver == 'sim' ||
+    if (link == null || caps == null || engine.driver == 'sim' ||
         engine.linkIp.isEmpty || engine.params.isEmpty) {
       return null;
     }
@@ -131,8 +137,9 @@ class LastViewRecorder {
         ],
       };
     }
-    // The state names the driver, which starts a new session.
-    const first = ['sync_epoch', 'state', 'link', 'info', 'caps'];
+    // The state or the caps name the driver, which starts a new session. A
+    // mixer that was not read to the end has no state yet.
+    const first = ['sync_epoch', 'state', 'caps', 'link', 'info'];
     return [
       jsonEncode({
         'version': _version,
