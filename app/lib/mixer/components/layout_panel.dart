@@ -129,10 +129,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
         ConsoleIconButton(
           label: label,
           onPressed: can && !_saving ? action : null,
-          child: Icon(
-            icon,
-            color: can ? null : palette.mutedText.withValues(alpha: .4),
-          ),
+          child: Icon(icon),
         );
     final undo = step('Undo', Icons.undo, edit.canUndo, edit.undo);
     final redo = step('Redo', Icons.redo, edit.canRedo, edit.redo);
@@ -799,10 +796,7 @@ Widget _action(String label, IconData icon, VoidCallback? onTap) =>
     ConsoleIconButton(
       label: label,
       onPressed: onTap,
-      child: Opacity(
-        opacity: onTap == null ? .3 : 1,
-        child: Icon(icon, size: AppDesign.iconSize),
-      ),
+      child: Icon(icon, size: AppDesign.iconSize),
     );
 
 const _gap = SizedBox(height: AppDesign.spaceMd);

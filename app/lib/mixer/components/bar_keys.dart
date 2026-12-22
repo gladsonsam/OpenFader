@@ -197,7 +197,8 @@ class BarKey extends StatelessWidget {
       );
     }
     final icon = Opacity(
-      opacity: reason == null ? 1 : .4,
+      // The key itself dims when it cannot be tapped at all.
+      opacity: reason == null || tap == null ? 1 : .4,
       child: BarItemIcon(item, color: soloed ? p.solo : null),
     );
     final key = ConsoleIconButton(

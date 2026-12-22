@@ -173,10 +173,7 @@ class StripEditOverlay extends StatelessWidget {
                   ConsoleIconButton(
                     label: label,
                     onPressed: onTap,
-                    child: Opacity(
-                      opacity: onTap == null ? .3 : 1,
-                      child: Icon(icon),
-                    ),
+                    child: Icon(icon),
                   );
               return Padding(
                 padding: const EdgeInsets.all(AppDesign.spaceXs),
@@ -268,10 +265,7 @@ class StripEditOverlay extends StatelessWidget {
                           Navigator.pop(context);
                           action();
                         },
-                  child: Opacity(
-                    opacity: action == null ? .3 : 1,
-                    child: Icon(icon),
-                  ),
+                  child: Icon(icon),
                 );
             return Padding(
               padding: const EdgeInsets.all(AppDesign.spaceXs),
