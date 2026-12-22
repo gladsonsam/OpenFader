@@ -424,17 +424,23 @@ impl XAirDriver {
             );
             Ok(())
         };
+        let addresses: Vec<_> = inventory
+            .iter()
+            .flat_map(|t| [t.src.clone(), t.tap.clone().unwrap()])
+            .collect();
         let mut captured = Vec::with_capacity(inventory.len());
         let mut receipts = Vec::with_capacity(inventory.len());
         for pass in 0..2 {
-            for (index, t) in inventory.iter().enumerate() {
-                check()?;
-                let (source_at, source) = session
-                    .query_received_timeout(&t.src, Duration::from_millis(350))
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!("Output tap capture incomplete: {} source: {e}", t.id)
-                    })?;
+            check()?;
+            let replies = session
+                .query_all(&addresses, Duration::from_millis(350))
+                .await
+                .map_err(|e| anyhow::anyhow!("Output tap capture incomplete: {e}"))?;
+            check()?;
+            for ((index, t), reply) in inventory.iter().enumerate().zip(replies.chunks(2)) {
+                let [(source_at, source), (tap_at, tap)] = reply else {
+                    anyhow::bail!("Output tap capture incomplete: {}", t.id);
+                };
                 let [OscType::Int(raw_source)] = source.args.as_slice() else {
                     anyhow::bail!("Output tap capture invalid source: {}", t.id);
                 };
@@ -443,16 +449,9 @@ impl XAirDriver {
                     "Output tap source not advertised: {}",
                     t.id
                 );
-                let (tap_at, tap) = session
-                    .query_received_timeout(t.tap.as_ref().unwrap(), Duration::from_millis(350))
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!("Output tap capture incomplete: {} tap: {e}", t.id)
-                    })?;
                 let [OscType::Int(raw_tap @ 0..=10)] = tap.args.as_slice() else {
                     anyhow::bail!("Output tap capture invalid tap: {}", t.id);
                 };
-                check()?;
                 let values = (*raw_source, *raw_tap);
                 if pass == 0 {
                     captured.push(values);
@@ -462,7 +461,7 @@ impl XAirDriver {
                         "Output routing changed during tap capture: {}",
                         t.id
                     );
-                    receipts.push((source_at, tap_at));
+                    receipts.push((*source_at, *tap_at));
                 }
             }
         }
@@ -745,10 +744,34 @@ impl XAirDriver {
             .filter(|(group, _)| self.model_facts().is_some_and(|m| source_fitted(m, group)))
             .and_then(|_| encode(t.groups, source))
             .ok_or_else(|| anyhow::anyhow!("Output source is not advertised"))?;
+        if expected.source == source {
+            return self.confirm_output(t, value, expected, check).await;
+        }
         self.write_output(t, false, value, expected, check)
             .await
             .map(|_| ())
     }
+    /// Nothing to write. Unlike a write this needs no lane, so a scene can
+    /// confirm all its unchanged outputs together.
+    async fn confirm_output(
+        &self,
+        t: &Target,
+        source: i32,
+        expected: &RouteState,
+        check: &(dyn Fn() -> bool + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let current =
+            || Ok::<_, anyhow::Error>(check() && self.output_route(&t.id)? == *expected);
+        anyhow::ensure!(current()?, "Output route changed");
+        let session = self.live_session().await?;
+        let read = t.read(&session).await?;
+        anyhow::ensure!(
+            read.source == Some(source) && current()?,
+            "Output source or tap changed"
+        );
+        Ok(())
+    }
+
     pub(super) async fn set_routing_tap(
         &self,
         id: &str,

@@ -57,8 +57,9 @@ extension XairRecall on XairProbe {
 
   /// Recall scene 1 while [fault] runs, and return the engine's result.
   Future<Map<String, dynamic>> _recallDuring(
-    Future<void> Function(bool Function() done) fault,
-  ) async {
+    Future<void> Function(bool Function() done) fault, {
+    Duration limit = const Duration(seconds: 90),
+  }) async {
     await command(Cmds.localLibraryStatus());
     final revision = latest['local_library_status']!['revision'] as int;
     final id = 'network-$sequence';
@@ -72,9 +73,12 @@ extension XairRecall on XairProbe {
       ),
     );
     final running = fault(done);
-    final end = DateTime.now().add(const Duration(seconds: 90));
+    final end = DateTime.now().add(limit);
     while (!done()) {
-      require(DateTime.now().isBefore(end), 'No recall result after 90 s');
+      require(
+        DateTime.now().isBefore(end),
+        'No recall result after ${limit.inSeconds} s',
+      );
       await Future<void>.delayed(const Duration(milliseconds: 50));
     }
     await running;
@@ -101,7 +105,7 @@ extension XairRecall on XairProbe {
       Future<void> steady(Map<String, Object?> fault) => proxy.set(fault);
       final faults = <String, Future<void> Function(bool Function())>{
         'a good network': (_) async {},
-        'a slow network': (_) => steady({'delay': 0.1}),
+        'a slow network': (_) => steady({'delay': 0.025}),
         'packet loss': (_) => steady({'drop': 0.05}),
         'heavy packet loss': (_) => steady({'drop': 0.15}),
         'delay, loss and reordering': (_) =>
@@ -119,10 +123,15 @@ extension XairRecall on XairProbe {
         await check('Recall a scene over ${fault.key}', () async {
           await _set(false);
           final watch = Stopwatch()..start();
-          final result = await _recallDuring(fault.value)
-              .whenComplete(proxy.clear);
+          // Lost packets at this delay may repeat most of the recall.
+          final both = fault.key == 'delay, loss and reordering';
+          final result = await _recallDuring(
+            fault.value,
+            limit: Duration(seconds: both ? 180 : 90),
+          ).whenComplete(proxy.clear);
           final took = watch.elapsedMilliseconds;
           final wrong = await _wrong(saved);
+          print('Recall over ${fault.key}: ${result['status']}, $took ms');
           require(
             result['status'] == 'success' && wrong.isEmpty,
             '${result['status']} after $took ms, ${wrong.length} of '

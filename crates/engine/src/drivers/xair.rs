@@ -898,6 +898,18 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn guarded_scene_fx(&self) -> bool {
         self.known_model()
     }
+    async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        if !self.known_model() {
+            return Ok(None);
+        }
+        self.read_scene_link_state().await.map(Some)
+    }
+    async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        openfader_proto_xair::XAirDriver::log_scene_writes(self, on).await
+    }
+    async fn confirm_scene_writes(&self, check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        openfader_proto_xair::XAirDriver::confirm_scene_writes(self, check).await
+    }
     async fn apply_reviewed_scene_fx(
         &self,
         row: &crate::engine::StoredFx,

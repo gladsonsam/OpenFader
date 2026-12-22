@@ -2,6 +2,7 @@
 
 use super::*;
 mod inserts;
+mod retry;
 mod surface;
 
 // The request enters before either routing or library serialization.
@@ -471,7 +472,8 @@ impl Engine {
             .await
     }
 
-    pub(super) async fn recall_transaction(
+    /// One attempt at the whole recall.
+    async fn recall_pass(
         &self,
         scene: &StoredScene,
         fade_ms: u64,
@@ -479,6 +481,7 @@ impl Engine {
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
         progress: Option<&RecallProgress<'_>>,
+        attempt: &retry::Attempt,
     ) -> anyhow::Result<Recalled> {
         let writer = access.writer;
         let driver = access.driver.clone();
@@ -747,6 +750,7 @@ impl Engine {
         // Pin the value and physical source before any write. Scoped recalls
         // without routing must retain the current selector, not the saved one.
         let mut route_contexts = BTreeMap::<_, BTreeMap<_, _>>::new();
+        let mut contexts = Vec::new();
         for (saved, strip) in &strips {
             for &id in drv.route_guarded_params() {
                 let Some(desired) = saved.params.get(id) else { continue };
@@ -757,29 +761,37 @@ impl Engine {
                     .filter(|_| scope.is_none_or(|sc| sc.allows_global("routing")))
                     .and_then(|routes| routes.get(strip))
                     .map_or(&[][..], Vec::as_slice);
-                check()?;
-                let context = drv
-                    .scene_route_param_context(StripId(*strip), id, changes, Some(desired))
-                    .await?;
-                check()?;
-                anyhow::ensure!(
-                    !context.is_empty() && route_contexts.entry(*strip).or_default().insert(id, context).is_none(),
-                    "Missing or duplicate source context"
-                );
+                let drv = &drv;
+                contexts.push(async move {
+                    let context = drv
+                        .scene_route_param_context(StripId(*strip), id, changes, Some(desired))
+                        .await?;
+                    Ok::<_, anyhow::Error>((*strip, id, context))
+                });
             }
         }
+        check()?;
+        for (strip, id, context) in futures::future::try_join_all(contexts).await? {
+            anyhow::ensure!(
+                !context.is_empty() && route_contexts.entry(strip).or_default().insert(id, context).is_none(),
+                "Missing or duplicate source context"
+            );
+        }
+        check()?;
         // Confirm route endpoint availability before any coupling mutation.
         // Re-read guards at each write because linking or external edits can
         // invalidate the current source context.
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
             if let Some(routes) = &input_routes {
-                for (strip, changes) in routes {
-                    check()?;
-                    let guard = drv
-                        .input_route_guard(StripId(*strip))
-                        .await?
+                check()?;
+                let guards = futures::future::try_join_all(
+                    routes.keys().map(|strip| drv.input_route_guard(StripId(*strip))),
+                )
+                .await?;
+                check()?;
+                for (changes, guard) in routes.values().zip(guards) {
+                    let guard = guard
                         .ok_or_else(|| anyhow::anyhow!("snapshot input route unavailable"))?;
-                    check()?;
                     for change in changes {
                         let field = change.target;
                         let max = change.max;
@@ -873,18 +885,19 @@ impl Engine {
             }
         }
         if drv.guarded_preamp_writes() {
+            let mut owners = Vec::new();
             for (scene_strip, strip) in &strips {
                 let has_preamp = ["gain", "phantom"].iter().any(|id| {
                     scene_strip.params.contains_key(*id)
                         && scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id))
                 });
                 if has_preamp {
-                    check()?;
-                    for member in drv.control_members(StripId(*strip), "gain").await? {
-                        affected_preamp.insert(member.0);
-                    }
+                    owners.push(drv.control_members(StripId(*strip), "gain"));
                 }
             }
+            check()?;
+            let owners = futures::future::try_join_all(owners).await?;
+            affected_preamp.extend(owners.iter().flatten().map(|member| member.0));
         }
         // Keep the shared ramp. Guarded surfaces close first, then defer
         // opening a source until all other settings have succeeded.
@@ -906,6 +919,7 @@ impl Engine {
                 .map(|index| index as u16)
                 .collect(),
             affected: &late_affected_preamp,
+            released: &attempt.released,
         };
         fade.prepare(&strips, want_fader, want_mute, scope, &topo)
             .await
@@ -1006,6 +1020,12 @@ impl Engine {
                 "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
             )
         };
+        let settled = if attempt.repeatable {
+            self.scene_params_in_place(drv.as_ref(), &strips, scope, &check)
+                .await?
+        } else {
+            Default::default()
+        };
         // Remaining params in safe order (names ride along unless the
         // scope excludes them).
         for (s, r) in &strips {
@@ -1070,7 +1090,9 @@ impl Engine {
                 let has_send_master = !send_members.is_empty() || stable_send;
                 let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
                 affected_bus.extend(send_members.into_iter().map(|m| m.0));
-                let rr = if routed || (drv.guarded_preamp_writes()
+                let rr = if settled.contains(&(*r, id.clone())) {
+                    Ok(())
+                } else if routed || (drv.guarded_preamp_writes()
                     && matches!(id.as_str(), "gain" | "phantom")
                     && !expected.is_empty())
                     || (drv.guarded_send_writes() && has_send_master)
@@ -1343,6 +1365,7 @@ impl Engine {
             .await?;
         self.verify_scene_link_settings(link_settings.as_ref(), &driver, &check)
             .await?;
+        drv.confirm_scene_writes(&check).await?;
         fade.finish().await.map_err(surface::incomplete)?;
         out.extend(release_echoes);
         self.refresh_fx_cache().await;
@@ -1826,6 +1849,7 @@ struct ScopedSceneFade<'a> {
     check: &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync),
     checked_buses: std::collections::BTreeSet<u16>,
     affected: &'a std::sync::Mutex<std::collections::BTreeSet<u16>>,
+    released: &'a AtomicBool,
 }
 impl ScopedSceneFade<'_> {
     async fn write(&self, strip: StripId, field: &str, value: ParamValue) -> anyhow::Result<()> {

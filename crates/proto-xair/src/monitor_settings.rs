@@ -166,12 +166,17 @@ impl Readback<'_> {
     /// two complete banks, detecting intervening changes and reversals.
     async fn capture(&self, selected: Option<usize>) -> anyhow::Result<(Bank, u64)> {
         let before = self.observe().await?;
-        for (i, address) in ADDRS.iter().enumerate() {
-            if selected.is_some_and(|index| index != i) {
-                continue;
-            }
-            self.authorize()?;
-            let msg = self.session.query_timeout(address, TIMEOUT).await?;
+        let leaves: Vec<_> = (0..ADDRS.len())
+            .filter(|i| selected.is_none_or(|index| index == *i))
+            .collect();
+        let replies = futures::future::try_join_all(
+            leaves
+                .iter()
+                .map(|&i| self.session.query_timeout(ADDRS[i], TIMEOUT)),
+        )
+        .await?;
+        self.authorize()?;
+        for (i, msg) in leaves.into_iter().zip(replies) {
             anyhow::ensure!(
                 domain::leaf(i, &msg) == Some(before.0[i]),
                 "Monitor {} changed",

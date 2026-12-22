@@ -19,6 +19,7 @@ pub(crate) struct Cache {
 }
 
 struct Bank {
+    started: Instant,
     model: Option<&'static ModelFacts>,
     generation: u64,
     revision: u64,
@@ -75,6 +76,7 @@ impl Independent {
             })
             .collect::<anyhow::Result<_>>()?;
         let scope = Bank {
+            started: Instant::now(),
             model: driver.model_facts(),
             generation,
             revision,
@@ -313,18 +315,21 @@ impl Scope {
             // owner. Cross-check both stored selectors on every input.
             let (pairs, extra) = self.routes.as_chunks::<2>();
             anyhow::ensure!(extra.is_empty(), "xair: incomplete preamp bank");
-            for &[(a, left), (b, right)] in pairs {
-                tokio::try_join!(
-                    left.confirm_config(session, a),
-                    right.confirm_config(session, b)
-                )?;
-            }
+            futures::future::try_join_all(
+                pairs
+                    .iter()
+                    .flatten()
+                    .map(|&(strip, route)| route.confirm_config(session, strip)),
+            )
+            .await?;
         } else {
-            for &(strip, route) in &self.routes {
-                if self.members.contains(&StripId(strip)) {
-                    route.confirm_config(session, strip).await?;
-                }
-            }
+            futures::future::try_join_all(
+                self.routes
+                    .iter()
+                    .filter(|(strip, _)| self.members.contains(&StripId(*strip)))
+                    .map(|&(strip, route)| route.confirm_config(session, strip)),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -363,21 +368,20 @@ impl XAirDriver {
     }
 
     async fn read_preamp_bank(&self) -> anyhow::Result<Bank> {
+        let started = Instant::now();
         let generation = self.connection_generation.load(Ordering::Acquire);
         let revision = self.preamp_scope.changes.load(Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
-        let mut routes = Vec::with_capacity(16);
         let mut links = [false; 8];
-        for (i, linked) in links.iter_mut().enumerate() {
-            let left = 2 * i as u16;
-            let (a, b, pair) = tokio::try_join!(
-                InputRoute::for_preamp(&session, left + 1),
-                InputRoute::for_preamp(&session, left + 2),
-                self.read_stereo_link(StripId(left)),
-            )?;
-            routes.extend([a, b]);
-            *linked = pair;
-        }
+        let (routes, pairs) = tokio::try_join!(
+            futures::future::try_join_all(
+                (1..=addrs::INPUT_CHANNELS).map(|ch| InputRoute::for_preamp(&session, ch)),
+            ),
+            futures::future::try_join_all(
+                (0..links.len() as u16).map(|pair| self.read_stereo_link(StripId(pair * 2))),
+            ),
+        )?;
+        links.copy_from_slice(&pairs);
         let preamp_link = if links.contains(&true) {
             let msg = session.query("/config/linkcfg/preamp").await?;
             input::source_selector(&msg, 1)? == 1
@@ -391,6 +395,7 @@ impl XAirDriver {
             "xair: preamp routes changed while reading"
         );
         Ok(Bank {
+            started,
             model: self.model_facts(),
             generation,
             revision,
@@ -428,6 +433,19 @@ impl XAirDriver {
     }
 
     pub(super) async fn fresh_preamp_scope(&self, strip: StripId) -> anyhow::Result<Scope> {
-        self.read_preamp_bank().await?.scope(strip)
+        // Callers that asked before the last sweep began can share it.
+        let asked = Instant::now();
+        let mut cache = self.preamp_scope.sample.lock().await;
+        if let Some((_, bank)) = cache.as_ref().filter(|(_, bank)| {
+            bank.started >= asked
+                && bank.generation == self.connection_generation.load(Ordering::Acquire)
+                && bank.revision == self.preamp_scope.changes.load(Ordering::Acquire)
+        }) {
+            return bank.scope(strip);
+        }
+        let bank = self.read_preamp_bank().await?;
+        let scope = bank.scope(strip);
+        *cache = Some((Instant::now(), bank));
+        scope
     }
 }

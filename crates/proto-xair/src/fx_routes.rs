@@ -309,14 +309,14 @@ impl ModeOwners {
     // The desk reports a second, paired representation of each strip.
     // Require it to agree with both observed leaves on both sides of a write.
     pub(super) async fn confirm(&self, session: &OscSession) -> Result<()> {
-        for root in insert_roots() {
-            let msg = session
-                .query_timeout(&format!("{root}/insert"), TIMEOUT)
-                .await?;
+        let roots: Vec<_> = insert_roots().collect();
+        let paths: Vec<_> = roots.iter().map(|root| format!("{root}/insert")).collect();
+        let replies = session.query_all(&paths, TIMEOUT).await?;
+        for (root, (_, msg)) in roots.iter().zip(replies) {
             ensure!(
                 matches!(msg.args.as_slice(), [on, sel]
-                    if *on == self.expected[&insert::insert_on(&root)]
-                        && *sel == self.expected[&insert::insert_sel(&root)]),
+                    if *on == self.expected[&insert::insert_on(root)]
+                        && *sel == self.expected[&insert::insert_sel(root)]),
                 "Insert assignments changed at {root}"
             );
         }

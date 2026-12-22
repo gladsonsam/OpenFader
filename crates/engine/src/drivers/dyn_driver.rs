@@ -1517,6 +1517,24 @@ pub trait DynDriver: Send + Sync {
     fn guarded_scene_fx(&self) -> bool {
         false
     }
+    /// The links a recall relies on, read now. A driver that answers lets a
+    /// recall start again after a network fault.
+    async fn scene_link_state(
+        &self,
+    ) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        Ok(None)
+    }
+    /// Remember plain writes so the recall can confirm them.
+    async fn log_scene_writes(&self, _on: bool) -> anyhow::Result<()> {
+        Ok(())
+    }
+    /// Read the remembered writes back and send lost ones again.
+    async fn confirm_scene_writes(
+        &self,
+        _check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        Ok(())
+    }
     async fn apply_reviewed_scene_fx(
         &self,
         _row: &crate::engine::StoredFx,

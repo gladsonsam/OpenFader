@@ -7,3 +7,11 @@ pub struct StereoLinkSettings {
     /// Preamp, EQ, dynamics, and fader/mute policies.
     pub policies: [bool; 4],
 }
+
+/// Every stereo link a scene recall relies on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SceneLinkState {
+    pub settings: StereoLinkSettings,
+    /// Input pairs in mixer order.
+    pub inputs: Vec<bool>,
+}
