@@ -306,68 +306,37 @@ class _DraftViewState extends State<_DraftView> {
                       width: double.infinity,
                       height: 48,
                       child: switch (state) {
-                        _ when state.applying => OutlinedButton(
-                          onPressed: stopping ? null : _back,
-                          child: Text(stopping ? 'Stopping…' : 'Stop'),
-                        ),
-                        _ when receipt => FilledButton(
-                          onPressed: _back,
-                          child: const Text('Done'),
-                        ),
+                        _ when state.applying => ConsoleButton(label: stopping ? 'Stopping…' : 'Stop', variant: ConsoleButtonVariant.secondary, onPressed: stopping ? null : _back),
+                        _ when receipt => ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.primary, onPressed: _back),
                         _ when preview != null && preview.canAccept =>
-                          FilledButton(
-                            onPressed: state.canRebase
-                                ? () => _keepEdits(preview)
-                                : null,
-                            child: Text(
-                              preview.rows.every(
+                          ConsoleButton(label: preview.rows.every(
                                     (row) =>
                                         row.status ==
                                         MixDraftDifferenceStatus.matched,
                                   )
                                   ? 'Use mixer values'
-                                  : 'Keep edits',
-                            ),
-                          ),
+                                  : 'Keep edits', variant: ConsoleButtonVariant.primary, onPressed: state.canRebase
+                                ? () => _keepEdits(preview)
+                                : null),
                         _ when checking || detached && state.canRebase =>
-                          FilledButton(
-                            onPressed: state.canRebase ? _reviewMixer : null,
-                            child: Text(
-                              checking ? 'Review again' : 'Review mixer',
-                            ),
-                          ),
+                          ConsoleButton(label: checking ? 'Review again' : 'Review mixer', variant: ConsoleButtonVariant.primary, onPressed: state.canRebase ? _reviewMixer : null),
                         _ when reviewing && review.selectable.isNotEmpty =>
-                          FilledButton(
-                            onPressed:
-                                !state.busy &&
+                          ConsoleButton(label: selected.isEmpty
+                                  ? 'Select inputs'
+                                  : 'Apply · ${selected.length}', variant: ConsoleButtonVariant.primary, onPressed: !state.busy &&
                                     state.canApply &&
                                     selected.isNotEmpty
                                 ? () => store.applyMixDraft(review)
-                                : null,
-                            child: Text(
-                              selected.isEmpty
-                                  ? 'Select inputs'
-                                  : 'Apply · ${selected.length}',
-                            ),
-                          ),
-                        _ when reviewing => OutlinedButton(
-                          onPressed: _back,
-                          child: const Text('Back to draft'),
-                        ),
-                        _ when draft == null => FilledButton(
-                          onPressed: state.canPull && !state.busy
+                                : null),
+                        _ when reviewing => ConsoleButton(label: 'Back to draft', variant: ConsoleButtonVariant.secondary, onPressed: _back),
+                        _ when draft == null => ConsoleButton(label: 'Read Main', variant: ConsoleButtonVariant.primary, onPressed: state.canPull && !state.busy
                               ? () => _action(_DraftAction.pull)
-                              : null,
-                          child: const Text('Read Main'),
-                        ),
+                              : null),
                         _
                             when detached &&
                                 state.canPull &&
                                 draft.changes == 0 =>
-                          FilledButton(
-                            onPressed: () => _action(_DraftAction.pull),
-                            child: const Text('Read Main again'),
-                          ),
+                          ConsoleButton(label: 'Read Main again', variant: ConsoleButtonVariant.primary, onPressed: () => _action(_DraftAction.pull)),
                         _ when detached => Center(
                           child: Text(
                             state.canPull
@@ -376,18 +345,13 @@ class _DraftViewState extends State<_DraftView> {
                             style: mixerType(context, 14, color: p.mutedText),
                           ),
                         ),
-                        _ => FilledButton(
-                          onPressed: state.canCompare && !state.busy
-                              ? _compare
-                              : null,
-                          child: Text(
-                            comparing
+                        _ => ConsoleButton(label: comparing
                                 ? 'Compare again'
                                 : draft.changes == 0
                                 ? 'Compare'
-                                : 'Compare · ${draft.changes}',
-                          ),
-                        ),
+                                : 'Compare · ${draft.changes}', variant: ConsoleButtonVariant.primary, onPressed: state.canCompare && !state.busy
+                              ? _compare
+                              : null),
                       },
                     ),
                   ),
