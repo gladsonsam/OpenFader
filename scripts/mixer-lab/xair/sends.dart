@@ -173,44 +173,154 @@ extension XairSends on XairProbe {
   /// Sends use the mixer's full range. The main mix fader stops at -10 dB on
   /// the mixer's own scale.
   Future<void> _musicianLimit() async {
-    await check('A musician owns their sends, not the main mix', () async {
-      final ch = strip('ch', 1), key = stripKey('ch', 1);
-      final musician = await limitedClient([key, stripKey('bus', 1)]);
-      final send = sendPath('ch', 1, 1, 'level'), fader = faderPath('ch', 1);
-      final other = sendPath('ch', 1, 2, 'level');
-      for (final path in [send, other, fader]) {
-        await remember(path);
-      }
-      String level(int slot, num db) => Cmds.paramGuarded(
-        ch,
-        'send${slot}_level',
-        db,
-        _seen(ch, 'ch', 1, slot, 'level'),
+    for (final allowed in [false, true]) {
+      await check(
+        'A musician ${allowed ? 'given' : 'without'} the main fader right',
+        () => _musician(allowed),
       );
-      try {
-        require(
-          same(musician.latest['client_policy']!['max_fader'], sendWire(-10)),
-          'Limit is ${musician.latest['client_policy']}',
-        );
-        for (final db in [-20.0, -9.75, 10.0]) {
-          await musician.command(level(1, db));
-          await settles(send, sendWire(db));
-          await holds(ch, 'send1_level', db);
-        }
-        final before = await native.read(other);
-        await musician.command(level(2, -20), reject: true);
-        await musician.command(Cmds.fader(ch, 0.5, key));
-        await settles(fader, faderStep(0.5));
-        await musician.command(Cmds.fader(ch, 0.51, key), reject: true);
-        require(
-          same(await native.read(other), before) &&
-              same(await native.read(fader), faderStep(0.5)),
-          'A refused level reached the mixer',
-        );
-      } finally {
-        await musician.close();
+    }
+  }
+
+  Future<void> _musician(bool allowed) async {
+    final ch = strip('ch', 1), key = stripKey('ch', 1);
+    final keys = [key, stripKey('ch', 2)];
+    final faders = [faderPath('ch', 1), faderPath('ch', 2)];
+    final mutes = [onPath('ch', 1), onPath('ch', 2)];
+    final send = sendPath('ch', 1, 1, 'level');
+    final other = sendPath('ch', 1, 2, 'level');
+    final taps = [sendPath('ch', 1, 1, 'tap'), sendPath('ch', 2, 1, 'tap')];
+    for (final path in [send, other, ...faders, ...mutes, ...taps]) {
+      await remember(path);
+    }
+    for (final path in taps) {
+      await native.write(path, 3);
+      await settles(path, 3);
+    }
+    for (final path in mutes) {
+      await native.write(path, 1);
+      await settles(path, 1);
+    }
+    for (final path in faders) {
+      await native.write(path, faderStep(0.3));
+      await settles(path, faderStep(0.3));
+    }
+    // The right is off unless the host gives it.
+    final musician = await limitedClient([
+      ...keys,
+      stripKey('bus', 1),
+    ], mainFaders: allowed ? true : null);
+    String level(int slot, num db) => Cmds.paramGuarded(
+      ch,
+      'send${slot}_level',
+      db,
+      _seen(ch, 'ch', 1, slot, 'level'),
+    );
+    Future<Map> ask(String command, Map<String, Object?> body) async =>
+        (await review(
+              command,
+              '${command}_result',
+              body,
+              client: musician,
+            ))['result']
+            as Map;
+    Future<void> fadersAt(double value) async {
+      for (final path in faders) {
+        await settles(path, faderStep(value));
       }
-    });
+    }
+
+    try {
+      final policy = musician.latest['client_policy']!;
+      require(
+        policy['allow_main_faders'] == allowed &&
+            same(policy['max_fader'], sendWire(-10)),
+        'Access is $policy',
+      );
+      for (final db in [-20.0, -9.75, 10.0]) {
+        await musician.command(level(1, db));
+        await settles(send, sendWire(db));
+        await holds(ch, 'send1_level', db);
+      }
+      final before = await native.read(other);
+      await musician.command(level(2, -20), reject: true);
+      require(same(await native.read(other), before), 'A send was not refused');
+
+      // The limit is -10 dB, at 0.5 on this scale.
+      await musician.command(Cmds.fader(ch, 0.5, key), reject: !allowed);
+      await settles(faders[0], faderStep(allowed ? 0.5 : 0.3));
+      await musician.command(Cmds.fader(ch, 0.51, key), reject: true);
+      await settles(faders[0], faderStep(allowed ? 0.5 : 0.3));
+      await musician.command(Cmds.fader(ch, 0.3, key), reject: !allowed);
+      await settles(faders[0], faderStep(0.3));
+
+      final main = await ask('monitor_group', {
+        'operation': 'main_capture',
+        'destination': 'main',
+        'strips': [key],
+      });
+      require(
+        (main['status'] == 'captured') == allowed,
+        'Reviewed Main level: $main',
+      );
+      final sends = await ask('monitor_group', {
+        'operation': 'capture',
+        'destination': stripKey('bus', 1),
+        'strips': keys,
+      });
+      require(sends['status'] == 'captured', 'Monitor group: $sends');
+
+      final actions = await ask('layer_action', {'operation': 'inspect'});
+      final levels = [
+        for (final rows in (actions['levels'] as Map).values)
+          for (final row in rows as List) row['value'] as num,
+      ];
+      require(
+        levels.isNotEmpty == allowed && levels.every((v) => v <= 0.5),
+        'Layer levels: $actions',
+      );
+
+      Future<Map> capture() => ask('local_group', {
+        'operation': 'capture',
+        'destination': 'main',
+        'strips': keys,
+      });
+      var group = await capture();
+      final moves = group['group']?['moves'] as List?;
+      require(
+        moves != null && moves.isNotEmpty == allowed,
+        'Input group: $group',
+      );
+      final moved = await ask('local_group', {
+        'operation': 'move',
+        'token': group['token'],
+        'choice': 0,
+      });
+      require(
+        (moved['status'] == 'verified') == allowed,
+        'Input group move: $moved',
+      );
+      if (allowed) {
+        await ask('local_group', {
+          'operation': 'restore',
+          'token': moved['token'] ?? moved['restore_token'],
+        });
+      }
+      await fadersAt(0.3);
+
+      // Mutes do not depend on the right.
+      group = await capture();
+      final muted = await ask('local_group', {
+        'operation': 'mute',
+        'token': group['token'],
+      });
+      require(muted['status'] == 'verified', 'Input group mute: $muted');
+      for (final path in mutes) {
+        await settles(path, 0);
+      }
+      await musician.command(Cmds.mainFader(0.2), reject: true);
+    } finally {
+      await musician.close();
+    }
   }
 
   Future<void> _sendLevels() async {

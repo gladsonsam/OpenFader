@@ -1126,6 +1126,7 @@ class FakeSimEngine implements EngineApi {
       'role': 'admin',
       'allowed_strips': null,
       'allow_main': true,
+      'allow_main_faders': true,
       'allow_rename': true,
       'allow_recall': true,
       'allow_files': true,
