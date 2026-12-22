@@ -438,7 +438,6 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
 
   Widget _mixer(BuildContext context) {
     final store = widget.store;
-    final p = ConsolePalette.of(context);
     final status = store.status;
     final description = store.libraryDescription;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -447,19 +446,16 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         const SizedBox(height: AppDesign.spaceSm),
         _NativeSnapshotsSection(view: store.nativeSnapshots),
       ],
-      if (status != null && !store.busy)
-        Padding(
-            padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-            child: Semantics(
-                liveRegion: true, child: Text(status,
-                    style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: p.textSecondary)))),
-      if (store.busy && store.recallNotice?.pending != true)
-        const LinearProgressIndicator(minHeight: 2),
-      if (!store.busy && (!store.online || status == null) && description != null)
-        Padding(
-            padding: const EdgeInsets.only(top: AppDesign.spaceSm),
-            child: Text(description,
-                style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: p.mutedText))),
+      const SizedBox(height: AppDesign.spaceXs),
+      ConsoleBusyBar(
+          busy: store.busy &&
+              !store.nativeBusy &&
+              store.recallNotice?.pending != true),
+      const SizedBox(height: AppDesign.spaceXs),
+      // The outcome comes first, then what the library can do.
+      ConsoleStatusLine(
+          (store.busy ? null : status?.replaceAll('\n', ' ')) ?? description,
+          tone: store.busy || status == null ? ConsoleTextTone.muted : ConsoleTextTone.normal),
     ]);
   }
 
@@ -484,9 +480,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                   ConstrainedBox(
                                       constraints: BoxConstraints(
                                           maxHeight: box.maxHeight * .4),
-                                      child: SingleChildScrollView(
-                                          primary: false,
-                                          child: _mixer(context))),
+                                      child: ConsoleMoreBelow(
+                                          surface: ConsolePalette.of(context).page,
+                                          child: SingleChildScrollView(
+                                              primary: false,
+                                              child: _mixer(context)))),
                                   if (box.maxHeight >= 150)
                                     const SizedBox(height: AppDesign.spaceMd),
                                   Expanded(child: _libraries(context)),

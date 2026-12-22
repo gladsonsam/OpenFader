@@ -494,8 +494,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       overflow: TextOverflow.ellipsis,
                       style: mixerType(context, 13, color: p.mutedText),
                     ),
-                  if (shown.message != null)
-                    Text(shown.message!, style: mixerType(context, 14, color: p.amber)),
+                  ConsoleStatusLine(shown.message),
                   if (stopped && shown.completed > 0)
                     Text('Completed steps stay in place.', style: mixerType(context, 13)),
                   const SizedBox(height: 10),
@@ -507,10 +506,10 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                           'Linked inputs selected together',
                           style: mixerType(context, 13, color: p.mutedText),
                         ),
-                      Flexible(child: _picker(options!, p)),
+                      Flexible(child: ConsoleMoreBelow(child: _picker(options!, p))),
                     ] else
                       Flexible(
-                        child: _RemapPicker(
+                        child: ConsoleMoreBelow(child: _RemapPicker(
                           menu: mapped,
                           field: field,
                           mapping: mapping,
@@ -531,26 +530,26 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                               }
                             });
                           },
-                        ),
+                        )),
                       ),
                   ],
                   if (excluded.isNotEmpty) _RemapExclusions(excluded),
-                  if (readingRemap ||
-                      running ||
-                      shown.stage == LayerStage.checking && options == null)
-                    LinearProgressIndicator(
-                      value: running ? shown.completed / rows.length : null,
-                      color: p.bus,
-                      minHeight: 2,
-                    ),
+                  ConsoleBusyBar(
+                    busy:
+                        readingRemap ||
+                        running ||
+                        shown.stage == LayerStage.checking && options == null,
+                    value: running ? shown.completed / rows.length : null,
+                    color: p.bus,
+                  ),
                   if (rows.isNotEmpty)
                     Flexible(
-                      child: ListView.separated(
+                      child: ConsoleMoreBelow(child: ListView.separated(
                         shrinkWrap: true,
                         itemCount: rows.length,
                         itemBuilder: (context, i) => _row(i, rows[i], p),
                         separatorBuilder: (_, _) => Divider(color: p.line, height: 1),
-                      ),
+                      )),
                     ),
                   const SizedBox(height: 6),
                   Align(

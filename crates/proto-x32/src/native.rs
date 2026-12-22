@@ -410,7 +410,7 @@ impl NativeState {
 // names/readback and report uncertain receipts for unverified contents.
 // Protocol and emulator evidence belongs in implementation notes and
 // verification reports; product copy explains the user-visible boundary.
-const LIMITATIONS: &str = "Native mixer entries are separate from OpenFader's local library. Local archives use OpenFader JSON and are not desk USB files. Refresh before changing a native entry.";
+const LIMITATIONS: &str = "These entries are stored on the mixer, not in the OpenFader library. Files saved here are OpenFader files, not mixer USB files. Refresh before you change an entry.";
 
 // ---------------------------------------------------------------------------
 // wire helpers

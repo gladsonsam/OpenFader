@@ -33,6 +33,65 @@ mixin _AppStorePoll on _AppStoreContext {
     }
   }
 
+  static const _batch = 512;
+
+  /// Frames that came in faster than one poll handles.
+  final List<Object> _behind = [];
+  Object? _behindSession;
+
+  /// More is waiting than the last poll took. Poll again without a pause.
+  bool get pollBehind => _behind.isNotEmpty;
+
+  /// The next frames, in order. A long queue is fetched whole, so values that
+  /// a later connection in it replaces are left out before they cost any time.
+  Future<List<Object>> _drain() async {
+    final transport = _api;
+    for (var full = true; full;) {
+      final next = await _api.poll(_clientId, _batch);
+      if (transport is SessionEngineApi) {
+        // A replaced host connection starts over with its own frames.
+        final session = transport.polledSession;
+        if (session != _behindSession) _behind.clear();
+        _behindSession = session;
+      }
+      full = next.length >= _batch;
+      if (!full && _behind.isEmpty) return next;
+      _behind.addAll(next);
+    }
+    _dropReplaced(_behind);
+    final count = math.min(_batch, _behind.length);
+    final frames = _behind.sublist(0, count);
+    _behind.removeRange(0, count);
+    return frames;
+  }
+
+  static final _valueFrame = RegExp(
+    r'^\{"type":"(?:params|solo|subgroup_assign|mute_group_assign)"',
+  );
+
+  /// A new connection clears every mixer value ([EngineState.applyFrame]), so
+  /// the ones queued before it would be read for nothing. The first epoch of a
+  /// client only ends its initial values, and a loaded mixer keeps its last
+  /// ones for the saved view.
+  void _dropReplaced(List<Object> frames) {
+    if (engine.loadProgress?.finished == true) return;
+    var epoch = engine.syncEpoch, end = 0;
+    for (final (i, frame) in frames.indexed) {
+      if (frame is! String || !frame.startsWith('{"type":"sync_epoch"')) {
+        continue;
+      }
+      final next = (jsonDecode(frame) as Map)['epoch'];
+      if (next is! int) return;
+      if (epoch != null && next != epoch) end = i;
+      epoch = next;
+    }
+    if (end == 0) return;
+    frames.replaceRange(0, end, [
+      for (final frame in frames.take(end))
+        if (frame is! String || !_valueFrame.hasMatch(frame)) frame,
+    ]);
+  }
+
   Future<void> _pollOnce() async {
     final now = _nowMs();
     _pollDestinationEdits(now);
@@ -40,7 +99,7 @@ mixin _AppStorePoll on _AppStoreContext {
     for (final key in _nameEdits.keys.toList()) {
       if (now >= (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key,
-            'The mixer did not acknowledge the name change. It may have changed.');
+            'Not confirmed. Check the name.');
       }
     }
     for (final entry in _appearanceEdits.entries.toList()) {
@@ -49,7 +108,7 @@ mixin _AppStorePoll on _AppStoreContext {
         _finishAppearanceEdit(
             entry.key,
             error ??
-                'The mixer did not acknowledge the ${entry.value.field} change. It may have changed.');
+                'Not confirmed. Check the ${entry.value.field}.');
       }
     }
     _pollLibrary(now);
@@ -71,10 +130,22 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollPresetRecalls(now);
     final expired = ps.sweepPending(_maps.pending, now, ps.confirmTimeoutMs);
     if (expired.isNotEmpty) {
-      for (final key in expired) {
+      var refused = false;
+      for (final MapEntry(:key, value: edit) in expired.entries) {
         _finishNameEdit(key, 'The backend did not confirm the name change.');
         final split = ps.splitKey(key);
         if (split == null) continue;
+        final Object? actual = switch (split.id) {
+          'fader' => _confirmedFader[split.ch],
+          'mute' => _confirmedMute[split.ch],
+          _ => _maps.confirmed[split.ch]?[split.id],
+        };
+        // Names and sends report their own result.
+        if (split.id != 'name' &&
+            !edit.held &&
+            ps.jumpsBack(edit.value, actual)) {
+          refused = true;
+        }
         if (split.id == 'fader') {
           final confirmed = _confirmedFader[split.ch];
           if (confirmed != null) {
@@ -90,6 +161,13 @@ mixin _AppStorePoll on _AppStoreContext {
             }
           }
         }
+      }
+      if (refused && engine.connected) {
+        _reportControlNotice(
+          engine.mixerSilent
+              ? 'There was no answer in time.'
+              : 'The mixer did not accept that change.',
+        );
       }
       // Confirm-timeout revert: caches + strip notifiers stay in sync,
       // then one structural notify (rare path, not the drag hot path).
@@ -114,7 +192,7 @@ mixin _AppStorePoll on _AppStoreContext {
       }
     }
     try {
-      frames = await _api.poll(_clientId, 512);
+      frames = await _drain();
     } catch (e) {
       _cancelEqGesture();
       _interruptFxEdits();

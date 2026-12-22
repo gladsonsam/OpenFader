@@ -51,7 +51,13 @@ class ConsoleIconButton extends StatelessWidget {
                 child: InkWell(
                     onTap: onPressed,
                     borderRadius: AppDesign.actionCorners,
-                    child: Center(child: child)),
+                    child: Center(
+                        child: AnimatedOpacity(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : ConsoleMotion.state,
+                            opacity: onPressed == null ? .4 : 1,
+                            child: child))),
               )),
         ),
       ),

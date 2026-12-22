@@ -341,9 +341,12 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
                             : null)),
             ]),
           ]),
-      if (!enabled)
-        Text(store.localAccessMessage(leaf) ?? 'Assignment unavailable',
-            style: consoleTextStyle(context, ConsoleTextRole.caption).copyWith(color: palette.mutedText)),
+      ConsoleStatusLine(
+          enabled
+              ? null
+              : store.localAccessMessage(leaf) ?? 'Not available now.',
+          role: ConsoleTextRole.caption,
+          tone: ConsoleTextTone.muted),
       if (_expanded && settings.isNotEmpty) ...[
         const SizedBox(height: 8),
         LayoutBuilder(builder: (context, box) {
@@ -952,18 +955,14 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
           ),
         ),
         ConsoleFeedback(message: _error),
-        if (!editable)
-          SizedBox(
-            width: AppDesign.compactSelectMaxWidth,
-            child: Semantics(
-              liveRegion: true,
-              child: ConsoleText(
-                'Connection or access unavailable',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
-            ),
+        SizedBox(
+          width: AppDesign.compactSelectMaxWidth,
+          child: ConsoleStatusLine(
+            editable ? null : 'Not available now.',
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
           ),
+        ),
       ],
     );
   }

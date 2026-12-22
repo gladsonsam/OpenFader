@@ -1042,11 +1042,11 @@ class _MenuRow extends StatelessWidget {
                     ),
                   ),
                 ),
-                if (status != null)
-                  Padding(
+                // Known a moment after the page opens.
+                Padding(
                     padding: const EdgeInsets.only(top: 2),
                     child: Text(
-                      status ? 'On' : 'Off',
+                      status == null ? '' : status ? 'On' : 'Off',
                       style: TextStyle(
                         fontFamily: AppDesign.font,
                         fontSize: AppDesign.smallLabel,
@@ -1145,14 +1145,19 @@ class _NavPreview extends StatelessWidget {
               if (phantom != null && fraction != null)
                 const SizedBox(height: 4),
               if (phantom != null)
-                Text(
-                  '48V',
-                  textAlign: TextAlign.right,
-                  style: TextStyle(
-                    fontFamily: AppDesign.font,
-                    fontSize: AppDesign.caption,
-                    fontWeight: FontWeight.w700,
-                    color: phantom ? palette.phantom : palette.textSubtle,
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(
+                      '48V',
+                      style: TextStyle(
+                        fontFamily: AppDesign.font,
+                        fontSize: AppDesign.caption,
+                        fontWeight: FontWeight.w700,
+                        color: phantom ? palette.phantom : palette.textSubtle,
+                      ),
+                    ),
                   ),
                 ),
             ],

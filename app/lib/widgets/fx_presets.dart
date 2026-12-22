@@ -61,8 +61,13 @@ class FxPresetActions extends StatelessWidget {
     String? error;
     switch (action) {
       case 'store':
+        final rows = await store
+            .loadFxPresets(captured)
+            .catchError((Object _) => const <FxPreset>[]);
+        if (!anchor.mounted) return;
         final name = await showConsoleNameDialog(
           anchor,
+          taken: _names(rows),
           title: 'Store FX preset',
           confirmLabel: 'Store',
           maxLength: 64,
@@ -146,6 +151,11 @@ class FxPresetActions extends StatelessWidget {
   );
 }
 
+Iterable<String> _names(List<FxPreset> rows) => [
+  for (final row in rows)
+    if (!row.factory) row.name,
+];
+
 class _FxPresetLibrary extends StatefulWidget {
   final FxPresetStore store;
   final FxPresetTarget target;
@@ -158,6 +168,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
   List<FxPreset> _rows = const [];
   bool _busy = false;
   String? _message;
+  bool _failed = false;
   @override
   void initState() {
     super.initState();
@@ -169,7 +180,12 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
       final rows = await widget.store.loadFxPresets(widget.target);
       if (mounted) setState(() => _rows = rows);
     } catch (e) {
-      if (mounted) setState(() => _message = plainError(e));
+      if (mounted) {
+        setState(() {
+          _message = plainError(e);
+          _failed = true;
+        });
+      }
     }
   }
 
@@ -180,6 +196,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
     if (_busy) return;
     setState(() {
       _busy = true;
+      _failed = false;
       _message = null;
     });
     try {
@@ -189,10 +206,18 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
         Navigator.of(context).pop();
         return;
       }
-      setState(() => _message = error ?? 'Preset library updated.');
+      setState(() {
+        _message = error ?? 'Preset library updated.';
+        _failed = error != null;
+      });
       if (error == null) await _load();
     } catch (e) {
-      if (mounted) setState(() => _message = plainError(e));
+      if (mounted) {
+        setState(() {
+          _message = plainError(e);
+          _failed = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -204,6 +229,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
       title: 'Rename preset',
       confirmLabel: 'Rename',
       initialValue: row.name,
+      taken: _names(_rows),
       maxLength: 64,
     );
     if (name != null && mounted) {
@@ -250,6 +276,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
                 ),
                 const SizedBox(height: AppDesign.spaceSm),
                 ConsoleFeedback(
+                  problem: error != null || _failed,
                   message:
                       error ??
                       _message ??

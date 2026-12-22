@@ -240,14 +240,13 @@ class _ConsoleSliderState extends State<ConsoleSlider> {
     );
     return LayoutBuilder(
       builder: (context, box) {
-        // The name and value go over the track where keys leave it too short.
+        // The name and value go over the track where it would be too short.
         final stacked =
             !widget.inline ||
-            trailing != null &&
-                box.maxWidth <
-                    AppDesign.inlineLabelWidth +
-                        AppDesign.spaceSm +
-                        AppDesign.touchTarget * 4;
+            box.maxWidth <
+                AppDesign.inlineLabelWidth +
+                    AppDesign.spaceSm +
+                    AppDesign.touchTarget * (trailing == null ? 2 : 4);
         if (!stacked) {
           return Row(
             children: [

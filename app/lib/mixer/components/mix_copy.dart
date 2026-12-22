@@ -275,13 +275,10 @@ class _CopyState extends State<_CopyDialog> {
                       ],
                     ),
                   ),
-                  if (busy)
-                    LinearProgressIndicator(color: palette.accent, minHeight: 2)
-                  else
-                    Divider(height: 1, color: palette.line),
+                  ConsoleBusyBar(busy: busy, divider: true),
                   if (copied || warning != null)
                     Flexible(
-                      child: SingleChildScrollView(
+                      child: ConsoleMoreBelow(child: SingleChildScrollView(
                         padding: const EdgeInsets.all(20),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -322,11 +319,11 @@ class _CopyState extends State<_CopyDialog> {
                                 _observation(context, entry),
                           ],
                         ),
-                      ),
+                      )),
                     )
                   else if (target == null)
                     Flexible(
-                      child: GridView.count(
+                      child: ConsoleMoreBelow(child: GridView.count(
                         padding: const EdgeInsets.all(8),
                         shrinkWrap: true,
                         crossAxisCount: 2,
@@ -340,13 +337,13 @@ class _CopyState extends State<_CopyDialog> {
                               onPressed: () => _read(key),
                             ),
                         ],
-                      ),
+                      )),
                     )
                   else if (roster.isEmpty)
                     const SizedBox(height: 80)
                   else ...[
                     Flexible(
-                      child: _Deltas(
+                      child: ConsoleMoreBelow(child: _Deltas(
                         menu: menu,
                         roster: roster,
                         preview: item,
@@ -354,7 +351,7 @@ class _CopyState extends State<_CopyDialog> {
                         onChanged: busy || saved != null
                             ? null
                             : (keys) => _read(target, strips: keys),
-                      ),
+                      )),
                     ),
                     if (saved == null || busy || changes > 0)
                       Padding(

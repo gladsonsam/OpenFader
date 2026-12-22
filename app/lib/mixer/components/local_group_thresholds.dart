@@ -415,37 +415,29 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
                 ? LinearProgressIndicator(color: colors.accent)
                 : Divider(height: 1, color: colors.line),
           ),
-          if (status != null)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
-              child: Semantics(
-                liveRegion: true,
-                child: Text(
-                  status,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: mixerType(
-                    context,
-                    13,
-                    color: live && result?.outcome == ProcessorGroupOutcome.verified
-                        ? colors.accent
-                        : colors.amber,
-                  ),
-                ),
-              ),
+          ConsoleStatusLine(
+            status,
+            tone: live && result?.outcome == ProcessorGroupOutcome.verified
+                ? ConsoleTextTone.accent
+                : ConsoleTextTone.warning,
+            padding: const EdgeInsets.fromLTRB(
+              AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
             ),
+          ),
           Expanded(
-            child: ListView.builder(
+            child: ConsoleMoreBelow(child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: 5),
               itemCount: widget.inputs.length,
               itemBuilder: (context, i) => _member(i, colors),
-            ),
+            )),
           ),
-          if (!reading)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            child: Visibility.maintain(
+              visible: !reading,
               child: SizedBox(width: double.infinity, child: _footer(review, colors)),
             ),
+          ),
         ],
       ),
     );

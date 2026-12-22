@@ -312,19 +312,12 @@ class _GroupsState extends State<_Groups> {
                         ? LinearProgressIndicator(color: colors.accent)
                         : null,
                   ),
-                  if (message != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 5, 12, 4),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          message!,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: mixerType(context, 13, color: colors.amber),
-                        ),
-                      ),
+                  ConsoleStatusLine(
+                    message,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
                     ),
+                  ),
                   if (editor)
                     ..._editor(colors)
                   else if (group != null)
@@ -357,7 +350,7 @@ class _GroupsState extends State<_Groups> {
         ),
       ),
       Expanded(
-        child: ListView.builder(
+        child: ConsoleMoreBelow(child: ListView.builder(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           itemCount: keys.length,
           itemBuilder: (context, index) {
@@ -435,7 +428,7 @@ class _GroupsState extends State<_Groups> {
               ),
             );
           },
-        ),
+        )),
       ),
       Padding(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -530,7 +523,7 @@ class _GroupsState extends State<_Groups> {
               _slider(fresh, delta, current && !busy, colors),
         ),
         Expanded(
-          child: ListView.builder(
+          child: ConsoleMoreBelow(child: ListView.builder(
             itemCount: levels.length,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             itemBuilder: (context, i) => ValueListenableBuilder<double>(
@@ -541,7 +534,7 @@ class _GroupsState extends State<_Groups> {
                 colors,
               ),
             ),
-          ),
+          )),
         ),
       ],
       Padding(

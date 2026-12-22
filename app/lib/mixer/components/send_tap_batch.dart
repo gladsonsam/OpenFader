@@ -220,7 +220,7 @@ class _TapDialogState extends State<_TapDialog> {
                 Divider(color: p.line, height: 1),
               if (summary)
                 Flexible(
-                  child: SingleChildScrollView(
+                  child: ConsoleMoreBelow(child: SingleChildScrollView(
                     padding: const EdgeInsets.all(24),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -249,11 +249,11 @@ class _TapDialogState extends State<_TapDialog> {
                           ConsoleButton(label: 'Read again', variant: ConsoleButtonVariant.quiet, onPressed: reading ? null : () => _read(reread, refresh: true), leading: const Icon(Icons.refresh, size: 18)),
                       ],
                     ),
-                  ),
+                  )),
                 )
               else ...[
                 Flexible(
-                  child: ListView.builder(
+                  child: ConsoleMoreBelow(child: ListView.builder(
                     key: ValueKey(item),
                     shrinkWrap: true,
                     itemCount: rows.length,
@@ -282,7 +282,7 @@ class _TapDialogState extends State<_TapDialog> {
                               }),
                       );
                     },
-                  ),
+                  )),
                 ),
                 Divider(color: p.line, height: 1),
                 Padding(

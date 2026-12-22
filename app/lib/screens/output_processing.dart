@@ -127,7 +127,10 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
           const SizedBox(width: AppDesign.spaceXs),
           if (_modePending)
             const SizedBox.square(
-                dimension: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                dimension: 18,
+                child: Padding(
+                    padding: EdgeInsets.all(1),
+                    child: CircularProgressIndicator(strokeWidth: 2)))
           else
             Icon(Icons.arrow_drop_down, size: 18, color: palette.accent)
         ]),
@@ -706,11 +709,10 @@ class _ControlTileState extends State<_ControlTile> {
                     ),
                 ],
               ),
-            if (!control.available)
-              Text(
-                'Awaiting mixer value',
-                style: TextStyle(color: palette.mutedText),
-              ),
+            ConsoleStatusLine(
+              control.available ? null : 'Waiting for the mixer.',
+              tone: ConsoleTextTone.muted,
+            ),
           ],
         ),
       ),

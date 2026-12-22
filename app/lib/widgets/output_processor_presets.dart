@@ -150,6 +150,10 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
         final name = await showConsoleNameDialog(context,
             title: 'Rename preset',
             initialValue: preset.name,
+            taken: [
+              for (final other in _presets)
+                if (!other.isFactory) other.name
+            ],
             maxLength: kProcessorPresetMaxNameLength,
             confirmLabel: 'Rename');
         if (!mounted || name == null) return;
@@ -209,7 +213,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
                                       : _recalling
                                           ? 'Stop keeps applied changes.'
                                           : null)),
-                          if (_busy) const LinearProgressIndicator(),
+                          ConsoleBusyBar(busy: _busy),
                           TextField(
                               controller: _name,
                               enabled: enabled,

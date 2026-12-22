@@ -470,6 +470,8 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
           96.0,
           220.0,
         );
+        // A phone on its side has room for one line.
+        final short = arrangementConstraints.maxHeight < AppDesign.touchTarget * 4;
         return Container(
           decoration: BoxDecoration(
             color: p.panel,
@@ -484,12 +486,18 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                 Expanded(
                   child: Center(
                     child: Padding(
-                      padding: const EdgeInsets.all(24),
+                      padding: EdgeInsets.all(short ? AppDesign.spaceXs : 24),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(Icons.graphic_eq, size: 40, color: p.mutedText),
-                          const SizedBox(height: 12),
+                          if (!short) ...[
+                            Icon(
+                              Icons.graphic_eq,
+                              size: 40,
+                              color: p.mutedText,
+                            ),
+                            const SizedBox(height: 12),
+                          ],
                           ConsoleText(
                             take == null
                                 ? 'No tracks yet'
@@ -497,14 +505,16 @@ class _RecorderArrangementState extends State<RecorderArrangement> {
                             textAlign: TextAlign.center,
                             role: ConsoleTextRole.sectionTitle,
                           ),
-                          const SizedBox(height: 8),
-                          Text(
-                            take == null
-                                ? 'Tracks will appear when recording starts.'
-                                : 'This take does not have a usable track layout.',
-                            textAlign: TextAlign.center,
-                            style: TextStyle(color: p.mutedText),
-                          ),
+                          if (!short) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              take == null
+                                  ? 'Tracks will appear when recording starts.'
+                                  : 'This take does not have a usable track layout.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: p.mutedText),
+                            ),
+                          ],
                         ],
                       ),
                     ),

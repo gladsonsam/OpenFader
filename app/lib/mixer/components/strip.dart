@@ -862,6 +862,7 @@ class _MixerStripState extends State<MixerStrip> {
           current,
           anchorBounds: bounds,
           icons: icons,
+          onOpen: onOpen,
         );
       } else {
         showConsoleFeedback(

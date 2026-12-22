@@ -264,7 +264,7 @@ extension _InputProcessorRecall on _AppStorePresets {
       return ProcessorPresetResult(
         error: attempted == 0
             ? reason
-            : '$reason $confirmed/$count changes verified. Check the mixer.',
+            : partlyConfirmed(confirmed, count),
         confirmed: confirmed,
         total: count,
       );

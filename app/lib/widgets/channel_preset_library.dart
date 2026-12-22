@@ -32,6 +32,9 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   SavedChannelPreset? _item;
   SavedChannelPreset? _managing;
   ChannelProcessingPaste? _review;
+
+  /// Shown while it is being applied.
+  ChannelProcessingPaste? _sent;
   var _page = _Page.library;
   bool _busy = true, _applying = false, _stopping = false;
   String? _error, _message;
@@ -179,6 +182,7 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   void _apply() {
     if (_busy || _review == null) return;
     final review = _review!;
+    _sent = review;
     _review = null;
     _applying = true;
     _stopping = false;
@@ -270,42 +274,36 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
   @override
   Widget build(BuildContext context) {
     final menu = _menu;
-    final p = ConsolePalette.of(context);
-    if (_busy) {
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const LinearProgressIndicator(),
-          if (_applying)
-            ConsoleButton(label: _stopping ? 'Stopping…' : 'Stop', variant: ConsoleButtonVariant.quiet, onPressed: _stopping
-                  ? null
-                  : () {
-                      setState(() => _stopping = true);
-                      _store.cancelChannelProcessing();
-                    }, icon: Icons.stop),
-        ],
-      );
-    }
     final valid = menu != null && _store.channelPresetsCurrent(menu);
     final feedback = _error ?? _message;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (feedback != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppDesign.spaceSm),
-            child: Text(
-              feedback,
-              style: AppDesign.type(
-                AppDesign.body,
-                color: _error != null ? p.mute : p.accent,
-              ),
-            ),
+        ConsoleBusyBar(busy: _busy),
+        ConsoleStatusLine(
+          _busy
+              ? null
+              : feedback ?? (valid ? null : 'Channel changed. Reopen presets.'),
+          tone: _error != null || !valid
+              ? ConsoleTextTone.danger
+              : ConsoleTextTone.accent,
+          padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
+        ),
+        if (_applying) ...[
+          ChannelPasteReview(_sent!),
+          const SizedBox(height: AppDesign.spaceMd),
+          ConsoleButton(
+            label: _stopping ? 'Stopping…' : 'Stop',
+            icon: Icons.stop,
+            onPressed: _stopping
+                ? null
+                : () {
+                    setState(() => _stopping = true);
+                    _store.cancelChannelProcessing();
+                  },
           ),
-        if (!valid && _error == null)
-          const Text('Channel changed. Reopen presets.'),
-        if (valid) ...[
+        ] else if (valid) ...[
           if (_page == _Page.library) ...[
             ConsoleButton(label: 'Save current', variant: ConsoleButtonVariant.secondary, onPressed: () => _open(_Page.save), icon: Icons.add),
             for (final item in _items) _libraryEntry(item),

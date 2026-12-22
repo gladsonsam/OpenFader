@@ -46,7 +46,7 @@ impl WingDriver {
             "banks": if valid && !state.scenes.is_empty() {vec![json!({"id":"scenes","title":"Open show scenes","row_key":"slot","slot_min":1,"slot_max":count,"rows":rows})]} else {vec![]},
             "headers":if valid {vec![format!("Open show: {}",state.show)]} else {vec![]},
             "banks_note":state.error.as_deref(),"refresh_title":"Read open show?","refresh_description":"Read the opened show's scene list from the mixer.",
-            "limitations":"Show files and presets are stored on the console filesystem. File operations are unavailable over this interface; scene recall is available in native console controls."})
+            "limitations":"Shows and presets stay on the mixer. Open, save and copy them there. To recall a scene, use Console controls."})
     }
     pub(crate) async fn show_library_action(
         &self,

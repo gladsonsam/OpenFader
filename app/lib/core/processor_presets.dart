@@ -11,6 +11,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
+import 'plain_error.dart';
+
 /// DSP block a processor preset captures.
 enum ProcessorPresetKind {
   eq,
@@ -605,3 +607,8 @@ List<ProcessorPreset> decodeProcessorPresets(String? raw) {
   }
   return List<ProcessorPreset>.unmodifiable(out);
 }
+
+/// How far a recall came before the mixer showed something else.
+String partlyConfirmed(int confirmed, int total) => confirmed == 0
+    ? notConfirmed
+    : 'Only $confirmed of $total settings were confirmed. Check the mixer.';

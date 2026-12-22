@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../design.dart';
 import '../../palette.dart';
 import '../controls/console_button.dart';
+import '../layout/console_more_below.dart';
 import '../motion.dart';
 import '../text/console_text.dart';
 
@@ -33,14 +34,10 @@ class ConsoleDialog extends StatelessWidget {
   }) : assert(content == null || message == null);
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: ConsolePalette.of(context).panel,
-    scrollable: scrollable,
-    constraints: BoxConstraints(maxWidth: maxWidth),
-    shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-    insetPadding: insetPadding ?? const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
-    title: titleWidget ?? ConsoleText(title, role: ConsoleTextRole.dialogTitle),
-    content:
+  Widget build(BuildContext context) {
+    final heading =
+        titleWidget ?? ConsoleText(title, role: ConsoleTextRole.dialogTitle);
+    final body =
         content ??
         (message == null
             ? null
@@ -50,13 +47,43 @@ class ConsoleDialog extends StatelessWidget {
                   context,
                   ConsoleTextRole.controlLabel,
                 ).copyWith(height: 1.4),
-              )),
-    actions: actions,
-    // Keep standard action spacing when the action bar stacks on narrow
-    // screens; Material's default overflow spacing is zero.
-    actionsOverflowButtonSpacing: AppDesign.spaceSm,
-    buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
-  );
+              ));
+    return AlertDialog(
+      backgroundColor: ConsolePalette.of(context).panel,
+      semanticLabel: scrollable ? title : null,
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
+      insetPadding:
+          insetPadding ??
+          const EdgeInsets.symmetric(horizontal: 40, vertical: 24),
+      // The title scrolls with the rest, to leave room beside a keyboard.
+      title: scrollable ? null : heading,
+      content: !scrollable
+          ? body == null
+                ? null
+                : ConsoleMoreBelow(child: body)
+          : ConsoleMoreBelow(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    heading,
+                    if (body != null) ...[
+                      const SizedBox(height: AppDesign.spaceLg),
+                      body,
+                    ],
+                  ],
+                ),
+              ),
+            ),
+      actions: actions,
+      // Keep standard action spacing when the action bar stacks on narrow
+      // screens; Material's default overflow spacing is zero.
+      actionsOverflowButtonSpacing: AppDesign.spaceSm,
+      buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+    );
+  }
 }
 
 /// Standard Cancel + primary action pair for a [ConsoleDialog]. Cancel pops
@@ -89,9 +116,18 @@ Future<T?> showConsoleDialog<T>(
 }) => showDialog<T>(
   context: context,
   animationStyle: AnimationStyle.noAnimation,
-  barrierDismissible: barrierDismissible,
+  // Escape always cancels, as the back key does. A dialog that must not be
+  // lost to a stray tap takes the taps beside it instead.
+  barrierDismissible: true,
   useSafeArea: useSafeArea,
-  builder: builder,
+  builder: barrierDismissible
+      ? builder
+      : (context) => GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          excludeFromSemantics: true,
+          onTap: () {},
+          child: builder(context),
+        ),
 );
 
 /// One outcome of [showConsoleChoice].
@@ -308,7 +344,8 @@ Future<bool> showConsoleConfirmation(
     ) ??
     false;
 
-/// Returns the entered text without applying domain validation or saving it.
+/// Returns the entered text without saving it. A name in [taken], other than
+/// [initialValue], is refused in place.
 Future<String?> showConsoleNameDialog(
   BuildContext context, {
   required String title,
@@ -316,6 +353,7 @@ Future<String?> showConsoleNameDialog(
   String initialValue = '',
   String? fieldLabel,
   int? maxLength,
+  Iterable<String> taken = const [],
 }) => showConsoleTextInput(
   context,
   title: title,
@@ -323,6 +361,13 @@ Future<String?> showConsoleNameDialog(
   initialValue: initialValue,
   fieldLabel: fieldLabel,
   maxLength: maxLength,
+  validate: (value) {
+    final name = value.trim().toLowerCase();
+    return name != initialValue.trim().toLowerCase() &&
+            taken.any((other) => other.trim().toLowerCase() == name)
+        ? 'This name is taken.'
+        : null;
+  },
 );
 
 /// Returns the raw entered text; callers parse and apply it. A non-null
@@ -394,20 +439,27 @@ class _TextInputDialogState extends State<_TextInputDialog> {
   @override
   Widget build(BuildContext context) => ConsoleDialog(
     title: widget.title,
-    content: TextField(
-      controller: controller,
-      autofocus: true,
-      maxLength: widget.maxLength,
-      keyboardType: widget.keyboardType,
-      decoration: InputDecoration(
-        labelText: widget.fieldLabel,
-        hintText: widget.hintText,
-        errorText: error,
+    // The same width whatever is typed.
+    content: SizedBox(
+      width: AppDesign.dialogMaxWidth,
+      child: TextField(
+        controller: controller,
+        autofocus: true,
+        maxLength: widget.maxLength,
+        keyboardType: widget.keyboardType,
+        decoration: InputDecoration(
+          labelText: widget.fieldLabel,
+          hintText: widget.hintText,
+          // Keeps the room of the error.
+          helperText: ' ',
+          errorText: error,
+        ),
+        onChanged: (_) {
+          if (error != null) setState(() => error = null);
+        },
+        // Unlike onSubmitted, keeps the keyboard when the name is refused.
+        onEditingComplete: submit,
       ),
-      onChanged: (_) {
-        if (error != null) setState(() => error = null);
-      },
-      onSubmitted: (_) => submit(),
     ),
     actions: consoleDialogActions(
       context,

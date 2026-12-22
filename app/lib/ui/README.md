@@ -39,6 +39,10 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   and lies over the toolbar (`ConsoleNoticeSlot`), so nothing moves and no fader
   is covered. A page without content uses `ConsoleStatus`. Show errors through
   `plainError`, never as raw exception text.
+- A line that comes and goes inside a page or dialog (progress, a warning, the
+  result): `ConsoleStatusLine` keeps its place while it is empty, and shows a
+  long message in full when it is tapped. `ConsoleBusyBar` does the same for
+  progress.
 - Selection list: `showConsoleSelection` (pick one of several options, optional
   detail line and check on the selected one; Cancel returns null).
 - Place to go, as a picture with its name below, in a grid: `ConsoleTile`.

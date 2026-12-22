@@ -146,19 +146,38 @@ class _SetupActionDialogState extends State<_SetupActionDialog> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               spacing: AppDesign.spaceMd,
               children: [
-                if (_busy)
-                  LinearProgressIndicator(
-                    color: ConsolePalette.of(context).accent,
-                  )
-                else ...[
-                  if (_message ?? blocked case final String text)
-                    _line(context, text, warn: _fields != null),
+                ConsoleBusyBar(busy: _busy),
+                // Two lines hold every message, before there is one.
+                SizedBox(
+                  height: ConsoleStatusLine.heightOf(
+                    context,
+                    ConsoleTextRole.body,
+                  ) * 2,
+                  child: _busy
+                      ? null
+                      : switch (_message ?? blocked) {
+                          final String text => _line(
+                            context,
+                            text,
+                            warn: _fields != null,
+                          ),
+                          _ => null,
+                        },
+                ),
+                ...[
                   if (stale)
                     _line(context, 'Mixer changed. Review again.', warn: true)
                   else if (review != null)
                     ..._changes(context, review)
-                  else if (editing)
-                    for (final field in _fields!) _field(field),
+                  else if (_fields case final fields?)
+                    for (final field in fields)
+                      AbsorbPointer(
+                        absorbing: _busy,
+                        child: Opacity(
+                          opacity: _busy ? .5 : 1,
+                          child: _field(field),
+                        ),
+                      ),
                 ],
               ],
             ),
@@ -172,26 +191,28 @@ class _SetupActionDialogState extends State<_SetupActionDialog> {
               size: ConsoleButtonSize.regular,
               onPressed: _applying ? null : () => Navigator.pop(context),
             ),
-            if (editing || stale)
+            if (review == null && _message == null && !_applying ||
+                editing ||
+                stale)
               ConsoleButton(
                 label: 'Review',
                 variant: ConsoleButtonVariant.primary,
                 size: ConsoleButtonSize.regular,
-                onPressed: _busy || blocked != null
+                onPressed: _busy || blocked != null || !editing && !stale
                     ? null
                     : () {
                         FocusScope.of(context).unfocus();
                         _preview();
                       },
               )
-            else if (review != null && !_busy)
+            else if (review != null)
               ConsoleButton(
                 label: review.confirm,
                 variant: review.destructive
                     ? ConsoleButtonVariant.destructive
                     : ConsoleButtonVariant.primary,
                 size: ConsoleButtonSize.regular,
-                onPressed: () => _apply(review),
+                onPressed: _busy ? null : () => _apply(review),
               ),
           ],
         ),

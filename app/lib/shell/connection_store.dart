@@ -10,7 +10,9 @@ import '../core/wifi_net.dart';
 import '../connection/recovery.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
+import '../boot/remote_host.dart';
 import '../engine.dart';
+import '../state/app_store.dart';
 import '../screens/connection.dart';
 import 'store_adapter.dart';
 
@@ -105,14 +107,27 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   bool get _maySwitch => engine.clientPolicy?.allowsSharedChanges != false;
 
+  /// What this device may do is not known yet, which is not a refusal.
+  bool get _waitingForRights => engine.clientPolicy?.waiting == true;
+
+  /// A search that was asked for before the rights were known.
+  void Function()? _searchWhenReady;
+
   bool _blockedByServer() {
     if (_maySwitch) return false;
-    _operationError = 'Mixer connections are managed by the host.';
+    _operationError = _waitingForRights
+        ? 'OpenFader is still starting. Try again in a moment.'
+        : 'Mixer connections are managed by the host.';
     notifyListeners();
     return true;
   }
 
   void tickRecovery() {
+    if (!_waitingForRights) {
+      final search = _searchWhenReady;
+      _searchWhenReady = null;
+      search?.call();
+    }
     _restoreView();
     _watchProgress();
     _recovery.tick(
@@ -189,6 +204,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   void _onLoadProgress() {
     loadProgress.value = engine.loadProgress;
+    if (engine.loadProgress case final load?) Timings.mark('load-${load.stage}');
     if (engine.loadProgress?.finished == true && engine.linkIp.isNotEmpty) Timings.mark('all-read');
     _progress();
   }
@@ -301,6 +317,9 @@ class ShellConnectionStore extends ShellStoreAdapter
       _blockedByServer();
     }
     final complete = engine.deviceOperationComplete;
+    if (_lookRequest != null && complete?['request_id'] == _lookRequest) {
+      _lookedAt(complete!);
+    }
     if (_deviceRequest != null && complete?['request_id'] == _deviceRequest) {
       _deviceRequest = null;
       _scanning = false;
@@ -348,27 +367,20 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (!isConnected) {
       return 'No mixer connected';
     }
-    final link = engine.linkState.isEmpty ? '' : ', ${engine.linkState}';
-    final name = engine.linkName.isEmpty ? '' : ', ${engine.linkName}';
-    return 'Connected, desk ${engine.driver}$link$name';
+    final name = engine.linkName.isEmpty ? engine.model : engine.linkName;
+    return name.isEmpty ? 'Connected' : 'Connected to $name';
   }
 
   @override
   String get sub {
     if (_probing) return _connectionProgress;
     if (_recovery.status.isNotEmpty) return _recovery.status;
-    if (!isConnected) {
-      return _isSim
-          ? 'Simulator only - no desk hardware. Find a mixer or add one manually.'
-          : 'driver=${engine.driver} - scan/probe the desk Wi-Fi.';
-    }
-    if (_isSim) {
-      return 'SIMULATOR - ${engine.strips.length} strips, no desk hardware, '
-          'link=${engine.linkState.isEmpty ? '-' : engine.linkState}';
-    }
-    return '${engine.strips.length} strips, '
-        'link=${engine.linkState.isEmpty ? '-' : engine.linkState} '
-        '${engine.linkName} ${engine.linkIp}';
+    if (!isConnected) return 'Find a mixer or enter its address.';
+    if (_isSim) return 'Nothing is sent to a mixer.';
+    return [
+      if (engine.model != engine.linkName) engine.model,
+      engine.linkIp,
+    ].where((s) => s.isNotEmpty).join(', ');
   }
 
   @override
@@ -437,7 +449,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String? get emptyText =>
-      devices.isEmpty ? 'No connections found. Tap Discover.' : null;
+      devices.isEmpty ? 'No mixers found yet.' : null;
 
   @override
   String hostOf(String id) {
@@ -466,10 +478,9 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get linkInfo {
-    final simTag = _isSim ? 'SIM (not a desk)' : 'desk';
-    return '$simTag driver=${engine.driver} '
-        'link=${engine.linkState.isEmpty ? '-' : engine.linkState} '
-        '${engine.linkName}';
+    if (_isSim && engine.connected) return 'Offline mixer';
+    if (engine.linkState == 'reconnecting') return 'Reconnecting';
+    return isConnected ? 'Connected' : 'Not connected';
   }
 
   @override
@@ -479,7 +490,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     engine.sampleRate == 0
         ? ''
         : '${engine.sampleRate % 1000 == 0 ? engine.sampleRate ~/ 1000 : (engine.sampleRate / 1000).toStringAsFixed(1)} kHz',
-    '${engine.strips.length} strips',
+    if (engine.strips.isNotEmpty) '${engine.strips.length} strips',
   ].where((s) => s.isNotEmpty).join(', ');
 
   @override
@@ -515,6 +526,45 @@ class ShellConnectionStore extends ShellStoreAdapter
     unawaited(scanIfAllowed());
   }
 
+  static const _lookEvery = Duration(seconds: 5);
+  final _looked = Stopwatch()..start();
+  String? _lookRequest;
+  VoidCallback? _found;
+
+  /// Asks now and then whether the last mixer is back, one read-only packet
+  /// for each kind of mixer. Nothing shows it. The shell calls this on its poll.
+  void look({required bool enabled, required VoidCallback found}) {
+    if (!enabled || probing || _scanning || _lastProbe.isEmpty || !_maySwitch) {
+      _lookRequest = null;
+      _looked.reset();
+      return;
+    }
+    if (_looked.elapsed < _lookEvery) return;
+    _looked.reset();
+    _found = found;
+    final request = 'look-${DateTime.now().microsecondsSinceEpoch}';
+    _lookRequest = request;
+    final host = _lastProbe;
+    WifiNet.prepareConnection(canonicalHost(host)).then((_) {
+      if (!isDisposed && _lookRequest == request) {
+        send(Cmds.refreshDevices(request, [host]));
+      }
+    });
+  }
+
+  void _lookedAt(Map<String, dynamic> complete) {
+    _lookRequest = null;
+    for (final result in complete['results'] as List? ?? const []) {
+      if (result case {'status': 'available', 'device': final Map device}) {
+        final id = '${device['id']}';
+        if (_lastMixerType == MixerType.automatic ||
+            id.startsWith('${_lastMixerType.driver}-')) {
+          _found?.call();
+        }
+      }
+    }
+  }
+
   @override
   Future<void> scanIfAllowed() async {
     final run = _connectionRun;
@@ -531,6 +581,10 @@ class ShellConnectionStore extends ShellStoreAdapter
   String? checkStatusOf(String host) => _checks[host.trim().toLowerCase()];
 
   void _findDevices({List<String>? hosts, bool authorized = false}) {
+    if (_waitingForRights) {
+      _searchWhenReady = () => _findDevices(hosts: hosts, authorized: authorized);
+      return;
+    }
     if (_scanning || _probing || _blockedByServer()) return;
     _scanning = true;
     _scanAccess = null;
@@ -743,6 +797,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void _cancelConnection() {
+    _searchWhenReady = null;
     _returningFromSettings = false;
     _scanAccess = null;
     _connectionRun++;
@@ -752,6 +807,47 @@ class ShellConnectionStore extends ShellStoreAdapter
     _opening = false;
     _probing = false;
     _connectionProgress = '';
+  }
+
+  /// Connects to the last mixer as the app opens. Null when the shell has to
+  /// decide first, or when there is nothing to connect to.
+  static Future<ShellConnectionStore?> openLast(
+    EngineApi api,
+    AppStore store,
+  ) async {
+    final prefs = PrefsService.instance;
+    final addr = prefs.lastMixerAddr;
+    if (api is RemoteHost ||
+        !prefs.reconnectLast ||
+        !prefs.reconnectArmed ||
+        addr.isEmpty ||
+        store.engine.clientPolicy?.waiting == true) {
+      return null;
+    }
+    final driver = await RecentMixers.savedDriverFor(addr);
+    if (driver == MixerType.server.driver) return null;
+    return ShellConnectionStore(store)
+      ..probe(addr, mixerType: MixerType.fromDriver(driver));
+  }
+
+  /// The mixer that was asked for is connected and its faders are in.
+  bool get arrived =>
+      engine.connected &&
+      engine.driver != 'sim' &&
+      engine.linkIp.isNotEmpty &&
+      !probing &&
+      canonicalHost(engine.linkIp) == canonicalHost(_lastProbe);
+
+  /// Reads what the mixer sends before there is a shell to do it. Ends when the
+  /// connection is open, has failed, or takes longer than [limit].
+  Future<void> opened(Duration limit) async {
+    final waited = Stopwatch()..start();
+    while (_probing && !isDisposed && waited.elapsed < limit) {
+      await app.pollMeters();
+      await Future<void>.delayed(
+        app.pollBehind ? Duration.zero : const Duration(milliseconds: 20),
+      );
+    }
   }
 
   void openWith(String addr) {

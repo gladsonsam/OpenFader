@@ -13,6 +13,9 @@ class WorkspaceHome extends StatelessWidget {
   final ValueChanged<BuildContext> onPages;
   final VoidCallback? onSnapshotSteps;
 
+  /// What the mixer has. A tile stays while the mixer is away.
+  final bool snapshotSteps, consoleControls;
+
   /// The tile of a key that can also be in the toolbar or the sidebar.
   final Widget Function(BarItem item) item;
   final VoidCallback? onQuit;
@@ -28,6 +31,8 @@ class WorkspaceHome extends StatelessWidget {
       this.onConsoleControls,
       required this.onPages,
       this.onSnapshotSteps,
+      this.snapshotSteps = false,
+      this.consoleControls = false,
       required this.item,
       this.onQuit,
       this.onLeaveServer,
@@ -40,8 +45,12 @@ class WorkspaceHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    ConsoleTile tile(String title, IconData icon, VoidCallback onTap) =>
-        ConsoleTile(label: title, icon: Icon(icon), onTap: onTap);
+    ConsoleTile tile(String title, IconData icon, VoidCallback? onTap) =>
+        ConsoleTile(
+            label: title,
+            icon: Icon(icon),
+            onTap: onTap,
+            reason: onTap == null ? 'Not possible now.' : null);
     return SingleChildScrollView(
         padding: const EdgeInsets.all(AppDesign.spaceMd),
         child: Center(
@@ -66,10 +75,10 @@ class WorkspaceHome extends StatelessWidget {
                               BarItem.scenes,
                             ])
                               item(key),
-                            if (onSnapshotSteps != null)
+                            if (snapshotSteps)
                               tile('Snapshot steps',
                                   Icons.view_carousel_outlined,
-                                  onSnapshotSteps!),
+                                  onSnapshotSteps),
                             item(BarItem.routing),
                             item(BarItem.recorder),
                             Builder(
@@ -82,9 +91,10 @@ class WorkspaceHome extends StatelessWidget {
                                     'Banks & groups',
                                     Icons.view_column_outlined,
                                     () => onLayout(anchor))),
-                            if (onConsoleControls case final open?)
+                            if (consoleControls)
                               tile('Console controls',
-                                  Icons.account_tree_outlined, open),
+                                  Icons.account_tree_outlined,
+                                  onConsoleControls),
                             for (final key in const [
                               BarItem.layout,
                               BarItem.solo,

@@ -1,11 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/console_controls.dart';
-import '../design.dart';
-import '../palette.dart';
-import '../ui/controls/console_button.dart';
-import '../ui/controls/console_icon_button.dart';
-import '../ui/overlays/console_dialogs.dart';
+import '../ui/console.dart';
 
 /// Browse only the controls and values reported by the connected provider.
 class ConsoleControlsPage extends StatefulWidget {
@@ -219,9 +215,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
           final offset = (parsed - item.min!) / step;
           if ((offset - offset.round()).abs() > 0.0001) {
             if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Use increments of $step.')),
-              );
+              showConsoleFeedback(context, 'Use steps of $step.');
             }
             return;
           }
@@ -235,8 +229,7 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
     }
     final result = await widget.store.write(item, next);
     if (mounted && result != null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text(result)));
+      showConsoleFeedback(context, result);
     }
   }
 
@@ -277,26 +270,14 @@ class _ConsoleControlsPageState extends State<ConsoleControlsPage> {
                   ],
                 ),
               ),
-              if (store.loading) const LinearProgressIndicator(),
-              if (store.unavailableReason != null)
-                Padding(
-                  padding: AppDesign.pagePadding,
-                  child: Text(
-                    store.unavailableReason!,
-                    style: AppDesign.type(
-                      AppDesign.body,
-                      color: palette.mutedText,
-                    ),
-                  ),
+              ConsoleBusyBar(busy: store.loading),
+              ConsoleStatusLine(
+                store.receipt ?? store.unavailableReason,
+                tone: ConsoleTextTone.muted,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceLg,
                 ),
-              if (store.receipt != null)
-                Padding(
-                  padding: AppDesign.pagePadding,
-                  child: Text(
-                    store.receipt!,
-                    style: AppDesign.type(AppDesign.body, color: palette.text),
-                  ),
-                ),
+              ),
               Expanded(
                 child:
                     store.items.isEmpty &&

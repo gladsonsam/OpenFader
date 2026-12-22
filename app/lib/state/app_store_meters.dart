@@ -351,8 +351,16 @@ mixin _AppStoreMeters on _AppStoreContext {
     if (ch == null && _channelSpectrumOwner != null) return;
     _forgetSpectrumTarget();
     _resetSpectrumTarget();
-    _send(Cmds.spectrumTarget(ch));
+    _followSpectrum(ch);
   }
+
+  /// The app moves the analyzer along with the open page by itself. The
+  /// request number keeps a failure out of the notices about user changes.
+  void _followSpectrum(int? ch) => _send(Cmds.spectrumTarget(
+    ch,
+    requestId: ++_spectrumSequence,
+    epoch: engine.syncEpoch,
+  ));
 
   bool get canTargetChannelSpectrum =>
       canTargetSpectrum &&
@@ -404,7 +412,7 @@ mixin _AppStoreMeters on _AppStoreContext {
     _resetSpectrumTarget();
     if (_channelSpectrumSession == engine.session && engine.connected &&
         !PrefsService.instance.accessSaving && engine.clientPolicy?.waiting != true) {
-      _send(Cmds.spectrumTarget(null, epoch: engine.syncEpoch));
+      _followSpectrum(null);
     }
   }
 
@@ -681,7 +689,7 @@ mixin _AppStoreMeters on _AppStoreContext {
       _forgetSpectrumTarget(clearPin: !current);
       if (!current || !engine.connected) return;
       _resetSpectrumTarget();
-      _send(Cmds.spectrumTarget(null, epoch: engine.syncEpoch));
+      _followSpectrum(null);
       return;
     }
     if (_sourceScope != null && _sourceScope != _liveSpectrumScope) {

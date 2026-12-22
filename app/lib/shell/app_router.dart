@@ -5,6 +5,7 @@
 // Stats frames are not yet parsed into EngineState.
 library;
 
+import '../core/native_library_policy.dart';
 import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
@@ -16,6 +17,7 @@ import '../ui/console.dart';
 import 'dart:async';
 import 'dart:ui' show ViewFocusEvent, ViewFocusState;
 
+import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -72,6 +74,7 @@ import 'last_view.dart';
 import 'last_view_screen.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
+import 'layout_file_store.dart';
 import 'settings_store.dart';
 import 'button_targets.dart';
 import 'fx_store.dart';
@@ -106,8 +109,18 @@ class AppShell extends StatefulWidget {
 
   final bool isRealEngine;
 
+  /// Already on its way to the last mixer. The shell disposes it.
+  final ShellConnectionStore? connection;
+
+  /// Has seen every frame since [connection] began. The shell disposes it.
+  final LastViewRecorder? views;
+
   /// Shown until the last mixer is connected again. The shell disposes it.
   final LastView? lastView;
+
+  /// Set when the page above the shell shows [lastView]. It takes the view
+  /// away when this becomes null.
+  final ValueNotifier<LastViewNote?>? lastViewNote;
 
   const AppShell({
     super.key,
@@ -116,7 +129,10 @@ class AppShell extends StatefulWidget {
     required this.store,
     this.initialTab = AppTab.mixer,
     required this.isRealEngine,
+    this.connection,
+    this.views,
     this.lastView,
+    this.lastViewNote,
   });
 
   @override
@@ -180,6 +196,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// The mixer from memory, while the real one is not there.
   LastView? _lastView;
   late final LastViewRecorder _views;
+  final _ownNote = ValueNotifier<LastViewNote?>(null);
+  final _opened = Stopwatch()..start();
+  late ValueNotifier<LastViewNote?> _viewNote =
+      widget.lastViewNote ?? _ownNote;
 
   @override
   void initState() {
@@ -242,9 +262,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         widget.api is! RemoteHost &&
         PrefsService.instance.startupDest != 'last';
     _personalMix = ShellPersonalMixStore(widget.store);
-    _conn = ShellConnectionStore(widget.store);
-    _views = LastViewRecorder(widget.store);
+    _conn = widget.connection ?? ShellConnectionStore(widget.store);
+    _views = widget.views ?? LastViewRecorder(widget.store);
     _conn.addListener(_followView);
+    _conn.loadProgress.addListener(_updateViewNote);
     _lastView = widget.lastView;
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
@@ -254,6 +275,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     );
+    _settings.layouts = ShellLayoutFileStore(_mixer);
     _debug = ShellDebugStore(widget.store);
     _consoleControls = ShellConsoleControlsStore(widget.store);
     _applyMeterTuning();
@@ -271,11 +293,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         prefs.lastMixerAddr.isNotEmpty) {
       // A settled cold-start handshake skips the front door: the user asked
       // to keep mixing, not to tap Connect again after every relaunch.
+      if (widget.connection?.arrived == true) {
+        _coldReconnectEntered = true;
+        _showStart = false;
+        _resumeRole(prefs.lastMixerAddr);
+        scheduleMicrotask(_followView);
+        return;
+      }
       _coldReconnectAddr = prefs.lastMixerAddr;
       widget.store.addListener(_watchColdReconnect);
       _conn.addListener(_watchColdReconnect);
-      _conn.openWith(prefs.lastMixerAddr);
-      unawaited(_reconnectLast(prefs.lastMixerAddr));
+      if (widget.connection == null) {
+        _conn.openWith(prefs.lastMixerAddr);
+        unawaited(_reconnectLast(prefs.lastMixerAddr));
+      }
     }
   }
 
@@ -486,9 +517,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final view = _lastView;
     if (view == null) return;
     _lastView = null;
+    _setViewNote(null);
     if (mounted) setState(() {});
-    // The page that shows it goes first.
-    WidgetsBinding.instance.addPostFrameCallback((_) => view.dispose());
+    unawaited(view.disposeLater());
   }
 
   bool _allRead = false;
@@ -510,7 +541,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? _coldReconnectAddr == null
           : engine.driver == 'sim' ||
                 const {'offline', 'disconnected'}.contains(engine.linkState);
-      if (live || left || view.contradicts(engine)) _dropView();
+      if (live || left || view.contradicts(engine)) {
+        _dropView();
+      } else {
+        _updateViewNote();
+      }
       return;
     }
     final lost = _views.lost;
@@ -534,7 +569,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !_personalMix.active && _choosingRole) {
       return view.dispose();
     }
+    _viewNote = _ownNote;
     setState(() => _lastView = view);
+    _updateViewNote();
   }
 
   Future<void> _saveView([String? lost]) async {
@@ -581,25 +618,36 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
-  Widget _lastViewScreen(LastView view) => ListenableBuilder(
-    listenable: Listenable.merge([_conn, _conn.loadProgress]),
-    builder: (context, _) {
-      final at = _conn.loadProgress.value;
-      final error = _conn.connectError;
-      final hint = _conn.progressHint;
-      final waiting = _showStart || _conn.probing || _conn.recovering;
-      final failed = error != null || !waiting;
-      return LastViewScreen(
-        view: view,
+  /// The page over the shell that shows the view has the notes too.
+  Widget _lastViewScreen(LastView view) => _viewNote == widget.lastViewNote
+      ? const SizedBox.expand()
+      : LastViewScreen(view: view, note: _viewNote);
+
+  void _updateViewNote() {
+    if (_lastView == null) return;
+    final at = _conn.loadProgress.value;
+    final error = _conn.connectError;
+    final hint = _conn.progressHint;
+    final waiting = _showStart || _conn.probing || _conn.recovering;
+    final failed = error != null || !waiting;
+    final reading = at != null && !at.finished;
+    if (_showStart &&
+        !failed &&
+        hint.isEmpty &&
+        _opened.elapsed < LastViewNote.calm) {
+      return;
+    }
+    _setViewNote(
+      LastViewNote(
         step: failed
             ? 'Not connected'
-            : at == null || at.finished
-            ? _showStart
-                  ? 'Connecting to ${_conn.targetName}'
-                  : 'Connection lost. Trying again'
-            : at.label,
-        count: failed || at == null || at.finished ? '' : at.count,
-        progress: at == null || at.finished ? null : at.fraction,
+            : reading
+            ? at.label
+            : _showStart
+            ? 'Connecting to ${_conn.targetName}'
+            : 'Connection lost. Trying again',
+        count: failed || !reading ? '' : at.count,
+        progress: reading ? at.fraction : null,
         message: error ?? (failed ? 'The mixer did not answer.' : hint),
         failed: failed,
         actions: [
@@ -615,9 +663,23 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               onPressed: _retryView,
             ),
         ],
-      );
-    },
-  );
+      ),
+    );
+  }
+
+  /// The page that shows the note may be above this one.
+  void _setViewNote(LastViewNote? note) {
+    final shown = _viewNote;
+    if (note != null && shown.value?.sameAs(note) == true) return;
+    if (SchedulerBinding.instance.schedulerPhase !=
+        SchedulerPhase.persistentCallbacks) {
+      shown.value = note;
+      return;
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) shown.value = note;
+    });
+  }
 
   void _rememberRole(String role) {
     final addr = _conn.lastProbe;
@@ -755,6 +817,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
+      _updateViewNote();
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      _conn.look(
+        enabled:
+            _lastView != null &&
+            _viewNote.value?.failed == true &&
+            (lifecycle == null ||
+                lifecycle == AppLifecycleState.resumed ||
+                lifecycle == AppLifecycleState.inactive),
+        found: _retryView,
+      );
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
       }
@@ -777,8 +850,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     PrefsService.instance.removeListener(_onPrefs);
     widget.store.removeListener(_syncChannelFocus);
     _conn.removeListener(_followView);
+    _conn.loadProgress.removeListener(_updateViewNote);
     _views.dispose();
     _lastView?.dispose();
+    _ownNote.dispose();
     _mixer.dispose();
     _channelFocus.dispose();
     _fxReadout.dispose();
@@ -954,6 +1029,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       textInputAction: TextInputAction.go,
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        helperText: ' ',
                         errorText: error,
                       ),
                       onSubmitted: (_) => connect(),
@@ -1240,6 +1316,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Widget _monitorReadout() => ListenableBuilder(
     listenable: _mixer,
+    builder: (context, _) => Stack(
+      fit: StackFit.expand,
+      children: [
+        Align(alignment: Alignment.centerLeft, child: _monitorLevel()),
+        if (_personalMix.valid && widget.store.engine.mixerSilent)
+          MixerSilentLane(
+            compact:
+                MediaQuery.sizeOf(context).width <
+                AppDesign.compactToolbarBreakpoint,
+          ),
+      ],
+    ),
+  );
+
+  Widget _monitorLevel() => ListenableBuilder(
+    listenable: _mixer,
     builder: (context, _) {
       if (!_personalMix.valid) return const SizedBox.shrink();
       final selected = _mixer.monitorSelection;
@@ -1355,6 +1447,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           AppTab.mixer,
           AppTab.channel,
           AppTab.fx,
+          AppTab.meters,
           AppTab.routing,
         }.contains(tab);
   }
@@ -1501,7 +1594,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _pageFor(AppTab t, AppStore store) =>
       KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
 
+  /// What the mixer had when it was last here, so no tile moves while it is
+  /// away.
+  bool _hasSnapshotSteps = false, _hasConsoleControls = false;
+
   Widget _pageContent(AppTab t, AppStore store) {
+    if (store.engine.connected && store.engine.capsReady) {
+      _hasSnapshotSteps = nativeLibraryPolicy(
+        store.engine.driver,
+      ).supportsSnapshotSteps;
+      _hasConsoleControls = store.engine.consoleControls;
+    }
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
       return Center(
         child: Padding(
@@ -1550,6 +1653,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     return switch (t) {
       AppTab.home => WorkspaceHome(
+        snapshotSteps: _hasSnapshotSteps,
+        consoleControls: _hasConsoleControls,
         onSnapshotSteps: snapshotStepShortcut(
           context,
           _scenes,

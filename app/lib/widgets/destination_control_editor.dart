@@ -97,7 +97,6 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
       }
 
       final select = current && !_sending ? choose : null;
-      final palette = ConsolePalette.of(context);
       final cancel = ConsoleButton(
         label: 'Cancel',
         size: ConsoleButtonSize.regular,
@@ -163,15 +162,14 @@ class _DestinationControlEditorState extends State<DestinationControlEditor> {
                     selected: (choice) => choice.value == _selected,
                     onSelected: select,
                   ),
-                if (quick && _sending) const LinearProgressIndicator(),
-                if (!current && !_sending && _error == null) ...[
-                  const SizedBox(height: 8),
-                  const Text('Setting changed. Reopen to edit.'),
-                ],
-                if (_error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(_error!, style: TextStyle(color: palette.meterAmber)),
-                ],
+                ConsoleBusyBar(busy: quick && _sending),
+                ConsoleStatusLine(
+                  _error ??
+                      (!current && !_sending
+                          ? 'Setting changed. Reopen to edit.'
+                          : null),
+                  padding: const EdgeInsets.only(top: AppDesign.spaceXs),
+                ),
               ],
             ),
           ),

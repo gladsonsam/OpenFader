@@ -154,16 +154,16 @@ class _FeedbackDialog extends StatelessWidget {
               ),
             ),
           ],
-          if (working) ...[
-            const SizedBox(height: AppDesign.spaceMd),
-            const LinearProgressIndicator(),
-          ] else if (view.message != null || preview) ...[
-            const SizedBox(height: AppDesign.spaceSm),
-            Text(
-              view.message ?? 'A steady note can look similar.',
-              style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.mutedText),
-            ),
-          ],
+          const SizedBox(height: AppDesign.spaceSm),
+          ConsoleBusyBar(busy: working),
+          ConsoleStatusLine(
+            working
+                ? null
+                : view.message ??
+                      (preview ? 'A steady note can look similar.' : null),
+            tone: ConsoleTextTone.muted,
+            padding: const EdgeInsets.only(top: AppDesign.spaceXs),
+          ),
         ],
       ),
       actions: working

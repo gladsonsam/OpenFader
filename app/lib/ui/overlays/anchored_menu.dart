@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../palette.dart';
+import '../layout/console_more_below.dart';
 
 /// Keep option menus attached to the control that opened them. Flutter fits
 /// the menu to the available space when its trigger is near a screen edge.
@@ -28,6 +29,9 @@ Future<T?> showAnchoredMenu<T>(
   final up = wanted > below && above > below;
   final room = up ? above : below;
   final beside = room >= AppDesign.touchTarget * 3;
+  final tallest = beside
+      ? room
+      : overlay.size.height - safe.vertical - 2 * AppDesign.spaceSm;
   return showMenu<T>(
     popUpAnimationStyle: AnimationStyle.noAnimation,
     context: anchor,
@@ -44,14 +48,47 @@ Future<T?> showAnchoredMenu<T>(
       ),
       Offset.zero & overlay.size,
     ),
-    items: items,
+    items: wanted > tallest
+        ? [_LongMenu<T>(items, tallest - 2 * AppDesign.spaceSm)]
+        : items,
+  );
+}
+
+/// More choices than fit: they scroll, and an arrow marks that there are more.
+class _LongMenu<T> extends PopupMenuEntry<T> {
+  final List<PopupMenuEntry<T>> items;
+  @override
+  final double height;
+  const _LongMenu(this.items, this.height);
+
+  @override
+  bool represents(T? value) => items.any((item) => item.represents(value));
+
+  @override
+  State<_LongMenu<T>> createState() => _LongMenuState<T>();
+}
+
+class _LongMenuState<T> extends State<_LongMenu<T>> {
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: widget.height),
+    child: ConsoleMoreBelow(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: widget.items,
+        ),
+      ),
+    ),
   );
 }
 
 /// An editable popup uses the same spatial convention as option menus, with
 /// enough room for forms and a live viewport that excludes the keyboard.
+/// Where neither side of the control has [room], it may cover the control.
 Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
-    {Rect? anchorBounds, double width = 340}) {
+    {Rect? anchorBounds, double width = 340, double room = 0}) {
   final box = anchor.findRenderObject() as RenderBox?;
   final navigator = Navigator.of(anchor);
   final overlay = navigator.overlay?.context.findRenderObject() as RenderBox?;
@@ -63,6 +100,7 @@ Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
       anchor: MatrixUtils.transformRect(box.getTransformTo(overlay),
           anchorBounds ?? Offset.zero & box.size),
       width: width,
+      room: room,
       themes: InheritedTheme.capture(from: anchor, to: navigator.context),
       reduceMotion: MediaQuery.disableAnimationsOf(anchor),
       dismissLabel: MaterialLocalizations.of(anchor).modalBarrierDismissLabel,
@@ -71,7 +109,7 @@ Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
 
 class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
   final Rect anchor;
-  final double width;
+  final double width, room;
   final CapturedThemes themes;
   final String dismissLabel;
   final WidgetBuilder builder;
@@ -79,6 +117,7 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
   _AnchoredPopoverRoute(
       {required this.anchor,
       required this.width,
+      required this.room,
       required this.themes,
       required this.reduceMotion,
       required this.dismissLabel,
@@ -103,6 +142,7 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
         delegate: _PopoverLayout(
             anchor,
             width,
+            room,
             EdgeInsets.fromLTRB(
                 media.padding.left,
                 media.padding.top,
@@ -119,7 +159,15 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
                     borderRadius: AppDesign.radius,
                     side: BorderSide(color: ConsolePalette.of(context).line)),
                 clipBehavior: Clip.antiAlias,
-                child: Builder(builder: builder)))));
+                // The layout keeps clear of the device edges already.
+                child: MediaQuery.removePadding(
+                    context: context,
+                    removeLeft: true,
+                    removeTop: true,
+                    removeRight: true,
+                    removeBottom: true,
+                    child: ConsoleMoreBelow(
+                        child: Builder(builder: builder)))))));
   }
 }
 
@@ -177,9 +225,9 @@ class _PopoverEntrance extends StatelessWidget {
 
 class _PopoverLayout extends SingleChildLayoutDelegate {
   final Rect anchor;
-  final double width;
+  final double width, room;
   final EdgeInsets insets;
-  const _PopoverLayout(this.anchor, this.width, this.insets);
+  const _PopoverLayout(this.anchor, this.width, this.room, this.insets);
 
   Rect _available(Size size) => Rect.fromLTRB(
       insets.left + AppDesign.spaceSm,
@@ -200,7 +248,8 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
     return BoxConstraints(
         minWidth: popupWidth,
         maxWidth: popupWidth,
-        maxHeight: math.max(above, below));
+        maxHeight:
+            math.max(math.max(above, below), math.min(room, area.height)));
   }
 
   @override
@@ -221,5 +270,6 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
   bool shouldRelayout(_PopoverLayout oldDelegate) =>
       oldDelegate.anchor != anchor ||
       oldDelegate.width != width ||
+      oldDelegate.room != room ||
       oldDelegate.insets != insets;
 }

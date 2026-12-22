@@ -431,7 +431,6 @@ class _MidiSheetState extends State<_MidiSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ConsolePalette.of(context);
     return SafeArea(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 560),
@@ -466,9 +465,21 @@ class _MidiSheetState extends State<_MidiSheet> {
                           ),
                         ),
                         if (midi.busy)
-                          const SizedBox.square(dimension: 22, child: CircularProgressIndicator())
-                        else if (!midi.learning && blocked == null && midi.inputs.isNotEmpty)
-                          ConsoleIconButton(label: 'Refresh ports', onPressed: _refresh, child: const Icon(Icons.refresh)),
+                          const SizedBox.square(
+                            dimension: AppDesign.touchTarget,
+                            child: Center(
+                              child: SizedBox.square(
+                                dimension: AppDesign.iconSize,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            ),
+                          )
+                        else if (blocked == null && midi.inputs.isNotEmpty)
+                          ConsoleIconButton(
+                            label: 'Refresh ports',
+                            onPressed: midi.learning ? null : _refresh,
+                            child: const Icon(Icons.refresh),
+                          ),
                         ConsoleIconButton(label: 'Close MIDI', onPressed: () {
                             if (opening || midi.learning) midi.disarm();
                             Navigator.pop(context);
@@ -483,19 +494,16 @@ class _MidiSheetState extends State<_MidiSheet> {
                           children: [_ports(), for (final draft in drafts) _route(draft, faders)],
                         ),
                       ),
-                    if (message != null)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 10),
-                        child: Text(message, style: mixerType(context, 14, color: colors.amber)),
-                      ),
-                    if (blocked == null && midi.inputs.isNotEmpty)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Text(
-                          'Match each fader to take control.',
-                          style: mixerType(context, 14, color: colors.mutedText),
-                        ),
-                      ),
+                    ConsoleStatusLine(
+                      message ??
+                          (midi.inputs.isEmpty
+                              ? null
+                              : 'Match each fader to take control.'),
+                      tone: message == null
+                          ? ConsoleTextTone.muted
+                          : ConsoleTextTone.warning,
+                      padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceMd),
+                    ),
                     if (blocked == null)
                       Row(
                         children: [

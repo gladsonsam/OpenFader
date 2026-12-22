@@ -21,6 +21,7 @@ export 'icons/design_icon.dart';
 export 'layout/console_navigation_tile.dart';
 export 'layout/console_panel.dart';
 export 'layout/console_control_bar.dart';
+export 'layout/console_more_below.dart';
 export 'layout/console_preference_row.dart';
 export 'overlays/anchored_menu.dart';
 export 'overlays/console_dialogs.dart';
@@ -30,3 +31,4 @@ export 'overlays/console_feedback.dart';
 
 export 'layout/console_progress_card.dart';
 export 'layout/console_status.dart';
+export 'layout/console_status_line.dart';

@@ -317,10 +317,10 @@ class _InputGroupsState extends State<_InputGroups> {
       final rows = selected?.strips.length ?? 0;
       final linksChanged = selected != null && !menu.compatible(selected);
       final height = thresholdKeys != null
-          ? (190 + thresholdKeys!.length * 52).clamp(286, 530).toDouble()
+          ? (214 + thresholdKeys!.length * 52).clamp(310, 530).toDouble()
           : editor
           ? 470.0
-          : (192 + rows * 49 + (warning == null ? 0 : 40)).clamp(270, 548).toDouble();
+          : (216 + rows * 49).clamp(294, 548).toDouble();
       return PopScope(
         canPop: !writing && !keeping && (verified == null || !live),
         onPopInvokedWithResult: (popped, _) {
@@ -367,19 +367,13 @@ class _InputGroupsState extends State<_InputGroups> {
                                 ? LinearProgressIndicator(color: colors.accent)
                                 : Divider(height: 1, color: colors.line),
                           ),
-                          if (warning != null)
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 9, 12, 4),
-                              child: Semantics(
-                                liveRegion: true,
-                                child: Text(
-                                  warning,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: mixerType(context, 13, color: colors.amber),
-                                ),
-                              ),
+                          ConsoleStatusLine(
+                            warning,
+                            padding: const EdgeInsets.fromLTRB(
+                              AppDesign.spaceMd, AppDesign.spaceXs,
+                              AppDesign.spaceMd, 0,
                             ),
+                          ),
                           if (live && (verified != null || fresh != null))
                             Expanded(
                               child: _GroupLevels(
@@ -393,7 +387,7 @@ class _InputGroupsState extends State<_InputGroups> {
                             )
                           else if (live && selected != null)
                             Expanded(
-                              child: ListView(
+                              child: ConsoleMoreBelow(child: ListView(
                                 padding: const EdgeInsets.all(12),
                                 children: [
                                   for (final key in selected.strips)
@@ -407,7 +401,7 @@ class _InputGroupsState extends State<_InputGroups> {
                                       ),
                                     ),
                                 ],
-                              ),
+                              )),
                             )
                           else
                             const Spacer(),
