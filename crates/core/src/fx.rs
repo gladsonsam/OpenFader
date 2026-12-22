@@ -63,6 +63,13 @@ pub fn validate_param_index(index: u8) -> anyhow::Result<u8> {
     Ok(index)
 }
 
+/// Parse a numbered parameter ID (`par01`..`par64`, 1-based as on the wire)
+/// into the 0-based index. Design IDs (`mix`, `rate`) return `None`.
+pub fn parse_par_id(id: &str) -> Option<u8> {
+    let n: u8 = id.strip_prefix("par")?.parse().ok()?;
+    (1..=FX_PARAM_COUNT as u8).contains(&n).then(|| n - 1)
+}
+
 pub fn validate_param_value(value: f32) -> anyhow::Result<f32> {
     if !value.is_finite() {
         anyhow::bail!("fx param must be finite, got {value}");

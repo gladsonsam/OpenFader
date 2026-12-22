@@ -45,3 +45,11 @@ pub(super) async fn probe_port(host: &str, port: u16) -> bool {
         Ok(Ok(_))
     )
 }
+
+impl XAirDriver {
+    /// Whether a discovered device belongs to this family.
+    pub fn claims_device(id: &str, model: &str) -> bool {
+        let m = model.to_lowercase();
+        id.starts_with("xair-") || m.contains("x-air") || models::facts(model).is_some()
+    }
+}

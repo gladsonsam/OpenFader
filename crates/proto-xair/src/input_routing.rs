@@ -10,7 +10,108 @@ pub struct InputRoute {
     pub bank: i32,
 }
 
+/// One independently stored input selector and the sources it can pick.
+pub struct InputSelector {
+    pub target: &'static str,
+    pub label: &'static str,
+    pub clearable: bool,
+    /// Picks the active bank instead of a source.
+    pub mode: bool,
+    pub groups: Vec<InputSourceGroup>,
+}
+
+pub struct InputSourceGroup {
+    /// Stored in scenes, so it never follows the model.
+    pub key: &'static str,
+    pub label: &'static str,
+    pub count: usize,
+    pub options: Vec<String>,
+}
+
 impl InputRoute {
+    pub fn to_json(self) -> serde_json::Value {
+        openfader_core::soundcheck_selectors::route_json([self.analog, self.usb, self.bank])
+    }
+
+    pub fn from_json(value: &serde_json::Value, error: &str) -> anyhow::Result<Self> {
+        let field = |key: &str| -> anyhow::Result<i32> {
+            Ok(i32::try_from(
+                value[key]
+                    .as_i64()
+                    .ok_or_else(|| anyhow::anyhow!("{error}"))?,
+            )?)
+        };
+        Ok(Self {
+            analog: field("analog")?,
+            usb: field("usb")?,
+            bank: field("bank")?,
+        })
+    }
+
+    /// Stored pick of one selector, by its scene group and number.
+    pub fn pick(self, target: &str) -> anyhow::Result<String> {
+        match target {
+            "analog" => match self.analog {
+                0..=15 => Ok(format!("Mic {}", self.analog + 1)),
+                16..=17 => Ok(format!("Aux {}", self.analog - 15)),
+                18 => Ok("-".to_string()),
+                _ => anyhow::bail!("xair: invalid analog source"),
+            },
+            "usb" => Ok(format!("USB {}", self.usb + 1)),
+            "bank" => Ok(format!("Bank {}", self.bank + 1)),
+            _ => anyhow::bail!("xair: invalid input routing target"),
+        }
+    }
+
+    /// All three picks, or none when the analog source is unknown.
+    pub fn picks(self) -> Option<[(&'static str, String); 3]> {
+        Some([
+            ("analog", self.pick("analog").ok()?),
+            ("usb", self.pick("usb").ok()?),
+            ("bank", self.pick("bank").ok()?),
+        ])
+    }
+
+    /// The route after one selector moves to the requested source.
+    pub fn with_pick(self, target: &str, source: Option<(&str, u8)>) -> anyhow::Result<Self> {
+        let mut route = self;
+        match (target, source) {
+            ("analog", None) => route.analog = 18,
+            ("analog", Some(("Mic", n @ 1..=16))) => route.analog = i32::from(n) - 1,
+            ("analog", Some(("Aux", n @ 1..=2))) => route.analog = i32::from(n) + 15,
+            ("usb", Some(("USB", n @ 1..=18))) => route.usb = i32::from(n) - 1,
+            ("bank", Some(("Bank", n @ 1..=2))) => route.bank = i32::from(n) - 1,
+            _ => anyhow::bail!("xair: invalid input route"),
+        }
+        Ok(route)
+    }
+
+    /// Whether a captured guard already holds this pick. A cleared selector
+    /// has an empty group and number 0.
+    pub fn guard_matches(target: &str, group: &str, index: u8, guard: &serde_json::Value) -> bool {
+        let value = match target {
+            "analog" => guard
+                .get("analog")
+                .and_then(serde_json::Value::as_i64)
+                .map(|n| match n {
+                    0..=15 => ("Mic", n + 1),
+                    16..=17 => ("Aux", n - 15),
+                    18 => ("", 0),
+                    _ => ("?", -1),
+                }),
+            "usb" => guard
+                .get("usb")
+                .and_then(serde_json::Value::as_i64)
+                .map(|n| ("USB", n + 1)),
+            "bank" => guard
+                .get("bank")
+                .and_then(serde_json::Value::as_i64)
+                .map(|n| ("Bank", n + 1)),
+            _ => None,
+        };
+        value == Some((group, i64::from(index)))
+    }
+
     pub fn active_label(self, model: Option<&models::ModelFacts>) -> String {
         input::source_label(
             model,
@@ -25,6 +126,59 @@ impl InputRoute {
 }
 
 impl XAirDriver {
+    /// Both stored banks and the active selector, each addressable on its own.
+    pub fn input_selectors(&self) -> Vec<InputSelector> {
+        use input::source_label;
+        let model = self.model_facts();
+        let names = |sources: std::ops::Range<i32>| -> Vec<String> {
+            sources.map(|n| source_label(model, 0, n)).collect()
+        };
+        let sockets = model.map_or(16, |m| usize::from(m.inputs));
+        let mic = if model.is_some_and(|m| m.mic_preamps < m.inputs) {
+            "Input"
+        } else {
+            "Mic"
+        };
+        let aux = if model.is_some_and(|m| !m.aux_input()) {
+            "USB player"
+        } else {
+            "Aux"
+        };
+        let mut selectors = vec![(
+            "analog",
+            "Analog",
+            true,
+            vec![("Mic", mic, sockets), ("Aux", aux, 2)],
+        )];
+        if !self.known_model() || self.usb_audio() {
+            selectors.push(("usb", "USB return", false, vec![("USB", "USB", 18)]));
+            selectors.push(("bank", "Input mode", false, vec![("Bank", "Input mode", 2)]));
+        }
+        selectors
+            .into_iter()
+            .map(|(target, label, clearable, groups)| InputSelector {
+                target,
+                label,
+                clearable,
+                mode: target == "bank",
+                groups: groups
+                    .into_iter()
+                    .map(|(key, label, count)| InputSourceGroup {
+                        key,
+                        label,
+                        count,
+                        options: match key {
+                            "Bank" => vec!["Analog".into(), "USB".into()],
+                            "Mic" if model.is_some() => names(0..count as i32),
+                            "Aux" => names(16..18),
+                            _ => Vec::new(),
+                        },
+                    })
+                    .collect(),
+            })
+            .collect()
+    }
+
     /// Read all three selectors as a coherent sample. A second read rejects a
     /// route that changed during the sample; OSC itself has no atomic read.
     pub async fn input_route(&self, strip: StripId) -> anyhow::Result<InputRoute> {
