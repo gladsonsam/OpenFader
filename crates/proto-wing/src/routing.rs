@@ -25,6 +25,19 @@ pub const ROUTING_GROUPS: &[(&str, &str, u8)] = &[
     ("MAIN", "Main", 4),
     ("MTX", "Matrix", 8),
 ];
+/// Numeric source: group position times 1000 plus the socket.
+fn source_number(label: &str) -> anyhow::Result<f32> {
+    if label == "-" {
+        return Ok(0.);
+    }
+    let (group, index) = label.split_once(' ').context("invalid WING source")?;
+    let group = ROUTING_GROUPS
+        .iter()
+        .position(|(g, _, _)| *g == group)
+        .context("unknown WING source group")?;
+    Ok((group * 1000 + index.parse::<usize>()?) as f32)
+}
+
 fn route_prefix(strip: StripId, target: &str) -> anyhow::Result<String> {
     ensure!(
         strip.0 < 48,
@@ -57,17 +70,22 @@ impl WingDriver {
         }
     }
 
+    /// The source parameter a patch changed and its new value.
+    pub fn patched_source(
+        &self,
+        target: &str,
+        label: &str,
+    ) -> anyhow::Result<(&'static str, ParamValue)> {
+        let param = if target == "alt" {
+            "source_b"
+        } else {
+            "source_a"
+        };
+        Ok((param, ParamValue::Float(source_number(label)?)))
+    }
+
     pub(crate) async fn source_id(&self, strip: StripId, target: &str) -> anyhow::Result<f32> {
-        let label = self.routing_source(strip, target).await?;
-        if label == "-" {
-            return Ok(0.);
-        }
-        let (group, index) = label.split_once(' ').context("invalid WING source")?;
-        let group = ROUTING_GROUPS
-            .iter()
-            .position(|(g, _, _)| *g == group)
-            .context("unknown WING source group")?;
-        Ok((group * 1000 + index.parse::<usize>()?) as f32)
+        source_number(&self.routing_source(strip, target).await?)
     }
     pub(crate) async fn preamp_mapping(
         &self,
