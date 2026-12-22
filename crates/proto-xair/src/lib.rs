@@ -87,6 +87,7 @@ mod param_read;
 mod param_rules;
 mod param_write;
 mod scene_writes;
+mod section_read;
 mod setup;
 mod surface;
 mod target_solo;

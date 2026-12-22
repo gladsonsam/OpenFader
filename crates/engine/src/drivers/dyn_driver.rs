@@ -190,6 +190,22 @@ pub trait DynDriver: Send + Sync {
         // saturated, so slow venue wifi backs off on its own.
         4
     }
+    /// Reads in flight while a mixer loads after connecting. Nothing else
+    /// polls during that time, so a provider can allow more than per tick.
+    fn load_inflight(&self) -> usize {
+        self.poll_inflight()
+    }
+    /// Section of the mixer that answers this parameter together with others
+    /// in one reply. `None` when it has to be read by itself.
+    fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
+        let _ = (strip, param);
+        None
+    }
+    /// Read one section from [`DynDriver::param_section`]. Values the reply
+    /// does not hold are left out.
+    async fn read_section(&self, section: &str) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> {
+        anyhow::bail!("section {section} not supported")
+    }
     /// Focus-lane take cap for one tick (slow links take fewer).
     fn poll_focus_limit(&self, inflight: usize) -> usize {
         inflight

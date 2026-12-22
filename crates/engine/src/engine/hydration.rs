@@ -2,22 +2,43 @@
 
 use super::*;
 
-type FillResult = anyhow::Result<ParamValue>;
+/// Longest time one mixer load may hold back normal polling.
+const LOAD_LIMIT: Duration = Duration::from_secs(30);
+/// A load that ran this long stops once the mixer has gone quiet.
+const LOAD_PATIENCE: Duration = Duration::from_secs(5);
+const LOAD_QUIET: Duration = Duration::from_secs(2);
+/// Covers the repeats of a lost read. One silent value holds one slot only.
+const LOAD_READ_TIMEOUT: Duration = Duration::from_secs(3);
+const LOAD_TICK: Duration = Duration::from_millis(100);
 
-/// One concurrent fill read's outcome: a finished query (ok or desk
-/// error), a pair the desk already pushed while the fill was opening
-/// (skip without cost), or an exhausted deadline (stop the fill).
-enum FillRead {
-    Done(
-        (
-            u16,
-            &'static str,
-            Instant,
-            Result<FillResult, tokio::time::error::Elapsed>,
-        ),
-    ),
-    Skipped,
-    Stop,
+type Leaf = (u16, &'static str);
+
+/// One read of the initial load: a single value, or a section of the mixer
+/// that answers several of them.
+#[derive(Clone)]
+struct LoadRead {
+    phase: u8,
+    section: Option<String>,
+    leaves: Vec<Leaf>,
+    retried: bool,
+}
+
+enum LoadStep {
+    Masters,
+    Read(LoadRead, Instant, anyhow::Result<Vec<(u16, &'static str, ParamValue)>>),
+}
+
+impl LoadRead {
+    /// Levels, mutes and names of every strip come first, then the rest of
+    /// the strips on screen, then the rest of the mixer.
+    fn rank(&self, visible: &[u16]) -> (u8, bool, u8, u16) {
+        let ch = self.leaves[0].0;
+        if self.phase <= 2 {
+            (self.phase, false, 0, ch)
+        } else {
+            (3, !visible.contains(&ch), self.phase, ch)
+        }
+    }
 }
 
 impl Engine {
@@ -293,12 +314,23 @@ impl Engine {
             return;
         }
         let drv = self.drv(driver);
+        // Masters that are ordinary strips too arrive with those strips.
+        let list = self.static_poll_list(driver);
+        let topology = drv.topology();
+        let is_strip = |kind, offset: usize| {
+            topology.iter().find(|f| f.kind == kind).is_some_and(|f| {
+                offset < f.count
+                    && ["fader", "mute"]
+                        .iter()
+                        .all(|id| list.contains(&((f.first + offset) as u16, *id)))
+            })
+        };
         let sampled = Instant::now();
-        if let Ok((fader, muted)) = tokio::time::timeout(
-            deadline
+        if !is_strip(openfader_core::StripKind::Main, 0) {
+            let budget = deadline
                 .saturating_duration_since(sampled)
-                .min(drv.initial_read_timeout()),
-            async {
+                .min(drv.initial_read_timeout());
+            let read = async {
                 if drv.concurrent_initial_master_reads() {
                     let (fader, muted) = tokio::join!(drv.get_main_fader(), drv.get_main_mute());
                     (fader.ok(), muted.ok())
@@ -308,19 +340,21 @@ impl Engine {
                         drv.get_main_mute().await.ok(),
                     )
                 }
-            },
-        )
-        .await
-        {
-            self.publish_initial(generation, Event::Main { fader, muted }, sampled);
-        }
-        if sampled.elapsed() >= Duration::from_millis(300) {
-            openfader_core::diagnostic!(
-                "engine: {driver} slow initial main: {:?}",
-                sampled.elapsed()
-            );
+            };
+            if let Ok((fader, muted)) = tokio::time::timeout(budget, read).await {
+                self.publish_initial(generation, Event::Main { fader, muted }, sampled);
+            }
+            if sampled.elapsed() >= Duration::from_millis(300) {
+                openfader_core::diagnostic!(
+                    "engine: {driver} slow initial main: {:?}",
+                    sampled.elapsed()
+                );
+            }
         }
         for bus in 0..drv.bus_count() {
+            if is_strip(openfader_core::StripKind::Bus, usize::from(bus)) {
+                continue;
+            }
             let sampled = Instant::now();
             let read = async { Ok((drv.get_bus_fader(bus).await?, drv.get_bus_mute(bus).await?)) };
             let event = |fader, muted| Event::Bus {
@@ -390,166 +424,211 @@ impl Engine {
         }
     }
 
-    /// Bounded concurrent fill, field-major across the entire topology:
-    /// levels -> masters -> mutes/pan -> names/look -> EQ -> remaining fields.
-    /// Provider scopes/capabilities still decide which leaves can be read.
-    /// Reads within a phase fly concurrently (up to the driver's poll
-    /// inflight bound; the transport serializes same-address queries while
-    /// distinct addresses proceed in parallel), so the wall time is ~reads
-    /// / inflight RTTs instead of the sum. A five-second burst never blocks
-    /// the command path; unfinished fields retain this order in the
-    /// existing poller's queue, without a new timer.
-    pub(super) async fn hydrate_initial(&self, generation: u64) {
-        use futures::StreamExt;
-        let driver = self.active_driver();
-        let start = Instant::now();
-        let deadline = start + Duration::from_secs(5);
-        let inflight = self.max_inflight(&driver).max(1);
-        let mut list = self.static_poll_list(&driver);
-        let inputs = self.drv(&driver).preamp_invalidation_fields(true);
+    /// Group the values still to be read into reads. Provider scopes and
+    /// capabilities have already decided which values exist.
+    fn load_reads(&self, driver: &str, list: &[Leaf]) -> Vec<LoadRead> {
+        let drv = self.drv(driver);
+        let inputs = drv.preamp_invalidation_fields(true);
         // Routed input controls need a source and its guard before the
         // deeper processing sweep. Keep the initial fader bursts first.
-        let priority = |id: &str| {
+        let phase = |id: &str| {
             if inputs.contains(&id) { 3 } else { initial_load_priority(id) }
         };
-        // Stable sorting preserves provider order within each channel/phase.
-        list.sort_by_key(|(ch, id)| (priority(id), *ch));
+        let mut reads: Vec<LoadRead> = Vec::new();
+        let mut sections = HashMap::<String, usize>::new();
+        let mut seen = HashSet::new();
+        for &(ch, id) in list {
+            // Fetch solo through the regular bank lane, after DSP. The list
+            // can hold a pair twice (catalogue plus extra rows).
+            if id == "solo" || !seen.insert((ch, id)) || self.fill_settled(driver, ch, id) {
+                continue;
+            }
+            let section = drv.param_section(StripId(ch), id);
+            if let Some(&at) = section.as_ref().and_then(|key| sections.get(key)) {
+                reads[at].phase = reads[at].phase.min(phase(id));
+                reads[at].leaves.push((ch, id));
+                continue;
+            }
+            if let Some(key) = &section {
+                sections.insert(key.clone(), reads.len());
+            }
+            reads.push(LoadRead {
+                phase: phase(id),
+                section,
+                leaves: vec![(ch, id)],
+                retried: false,
+            });
+        }
+        reads
+    }
+
+    async fn load_read(&self, driver: &str, read: LoadRead) -> LoadStep {
+        let started = Instant::now();
+        let work = async {
+            match (&read.section, read.leaves.as_slice()) {
+                (_, &[(ch, id)]) => {
+                    let value = self.read_param(driver, StripId(ch), id).await?;
+                    Ok(vec![(ch, id, value)])
+                }
+                (Some(section), _) => self.drv(driver).read_section(section).await,
+                (None, _) => Ok(Vec::new()),
+            }
+        };
+        let result = tokio::time::timeout(LOAD_READ_TIMEOUT, work)
+            .await
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("load read timed out")));
+        LoadStep::Read(read, started, result)
+    }
+
+    /// Bounded concurrent load of the whole mixer, see [`LoadRead::rank`]
+    /// for the order. The strips on screen are looked up for every read, so
+    /// a page change during the load is followed at once. It ends when
+    /// everything was asked, or when the mixer stops answering. Values still
+    /// missing then go to the poller's queue in the same order.
+    pub(super) async fn hydrate_initial(&self, generation: u64) {
+        use futures::{future::BoxFuture, stream::FuturesUnordered, FutureExt, StreamExt};
+        let driver = self.active_driver();
+        let start = Instant::now();
+        let deadline = start + LOAD_LIMIT;
+        let inflight = self.load_inflight(&driver);
+        let mut list = self.static_poll_list(&driver);
+        list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
+        let mut waiting = self.load_reads(&driver, &list);
+        let mut running = FuturesUnordered::<BoxFuture<'_, LoadStep>>::new();
+        let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
+        let mut masters_asked = false;
+        let mut answered = start;
         let mut reads = 0usize;
-        let mut skipped = 0usize;
-        'fill: for phase in 0..=5 {
+        loop {
             if self.connection_gen.load(Ordering::Acquire) != generation {
                 return;
             }
-            if Instant::now() >= deadline {
-                break 'fill;
+            let now = Instant::now();
+            if now >= deadline || (now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET) {
+                break;
             }
-            while Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed)) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-                if self.connection_gen.load(Ordering::Acquire) != generation {
-                    return;
-                }
-                if Instant::now() >= deadline {
-                    break 'fill;
-                }
-            }
-            // Fetch solo through the regular bank lane, after DSP.
-            let mut phase_items: Vec<(u16, &'static str)> = list
-                .iter()
-                .filter(|(_, id)| priority(id) == phase)
-                .filter(|(ch, id)| *id != "solo" && !self.fill_settled(&driver, *ch, id))
-                .map(|(ch, id)| (*ch, *id))
-                .collect();
-            // The static list can hold the same (strip, id) twice (catalogue
-            // plane plus extra rows). The old sequential pass skipped the
-            // second hit via its live-cache check; drop it up front so a
-            // duplicate never costs a query.
-            phase_items.sort();
-            phase_items.dedup();
-            openfader_core::diagnostic!(
-                "engine: {driver} fill phase {phase}: {} items at {:?}",
-                phase_items.len(),
-                start.elapsed()
-            );
-            let mut pending = Vec::with_capacity(phase_items.len());
-            for (ch, id) in phase_items {
-                let driver = driver.clone();
-                pending.push(async move {
-                    // Recheck at task start: desk pushes landing during the
-                    // fill already hydrated this pair (the old sequential
-                    // pass saw them via its inline check).
-                    if self.fill_settled(&driver, ch, id) {
-                        return FillRead::Skipped;
-                    }
-                    let started = Instant::now();
-                    // Bound each initial read so silent leaves do not stall first paint.
-                    // The background poller retries under the normal budget.
-                    let budget = deadline
-                        .saturating_duration_since(started)
-                        .min(self.drv(&driver).initial_read_timeout());
-                    if budget.is_zero() {
-                        return FillRead::Stop;
-                    }
-                    let result =
-                        tokio::time::timeout(budget, self.read_param(&driver, StripId(ch), id))
-                            .await;
-                    FillRead::Done((ch, id, started, result))
-                });
-            }
-            let reads_stream = futures::stream::iter(pending).buffer_unordered(inflight);
-            // Gather only immediately ready completions. Slow/network-backed
-            // reads still stream as soon as available; push-cache reads share
-            // per-strip parameter frames without waiting for another query.
-            let ready = reads_stream.ready_chunks(64);
-            tokio::pin!(ready);
-            while let Some(batch) = ready.next().await {
-                let mut pending = BTreeMap::<u16, HashSet<&str>>::new();
-                let mut stop = false;
-                for read in batch {
-                    if self.connection_gen.load(Ordering::Acquire) != generation {
-                        return;
-                    }
-                    let (ch, id, started, result) = match read {
-                        FillRead::Done(item) => item,
-                        FillRead::Skipped => {
-                            skipped += 1;
-                            continue;
-                        }
-                        FillRead::Stop => {
-                            stop = true;
-                            break;
-                        }
-                    };
-                    if started.elapsed() >= Duration::from_millis(300) {
-                        openfader_core::diagnostic!(
-                            "engine: {driver} slow initial read {ch}/{id}: {:?}",
-                            started.elapsed()
-                        );
-                    }
-                    match result {
-                        Ok(Ok(value)) => {
-                            self.note_read_ok(&driver, ch, id);
-                            self.apply_initial_received(ch, id, &value, Instant::now(), started);
-                            if !id.starts_with('_') {
-                                pending.entry(ch).or_default().insert(id);
-                            }
-                        }
-                        Ok(Err(e)) => {
-                            self.note_read_error(&driver, ch, id, &e);
-                        }
-                        // Per-read timeout: skip it and keep filling; the
-                        // background poller retries under its own budget.
-                        Err(_) => {}
-                    }
-                    reads += 1;
-                    if Instant::now() >= deadline {
-                        stop = true;
-                        break;
-                    }
-                }
-                if !self.publish_params(generation, &pending) {
-                    return;
-                }
-                if stop {
-                    break 'fill;
-                }
-            }
-            // Replay each completed phase from verified cache only. Individual
-            // reads already stream; this also covers attach/initial-caps gaps.
-            if !self.replay_initial_params(generation, start) {
-                return;
-            }
-            if phase == 0 {
-                openfader_core::diagnostic!(
-                    "engine: {driver} initial channel levels ready in {:?}",
-                    start.elapsed()
-                );
-                self.hydrate_master_levels(&driver, generation, deadline)
-                    .await;
+            if levels == 0 && !masters_asked {
+                masters_asked = true;
                 openfader_core::diagnostic!(
                     "engine: {driver} initial levels ready in {:?}",
                     start.elapsed()
                 );
+                if !self.replay_initial_params(generation, start) {
+                    return;
+                }
+                let driver = driver.as_str();
+                running.push(
+                    async move {
+                        self.hydrate_master_levels(driver, generation, deadline).await;
+                        LoadStep::Masters
+                    }
+                    .boxed(),
+                );
             }
+            // A write in progress goes first. Reads already sent still finish.
+            let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
+            if !yields && running.len() < inflight && !waiting.is_empty() {
+                let visible = self.visible.read().unwrap().clone();
+                while running.len() < inflight {
+                    let Some(next) = (0..waiting.len()).min_by_key(|&i| waiting[i].rank(&visible))
+                    else {
+                        break;
+                    };
+                    let mut read = waiting.swap_remove(next);
+                    // The mixer may have sent some of these by itself.
+                    read.leaves.retain(|&(ch, id)| !self.fill_settled(&driver, ch, id));
+                    if read.leaves.is_empty() {
+                        levels -= usize::from(read.phase == 0);
+                        continue;
+                    }
+                    reads += 1;
+                    running.push(self.load_read(&driver, read).boxed());
+                }
+            }
+            if running.is_empty() {
+                if waiting.is_empty() && masters_asked {
+                    break;
+                }
+                if yields {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                continue;
+            }
+            let Ok(Some(first)) = tokio::time::timeout(LOAD_TICK, running.next()).await else {
+                continue;
+            };
+            // Gather only what is ready already, so slow reads never hold
+            // back the values of others.
+            let mut ready = vec![first];
+            while let Some(Some(step)) = running.next().now_or_never() {
+                ready.push(step);
+            }
+            let mut changed = BTreeMap::<u16, HashSet<&str>>::new();
+            for step in ready {
+                let LoadStep::Read(read, started, result) = step else {
+                    continue;
+                };
+                if self.connection_gen.load(Ordering::Acquire) != generation {
+                    return;
+                }
+                if started.elapsed() >= Duration::from_millis(300) {
+                    openfader_core::diagnostic!(
+                        "engine: {driver} slow initial read {:?}: {:?}",
+                        read.leaves[0],
+                        started.elapsed()
+                    );
+                }
+                levels -= usize::from(read.phase == 0);
+                let mut left = read.leaves.clone();
+                match result {
+                    Ok(values) => {
+                        answered = Instant::now();
+                        for (ch, id, value) in values {
+                            let Some(at) = left.iter().position(|leaf| *leaf == (ch, id)) else {
+                                continue;
+                            };
+                            left.swap_remove(at);
+                            self.note_read_ok(&driver, ch, id);
+                            self.apply_initial_received(ch, id, &value, answered, started);
+                            if !id.starts_with('_') {
+                                changed.entry(ch).or_default().insert(id);
+                            }
+                        }
+                    }
+                    Err(e) if is_timeout_error(&e) => {
+                        if !read.retried {
+                            levels += usize::from(read.phase == 0);
+                            waiting.push(LoadRead { retried: true, ..read });
+                        } else if let [(ch, id)] = *left {
+                            self.note_read_error(&driver, ch, id, &e);
+                        }
+                        continue;
+                    }
+                    Err(e) => {
+                        if let [(ch, id)] = *left {
+                            self.note_read_error(&driver, ch, id, &e);
+                            continue;
+                        }
+                    }
+                }
+                // What a section did not hold is read value by value.
+                levels += if read.phase == 0 { left.len() } else { 0 };
+                waiting.extend(left.into_iter().map(|leaf| LoadRead {
+                    phase: read.phase,
+                    section: None,
+                    leaves: vec![leaf],
+                    retried: false,
+                }));
+            }
+            if !self.publish_params(generation, &changed) {
+                return;
+            }
+        }
+        drop(running);
+        // Individual reads already stream. This also covers clients that
+        // attached during the load.
+        if !self.replay_initial_params(generation, start) {
+            return;
         }
         // Do not strand unfilled EQ behind a strip-major background sweep.
         // Preserve explicit focus ahead of this continuation and deduplicate
@@ -579,7 +658,7 @@ impl Engine {
         drop(cache);
         drop(sync);
         openfader_core::diagnostic!(
-            "engine: {driver} initial fill {:?} ({reads} reads, {skipped} pushed-skipped); remainder streams via poller",
+            "engine: {driver} initial fill {:?} ({reads} reads); the poller reads what is missing",
             start.elapsed()
         );
     }

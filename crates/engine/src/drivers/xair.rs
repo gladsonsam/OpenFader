@@ -69,6 +69,15 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn needs_hydration(&self) -> bool {
         true
     }
+    /// The session never has more than 16 reads unanswered, and scene files
+    /// already read the mixer at that rate.
+    fn load_inflight(&self) -> usize { 16 }
+    fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
+        openfader_proto_xair::XAirDriver::param_section(self, strip, param)
+    }
+    async fn read_section(&self, section: &str) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> {
+        openfader_proto_xair::XAirDriver::read_section(self, section).await
+    }
     fn poll_focus_limit(&self, inflight: usize) -> usize {
         inflight.saturating_sub(1).min(1)
     }

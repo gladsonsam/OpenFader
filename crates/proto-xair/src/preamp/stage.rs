@@ -75,6 +75,27 @@ impl Stage {
     }
 }
 
+/// The state clients see for routes that were read together.
+pub(super) fn descriptor(
+    generation: u64,
+    revision: u64,
+    owners: u64,
+    linked: bool,
+    members: Vec<StripId>,
+    routes: &[InputRoute],
+) -> String {
+    let routes = members.iter().map(|ch| routes[usize::from(ch.0)]).collect();
+    Stage {
+        generation,
+        revision,
+        owners,
+        linked,
+        members,
+        routes,
+    }
+    .descriptor()
+}
+
 pub(crate) fn stage_values(
     msg: &OscMessage,
     expected_bank: i32,

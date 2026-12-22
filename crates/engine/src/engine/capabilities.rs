@@ -256,6 +256,13 @@ impl Engine {
             .clamp(1, 16)
     }
 
+    /// Reads in flight while a mixer loads after connecting.
+    pub(super) fn load_inflight(&self, driver: &str) -> usize {
+        self.poll_inflight
+            .unwrap_or_else(|| self.drv(driver).load_inflight())
+            .clamp(1, 16)
+    }
+
     /// Adaptive effective inflight: halves while the batch-RTT EMA exceeds
     /// the poll tick (the desk is saturated, back off instead of piling
     /// on), otherwise the configured max.

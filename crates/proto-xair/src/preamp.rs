@@ -134,9 +134,18 @@ impl XAirDriver {
 
     pub(super) async fn active_preamp_state(&self, strip: StripId) -> anyhow::Result<String> {
         let source = self.active_source(strip).await?;
+        self.preamp_state_of(strip, &source).await
+    }
+
+    /// State of a source the caller has just read.
+    async fn preamp_state_of(
+        &self,
+        strip: StripId,
+        source: &ActiveSource,
+    ) -> anyhow::Result<String> {
         let target = source.preamp(self.model_facts()).ok();
         if self.known_model() && target.is_some() {
-            let scope = self.display_preamp_scope(strip, &source).await?;
+            let scope = self.display_preamp_scope(strip, source).await?;
             let mut values = Vec::new();
             if scope.gain && scope.heads.len() > 1 {
                 let session = self.session().await?.as_ref().unwrap().clone();

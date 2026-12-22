@@ -6,6 +6,8 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+mod load;
+
 pub(crate) type Heads =
     std::sync::Arc<[std::sync::atomic::AtomicI32; addrs::INPUT_CHANNELS as usize]>;
 
