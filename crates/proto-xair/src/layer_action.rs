@@ -400,7 +400,7 @@ impl XAirDriver {
                     state: State {
                         setting,
                         name: name.clone(),
-                        source: source.label(),
+                        source: source.label(self.model_facts()),
                         companion: Some(companion),
                         identity: serde_json::json!([generation, lanes[i].1, source.identity()]),
                     },

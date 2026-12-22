@@ -81,7 +81,7 @@ pub(crate) fn is_strip(strip: StripId) -> bool {
 }
 
 pub(crate) fn planes(driver: &XAirDriver) -> Vec<RoutingPlaneCaps> {
-    if !driver.supports_return_routing() {
+    if !driver.usb_audio() {
         return Vec::new();
     }
     let mut planes = Vec::new();
@@ -246,7 +246,7 @@ pub(crate) async fn read_bulk(
     driver: &XAirDriver,
     rows: &mut HashMap<(u16, String), (String, Value)>,
 ) {
-    if !driver.supports_return_routing() {
+    if !driver.usb_audio() {
         return;
     }
     let reads = strips().map(|strip| async move { (strip, driver.return_review(strip).await) });
@@ -337,9 +337,17 @@ pub(super) fn scene_changes(
             continue;
         };
         ensure!(
-            driver.supports_return_routing(),
+            driver.known_model(),
             "stereo return routing unavailable"
         );
+        if !driver.usb_audio() {
+            // Saved before USB returns were hidden here. Keep the live ones.
+            ensure!(
+                !selector.mode || selector.decode(&row.group, row.index)? == 0,
+                "Scene uses USB returns. This mixer has no USB audio"
+            );
+            continue;
+        }
         let strip = usize::from(row.strip);
         let key = strip_key_for_index(&XAIR_TOPOLOGY, strip);
         ensure!(

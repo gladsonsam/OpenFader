@@ -13,6 +13,13 @@ pub(super) struct SceneRecallAccess<'a> {
     pub(super) driver: String,
 }
 
+/// Locks overridden and settings left out by a completed recall.
+#[derive(Default)]
+pub(super) struct Recalled {
+    pub(super) locks: Vec<u16>,
+    pub(super) skipped: Vec<String>,
+}
+
 /// Checked by the same guard that protects each stage of the scene plan,
 /// including waits between level changes and provider-owned writes.
 pub(super) struct RecallProgress<'a> {
@@ -437,6 +444,7 @@ impl Engine {
         };
         self.recall_authorized(scene, fade_ms, scope, &access, out)
             .await
+            .map(|done| done.locks)
     }
 
     /// Recall a full-plane scene: faders ride the shared fade
@@ -458,7 +466,7 @@ impl Engine {
         scope: Option<&RecallScope>,
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
-    ) -> anyhow::Result<Vec<u16>> {
+    ) -> anyhow::Result<Recalled> {
         self.recall_transaction(scene, fade_ms, scope, access, out, None)
             .await
     }
@@ -471,7 +479,7 @@ impl Engine {
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
         progress: Option<&RecallProgress<'_>>,
-    ) -> anyhow::Result<Vec<u16>> {
+    ) -> anyhow::Result<Recalled> {
         let writer = access.writer;
         let driver = access.driver.clone();
         let generation = access.generation;
@@ -483,6 +491,21 @@ impl Engine {
         check()?;
         let drv = self.drv(&driver);
         let topo = self.driver_topology(&driver);
+        let fitted = drv.fit_scene(scene, scope, &topo).await?;
+        check()?;
+        let (scene, skipped, fitted) = match &fitted {
+            Some(fit) => (&fit.scene, fit.skipped.clone(), true),
+            None => (scene, Vec::new(), false),
+        };
+        // A fitted scene may name fewer outputs than this model has. The
+        // others keep their routing.
+        let saved_outputs = |mut live: Vec<openfader_core::routing::OutputTapState>,
+                             saved: &[openfader_core::routing::OutputTapState]| {
+            if fitted {
+                live.retain(|row| saved.iter().any(|s| s.target == row.target));
+            }
+            live
+        };
         let native_processors = self
             .prepare_scene_native_processors(scene, scope, &driver, generation, writer, &topo)
             .await?;
@@ -532,6 +555,7 @@ impl Engine {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("snapshot output taps unavailable"))?;
             check()?;
+            let live = saved_outputs(live, &taps.values);
             validate_scene_output_taps(&taps.values, &live, &scene.routing, drv.as_ref())?;
         }
         let input_routes = drv.scene_input_routes(&scene.routing, &scene.strips, &topo)?;
@@ -1004,7 +1028,7 @@ impl Engine {
                 }
                 // A scene captured on another provider (or before a field
                 // became derived/read-only) may still carry this identifier.
-                if drv.param_read_only(id) {
+                if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
                     continue;
                 }
                 if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {
@@ -1184,6 +1208,7 @@ impl Engine {
                     anyhow::anyhow!("snapshot output taps unavailable after routing recall")
                 })?;
                 check()?;
+                let live = saved_outputs(live, &taps.values);
                 validate_scene_output_taps(&taps.values, &live, &scene.routing, drv.as_ref())?;
                 for saved in &taps.values {
                     let current = live.iter().find(|v| v.target == saved.target).unwrap();
@@ -1236,6 +1261,7 @@ impl Engine {
                     )
                 })?;
                 check()?;
+                let confirmed = saved_outputs(confirmed, &taps.values);
                 validate_scene_output_taps(&taps.values, &confirmed, &scene.routing, drv.as_ref())?;
                 anyhow::ensure!(
                     taps.values.iter().all(|saved| confirmed.contains(saved)),
@@ -1339,7 +1365,10 @@ impl Engine {
             }
         }
         overrode.sort_unstable();
-        Ok(overrode)
+        Ok(Recalled {
+            locks: overrode,
+            skipped,
+        })
     }
 
     async fn recall_mute_groups(

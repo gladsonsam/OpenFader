@@ -153,8 +153,8 @@ mixin _AppStoreInput on _AppStoreContext {
         .any((descriptor) =>
             descriptor['key'] == group &&
             descriptor['count'] is int &&
-            index > 0 &&
-            index <= descriptor['count']);
+            // A desk can select an input this model has no connector for.
+            index > 0);
     final parts = (route['label'] as String).split(' ');
     return allowed &&
             parts.length == 2 &&
@@ -461,6 +461,16 @@ mixin _AppStoreInput on _AppStoreContext {
   @override
   bool? get preampPhantomAvailable =>
       _activePreampState?['phantom_available'] as bool?;
+  @override
+  String? get preampGainReason => _preampReason('gain_reason');
+  @override
+  String? get preampPhantomReason => _preampReason('phantom_reason');
+
+  String? _preampReason(String key) {
+    final reason = _activePreampState?[key];
+    return reason is String && reason.isNotEmpty ? reason : null;
+  }
+
   @override
   List<double>? get preampGainRange {
     return preampGainRangeFor(_channel);

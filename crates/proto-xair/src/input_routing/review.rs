@@ -171,6 +171,10 @@ impl XAirDriver {
         guard: &Value,
         check: &Check<'_>,
     ) -> Result<()> {
+        ensure!(
+            target == "analog" || self.usb_audio(),
+            "This mixer has no USB audio"
+        );
         let _dispatch = self.bus_dispatch.read().await;
         let _preamp = self.preamp_write.lock().await;
         let before = self.input_review(strip).await?;

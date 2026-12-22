@@ -4,6 +4,8 @@
 //! connectors. A model string says what was plugged in; it does not prove that
 //! a feature was checked on that hardware.
 
+use openfader_core::{FaderGrid, FaderRounding};
+
 /// What the USB port does. No model offers both.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UsbPort {
@@ -68,6 +70,8 @@ static XR16: ModelFacts = ModelFacts {
 static XR12: ModelFacts = twelve("XR12");
 static MR12: ModelFacts = twelve("MR12");
 
+pub(crate) static ALL: [&ModelFacts; 6] = [&XR18, &X18, &MR18, &XR16, &XR12, &MR12];
+
 /// Facts for the model string in an `/info` reply. Later hardware can append
 /// `V2` or `W` for its network and USB modules; the protocol is the same.
 pub fn facts(model: &str) -> Option<&'static ModelFacts> {
@@ -105,6 +109,11 @@ impl ModelFacts {
     /// The stereo aux input exists beside the 16 mic preamps. The other models
     /// use the same source numbers for their USB player.
     pub fn aux_input(&self) -> bool {
+        self.usb_audio()
+    }
+
+    /// USB return sources, USB trim and the USB interface mode exist.
+    pub fn usb_audio(&self) -> bool {
         self.usb == UsbPort::Interface
     }
 }
@@ -114,9 +123,19 @@ pub(crate) fn soundcheck_routing(model: &str) -> bool {
 }
 
 /// Firmware is shared by all models, so its behaviour is keyed by version.
-/// 1.20 truncates a fader write to 1023 intervals. Other versions are unmeasured.
-pub(crate) fn truncating_faders(firmware: &str) -> bool {
-    firmware == "1.20"
+/// 1.20 was measured on a desk: it truncates a fader write. The evidence for
+/// 1.26 is a simulator that was measured on a 1.26 desk: it rounds to the
+/// nearest step. Other versions are unmeasured.
+pub(crate) fn fader_grid(firmware: &str) -> Option<FaderGrid> {
+    let rounding = match firmware {
+        "1.20" => FaderRounding::Truncate(crate::mix::FADER_WRITE_SCALE),
+        "1.26" => FaderRounding::Nearest,
+        _ => return None,
+    };
+    Some(FaderGrid {
+        intervals: crate::mix::FADER_INTERVALS,
+        rounding,
+    })
 }
 
 /// Firmware whose meter slots were checked against an XR18. The slot order is

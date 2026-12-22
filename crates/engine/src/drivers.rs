@@ -229,6 +229,13 @@ pub struct SceneInsertReview {
     pub rack: BTreeMap<u8, openfader_core::destinations::DestinationControl>,
 }
 
+/// A scene without the settings the connected model has no hardware for.
+pub struct FittedScene {
+    pub scene: crate::engine::StoredScene,
+    /// What was left out, in words for the user.
+    pub skipped: Vec<String>,
+}
+
 /// A provider binds scene assignment changes to its live physical scopes.
 /// Restore DCA fields with the strip controls and mute groups before their masters.
 #[async_trait::async_trait]
@@ -943,6 +950,16 @@ pub trait DynDriver: Send + Sync {
         Ok(true)
     }
 
+    /// A saved setting that has no effect beside the others saved with it.
+    /// Recall leaves it alone.
+    fn scene_param_inert(
+        &self,
+        _params: &std::collections::HashMap<String, serde_json::Value>,
+        _param: &str,
+    ) -> bool {
+        false
+    }
+
     /// Fresh capture override for shared/dynamically read-only hardware fields.
     /// None keeps the existing cache/display capture path. An error omits the
     /// value rather than turning unavailable hardware state into a recall write.
@@ -1092,9 +1109,8 @@ pub trait DynDriver: Send + Sync {
     fn param_grid(&self, _param: &str) -> Option<(u16, bool)> {
         None
     }
-    /// Optional quantization of normalized strip levels. The device truncates
-    /// the scaled f32 write and reports that index divided by the intervals.
-    fn fader_quantization(&self) -> Option<(u16, f32)> {
+    /// Steps of the normalized strip levels, where the rounding is known.
+    fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
         None
     }
     /// Piecewise uniform native detents, starting at the registered minimum.
@@ -1330,6 +1346,16 @@ pub trait DynDriver: Send + Sync {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+    /// Fit a scene saved on another model of this family. None means every
+    /// saved setting must match the connected mixer.
+    async fn fit_scene(
+        &self,
+        _scene: &crate::engine::StoredScene,
+        _scope: Option<&crate::engine::RecallScope>,
+        _topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        Ok(None)
+    }
     async fn read_link_settings(
         &self,
     ) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>>;
@@ -2699,8 +2725,8 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn param_grid(&self, param: &str) -> Option<(u16, bool)> {
         self.processor_grid(param)
     }
-    fn fader_quantization(&self) -> Option<(u16, f32)> {
-        openfader_proto_xair::XAirDriver::fader_quantization(self)
+    fn fader_grid(&self) -> Option<openfader_core::FaderGrid> {
+        openfader_proto_xair::XAirDriver::fader_grid(self)
     }
     fn param_detents(&self, param: &str) -> Vec<(f32, u16)> {
         self.send_detents(param)
@@ -3039,12 +3065,22 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         // Keep both dormant banks and the active selector independently
         // addressable. Input rows are enabled only with guarded dispatch.
         use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
+        // The group keys are stored in scenes. Only the labels follow the model.
+        use openfader_proto_xair::input::source_label;
+        let model = self.model_facts();
+        let names = |sources: std::ops::Range<i32>| -> Vec<String> {
+            sources.map(|n| source_label(model, 0, n)).collect()
+        };
+        let sockets = model.map_or(16, |m| usize::from(m.inputs));
+        let mic = if model.is_some_and(|m| m.mic_preamps < m.inputs) { "Input" } else { "Mic" };
+        let aux = if model.is_some_and(|m| !m.aux_input()) { "USB player" } else { "Aux" };
+        let mut selectors = vec![("analog", "Analog", true, vec![("Mic", mic, sockets), ("Aux", aux, 2)])];
+        if !self.known_model() || self.usb_audio() {
+            selectors.push(("usb", "USB return", false, vec![("USB", "USB", 18)]));
+            selectors.push(("bank", "Input mode", false, vec![("Bank", "Input mode", 2)]));
+        }
         let mut input = Vec::new();
-        for (target, label, clearable, groups) in [
-            ("analog", "Analog", true, vec![("Mic", "Mic", 16), ("Aux", "Aux", 2)]),
-            ("usb", "USB return", false, vec![("USB", "USB", 18)]),
-            ("bank", "Input mode", false, vec![("Bank", "Input mode", 2)]),
-        ] {
+        for (target, label, clearable, groups) in selectors {
             let plane = format!("input/{target}");
             let destinations = (0..16_u16).map(|strip| {
                 let key = format!("ch/{:02}", strip + 1);
@@ -3052,7 +3088,8 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     source_groups: groups.iter().map(|(key, label, count)| RoutingGroupCaps { key: (*key).into(), label: (*label).into(), count: *count,
                         options: match *key {
                             "Bank" => vec!["Analog".into(), "USB".into()],
-                            "Aux" => vec!["Aux L".into(), "Aux R".into()],
+                            "Mic" if model.is_some() => names(0..*count as i32),
+                            "Aux" => names(16..18),
                             _ => Vec::new(),
                         },
                         mode: target == "bank",
@@ -3100,7 +3137,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if self.input_stage_guard(param).is_some() {
             return self.write_input_stage_checked(strip, param, value, expected, check).await;
         }
-        if !self.linked_edit_fields(param).is_empty() {
+        // A scene has no reviewed view of a bus pair. Its write below still
+        // checks every member.
+        let recalled = expected.is_empty() && self.current_bus_control_members(strip)?.is_some();
+        if !recalled && !self.linked_edit_fields(param).is_empty() {
             return self.write_linked_edit_checked(strip, param, value, expected, check).await;
         }
         if matches!(param, "fader" | "mute") && (self.current_bus_control_members(strip)?.is_some()
@@ -3404,7 +3444,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             field: "trim",
             source_field: "source",
             sources: self.gain_compensation_sources(),
-            source_control: Some(self.gain_compensation_control()),
+            source_control: self.gain_compensation_control(),
             all_monitors: true,
         })
     }
@@ -3413,7 +3453,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             field: "gain",
             source_field: "source",
             sources: self.gain_compensation_mics(),
-            source_control: Some(self.gain_compensation_control()),
+            source_control: self.gain_compensation_control(),
             all_monitors: true,
         }]
     }
@@ -3462,6 +3502,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         let (strips, rack) = self.review_scene_insert_block(requested, settings, inputs, &slots).await?;
         Ok(SceneInsertReview { strips, rack })
     }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::xair_scene_fit::fit(self, DynDriver::name(self), scene, scope, topo).await
+    }
     fn guarded_scene_fx(&self) -> bool {
         self.known_model()
     }
@@ -3493,7 +3541,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.input_stage_guard(param)
     }
     fn route_guarded_params(&self) -> &'static [&'static str] {
-        if self.supports_return_routing() {
+        if self.usb_audio() {
             &[openfader_proto_xair::input::RETURN_TRIM_ID]
         } else {
             &[]
@@ -3548,7 +3596,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn input_patch_requires_guard(&self) -> bool { true }
     fn input_route_guard_matches(&self, target: &str, group: &str, index: u8, guard: &serde_json::Value) -> bool {
         if xair_returns::is_target(target) {
-            return self.supports_return_routing() && xair_returns::guard_matches(target, group, index, guard);
+            return self.usb_audio() && xair_returns::guard_matches(target, group, index, guard);
         }
         let value = match target {
             "analog" => guard.get("analog").and_then(serde_json::Value::as_i64).map(|n| match n {
@@ -3582,7 +3630,26 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         // The bool loses the distinction between groups X and Y; snapshots
         // capture and restore the group enum instead. The source label is
         // derived from multiple desk fields and is not a routing write.
+        // Older scenes hold USB trims for mixers without USB audio.
+        if self.known_model() && !self.usb_audio()
+            && matches!(param, "trim" | openfader_proto_xair::input::RETURN_TRIM_ID) {
+            return true;
+        }
+        // FX sends have no subgroup. The desk answers, but there is nothing to restore.
+        if self.known_model() && matches!(param, "send7_grpon" | "send8_grpon" | "send9_grpon" | "send10_grpon") {
+            return true;
+        }
         matches!(param, "automix_on" | "source" | "xair:automix_gain" | "xair:preamp_state" | "xair:input_stage" | "usbreturn")
+    }
+    fn scene_param_inert(&self, params: &std::collections::HashMap<String, serde_json::Value>, param: &str) -> bool {
+        if self.send_pan_inert(param) {
+            return true;
+        }
+        // The subgroup switch works only while the send tap is Sub Group.
+        param.strip_suffix("_grpon").is_some_and(|send| {
+            params.get(&format!("{send}_tap")).and_then(serde_json::Value::as_f64)
+                != Some(f64::from(openfader_proto_xair::mix::TAP_MAX))
+        })
     }
     fn send_mode_control(&self, slot: u16) -> Option<(&'static str, i32, Option<&'static str>)> {
         self.fx_send_master_key(slot).map(|_| ("insert_mode", 0, Some("insert_sel")))

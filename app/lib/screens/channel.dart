@@ -153,6 +153,10 @@ abstract class ChannelStore extends ChangeNotifier
   /// Null means unknown or not a source-dependent provider.
   bool? get preampGainAvailable => null;
   bool? get preampPhantomAvailable => null;
+
+  /// Provider text for an unavailable gain or 48V on the current source.
+  String? get preampGainReason => null;
+  String? get preampPhantomReason => null;
   List<double>? get preampGainRange => null;
   bool get hasDelay => false;
   ChannelDelayVm? get delay => null;

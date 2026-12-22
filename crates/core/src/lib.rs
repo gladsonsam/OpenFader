@@ -443,6 +443,52 @@ pub fn clamp_fader(v: f32) -> f32 {
     v.clamp(0.0, 1.0)
 }
 
+/// How a mixer rounds a normalized fader write to its own steps.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FaderRounding {
+    /// Multiplies in f32 by this scale, then drops the fraction.
+    Truncate(f32),
+    Nearest,
+}
+
+/// Fader steps of the connected mixer. It reports a step as `step / intervals`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaderGrid {
+    pub intervals: u16,
+    pub rounding: FaderRounding,
+}
+
+impl FaderGrid {
+    pub fn valid(&self) -> bool {
+        let steps = f32::from(self.intervals);
+        self.intervals > 0
+            && match self.rounding {
+                FaderRounding::Truncate(scale) => (steps..steps + 1.).contains(&scale),
+                FaderRounding::Nearest => true,
+            }
+    }
+
+    /// Position the mixer reports after `written`.
+    pub fn readback(&self, written: f32) -> f32 {
+        let steps = f32::from(self.intervals);
+        let step = match self.rounding {
+            FaderRounding::Truncate(scale) => (written * scale).trunc(),
+            FaderRounding::Nearest => {
+                (f64::from(written) * f64::from(self.intervals)).round() as f32
+            }
+        };
+        step.min(steps) / steps
+    }
+
+    /// Identifies the rounding in saved drafts. Zero is never a valid scale.
+    pub fn scale_bits(&self) -> u32 {
+        match self.rounding {
+            FaderRounding::Truncate(scale) => scale.to_bits(),
+            FaderRounding::Nearest => 0,
+        }
+    }
+}
+
 pub fn validate_fader(v: f32) -> anyhow::Result<f32> {
     if !v.is_finite() {
         anyhow::bail!("fader must be finite, got {v}");

@@ -165,7 +165,7 @@ pub struct XAirDriver {
     // several timeouts during an outage. Health must not wait behind them.
     health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
-    truncating_faders: std::sync::atomic::AtomicBool,
+    fader_grid: std::sync::RwLock<Option<openfader_core::FaderGrid>>,
     facts: std::sync::RwLock<Option<&'static models::ModelFacts>>,
     /// Last decoded `/meters/6` ALL DYN frame (`None` until the first blob
     /// is ingested). Serves the `gate_gr` / `comp_gr` param reads — the
@@ -268,7 +268,7 @@ impl XAirDriver {
             session: Mutex::new(None),
             health_session: Default::default(),
             peer: Mutex::new(String::new()),
-            truncating_faders: std::sync::atomic::AtomicBool::new(false),
+            fader_grid: Default::default(),
             facts: std::sync::RwLock::new(Some(models::offline())),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
@@ -289,6 +289,12 @@ impl XAirDriver {
     /// did not name a known X Air or M Air model.
     pub fn model_facts(&self) -> Option<&'static models::ModelFacts> {
         *self.facts.read().unwrap()
+    }
+
+    /// The console is a multichannel USB sound card. Only then do USB return
+    /// sources, USB trim and the USB interface mode exist.
+    pub fn usb_audio(&self) -> bool {
+        self.model_facts().is_some_and(|m| m.usb_audio())
     }
 
     /// The actual peer includes the selected port after discovery or sweep.
@@ -394,7 +400,9 @@ impl MixerDriver for XAirDriver {
         controls.extend(self.fx_insert_controls());
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
-        controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
+        if self.usb_audio() {
+            controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
+        }
         controls.extend(self.toggle_controls(&prefs::SAFE_LEVELS, &self.safe_levels));
         controls.extend(self.clock_rate_controls());
         controls.extend(self.midi_setup_controls());
@@ -675,8 +683,18 @@ impl MixerDriver for XAirDriver {
 
     /// Loopback-tested param-plane set (see [`XAIR_CAPABILITIES`]).
     fn capabilities(&self) -> &'static [&'static str] {
-        if self.known_model() {
+        if self.usb_audio() {
             return XAIR_CAPABILITIES;
+        }
+        if self.known_model() {
+            static NO_USB_AUDIO: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
+            return NO_USB_AUDIO.get_or_init(|| {
+                XAIR_CAPABILITIES
+                    .iter()
+                    .copied()
+                    .filter(|id| !matches!(*id, "trim" | input::RETURN_TRIM_ID))
+                    .collect()
+            });
         }
         // Other profiles have no verified stereo return map or automix controls.
         static ALTERNATE: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
@@ -755,7 +773,7 @@ impl MixerDriver for XAirDriver {
     }
 
     fn param_label_overrides(&self) -> Vec<(&'static str, String)> {
-        if self.known_model() {
+        if self.usb_audio() {
             vec![("trim", "USB trim".into())]
         } else {
             Vec::new()

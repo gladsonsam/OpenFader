@@ -53,14 +53,16 @@ pub(super) fn changed_strip(address: &str) -> Option<StripId> {
 }
 
 impl XAirDriver {
-    pub fn supports_return_routing(&self) -> bool {
+    /// Every model answers the return selectors and trim. Reviews that copy a
+    /// return's sends still watch them where they cannot be edited.
+    pub(crate) fn observes_returns(&self) -> bool {
         self.known_model()
     }
 
     fn return_route_root(&self, strip: StripId) -> anyhow::Result<String> {
         let (kind, root) = strip_root(strip.0)?;
         anyhow::ensure!(
-            self.supports_return_routing() && kind == openfader_core::StripKind::Ret,
+            self.observes_returns() && kind == openfader_core::StripKind::Ret,
             "xair: stereo return routing unavailable on this strip"
         );
         Ok(root)
@@ -139,6 +141,7 @@ impl XAirDriver {
         (leaf, arg): (&str, OscType),
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(self.usb_audio(), "This mixer has no USB audio");
         let root = self.return_route_root(strip)?;
         let _lane = self.preamp_write.lock().await;
         let authorize = || {

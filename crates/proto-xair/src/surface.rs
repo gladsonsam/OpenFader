@@ -147,6 +147,7 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_fader(&self, strip: StripId, value: f32) -> anyhow::Result<()> {
+        let value = openfader_core::validate_fader(value)?;
         let generation = self.surface_generation();
         let (kind, root) = strip_root(strip.0)?;
         let _input_lane = self.input_mix_lane(strip, kind).await?;
@@ -235,6 +236,7 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_set_main_fader(&self, value: f32) -> anyhow::Result<()> {
+        let value = openfader_core::validate_fader(value)?;
         let generation = self.surface_generation();
         self.send_surface(generation, addrs::MAIN_FADER, osc::fader_arg(value))
             .await

@@ -259,10 +259,10 @@ class Cmds {
 
   static String captureScene(String show, String name) =>
       '{"cmd":"capture_scene","show":${_q(show)},"name":${_q(name)}}';
-  static String recallScene(String show, String name, [double? fadeMs]) =>
+  static String recallScene(String show, String name, [int? fadeMs]) =>
       '{"cmd":"recall_scene","show":${_q(show)},"name":${_q(name)},"fade_ms":${fadeMs ?? 'null'}}';
 
-  static String sceneRecall(int n, [double? fadeMs]) =>
+  static String sceneRecall(int n, [int? fadeMs]) =>
       '{"cmd":"scene_recall","n":$n${fadeMs == null ? '' : ',"fade_ms":$fadeMs'}}';
 
   static String fxSetType(int slot, String type) =>

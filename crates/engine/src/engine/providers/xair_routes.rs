@@ -7,15 +7,15 @@ pub(crate) fn outputs(
     use crate::drivers::routing::output_planes;
     use openfader_proto_xair::output_routing;
 
-    if !driver.known_model() {
+    let Some(model) = driver.model_facts() else {
         return Vec::new();
-    }
+    };
     let mut planes = output_planes(vec![openfader_core::routing::OutputPlane {
         key: "physical/stereo",
         label: "Main and phones",
         count: 2,
         clearable: false,
-        sources: output_routing::stereo_sources(),
+        sources: output_routing::stereo_sources(model),
     }]);
     for (destination, (id, label)) in planes[0].destinations.iter_mut().zip([
         ("physical/main", "Main output"),
@@ -25,7 +25,7 @@ pub(crate) fn outputs(
         destination.key = id.into();
         destination.label = label.into();
     }
-    planes.extend(output_planes(output_routing::planes()));
+    planes.extend(output_planes(output_routing::planes(model)));
     for dest in planes.iter_mut().flat_map(|p| &mut p.destinations) {
         for group in &mut dest.source_groups {
             // The guard uses the stable socket index. Only its presentation
@@ -60,6 +60,14 @@ pub(crate) async fn restore_inputs(
         let changes = routes
             .get(&strip)
             .ok_or_else(|| anyhow::anyhow!("Incomplete input routing"))?;
+        if let ([analog], false) = (changes.as_slice(), driver.usb_audio()) {
+            anyhow::ensure!(analog.target == "analog", "Invalid input selector");
+            wanted.push(openfader_proto_xair::input_routing::InputRoute {
+                analog: analog.desired,
+                ..driver.input_route(StripId(strip)).await?
+            });
+            continue;
+        }
         let [analog, usb, bank] = changes.as_slice() else {
             anyhow::bail!("Incomplete input selectors");
         };
@@ -118,7 +126,8 @@ pub(crate) fn scene_input_routes(
     topo: &[openfader_core::StripFamily],
 ) -> anyhow::Result<Option<std::collections::BTreeMap<u16, Vec<crate::drivers::SceneRouteChange>>>>
 {
-    use openfader_proto_xair::input_routing::InputRoute;
+    use openfader_proto_xair::{input::parse_source_label, input_routing::InputRoute};
+    let usb_audio = driver.usb_audio() || !driver.known_model();
     let mut routes = super::xair_returns::scene_changes(driver, routing, topo)?;
     let mut parts: std::collections::BTreeMap<u16, [Option<i32>; 3]> =
         std::collections::BTreeMap::new();
@@ -158,11 +167,7 @@ pub(crate) fn scene_input_routes(
         "snapshot input routes are incomplete"
     );
     for (strip, p) in parts {
-        let route = InputRoute {
-            analog: p[0].ok_or_else(|| anyhow::anyhow!("snapshot analog route missing"))?,
-            usb: p[1].ok_or_else(|| anyhow::anyhow!("snapshot USB route missing"))?,
-            bank: p[2].ok_or_else(|| anyhow::anyhow!("snapshot input bank missing"))?,
-        };
+        let analog = p[0].ok_or_else(|| anyhow::anyhow!("snapshot analog route missing"))?;
         let saved = strips
             .iter()
             .find(|s| {
@@ -176,26 +181,45 @@ pub(crate) fn scene_input_routes(
             .and_then(|s| s.params.get("source"))
             .and_then(Value::as_str)
             .ok_or_else(|| anyhow::anyhow!("snapshot input source context missing"))?;
-        anyhow::ensure!(
-            saved == route.active_label(),
-            "snapshot input route and preamp source disagree on channel {}",
-            strip + 1
-        );
-        let analog_source = match route.analog {
-            0..=15 => Some(("Mic", (route.analog + 1) as u8)),
-            16..=17 => Some(("Aux", (route.analog - 15) as u8)),
+        // Compare the socket. Its name has changed since older scenes.
+        let saved = parse_source_label(saved);
+        let analog_source = match analog {
+            0..=15 => Some(("Mic", (analog + 1) as u8)),
+            16..=17 => Some(("Aux", (analog - 15) as u8)),
             18 => None,
             _ => unreachable!(),
         };
+        let analog_change = crate::drivers::SceneRouteChange {
+            target: "analog",
+            desired: analog,
+            max: 18,
+            source: analog_source,
+        };
+        if !usb_audio {
+            // A saved USB source can come from another model.
+            anyhow::ensure!(
+                p[2].unwrap_or(0) == 0 && saved == Some((0, analog)),
+                "Scene uses a USB source on channel {}. This mixer has no USB audio",
+                strip + 1
+            );
+            routes.insert(strip, vec![analog_change]);
+            continue;
+        }
+        let route = InputRoute {
+            analog,
+            usb: p[1].ok_or_else(|| anyhow::anyhow!("snapshot USB route missing"))?,
+            bank: p[2].ok_or_else(|| anyhow::anyhow!("snapshot input bank missing"))?,
+        };
+        let active = if route.bank == 0 { route.analog } else { route.usb };
+        anyhow::ensure!(
+            saved == Some((route.bank, active)),
+            "snapshot input route and preamp source disagree on channel {}",
+            strip + 1
+        );
         routes.insert(
             strip,
             vec![
-                crate::drivers::SceneRouteChange {
-                    target: "analog",
-                    desired: route.analog,
-                    max: 18,
-                    source: analog_source,
-                },
+                analog_change,
                 crate::drivers::SceneRouteChange {
                     target: "usb",
                     desired: route.usb,

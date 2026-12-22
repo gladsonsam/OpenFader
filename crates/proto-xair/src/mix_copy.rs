@@ -505,7 +505,11 @@ impl XAirDriver {
             StripKind::In => {
                 let (r, linked) =
                     tokio::try_join!(self.input_route(strip), self.read_stereo_link(strip))?;
-                (json!([r.analog, r.usb, r.bank]), linked, r.active_label())
+                (
+                    json!([r.analog, r.usb, r.bank]),
+                    linked,
+                    r.active_label(self.model_facts()),
+                )
             }
             StripKind::Ret => {
                 let r = self.return_route(strip).await?;

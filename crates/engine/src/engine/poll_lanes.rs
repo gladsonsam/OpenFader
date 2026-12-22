@@ -245,6 +245,8 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     let priority = match id {
         "gate_mode" | "comp_mode" | "eq_mode" | "wing:delay_unit" | "wing:filter_model" => 0,
         "delay_on" | "hpf_on" | "wing:hcf_on" | "wing:filter_on" | "wing:source_mode" => 2,
+        // A subgroup switch needs its send tap set first.
+        _ if id.ends_with("_grpon") => 2,
         _ => 1,
     };
     (lane, priority, id)
