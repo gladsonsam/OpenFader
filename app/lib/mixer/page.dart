@@ -14,6 +14,7 @@ import 'mixer_layers.dart';
 import 'surface_layout.dart';
 import '../settings/prefs.dart';
 import 'components/banks.dart';
+import 'components/bar_keys.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
 import 'components/nameplate.dart';
@@ -36,6 +37,9 @@ class MixerPage extends StatefulWidget {
 
   /// Goes in the sidebar, on a phone on its side.
   final Widget? sideToolbar;
+
+  /// For the keys at the foot of the sidebar.
+  final BarActions? bar;
   final bool personalMix;
   final bool Function()? personalMixValid;
   const MixerPage({
@@ -45,6 +49,7 @@ class MixerPage extends StatefulWidget {
     this.onHome,
     this.embedded = false,
     this.sideToolbar,
+    this.bar,
     this.personalMix = false,
     this.personalMixValid,
   });
@@ -590,6 +595,10 @@ class _MixerPageState extends State<MixerPage> {
     return KeyEventResult.handled;
   }
 
+  BarActions get _bar =>
+      widget.bar ??
+      BarActions(onNavigate: widget.onNavigate, onOpenTools: widget.onHome);
+
   @override
   Widget build(BuildContext context) => Material(
     key: _body,
@@ -904,6 +913,7 @@ class _MixerPageState extends State<MixerPage> {
                       )
                     : MixerRail(
                         controller: controller,
+                        actions: _bar,
                         locked: editing,
                         toolbar: widget.sideToolbar,
                       ),
@@ -1041,12 +1051,11 @@ class _MixerPageState extends State<MixerPage> {
                         if (!widget.embedded && !widget.personalMix)
                           MixerToolbar(
                             controller: controller,
-                            onNavigate: widget.onNavigate,
+                            actions: _bar,
                             onHome: widget.onHome,
                             compact:
                                 constraints.maxWidth <
                                 AppDesign.compactToolbarBreakpoint,
-                            onOpenTools: widget.onHome,
                           ),
                         if (arrangement != null && !editing)
                           _ArrangementBar(controller: controller),

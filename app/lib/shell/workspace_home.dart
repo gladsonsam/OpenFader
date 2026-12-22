@@ -13,7 +13,10 @@ class WorkspaceHome extends StatelessWidget {
   final VoidCallback? onConsoleControls;
   final ValueChanged<BuildContext> onPages;
   final VoidCallback? onRecorder;
-  final VoidCallback? onSnapshotSteps;
+  final VoidCallback? onSnapshotSteps, onEditLayout;
+
+  /// Clears the solos. Here for when neither bar has it.
+  final Widget? clearSolos;
   final VoidCallback? onQuit;
   final VoidCallback? onLeaveServer;
   final String leaveServerLabel;
@@ -29,6 +32,8 @@ class WorkspaceHome extends StatelessWidget {
       required this.onPages,
       this.onRecorder,
       this.onSnapshotSteps,
+      this.onEditLayout,
+      this.clearSolos,
       this.onQuit,
       this.onLeaveServer,
       this.leaveServerLabel = 'Disconnect server',
@@ -91,6 +96,10 @@ class WorkspaceHome extends StatelessWidget {
                             if (onConsoleControls case final open?)
                               tile('Console controls',
                                   Icons.account_tree_outlined, open),
+                            if (onEditLayout case final edit?)
+                              tile('Edit layout',
+                                  Icons.dashboard_customize_outlined, edit),
+                            ?clearSolos,
                             tile('Connections', Icons.router_outlined,
                                 onConnections),
                             tile('Settings', Icons.settings_outlined,

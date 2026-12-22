@@ -4,7 +4,7 @@ enum EditTab {
   strips('Strips'),
   channels('Channels'),
   pages('Pages'),
-  sidebar('Sidebar');
+  bars('Bars');
 
   final String label;
   const EditTab(this.label);

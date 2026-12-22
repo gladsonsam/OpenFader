@@ -11,11 +11,15 @@ class ConsoleTile extends StatelessWidget {
   final String label;
   final Widget icon;
   final VoidCallback? onTap;
+
+  /// Why it cannot be used now.
+  final String? reason;
   const ConsoleTile({
     super.key,
     required this.label,
     required this.icon,
     required this.onTap,
+    this.reason,
   });
 
   /// Three stand beside each other on the narrowest phone.
@@ -29,10 +33,11 @@ class ConsoleTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
+    final off = onTap == null || reason != null;
     return Semantics(
       button: true,
       enabled: onTap != null,
-      label: label,
+      label: [label, ?reason].join('. '),
       excludeSemantics: true,
       child: ConsolePressFeedback(
         enabled: onTap != null,
@@ -45,34 +50,37 @@ class ConsoleTile extends StatelessWidget {
           ),
           child: InkWell(
             onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(AppDesign.spaceSm),
-              child: Column(
-                children: [
-                  SizedBox(
-                    height: AppDesign.spaceXl * 1.5,
-                    child: Center(
-                      child: IconTheme.merge(
-                        data: IconThemeData(
-                          size: AppDesign.spaceXl,
-                          color: p.text,
+            child: Opacity(
+              opacity: off ? .4 : 1,
+              child: Padding(
+                padding: const EdgeInsets.all(AppDesign.spaceSm),
+                child: Column(
+                  children: [
+                    SizedBox(
+                      height: AppDesign.spaceXl * 1.5,
+                      child: Center(
+                        child: IconTheme.merge(
+                          data: IconThemeData(
+                            size: AppDesign.spaceXl,
+                            color: p.text,
+                          ),
+                          child: icon,
                         ),
-                        child: icon,
                       ),
                     ),
-                  ),
-                  Expanded(
-                    child: Center(
-                      child: ConsoleText(
-                        label,
-                        role: ConsoleTextRole.smallLabel,
-                        textAlign: TextAlign.center,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                    Expanded(
+                      child: Center(
+                        child: ConsoleText(
+                          label,
+                          role: ConsoleTextRole.smallLabel,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           ),

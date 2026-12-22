@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
 import '../mixer/components/toolbar.dart';
+import '../mixer/components/bar_keys.dart';
 
 typedef MonitorChoice = ({String id, String name, Object authority});
 

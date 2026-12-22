@@ -26,7 +26,9 @@ import '../mixer/geometry.dart';
 import '../engine.dart';
 import '../ffi_engine.dart';
 import '../mixer/components/meter.dart';
+import '../mixer/components/bar_keys.dart';
 import '../mixer/components/toolbar.dart';
+import '../mixer/surface_layout.dart' show BarItem;
 import '../widgets/feedback_eq.dart';
 import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
@@ -1226,29 +1228,58 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         controller: _mixer,
         side: side,
         pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
-        activity: _activity(context),
         compact: compact,
-        pageTitle: waiting
-            ? _tab.label
-            : _tab == AppTab.mixer
-            ? null
-            : _tab == AppTab.channel && store.outputProcessingTarget != null
-            ? 'Output processing'
-            : _tab.label,
-        onNavigate: _navigateMixer,
+        actions: _barActions(context),
         onHome: () =>
             _tab == AppTab.mixer ? _openConnectionsHome() : _go(AppTab.mixer),
         homeLabel: _tab == AppTab.mixer
             ? 'Back to Connections'
             : 'Back to Mixer',
-        onOpenTools: () => _go(AppTab.home),
-        onSnapshotSteps: _tab == AppTab.mixer && !waiting
-            ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
-            : null,
         readoutContent: readout,
       );
     },
   );
+
+  void _editLayout() {
+    _settingsSection = null;
+    _go(AppTab.mixer);
+    _mixer.edit.begin();
+  }
+
+  BarActions _barActions(BuildContext context) {
+    final engine = widget.store.engine;
+    final waiting = _needsMixer(_tab);
+    final known = engine.connected && engine.capsReady;
+    return BarActions(
+      onNavigate: _navigateMixer,
+      onHome: () => _go(AppTab.mixer),
+      pageTitle: waiting
+          ? _tab.label
+          : _tab == AppTab.mixer
+          ? null
+          : _tab == AppTab.channel &&
+                widget.store.outputProcessingTarget != null
+          ? 'Output processing'
+          : _tab.label,
+      onOpenTools: () => _go(AppTab.home),
+      onSnapshotSteps: _tab == AppTab.mixer && !waiting
+          ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
+          : null,
+      onRecorder: () => _go(AppTab.recorder),
+      onEditLayout: _editLayout,
+      activity: _activity(context),
+      unavailable: {
+        if (known && engine.fx.isEmpty)
+          BarItem.effects: 'This mixer has no effects.',
+        if (known && engine.routingCaps['supported'] == false)
+          BarItem.routing: 'This mixer has no routing to change.',
+        if (widget.api is! HostTransport)
+          BarItem.recorder: 'Recording is not possible on this device.',
+        if (engine.strips.isEmpty)
+          BarItem.layout: 'Connect a mixer to change its layout.',
+      },
+    );
+  }
 
   Widget _mixerPage() => MixerPage(
     controller: _mixer,
@@ -1256,6 +1287,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     sideToolbar: _sideToolbar ? _workspaceToolbar(side: true) : null,
     onHome: () => _openConnectionsHome(),
     onNavigate: _navigateMixer,
+    bar: _barActions(context),
   );
 
   Widget _pageFor(AppTab t, AppStore store) =>
@@ -1334,6 +1366,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         onRecorder: (widget.api is HostTransport)
             ? () => _go(AppTab.recorder)
             : null,
+        onEditLayout: store.engine.strips.isEmpty ? null : _editLayout,
+        clearSolos: BarKey(
+          BarItem.solo,
+          controller: _mixer,
+          actions: _barActions(context),
+          tile: true,
+        ),
         onNavigate: _navigateMixer,
         onLayout: (anchor) => showMixerLayout(
           anchor,
@@ -1425,11 +1464,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
         onEditLayout: _showStart || store.engine.strips.isEmpty
             ? null
-            : () {
-                _settingsSection = null;
-                _go(AppTab.mixer);
-                _mixer.edit.begin();
-              },
+            : _editLayout,
         onOpenMixer: () {
           _showStart = false;
           _frontOfHouseRun = null;
@@ -1523,7 +1558,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ),
               SizedBox(
                 width: railWidth,
-                child: MixerRail(controller: _mixer),
+                child: MixerRail(
+                  controller: _mixer,
+                  actions: _barActions(context),
+                ),
               ),
             ],
           );

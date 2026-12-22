@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -14,11 +15,13 @@ import '../mixer_layers.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'arrange_musician.dart';
+import 'bar_keys.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
 
 part 'layout_panel_strips.dart';
+part 'layout_panel_bars.dart';
 part 'layout_panel_pages.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
@@ -58,7 +61,7 @@ IconData _tabIcon(EditTab tab) => switch (tab) {
   EditTab.strips => Icons.tune,
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
-  EditTab.sidebar => Icons.view_sidebar_outlined,
+  EditTab.bars => Icons.view_sidebar_outlined,
 };
 
 /// Takes the place of the mixer toolbar during an edit, at the same size.
@@ -275,7 +278,7 @@ class LayoutPanel extends StatelessWidget {
           EditTab.strips => _StripsTab(controller),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),
-          EditTab.sidebar => _SidebarTab(controller, gestures),
+          EditTab.bars => _BarsTab(controller, gestures),
         },
       ),
     );

@@ -2,8 +2,44 @@ import 'dart:convert';
 
 import 'strip_layout.dart';
 
-/// Keys of the toolbar.
-enum BarItem { solo, effects, settings, tools }
+/// Keys for the toolbar and the sidebar. All but [tools] are also in Tools, so
+/// one that is in neither place is not lost.
+enum BarItem {
+  solo('Clear solos', 'Solo off'),
+  effects('Effects'),
+  settings('Settings'),
+  tools('Tools'),
+  meters('Meters'),
+  scenes('Scenes'),
+  routing('Routing'),
+  recorder('Recorder'),
+  connections('Connections', 'Connect'),
+  layout('Edit layout', 'Layout');
+
+  final String label;
+  final String? _short;
+  const BarItem(this.label, [this._short]);
+
+  /// Under a small tile.
+  String get caption => _short ?? label;
+
+  static List<BarItem> _decode(Object? names) => [
+    if (names is List)
+      for (final name in names)
+        ?values.where((v) => v.name == name).firstOrNull,
+  ];
+
+  /// The first [room] of [items]. The rest is in Tools, which always stays.
+  static List<BarItem> fit(List<BarItem> items, int room) {
+    if (items.length <= room) return items;
+    final first = items.take(room).toList();
+    if (items.contains(tools) && !first.contains(tools)) {
+      if (first.isNotEmpty) first.removeLast();
+      first.add(tools);
+    }
+    return first;
+  }
+}
 
 /// Parts of the sidebar, in the order it starts with.
 enum RailSection {
@@ -42,6 +78,19 @@ class SurfaceLayout {
   final bool railLeft;
   final bool masterLeft;
 
+  /// Keys at the end of the toolbar and at the foot of the sidebar.
+  final List<BarItem> toolbar, sidebar;
+  static const defaultToolbar = [
+    BarItem.effects,
+    BarItem.settings,
+    BarItem.tools,
+  ];
+  static const defaultSidebar = [BarItem.solo];
+
+  /// What the toolbar holds. Without a sidebar it takes those keys as well.
+  List<BarItem> bar({required bool rail}) =>
+      rail ? toolbar : [...sidebar, ...toolbar];
+
   const SurfaceLayout({
     this.width = 0,
     this.pins = const [],
@@ -52,6 +101,8 @@ class SurfaceLayout {
     this.sections = RailSection.values,
     this.railLeft = false,
     this.masterLeft = false,
+    this.toolbar = defaultToolbar,
+    this.sidebar = defaultSidebar,
   });
 
   SurfaceLayout copyWith({
@@ -63,6 +114,8 @@ class SurfaceLayout {
     List<RailSection>? sections,
     bool? railLeft,
     bool? masterLeft,
+    List<BarItem>? toolbar,
+    List<BarItem>? sidebar,
   }) => SurfaceLayout(
     width: width ?? this.width,
     pins: pins ?? this.pins,
@@ -73,6 +126,8 @@ class SurfaceLayout {
     sections: sections ?? this.sections,
     railLeft: railLeft ?? this.railLeft,
     masterLeft: masterLeft ?? this.masterLeft,
+    toolbar: toolbar ?? this.toolbar,
+    sidebar: sidebar ?? this.sidebar,
   );
 
   Map<String, Object> toJson() => {
@@ -85,10 +140,22 @@ class SurfaceLayout {
     'sections': [for (final section in sections) section.name],
     'railLeft': railLeft,
     'masterLeft': masterLeft,
+    'toolbar': [for (final item in toolbar) item.name],
+    'sidebar': [for (final item in sidebar) item.name],
   };
 
   factory SurfaceLayout.fromJson(Map data) {
     final order = data['pageOrder'], sections = data['sections'];
+    // Each key once, and Tools always.
+    final sidebar = data['sidebar'] is List
+        ? BarItem._decode(data['sidebar']).toSet()
+        : defaultSidebar.toSet();
+    final toolbar =
+        (data['toolbar'] is List
+              ? BarItem._decode(data['toolbar']).toSet()
+              : defaultToolbar.toSet())
+          ..removeAll(sidebar);
+    if (!sidebar.contains(BarItem.tools)) toolbar.add(BarItem.tools);
     return SurfaceLayout(
       width: cleanWidth(data['width']),
       pins: data['pins'] is List
@@ -110,6 +177,8 @@ class SurfaceLayout {
       ]),
       railLeft: data['railLeft'] == true,
       masterLeft: data['masterLeft'] == true,
+      toolbar: List.unmodifiable(toolbar),
+      sidebar: List.unmodifiable(sidebar),
     );
   }
 

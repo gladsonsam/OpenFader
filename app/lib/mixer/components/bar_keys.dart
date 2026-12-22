@@ -1,0 +1,239 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../../ui/console.dart';
+import '../../widgets/channel_symbol.dart';
+import '../controller.dart';
+import '../surface_layout.dart';
+import 'banks.dart' show mixerSoloAction;
+
+/// Something that goes on in the background, such as a recording.
+typedef BarActivity = ({
+  String label,
+  IconData icon,
+  Color color,
+  VoidCallback onOpen,
+});
+
+/// What the keys of the toolbar and the sidebar do.
+class BarActions {
+  final ValueChanged<MixerDestination> onNavigate;
+
+  /// Back to the mixer from [pageTitle], which is null on the mixer itself.
+  final VoidCallback? onHome;
+  final String? pageTitle;
+  final VoidCallback? onOpenTools, onSnapshotSteps, onRecorder, onEditLayout;
+  final BarActivity? activity;
+
+  /// Why a key does nothing here. It keeps its place and says so.
+  final Map<BarItem, String> unavailable;
+  const BarActions({
+    required this.onNavigate,
+    this.onHome,
+    this.pageTitle,
+    this.onOpenTools,
+    this.onSnapshotSteps,
+    this.onRecorder,
+    this.onEditLayout,
+    this.activity,
+    this.unavailable = const {},
+  });
+}
+
+List<List<T>> pairs<T>(List<T> items) => [
+  for (var i = 0; i < items.length; i += 2) items.skip(i).take(2).toList(),
+];
+
+abstract final class BarMetrics {
+  static bool hasSidebar(Size size) =>
+      size.width >= AppDesign.narrowBreakpoint &&
+      !AppDesign.landscapePhone(size);
+
+  static const _keysOnSide = 3;
+
+  /// How many keys the toolbar has room for beside a readable readout.
+  static int room(Size size) {
+    if (AppDesign.landscapePhone(size)) return _keysOnSide;
+    final compact = size.width < AppDesign.compactToolbarBreakpoint;
+    final gap = compact ? AppDesign.spaceXs : AppDesign.spaceSm;
+    const key = AppDesign.touchTarget;
+    final readout = key * (compact ? 3 : 7);
+    final free = size.width - 2 * AppDesign.spaceSm - key - gap - readout;
+    return (free / (key + gap)).floor().clamp(1, BarItem.values.length);
+  }
+}
+
+/// The picture on a key of [item].
+class BarItemIcon extends StatelessWidget {
+  final BarItem item;
+  final Color? color;
+  const BarItemIcon(this.item, {super.key, this.color});
+
+  @override
+  Widget build(BuildContext context) => switch (item) {
+    BarItem.effects => const EffectsIcon(),
+    _ => Icon(
+      switch (item) {
+        BarItem.solo => Icons.headset_off,
+        BarItem.effects || BarItem.tools => Icons.apps,
+        BarItem.settings => Icons.settings_outlined,
+        BarItem.meters => Icons.bar_chart,
+        BarItem.scenes => Icons.bookmarks_outlined,
+        BarItem.routing => Icons.alt_route,
+        BarItem.recorder => Icons.fiber_manual_record,
+        BarItem.connections => Icons.router_outlined,
+        BarItem.layout => Icons.dashboard_customize_outlined,
+      },
+      size: AppDesign.iconSize,
+      color: color ?? ConsolePalette.of(context).mutedText,
+    ),
+  };
+}
+
+/// One key of the toolbar or the sidebar. The key of the open page closes it.
+class BarKey extends StatelessWidget {
+  final BarItem item;
+  final MixerController controller;
+  final BarActions actions;
+
+  /// Marks what goes on in the background on the Tools key.
+  final bool badge;
+
+  /// With its name, over the full width it is given.
+  final bool wide;
+
+  /// Among the tiles of Tools.
+  final bool tile;
+  const BarKey(
+    this.item, {
+    super.key,
+    required this.controller,
+    required this.actions,
+    this.badge = false,
+    this.wide = false,
+    this.tile = false,
+  });
+
+  /// The name of the page it opens.
+  String get _page => switch (item) {
+    BarItem.effects => 'FX',
+    BarItem.connections => 'Connection',
+    _ => item.label,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final solo = item == BarItem.solo;
+    final soloed = solo && controller.hasSolo;
+    final reason = solo && !soloed
+        ? 'No channel is soloed'
+        : actions.unavailable[item];
+    final open = actions.pageTitle == _page;
+    VoidCallback go(MixerDestination to) =>
+        () => actions.onNavigate(to);
+    final action = open
+        ? actions.onHome
+        : switch (item) {
+            BarItem.solo =>
+              controller.store.canClearSolos
+                  ? () => mixerSoloAction(context, controller)
+                  : null,
+            BarItem.effects => go(MixerDestination.fx),
+            BarItem.settings => go(MixerDestination.settings),
+            BarItem.tools => actions.onOpenTools,
+            BarItem.meters => go(MixerDestination.meters),
+            BarItem.scenes => go(MixerDestination.scenes),
+            BarItem.routing => go(MixerDestination.routing),
+            BarItem.recorder => actions.onRecorder,
+            BarItem.connections => go(MixerDestination.connect),
+            BarItem.layout => actions.onEditLayout,
+          };
+    final name = solo && controller.store.exclusiveSoloEnabled
+        ? 'Release solo'
+        : item.label;
+    final activity = badge && item == BarItem.tools ? actions.activity : null;
+    final label = [name, ?activity?.label].join(', ');
+    // Nothing to clear is no question; what a mixer lacks is.
+    final tap = reason == null
+        ? action
+        : solo
+        ? null
+        : () {
+            showConsoleNotice(
+              context,
+              ConsoleNotice(reason, icon: Icons.block, problem: true),
+            );
+          };
+    if (tile) {
+      return ConsoleTile(
+        label: name,
+        reason: reason,
+        icon: BarItemIcon(item, color: soloed ? p.solo : p.text),
+        onTap: tap,
+      );
+    }
+    if (wide) {
+      return ConsoleKey(
+        label: name,
+        icon: null,
+        onPressed: tap,
+        unavailableReason: reason,
+        on: soloed || open,
+        tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
+        foreground: reason != null && !solo ? p.mutedText : null,
+        size: ConsoleDensity.of(context).largeTargets
+            ? ConsoleKeySize.regular
+            : ConsoleKeySize.compact,
+        expand: true,
+        horizontalPadding: AppDesign.spaceXs,
+      );
+    }
+    final icon = Opacity(
+      opacity: reason == null ? 1 : .4,
+      child: BarItemIcon(item, color: soloed ? p.solo : null),
+    );
+    final key = ConsoleIconButton(
+      label: reason == null ? label : '$label. $reason',
+      selected: open,
+      filled: true,
+      onPressed: tap,
+      child: activity == null
+          ? icon
+          : Badge(
+              backgroundColor: activity.color,
+              smallSize: AppDesign.spaceSm,
+              child: icon,
+            ),
+    );
+    final steps = item == BarItem.tools ? actions.onSnapshotSteps : null;
+    if (steps == null) return key;
+    return Semantics(
+      onLongPressHint: 'Step snapshots',
+      onLongPress: steps,
+      child: GestureDetector(onLongPress: steps, child: key),
+    );
+  }
+}
+
+class MixerSettingsButton extends StatelessWidget {
+  const MixerSettingsButton({
+    super.key,
+    required this.onPressed,
+    this.active = false,
+  });
+  final VoidCallback onPressed;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) => ConsoleIconButton(
+    label: 'Settings',
+    selected: active,
+    filled: true,
+    onPressed: onPressed,
+    child: Icon(
+      Icons.settings_outlined,
+      size: AppDesign.iconSize,
+      color: ConsolePalette.of(context).mutedText,
+    ),
+  );
+}

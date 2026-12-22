@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
@@ -5,6 +7,7 @@ import '../controller.dart';
 import '../store.dart';
 import '../surface_layout.dart';
 import 'banks.dart';
+import 'bar_keys.dart';
 import 'layout_panel.dart' show showMixerPages;
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
@@ -20,9 +23,11 @@ class MixerRail extends StatefulWidget {
 
   /// Shown without taking input, as during an edit.
   final bool locked;
+  final BarActions actions;
   const MixerRail({
     super.key,
     required this.controller,
+    required this.actions,
     this.toolbar,
     this.locked = false,
   });
@@ -66,9 +71,6 @@ class _MixerRailState extends State<MixerRail> {
           String roleLabel(MixerBusRole role) =>
               outputs.firstWhere((o) => o.role == role).roleLabel ??
               _roleLabel(role);
-          final hasSolo = controller.hasSolo;
-          // Its place is kept while nothing is soloed.
-          final footer = rowHeight;
           // Outputs keep a filter row and at least two list rows. Mute groups
           // and pages share what remains.
           // Role labels need about 56 points each; a narrow rail stacks them.
@@ -80,10 +82,21 @@ class _MixerRailState extends State<MixerRail> {
           final listMin = headingHeight + rowHeight * 2;
           final sectionsMin = (groups > 0 ? headingHeight + rowHeight : 0) +
               (pages.isNotEmpty ? headingHeight + rowHeight : 0);
+          final footerRows =
+              ((box.maxHeight - listMin - sectionsMin) / rowHeight)
+                  .floor()
+                  .clamp(1, BarItem.values.length);
+          final footer = math.min(
+                  footerRows, (layout.sidebar.length / 2).ceil()) *
+              rowHeight;
           // The filter only appears when it leaves the minimum list.
           final showFilter = layout.filters && filterHeight > 0 &&
               box.maxHeight - footer - listMin - sectionsMin >= filterHeight;
           final outputsMin = listMin + (showFilter ? filterHeight : 0);
+          // Two keys in a row; one alone has room for its name.
+          final keys = widget.toolbar == null
+              ? pairs(layout.sidebar).take(footerRows).toList()
+              : const <List<BarItem>>[];
           final spare = box.maxHeight -
               footer -
               outputsMin -
@@ -254,17 +267,25 @@ class _MixerRailState extends State<MixerRail> {
                     ])),
                 ],
                 },
-                Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: AppDesign.spaceXs),
-                    child: key(
-                        'Clear solos',
-                        hasSolo && controller.store.canClearSolos
-                            ? controller.store.clearSolos
-                            : null,
-                        tone: ConsoleKeyTone.solo,
-                        unavailableReason: 'No channel is soloed',
-                        on: hasSolo)),
+                for (final row in keys)
+                  SizedBox(
+                      height: rowHeight,
+                      child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: AppDesign.spaceXs),
+                          child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                              children: [
+                                for (final item in row)
+                                  if (row.length == 1)
+                                    Expanded(child: BarKey(item,
+                                        controller: controller,
+                                        actions: widget.actions, wide: true))
+                                  else
+                                    BarKey(item,
+                                        controller: controller,
+                                        actions: widget.actions, badge: true),
+                              ]))),
               ]));
         }));
   }
