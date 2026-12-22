@@ -6,9 +6,13 @@ impl Engine {
     /// Full `state` event for the active driver, optionally tagged with the
     /// mutation writer (`by` is `None` for snapshots).
     pub(super) async fn state_message(&self, by: Option<&str>) -> Event {
+        let main_fader = self.active_main_fader().await;
+        self.state_message_with(by, main_fader).await
+    }
+
+    async fn state_message_with(&self, by: Option<&str>, main_fader: Option<f32>) -> Event {
         let name = self.active_driver();
         let strips = snapshot_strips(&*self.drv(&name)).await;
-        let main_fader = self.active_main_fader().await;
         Event::State {
             output_meter_targets: self.drv(&name).output_meter_targets(),
             driver: name,
@@ -26,6 +30,42 @@ impl Engine {
         } else {
             out.push(self.state_message(Some(by)).await);
         }
+    }
+
+    /// `push_state_with_by` after a strip write. The write cannot move the main
+    /// fader, so the last confirmed value stands and a drag costs no extra
+    /// query. Without one, the desk is asked as usual.
+    pub(super) async fn push_state_after_strip(&self, ch: u16, by: &str, out: &mut Vec<Event>) {
+        let drv = self.active_drv();
+        let known = self.confirmed_main_fader(&drv.topology(), ch);
+        if known.is_none() || drv.mutation_state_from_observations() {
+            return self.push_state_with_by(by, out).await;
+        }
+        out.push(self.state_message_with(Some(by), known).await);
+    }
+
+    /// The main fader as last read, unless `ch` is the main strip itself or a
+    /// main fader command was sent after that read.
+    fn confirmed_main_fader(&self, topology: &[openfader_core::StripFamily], ch: u16) -> Option<f32> {
+        let family = topology
+            .iter()
+            .find(|family| family.kind == openfader_core::StripKind::Main)?;
+        if family.contains(usize::from(ch)) {
+            return None;
+        }
+        let main = u16::try_from(family.first).ok()?;
+        let sync = self.sync_state.lock().unwrap();
+        let at = |ch: u16, field: &str| {
+            sync.received
+                .get(&(ch, field.to_string()))
+                .map(|(at, _)| *at)
+        };
+        if at(main, "fader")? <= at(0, "_main_fader").unwrap_or(sync.epoch) {
+            return None;
+        }
+        let cache = self.param_cache.read().unwrap();
+        let value = cache.get(&main)?.get("fader")?.as_f64()? as f32;
+        value.is_finite().then_some(value)
     }
 
     /// Project confirmed values only: refresh_param evicts unconfirmed writes.
