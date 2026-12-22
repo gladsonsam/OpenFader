@@ -105,8 +105,8 @@ impl Engine {
     ///
     /// Legacy single-step: the background task runs [`Engine::poll_tick`]
     /// (R2 pipelining); this stays as the exact one-query-per-call path
-    /// for tests and diagnostics.
-    #[allow(dead_code)]
+    /// for tests.
+    #[cfg(test)]
     pub(super) async fn poll_once(&self) {
         if Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed)) {
             self.poll_skips.fetch_add(1, Ordering::Relaxed);
@@ -135,6 +135,7 @@ impl Engine {
     }
 
     /// Read one (channel, param) and broadcast the diff frame on change.
+    #[cfg(test)]
     pub(super) async fn poll_read(&self, driver: &str, ch: u16, param: &str) {
         let started = Instant::now();
         let generation = self.connection_gen.load(Ordering::Acquire);
