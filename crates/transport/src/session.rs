@@ -413,11 +413,13 @@ impl OscSession {
         let started = std::time::Instant::now();
         let retry = Arc::new(ReadRetry::default());
         let silence = Arc::new(crate::edit::Silence::default());
+        let back = Arc::new(tokio::sync::Notify::new());
         let written = Arc::new(std::sync::Mutex::new(None::<WriteLog>));
 
         let recv = {
             let retry = retry.clone();
             let silence = silence.clone();
+            let back = back.clone();
             let written = written.clone();
             let socket = socket.clone();
             let pending = pending.clone();
@@ -449,7 +451,9 @@ impl OscSession {
                     let received = std::time::Instant::now();
                     let at = (received - started).as_micros() as u64;
                     retry.heard.store(at, Ordering::Relaxed);
-                    silence.heard();
+                    if silence.heard() {
+                        back.notify_one();
+                    }
                     for msg in osc::flatten(packet) {
                         // Drivers can claim opaque receive addresses before
                         // the shared level parser consumes their payloads.
@@ -539,7 +543,12 @@ impl OscSession {
                 let bytes = osc::query_message(&cfg.addr).unwrap_or_default();
                 let mut ticker = keepalive_ticker(cfg.interval);
                 loop {
-                    ticker.tick().await;
+                    // A mixer that restarted has forgotten this client and
+                    // reports no changes until it hears from it again.
+                    tokio::select! {
+                        _ = ticker.tick() => {}
+                        () = back.notified() => {}
+                    }
                     let _ = socket.send(&bytes).await;
                 }
             })
