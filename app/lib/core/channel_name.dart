@@ -20,6 +20,10 @@ class ChannelNameTarget {
       {this.accessEpoch, this.label, this.compactLabel, this.iconScope});
 }
 
+/// A strip in a list of names, with its number in its family.
+typedef NamedStrip = ({int channel, String number, String name});
+typedef NamedStrips = ({String title, List<NamedStrip> strips});
+
 class ChannelColorChoice {
   final double value;
   final String label;

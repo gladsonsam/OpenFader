@@ -45,6 +45,7 @@ import 'shell.dart';
 import 'marketing_fixture.dart';
 import 'workspace_home.dart';
 import '../screens/channel.dart';
+import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
@@ -90,6 +91,7 @@ enum AppTab {
   scenes('Scenes'),
   fx('FX'),
   routing('Routing'),
+  names('Channel names'),
   connect('Connection'),
   settings('Settings'),
   debug('Diagnostics'),
@@ -1429,6 +1431,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         MixerDestination.scenes => AppTab.scenes,
         MixerDestination.fx => AppTab.fx,
         MixerDestination.routing => AppTab.routing,
+        MixerDestination.names => AppTab.names,
         MixerDestination.connect => AppTab.connect,
         MixerDestination.settings => AppTab.settings,
         MixerDestination.debug => AppTab.debug,
@@ -1449,6 +1452,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           AppTab.fx,
           AppTab.meters,
           AppTab.routing,
+          AppTab.names,
         }.contains(tab);
   }
 
@@ -1703,6 +1707,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.meters => U4MetersPage(
         store: store,
         onClose: () => _go(AppTab.mixer),
+      ),
+      AppTab.names => ChannelNamesPage(
+        key: ValueKey((store.engine.driver, store.connectionEpoch)),
+        store: store,
+        groups: () => _mixer.namedStrips,
       ),
       AppTab.channel =>
         store.outputProcessingTarget != null

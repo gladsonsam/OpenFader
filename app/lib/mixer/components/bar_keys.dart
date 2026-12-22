@@ -88,6 +88,7 @@ class BarItemIcon extends StatelessWidget {
         BarItem.scenes => Icons.bookmarks_outlined,
         BarItem.routing => Icons.alt_route,
         BarItem.recorder => Icons.fiber_manual_record,
+        BarItem.names => Icons.label_outline,
         BarItem.connections => Icons.router_outlined,
         BarItem.layout => Icons.dashboard_customize_outlined,
       },
@@ -153,6 +154,7 @@ class BarKey extends StatelessWidget {
             BarItem.scenes => go(MixerDestination.scenes),
             BarItem.routing => go(MixerDestination.routing),
             BarItem.recorder => actions.onRecorder,
+            BarItem.names => go(MixerDestination.names),
             BarItem.connections => go(MixerDestination.connect),
             BarItem.layout => actions.onEditLayout,
           };

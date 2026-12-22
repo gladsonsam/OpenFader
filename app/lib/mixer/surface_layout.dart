@@ -14,6 +14,7 @@ enum BarItem {
   scenes('Scenes'),
   routing('Routing'),
   recorder('Recorder'),
+  names('Channel names', 'Names'),
   connections('Connections', 'Connect'),
   layout('Edit layout', 'Layout');
 

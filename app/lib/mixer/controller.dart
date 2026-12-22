@@ -38,6 +38,7 @@ enum MixerDestination {
   scenes,
   fx,
   routing,
+  names,
   connect,
   settings,
   debug,
@@ -594,6 +595,31 @@ class MixerController extends ChangeNotifier {
       'dca' => 'DCA $index',
       _ => '${range == null ? label : label.substring(0, range.start)} $index',
     };
+  }
+
+  /// All strips with a name, by kind, in the order of the mixer.
+  List<NamedStrips> get namedStrips {
+    final groups = <String, List<NamedStrip>>{};
+    for (final strip in store.assignmentStrips) {
+      if (!store.accessTargetAllowed(strip.key)) continue;
+      final family = store.engine.topology.where((row) {
+        final first = (row['first'] as num).toInt();
+        return strip.ch >= first &&
+            strip.ch < first + (row['count'] as num).toInt();
+      }).firstOrNull;
+      final title = family == null || family['kind'] == 'in'
+          ? 'Channels'
+          : '${family['label'] ?? 'Strips'}';
+      (groups[title] ??= []).add((
+        channel: strip.ch,
+        number: _singleNumber(strip),
+        name: _channel(strip).name,
+      ));
+    }
+    return [
+      for (final MapEntry(:key, :value) in groups.entries)
+        (title: key, strips: value),
+    ];
   }
 
   MixerChannel _channel(

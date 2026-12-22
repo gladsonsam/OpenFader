@@ -81,6 +81,7 @@ class WorkspaceHome extends StatelessWidget {
                                   onSnapshotSteps),
                             item(BarItem.routing),
                             item(BarItem.recorder),
+                            item(BarItem.names),
                             Builder(
                                 builder: (anchor) => tile(
                                     'Pages',

@@ -684,16 +684,36 @@ pub fn presentations() -> &'static [ParamPresentation] {
     })
 }
 
+/// In the order of [`addrs::COLORS`]. The second half has the color in the text.
+const SWATCHES: [(&str, Option<u32>); 16] = [
+    ("Off", None),
+    ("Red", Some(0xe74c3c)),
+    ("Green", Some(0x43a66c)),
+    ("Yellow", Some(0xe9c94a)),
+    ("Blue", Some(0x4c83cf)),
+    ("Magenta", Some(0xb55fba)),
+    ("Cyan", Some(0x50b8c4)),
+    ("White", Some(0xe3e3e3)),
+    ("Off (inverted)", None),
+    ("Red (inverted)", Some(0xe74c3c)),
+    ("Green (inverted)", Some(0x43a66c)),
+    ("Yellow (inverted)", Some(0xe9c94a)),
+    ("Blue (inverted)", Some(0x4c83cf)),
+    ("Magenta (inverted)", Some(0xb55fba)),
+    ("Cyan (inverted)", Some(0x50b8c4)),
+    ("White (inverted)", Some(0xe3e3e3)),
+];
+
 pub fn swatches() -> &'static [ParamSwatch] {
     static SW: OnceLock<Vec<ParamSwatch>> = OnceLock::new();
     SW.get_or_init(|| {
-        addrs::COLORS
+        SWATCHES
             .iter()
             .enumerate()
-            .map(|(i, label)| ParamSwatch {
+            .map(|(i, &(label, rgb))| ParamSwatch {
                 value: i as f32,
                 label,
-                rgb: None,
+                rgb,
             })
             .collect()
     })
