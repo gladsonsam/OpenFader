@@ -1114,7 +1114,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                         child: Text(_query.isNotEmpty ? 'No matches'
                             : view.complete ? 'No snapshots' : 'No slots reported')),
                   Flexible(
-                      child: ListView.builder(
+                      child: ConsoleMoreBelow(child: ListView.builder(
                           shrinkWrap: true,
                           itemCount: rows.length,
                           itemBuilder: (_, index) => Builder(builder: (anchor) {
@@ -1164,7 +1164,7 @@ class _SlotBrowserState extends State<_SlotBrowser> {
                                                 semanticLabel: preview ? 'View scope' : 'Actions',
                                                 color: palette.mutedText, size: 20)),
                                     ])));
-                          }))),
+                          })))),
                 ]))));
   }
 }

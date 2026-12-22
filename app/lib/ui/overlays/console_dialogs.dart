@@ -59,7 +59,9 @@ class ConsoleDialog extends StatelessWidget {
       // The title scrolls with the rest, to leave room beside a keyboard.
       title: scrollable ? null : heading,
       content: !scrollable
-          ? body
+          ? body == null
+                ? null
+                : ConsoleMoreBelow(child: body)
           : ConsoleMoreBelow(
               child: SingleChildScrollView(
                 child: Column(

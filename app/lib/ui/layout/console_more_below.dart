@@ -27,7 +27,8 @@ class _ConsoleMoreBelowState extends State<ConsoleMoreBelow> {
         if (mounted && more != _more) setState(() => _more = more);
       });
     }
-    return false;
+    // Handled here, so a surface around this list does not mark it again.
+    return true;
   }
 
   @override
@@ -39,6 +40,7 @@ class _ConsoleMoreBelowState extends State<ConsoleMoreBelow> {
       child: NotificationListener<ScrollNotification>(
         onNotification: (n) => _measured(n.metrics, n.depth),
         child: Stack(
+          fit: StackFit.passthrough,
           children: [
             widget.child,
             if (_more)

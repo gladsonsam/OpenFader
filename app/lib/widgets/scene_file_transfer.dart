@@ -215,7 +215,7 @@ extension _FileTransferActions on _SceneFileEditorState {
               ),
               Divider(height: 1, color: p.line),
               Flexible(
-                child: ListView.builder(
+                child: ConsoleMoreBelow(child: ListView.builder(
                   shrinkWrap: true,
                   itemCount: choices.length,
                   itemBuilder: (_, index) {
@@ -233,7 +233,7 @@ extension _FileTransferActions on _SceneFileEditorState {
                       onTap: () => Navigator.pop(context, choice),
                     );
                   },
-                ),
+                )),
               ),
             ],
           ),

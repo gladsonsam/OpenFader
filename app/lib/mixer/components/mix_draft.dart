@@ -261,7 +261,8 @@ class _DraftViewState extends State<_DraftView> {
                     ),
                   ),
                   Expanded(
-                    child: switch ((draft, comparing)) {
+                    child: ConsoleMoreBelow(
+                      child: switch ((draft, comparing)) {
                       (final MixDraft draft, _) when preview != null => _resume(
                         draft,
                         preview,
@@ -292,6 +293,7 @@ class _DraftViewState extends State<_DraftView> {
                       (final MixDraft draft, false) => _editor(state, draft),
                       (final MixDraft draft, true) => _comparison(state, draft),
                     },
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.all(12),

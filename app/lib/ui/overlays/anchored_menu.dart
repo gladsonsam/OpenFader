@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../palette.dart';
+import '../layout/console_more_below.dart';
 
 /// Keep option menus attached to the control that opened them. Flutter fits
 /// the menu to the available space when its trigger is near a screen edge.
@@ -28,6 +29,9 @@ Future<T?> showAnchoredMenu<T>(
   final up = wanted > below && above > below;
   final room = up ? above : below;
   final beside = room >= AppDesign.touchTarget * 3;
+  final tallest = beside
+      ? room
+      : overlay.size.height - safe.vertical - 2 * AppDesign.spaceSm;
   return showMenu<T>(
     popUpAnimationStyle: AnimationStyle.noAnimation,
     context: anchor,
@@ -44,7 +48,39 @@ Future<T?> showAnchoredMenu<T>(
       ),
       Offset.zero & overlay.size,
     ),
-    items: items,
+    items: wanted > tallest
+        ? [_LongMenu<T>(items, tallest - 2 * AppDesign.spaceSm)]
+        : items,
+  );
+}
+
+/// More choices than fit: they scroll, and an arrow marks that there are more.
+class _LongMenu<T> extends PopupMenuEntry<T> {
+  final List<PopupMenuEntry<T>> items;
+  @override
+  final double height;
+  const _LongMenu(this.items, this.height);
+
+  @override
+  bool represents(T? value) => items.any((item) => item.represents(value));
+
+  @override
+  State<_LongMenu<T>> createState() => _LongMenuState<T>();
+}
+
+class _LongMenuState<T> extends State<_LongMenu<T>> {
+  @override
+  Widget build(BuildContext context) => ConstrainedBox(
+    constraints: BoxConstraints(maxHeight: widget.height),
+    child: ConsoleMoreBelow(
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: widget.items,
+        ),
+      ),
+    ),
   );
 }
 
@@ -130,7 +166,8 @@ class _AnchoredPopoverRoute<T> extends PopupRoute<T> {
                     removeTop: true,
                     removeRight: true,
                     removeBottom: true,
-                    child: Builder(builder: builder))))));
+                    child: ConsoleMoreBelow(
+                        child: Builder(builder: builder)))))));
   }
 }
 
