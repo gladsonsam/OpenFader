@@ -38,6 +38,23 @@ class MeterFeed {
             (e['comp'] as num).toDouble(),
           );
           _seen('reduction');
+        case 'gr_batch':
+          for (final row in (e['rows'] as List).cast<List>()) {
+            reduction[row[0] as int] = (
+              (row[1] as num).toDouble(),
+              (row[2] as num).toDouble(),
+            );
+          }
+          _seen('reduction');
+        case 'automix_gain_batch':
+          // Every batch is complete. A channel it leaves out has no value.
+          final rows = (e['rows'] as List).cast<List>();
+          automix
+            ..updateAll((_, _) => null)
+            ..addAll({
+              for (final row in rows) row[0] as int: (row[1] as num).toDouble(),
+            });
+          if (rows.isNotEmpty) _seen('automix');
         case 'automix_gain':
           automix[e['ch'] as int] = (e['db'] as num?)?.toDouble();
           if (e['db'] != null) _seen('automix');
