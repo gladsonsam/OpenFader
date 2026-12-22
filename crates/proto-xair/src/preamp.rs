@@ -660,3 +660,35 @@ impl XAirDriver {
         })
     }
 }
+
+impl XAirDriver {
+    /// Observed scope an edit of this parameter must carry.
+    pub fn preamp_guard_field(&self, param: &str) -> Option<&'static str> {
+        if matches!(param, "gain" | "phantom") {
+            return self.known_model().then_some("xair:preamp_state");
+        }
+        self.input_stage_guard(param)
+    }
+
+    /// Fields that lose their value when a preamp or a source changes.
+    pub fn preamp_invalidation_fields(&self, source: bool) -> &'static [&'static str] {
+        if self.known_model() {
+            if source {
+                return &[
+                    "source",
+                    "xair:preamp_state",
+                    "xair:input_stage",
+                    "gain",
+                    "phantom",
+                    "usbreturn",
+                ];
+            }
+            return &["gain", "phantom", "xair:preamp_state"];
+        }
+        if source {
+            &["source", "xair:preamp_state", "gain", "phantom"]
+        } else {
+            &["gain", "phantom"]
+        }
+    }
+}

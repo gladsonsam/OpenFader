@@ -6,7 +6,7 @@
   "scope": "provider",
   "source_paths": [
     "crates/proto-dl32s/src/lib.rs",
-    "crates/engine/src/drivers.rs"
+    "crates/engine/src/drivers/dl32s.rs"
   ],
   "source_globs": [
     "crates/proto-dl32s/src/**/*.rs"
@@ -31,7 +31,7 @@
         "app/lib/settings/recents.dart",
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -61,7 +61,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -82,7 +82,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -101,7 +101,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -128,7 +128,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -142,7 +142,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -166,7 +166,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -203,7 +203,7 @@
       "public_note": "Input source routing is integrated; available patch points depend on the model.",
       "references": [
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "app/lib/screens/routing.dart",
         "app/lib/core/channel_views.dart",
         "app/lib/screens/channel.dart",
@@ -222,7 +222,7 @@
       "public_note": "Output routing control is integrated.",
       "references": [
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs"
+        "crates/engine/src/drivers/dl32s.rs"
       ]
     },
     "sends": {
@@ -233,7 +233,7 @@
         "app/lib/screens/processing_assignments.dart",
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -278,7 +278,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -293,7 +293,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
@@ -324,7 +324,7 @@
       "public_note": "Effect selection and parameters are available. Whole-slot on/bypass is unavailable.",
       "references": [
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "app/lib/screens/fx.dart",
         "crates/proto-dl32s/src/fx.rs",
         "crates/proto-dl32s/src/fx/writes.rs",
@@ -410,7 +410,7 @@
       "state": "partial",
       "reason": "Recorder naming reads the DL32S USB patch and accepts the Mackie ASIO endpoint with an exact 32-input/32-output layout. Physical Windows input mapping and manual UI verification remain Testing needed.",
       "references": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "crates/serve/src/recorder.rs",
         "crates/proto-dl32s/src/output_routing.rs",
         "app/lib/screens/recorder.dart"
@@ -422,7 +422,7 @@
       "references": [
         "crates/proto-dl32s/src/soundcheck.rs",
         "crates/proto-dl32s/src/output_routing.rs",
-        "crates/engine/src/drivers.rs"
+        "crates/engine/src/drivers/dl32s.rs"
       ],
       "public_note": "Testing needed. Requires matching USB audio interface and successful routing readback.",
       "acceptance": {
@@ -436,7 +436,7 @@
       "references": [
         "crates/proto-dl32s/src/driver.rs",
         "crates/proto-dl32s/src/lib.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dl32s.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart"
