@@ -59,6 +59,16 @@ enum RailSection {
       {...first, ...values}.toList(growable: false);
 }
 
+/// Where the meters of all channels are on the mixer.
+enum MeterBarPlace {
+  off('Off'),
+  top('Top'),
+  bottom('Bottom');
+
+  final String label;
+  const MeterBarPlace(this.label);
+}
+
 /// Local presentation only. Never persist audio values or access grants here.
 class SurfaceLayout {
   static const minWidth = 52;
@@ -82,6 +92,7 @@ class SurfaceLayout {
   final List<RailSection> sections;
   final bool railLeft;
   final bool masterLeft;
+  final MeterBarPlace meters;
 
   /// Keys at the end of the toolbar and at the foot of the sidebar.
   final List<BarItem> toolbar, sidebar;
@@ -109,6 +120,7 @@ class SurfaceLayout {
     this.sections = RailSection.values,
     this.railLeft = false,
     this.masterLeft = false,
+    this.meters = MeterBarPlace.off,
     this.toolbar = defaultToolbar,
     this.sidebar = defaultSidebar,
     this.buttons = const [],
@@ -123,6 +135,7 @@ class SurfaceLayout {
     List<RailSection>? sections,
     bool? railLeft,
     bool? masterLeft,
+    MeterBarPlace? meters,
     List<BarItem>? toolbar,
     List<BarItem>? sidebar,
     List<CustomButton>? buttons,
@@ -136,6 +149,7 @@ class SurfaceLayout {
     sections: sections ?? this.sections,
     railLeft: railLeft ?? this.railLeft,
     masterLeft: masterLeft ?? this.masterLeft,
+    meters: meters ?? this.meters,
     toolbar: toolbar ?? this.toolbar,
     sidebar: sidebar ?? this.sidebar,
     buttons: buttons ?? this.buttons,
@@ -151,6 +165,7 @@ class SurfaceLayout {
     'sections': [for (final section in sections) section.name],
     'railLeft': railLeft,
     'masterLeft': masterLeft,
+    if (meters != MeterBarPlace.off) 'meters': meters.name,
     'toolbar': [for (final item in toolbar) item.name],
     'sidebar': [for (final item in sidebar) item.name],
     if (buttons.isNotEmpty)
@@ -190,6 +205,11 @@ class SurfaceLayout {
       ]),
       railLeft: data['railLeft'] == true,
       masterLeft: data['masterLeft'] == true,
+      meters:
+          MeterBarPlace.values
+              .where((place) => place.name == data['meters'])
+              .firstOrNull ??
+          MeterBarPlace.off,
       toolbar: List.unmodifiable(toolbar),
       sidebar: List.unmodifiable(sidebar),
       buttons: CustomButton.decodeAll(data['buttons']),

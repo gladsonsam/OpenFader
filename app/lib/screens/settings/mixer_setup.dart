@@ -1,5 +1,19 @@
 part of '../settings.dart';
 
+/// The title over a setting of the mixer.
+String _mixerSetupGroup(DestinationControlVm head) => switch (head.surface) {
+  'global' => head.destinationName,
+  'output_link' || 'bus_link' || 'bus_link_state' => 'Bus links',
+  'link_policy_state' || 'link_policy' => 'Link preferences',
+  'usb_interface' => 'Audio / USB',
+  'safe_levels' => 'Safe levels',
+  'autosave' => 'Autosave',
+  'clock_rate' => 'Clock',
+  'midi_setup' => 'MIDI',
+  'mute_behavior' => 'Mute behavior',
+  _ => head.talkbackGesture ? head.destinationName : 'Automix',
+};
+
 class _MixerSetupDetail extends StatelessWidget {
   final SettingsStore store;
   const _MixerSetupDetail({required this.store});
@@ -81,18 +95,7 @@ class _MixerSetupDetail extends StatelessWidget {
     required bool first,
   }) {
     final head = group.first;
-    final title = switch (head.surface) {
-      'global' => head.destinationName,
-      'output_link' || 'bus_link' || 'bus_link_state' => 'Bus links',
-      'link_policy_state' || 'link_policy' => 'Link preferences',
-      'usb_interface' => 'Audio / USB',
-      'safe_levels' => 'Safe levels',
-      'autosave' => 'Autosave',
-      'clock_rate' => 'Clock',
-      'midi_setup' => 'MIDI',
-      'mute_behavior' => 'Mute behavior',
-      _ => head.talkbackGesture ? head.destinationName : 'Automix',
-    };
+    final title = _mixerSetupGroup(head);
     final routes = group
         .where(
           (c) =>

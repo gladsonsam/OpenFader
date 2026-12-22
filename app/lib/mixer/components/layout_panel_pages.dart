@@ -496,6 +496,25 @@ class _BarsTab extends StatelessWidget {
         _BarZones(controller, gestures, unavailable),
         const SizedBox(height: AppDesign.spaceMd),
         _SurfacePicture(controller, gestures),
+        const _Heading('Meters of all channels'),
+        _Tiles(
+          least: AppDesign.touchTarget * 2 - AppDesign.spaceXs,
+          children: [
+            for (final place in MeterBarPlace.values)
+              _Tile(
+                label: 'Meters: ${place.label}',
+                caption: place.label,
+                selected: surface.meters == place,
+                height: AppDesign.controlHeight + AppDesign.spaceLg,
+                onTap: () => edit.surface(surface.copyWith(meters: place)),
+                child: Icon(switch (place) {
+                  MeterBarPlace.off => Icons.visibility_off_outlined,
+                  MeterBarPlace.top => Icons.vertical_align_top,
+                  MeterBarPlace.bottom => Icons.vertical_align_bottom,
+                }),
+              ),
+          ],
+        ),
         const _Heading('Sidebar parts'),
         _SortTiles(
           gestures: gestures,
@@ -813,6 +832,22 @@ class _SurfacePictureState extends State<_SurfacePicture> {
       if (!surface.masterLeft) mainStrip,
       if (!surface.railLeft) sidebar,
     ];
+    final meters = SizedBox(
+      height: AppDesign.spaceMd,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        spacing: AppDesign.spaceXs,
+        children: [
+          for (var i = 0; i < 20; i++)
+            Expanded(
+              child: Container(
+                height: AppDesign.spaceXs + i * 5 % 9,
+                color: palette.meterGreen,
+              ),
+            ),
+        ],
+      ),
+    );
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       decoration: BoxDecoration(
@@ -820,11 +855,18 @@ class _SurfacePictureState extends State<_SurfacePicture> {
         borderRadius: AppDesign.radius,
         border: Border.all(color: palette.line),
       ),
-      // The held part is drawn last, above what it passes over.
-      child: Row(
+      child: Column(
         spacing: AppDesign.spaceXs,
-        textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
-        children: onLeft ? parts.reversed.toList() : parts,
+        children: [
+          if (surface.meters == MeterBarPlace.top) meters,
+          // The held part is drawn last, above what it passes over.
+          Row(
+            spacing: AppDesign.spaceXs,
+            textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
+            children: onLeft ? parts.reversed.toList() : parts,
+          ),
+          if (surface.meters == MeterBarPlace.bottom) meters,
+        ],
       ),
     );
   }

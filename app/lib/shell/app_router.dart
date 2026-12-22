@@ -64,6 +64,7 @@ import '../screens/personal_mix.dart';
 import 'personal_mix_store.dart';
 import '../mixer/controller.dart';
 import '../mixer/page.dart';
+import '../mixer/start_layout.dart';
 import '../screens/routing.dart';
 import '../screens/recorder.dart';
 import 'recorder_store.dart';
@@ -685,6 +686,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     });
   }
 
+  void _startMixing(StartLayout start) {
+    _rememberRole('front');
+    final run = _conn.connectionRun;
+    setState(() => _frontOfHouseRun = run);
+    // Layouts belong to a mixer, so wait until it has said which one it is.
+    void apply() {
+      final current = mounted && run == _conn.connectionRun;
+      if (current && !widget.store.mixerIdentified) return;
+      _conn.removeListener(apply);
+      if (current && !_mixer.edit.active) {
+        unawaited(PrefsService.instance.startWith(start, _mixer.mixerScope));
+      }
+    }
+
+    _conn.addListener(apply);
+    apply();
+  }
+
   void _rememberRole(String role) {
     final addr = _conn.lastProbe;
     if (addr == null || _conn.isOffline || widget.api is RemoteHost) return;
@@ -1134,6 +1153,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   SettingsSection? _settingsSection;
+  final _settingsPlace = SettingsPlace();
 
   void _openDisplaySettings() {
     Navigator.of(context).push<void>(
@@ -1278,7 +1298,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : MixerEntry(
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
-                      onEngineer: () {
+                      freshLayout:
+                          store.mixerIdentified &&
+                          PrefsService.instance.canStartWith(_mixer.mixerScope),
+                      onEngineer: () => _startMixing(StartLayout.frontOfHouse),
+                      onMonitors: () => _startMixing(StartLayout.monitors),
+                      onSkip: () {
+                        // Coming back after a restart must not ask again.
                         _rememberRole('front');
                         setState(() => _frontOfHouseRun = _conn.connectionRun);
                       },
@@ -1425,6 +1451,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   void _toggleLock() =>
       widget.store.locked ? widget.store.cmdUnlock() : widget.store.cmdLock();
+
+  VoidCallback? Function(int) _openMeter() {
+    final shown = {for (final lane in _mixer.meterLanes) lane.channel};
+    return (ch) => !shown.contains(ch)
+        ? null
+        : () {
+            _mixer.goTo(ch);
+            _go(AppTab.mixer);
+          };
+  }
 
   void _navigateMixer(MixerDestination destination) =>
       _go(switch (destination) {
@@ -1733,6 +1769,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.meters => U4MetersPage(
         store: store,
         onClose: () => _go(AppTab.mixer),
+        openChannel: _openMeter(),
       ),
       AppTab.names => ChannelNamesPage(
         key: ValueKey((store.engine.driver, store.connectionEpoch)),
@@ -1791,6 +1828,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.settings => U4SettingsPage(
         desktop: widget.desktop,
         initialSection: _settingsSection,
+        place: _settingsPlace,
         embedded: !_showStart,
         store: _settings,
         onClose: () {
