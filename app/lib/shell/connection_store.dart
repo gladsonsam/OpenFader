@@ -305,6 +305,9 @@ class ShellConnectionStore extends ShellStoreAdapter
       _blockedByServer();
     }
     final complete = engine.deviceOperationComplete;
+    if (_lookRequest != null && complete?['request_id'] == _lookRequest) {
+      _lookedAt(complete!);
+    }
     if (_deviceRequest != null && complete?['request_id'] == _deviceRequest) {
       _deviceRequest = null;
       _scanning = false;
@@ -517,6 +520,45 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (!_returningFromSettings) return;
     _returningFromSettings = false;
     unawaited(scanIfAllowed());
+  }
+
+  static const _lookEvery = Duration(seconds: 5);
+  final _looked = Stopwatch()..start();
+  String? _lookRequest;
+  VoidCallback? _found;
+
+  /// Asks now and then whether the last mixer is back, one read-only packet
+  /// for each kind of mixer. Nothing shows it. The shell calls this on its poll.
+  void look({required bool enabled, required VoidCallback found}) {
+    if (!enabled || probing || _scanning || _lastProbe.isEmpty || !_maySwitch) {
+      _lookRequest = null;
+      _looked.reset();
+      return;
+    }
+    if (_looked.elapsed < _lookEvery) return;
+    _looked.reset();
+    _found = found;
+    final request = 'look-${DateTime.now().microsecondsSinceEpoch}';
+    _lookRequest = request;
+    final host = _lastProbe;
+    WifiNet.prepareConnection(canonicalHost(host)).then((_) {
+      if (!isDisposed && _lookRequest == request) {
+        send(Cmds.refreshDevices(request, [host]));
+      }
+    });
+  }
+
+  void _lookedAt(Map<String, dynamic> complete) {
+    _lookRequest = null;
+    for (final result in complete['results'] as List? ?? const []) {
+      if (result case {'status': 'available', 'device': final Map device}) {
+        final id = '${device['id']}';
+        if (_lastMixerType == MixerType.automatic ||
+            id.startsWith('${_lastMixerType.driver}-')) {
+          _found?.call();
+        }
+      }
+    }
   }
 
   @override

@@ -815,6 +815,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       }
       _conn.tickRecovery();
       _updateViewNote();
+      final lifecycle = WidgetsBinding.instance.lifecycleState;
+      _conn.look(
+        enabled:
+            _lastView != null &&
+            _viewNote.value?.failed == true &&
+            (lifecycle == null ||
+                lifecycle == AppLifecycleState.resumed ||
+                lifecycle == AppLifecycleState.inactive),
+        found: _retryView,
+      );
       if (widget.api is HostTransport) {
         _recorder.tick(workspaceOpen: !_showStart && _tab == AppTab.recorder);
       }
