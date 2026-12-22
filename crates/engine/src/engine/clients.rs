@@ -264,14 +264,20 @@ impl Engine {
             if let Err(error) = self.active_drv().refresh_streams().await {
                 openfader_core::diagnostic!("engine: resume stream renewal failed: {error}");
             }
-            self.hydrate_initial(generation).await;
-            let _ =
-                self.hydrating
-                    .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
+            let recovery = self.control_recoveries.load(Ordering::Acquire);
+            let ended = self.hydrate_initial(generation, recovery, false).await;
             if self.connection_gen.load(Ordering::Acquire) != generation {
                 return;
             }
-            self.refresh_fx_cache().await;
+            if ended {
+                let _ =
+                    self.hydrating
+                        .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
+                self.refresh_fx_cache().await;
+            } else {
+                // The client gets what is known, and the load goes on.
+                self.kick_fill();
+            }
         }
         // Build everything before touching the mailbox: same order as
         // `attach` (R1 prefix then R2), so a resumed client parses exactly

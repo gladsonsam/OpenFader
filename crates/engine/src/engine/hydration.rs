@@ -11,6 +11,9 @@ const LOAD_QUIET: Duration = Duration::from_secs(4);
 /// Drivers limit each read themselves. This covers sections of many reads.
 const LOAD_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const LOAD_TICK: Duration = Duration::from_millis(100);
+/// With reads under way, a mixer that sends nothing for this long is gone for
+/// now. What it did not answer meanwhile is asked again.
+const LOAD_SILENCE: Duration = Duration::from_millis(500);
 
 type Leaf = (u16, &'static str);
 
@@ -136,8 +139,11 @@ impl Engine {
         if self.hydrating.load(Ordering::Acquire) != generation {
             identity.await;
         } else {
-            tokio::join!(identity, self.hydrate_initial(generation));
-            if self.connection_gen.load(Ordering::Acquire) != generation {
+            let recovery = self.control_recoveries.load(Ordering::Acquire);
+            let (_, ended) =
+                tokio::join!(identity, self.hydrate_initial(generation, recovery, true));
+            // A recovered link asked for a load of its own, which follows.
+            if !ended {
                 return;
             }
             // The burst already served pending focus/visible entries.
@@ -487,15 +493,24 @@ impl Engine {
     /// Bounded concurrent load of the whole mixer, see [`LoadRead::rank`]
     /// for the order. The strips on screen are looked up for every read, so
     /// a page change during the load is followed at once. It ends when
-    /// everything was asked, or when the mixer stops answering. Values still
-    /// missing then go to the poller's queue in the same order.
-    pub(super) async fn hydrate_initial(&self, generation: u64) {
+    /// everything was asked, or when the mixer sends something but no answers.
+    /// Values still missing then go to the poller's queue in the same order.
+    /// While the mixer sends nothing at all, the load waits for it if `wait`
+    /// is set. False means that the load is not over: another one replaces it,
+    /// or the mixer is silent and the caller has to start it again.
+    pub(super) async fn hydrate_initial(
+        &self,
+        generation: u64,
+        recovery: u64,
+        wait: bool,
+    ) -> bool {
         use futures::{future::BoxFuture, stream::FuturesUnordered, FutureExt, StreamExt};
         let driver = self.active_driver();
         let start = Instant::now();
-        let deadline = start + LOAD_LIMIT;
+        let mut deadline = start + LOAD_LIMIT;
         let inflight = self.load_inflight(&driver);
-        let hardware = self.drv(&driver).is_hardware();
+        let drv = self.drv(&driver);
+        let hardware = drv.is_hardware();
         let mut list = self.static_poll_list(&driver);
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
         let mut waiting = self.load_reads(&driver, &list);
@@ -509,19 +524,36 @@ impl Engine {
         let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
         let mut masters_asked = false;
         let mut answered = start;
+        // The last moment without a sign of the mixer.
+        let mut silent: Option<Instant> = None;
+        let mut looked = start;
         let mut reads = 0usize;
         // What the waiting reads were sorted for, and how many were left.
         let mut ordered: Option<(Vec<u16>, usize)> = None;
         loop {
-            if self.connection_gen.load(Ordering::Acquire) != generation {
-                return;
+            if self.connection_gen.load(Ordering::Acquire) != generation
+                || self.control_recoveries.load(Ordering::Acquire) != recovery
+            {
+                return false;
             }
             let now = Instant::now();
+            let quiet = drv.silent_for();
+            if quiet >= LOAD_SILENCE {
+                if !wait && now - start >= LOAD_PATIENCE && quiet >= LOAD_QUIET {
+                    return false;
+                }
+                silent = Some(now);
+                answered = now;
+                deadline += now - looked;
+            }
+            looked = now;
             if now >= deadline || (now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET) {
                 break;
             }
-            if let Some(event) = progress.event(generation, None).filter(|_| hardware) {
-                self.publish_initial(generation, event, start);
+            if hardware && quiet < LOAD_SILENCE {
+                if let Some(event) = progress.event(generation, None) {
+                    self.publish_initial(generation, event, start);
+                }
             }
             if levels == 0 && !masters_asked {
                 masters_asked = true;
@@ -530,7 +562,7 @@ impl Engine {
                     start.elapsed()
                 );
                 if !self.replay_initial_params(generation, start) {
-                    return;
+                    return false;
                 }
                 let driver = driver.as_str();
                 running.push(
@@ -595,7 +627,7 @@ impl Engine {
                     continue;
                 };
                 if self.connection_gen.load(Ordering::Acquire) != generation {
-                    return;
+                    return false;
                 }
                 if started.elapsed() >= Duration::from_millis(300) {
                     openfader_core::diagnostic!(
@@ -623,14 +655,17 @@ impl Engine {
                         }
                     }
                     Err(e) if is_timeout_error(&e) => {
-                        if read.retried {
+                        // Not refused: the mixer was away while this waited.
+                        let away = silent.is_some_and(|at| at >= started);
+                        if read.retried && !away {
                             left.iter().for_each(|(_, id)| progress.settled(stage(id)));
                             if let [(ch, id)] = *left {
                                 self.note_read_error(&driver, ch, id, &e);
                             }
                         } else {
                             levels += usize::from(read.phase == 0);
-                            waiting.push(LoadRead { retried: true, ..read });
+                            let retried = read.retried || !away;
+                            waiting.push(LoadRead { retried, ..read });
                         }
                         continue;
                     }
@@ -652,14 +687,14 @@ impl Engine {
                 }));
             }
             if !self.publish_params(generation, &changed) {
-                return;
+                return false;
             }
         }
         drop(running);
         // Individual reads already stream. This also covers clients that
         // attached during the load.
         if !self.replay_initial_params(generation, start) {
-            return;
+            return false;
         }
         // Do not strand unfilled EQ behind a strip-major background sweep.
         // Preserve explicit focus ahead of this continuation and deduplicate
@@ -668,7 +703,7 @@ impl Engine {
         if self.connection_gen.load(Ordering::Acquire) != generation
             || self.reads_suspended.load(Ordering::Acquire)
         {
-            return;
+            return false;
         }
         let cache = self.param_cache.read().unwrap();
         let dropped = self.param_dropped.read().unwrap();
@@ -699,6 +734,7 @@ impl Engine {
             "engine: {driver} initial fill {:?} ({reads} reads); the poller reads what is missing",
             start.elapsed()
         );
+        true
     }
 
     /// Whether an initial-fill leaf is already cached or dropped for `driver`.
