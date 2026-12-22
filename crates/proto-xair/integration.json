@@ -30,6 +30,64 @@
           "references": [
             "crates/proto-xair/src/soundcheck_profile.rs"
           ]
+        },
+        "preamps": {
+          "state": "partial",
+          "reason": "Gain and phantom power exist for inputs 1 to 4 only; inputs 5 to 12 are line inputs. The address of the line input gain is not known, so that control is unavailable. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "landing/src/content/docs/mixers.md",
+            "app/lib/mixer/controller.dart",
+            "app/lib/state/app_store_strips.dart",
+            "crates/proto-xair/src/preamp.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "public_note": "Gain and phantom power are available for inputs 1 to 4."
+        },
+        "input_routing": {
+          "state": "partial",
+          "reason": "Input selection is integrated. The USB port records to and plays from a memory stick. It is not an audio interface for a computer. It gives a stereo player instead of 18 computer returns, and there is no separate aux input. The console has 12 input connectors, but its software has 16 channels. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "app/lib/screens/routing.dart",
+            "crates/proto-xair/src/models.rs",
+            "crates/proto-xair/src/input_routing.rs"
+          ],
+          "public_note": "Input source routing is integrated; available patch points depend on the model."
+        },
+        "output_routing": {
+          "state": "partial",
+          "reason": "This model has a main output and 2 aux outputs. It has no Ultranet port and no USB sends to a computer, so those outputs must not be offered. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "crates/proto-xair/src/models.rs",
+            "crates/proto-xair/src/output_routing.rs"
+          ],
+          "public_note": "Output routing control is integrated."
+        },
+        "meters": {
+          "state": "implemented",
+          "reason": "Live meters are integrated. Connector lanes are limited to 4 mic preamps, 2 aux outputs, the main output and the USB player; Ultranet and computer USB lanes are not offered. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "landing/src/content/docs/mixers.md",
+            "app/lib/mixer/controller.dart",
+            "app/lib/state/app_store_strips.dart",
+            "app/lib/state/app_store_meters.dart",
+            "crates/proto-xair/src/meter_banks.rs",
+            "crates/proto-xair/src/telemetry.rs",
+            "crates/proto-xair/src/rta.rs",
+            "crates/proto-xair/src/dyn_gr.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "public_note": "Live channel meters are implemented.",
+          "acceptance": {
+            "streams": "Compare every lane with an independent subscription on this model and firmware, run past ten seconds, and check that a lost connection never leaves an old level on screen."
+          }
         }
       },
       "public_status": "Not tested",
@@ -54,6 +112,64 @@
           "references": [
             "crates/proto-xair/src/soundcheck_profile.rs"
           ]
+        },
+        "preamps": {
+          "state": "partial",
+          "reason": "Gain and phantom power exist for inputs 1 to 8 only; inputs 9 to 16 are line inputs. The address of the line input gain is not known, so that control is unavailable. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "landing/src/content/docs/mixers.md",
+            "app/lib/mixer/controller.dart",
+            "app/lib/state/app_store_strips.dart",
+            "crates/proto-xair/src/preamp.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "public_note": "Gain and phantom power are available for inputs 1 to 8."
+        },
+        "input_routing": {
+          "state": "partial",
+          "reason": "Input selection is integrated. The USB port records to and plays from a memory stick. It is not an audio interface for a computer. It gives a stereo player instead of 18 computer returns, and there is no separate aux input. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "app/lib/screens/routing.dart",
+            "crates/proto-xair/src/models.rs",
+            "crates/proto-xair/src/input_routing.rs"
+          ],
+          "public_note": "Input source routing is integrated; available patch points depend on the model."
+        },
+        "output_routing": {
+          "state": "partial",
+          "reason": "This model has a main output and 4 aux outputs. It has no Ultranet port and no USB sends to a computer, so those outputs must not be offered. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "crates/proto-xair/src/models.rs",
+            "crates/proto-xair/src/output_routing.rs"
+          ],
+          "public_note": "Output routing control is integrated."
+        },
+        "meters": {
+          "state": "implemented",
+          "reason": "Live meters are integrated. Connector lanes are limited to 8 mic preamps, 4 aux outputs, the main output and the USB player; Ultranet and computer USB lanes are not offered. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "landing/src/content/docs/mixers.md",
+            "app/lib/mixer/controller.dart",
+            "app/lib/state/app_store_strips.dart",
+            "app/lib/state/app_store_meters.dart",
+            "crates/proto-xair/src/meter_banks.rs",
+            "crates/proto-xair/src/telemetry.rs",
+            "crates/proto-xair/src/rta.rs",
+            "crates/proto-xair/src/dyn_gr.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "public_note": "Live channel meters are implemented.",
+          "acceptance": {
+            "streams": "Compare every lane with an independent subscription on this model and firmware, run past ten seconds, and check that a lost connection never leaves an old level on screen."
+          }
         }
       },
       "public_status": "Supported",
@@ -74,7 +190,35 @@
       "model_state": "recognized",
       "public_status": "Not tested",
       "family": "X Air",
-      "fixture": "x18"
+      "fixture": "x18",
+      "overrides": {
+        "recorder_names": {
+          "state": "blocked",
+          "reason": "This model has the 18 channel USB interface, but its routing was not reviewed. It must not take the profile of another model.",
+          "references": [
+            "crates/proto-xair/src/soundcheck_profile.rs",
+            "crates/proto-xair/src/soundcheck_readback.rs",
+            "crates/engine/src/drivers.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "acceptance": {
+            "routing": "For each XR18/MR18 model and firmware verify USB PCM source identity and tap, reordered capture sends, mono/linked pair and stereo aux switching/restoration, reserved live USB returns and disconnect recovery in the running app."
+          }
+        },
+        "auto_soundcheck": {
+          "state": "blocked",
+          "reason": "This model has the 18 channel USB interface, but its routing was not reviewed. It must not take the profile of another model.",
+          "references": [
+            "crates/proto-xair/src/soundcheck_profile.rs",
+            "crates/proto-xair/src/soundcheck_readback.rs",
+            "crates/engine/src/drivers.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "acceptance": {
+            "routing": "For each XR18/MR18 model and firmware verify USB PCM source identity and tap, reordered capture sends, mono/linked pair and stereo aux switching/restoration, reserved live USB returns and disconnect recovery in the running app."
+          }
+        }
+      }
     },
     {
       "id": "mr12",
@@ -94,6 +238,64 @@
           "references": [
             "crates/proto-xair/src/soundcheck_profile.rs"
           ]
+        },
+        "preamps": {
+          "state": "partial",
+          "reason": "Gain and phantom power exist for inputs 1 to 4 only; inputs 5 to 12 are line inputs. The address of the line input gain is not known, so that control is unavailable. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "landing/src/content/docs/mixers.md",
+            "app/lib/mixer/controller.dart",
+            "app/lib/state/app_store_strips.dart",
+            "crates/proto-xair/src/preamp.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "public_note": "Gain and phantom power are available for inputs 1 to 4."
+        },
+        "input_routing": {
+          "state": "partial",
+          "reason": "Input selection is integrated. The USB port records to and plays from a memory stick. It is not an audio interface for a computer. It gives a stereo player instead of 18 computer returns, and there is no separate aux input. The console has 12 input connectors, but its software has 16 channels. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "app/lib/screens/routing.dart",
+            "crates/proto-xair/src/models.rs",
+            "crates/proto-xair/src/input_routing.rs"
+          ],
+          "public_note": "Input source routing is integrated; available patch points depend on the model."
+        },
+        "output_routing": {
+          "state": "partial",
+          "reason": "This model has a main output and 2 aux outputs. It has no Ultranet port and no USB sends to a computer, so those outputs must not be offered. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "crates/proto-xair/src/models.rs",
+            "crates/proto-xair/src/output_routing.rs"
+          ],
+          "public_note": "Output routing control is integrated."
+        },
+        "meters": {
+          "state": "implemented",
+          "reason": "Live meters are integrated. Connector lanes are limited to 4 mic preamps, 2 aux outputs, the main output and the USB player; Ultranet and computer USB lanes are not offered. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+          "references": [
+            "crates/proto-xair/src/lib.rs",
+            "crates/engine/src/drivers.rs",
+            "landing/src/content/docs/mixers.md",
+            "app/lib/mixer/controller.dart",
+            "app/lib/state/app_store_strips.dart",
+            "app/lib/state/app_store_meters.dart",
+            "crates/proto-xair/src/meter_banks.rs",
+            "crates/proto-xair/src/telemetry.rs",
+            "crates/proto-xair/src/rta.rs",
+            "crates/proto-xair/src/dyn_gr.rs",
+            "crates/proto-xair/src/models.rs"
+          ],
+          "public_note": "Live channel meters are implemented.",
+          "acceptance": {
+            "streams": "Compare every lane with an independent subscription on this model and firmware, run past ten seconds, and check that a lost connection never leaves an old level on screen."
+          }
         }
       },
       "public_status": "Not tested",
@@ -114,7 +316,7 @@
   "features": {
     "identity": {
       "state": "implemented",
-      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance.",
+      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance. The driver accepts only the six models in its table, with an optional V2 or W suffix; any other name is refused and gets no controls.",
       "public_note": "Mixer discovery and connection are implemented.",
       "references": [
         "app/lib/screens/start.dart",
@@ -133,12 +335,17 @@
         "crates/cli/src/mcp.rs",
         "crates/cli/src/operations.rs",
         "crates/engine/src/engine/hydration.rs",
-        "crates/engine/src/engine/cache.rs"
+        "crates/engine/src/engine/cache.rs",
+        "crates/proto-xair/src/models.rs",
+        "crates/proto-xair/src/lifecycle.rs",
+        "crates/transport/src/discovery.rs",
+        "crates/engine/src/engine/discovery.rs"
       ],
       "acceptance": {
         "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently.",
         "local_automation": "CLI/MCP status exposes host readiness separately from mixer link, driver, epoch and authority. Explicit connect requires the registered driver and actual hardware address; disconnect/reconnect and provider replacement must invalidate stale writes and retained-state authority. A running local host without a mixer must not report mixer connectivity. Simulation-only hosts reject hardware connect; --direct is explicitly separate. Exact-model discovery, firmware and device acceptance remain independent.",
-        "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action."
+        "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action.",
+        "recovery": "Check discovery, a silent mixer, a restart, reconnect, refused offline edits, shared control with another client, and delayed, lost, repeated and reordered packets. No value may be shown as confirmed without a reading from the mixer."
       }
     },
     "catalogue": {
@@ -239,8 +446,16 @@
       ]
     },
     "stereo_links": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. The additive stable-output relationship contract is being implemented separately from input stereo_pairs; default hooks remain unsupported until the provider opts in with actual target/family semantics."
+      "state": "partial",
+      "reason": "Input pairs can be linked and unlinked after a review of both channels, and linked edits check both members. Bus links are read and respected but cannot be changed: the driver does not provide the output link write. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "references": [
+        "crates/proto-xair/src/input_link.rs",
+        "crates/proto-xair/src/linked_controls.rs",
+        "crates/proto-xair/src/linked_edits.rs",
+        "crates/proto-xair/src/link_settings.rs",
+        "crates/engine/src/drivers.rs"
+      ],
+      "public_note": "Input stereo links are integrated. Bus links are read only."
     },
     "input_routing": {
       "state": "partial",
@@ -275,20 +490,25 @@
       ]
     },
     "groups": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
+      "state": "partial",
+      "reason": "Four DCA groups and four mute groups have assignments, mute and guarded writes. The driver provides no mute group names and no subgroups. Mute group reads do not carry separate verified authority to the engine. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
         "crates/cli/src/operations.rs",
-        "crates/engine/src/engine/conditional_controls.rs"
+        "crates/engine/src/engine/conditional_controls.rs",
+        "crates/proto-xair/src/groups.rs",
+        "crates/proto-xair/src/mute_group.rs",
+        "crates/proto-xair/src/local_group.rs",
+        "crates/engine/src/drivers.rs"
       ],
       "acceptance": {
         "local_automation": "CLI/MCP mute-group operations use explicit boolean state and one-based caller numbering validated against the provider actual mute-group count before engine conversion. Reject zero, unavailable/out-of-range groups and stale/disconnected writes; do not substitute DCA/VCA/subgroup domains. Replayed request IDs must not repeat dispatch. Validate differing group counts and independent native group state for this exact model.",
         "conditional_toggle": "A conditional toggle requires explicit expected current state and epoch, checks both inside the serialized host operation and dispatches once. Reject changed state/session, missing authority, locks or unavailable controls. Host serialization does not establish mixer-wide atomicity against external controllers; unsupported independent readback stays uncertain and no automatic replay occurs."
-      }
+      },
+      "public_note": "DCA and mute group controls are integrated."
     },
     "solo": {
       "state": "implemented",
@@ -304,7 +524,7 @@
     },
     "meters": {
       "state": "implemented",
-      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged.",
+      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged. Level, gain reduction, automix, output and RTA streams are renewed every two seconds because the desk stops them after five. Slot positions were compared on firmware 1.20 and with a simulator of 1.26; on other firmware the connector and DCA lanes are marked uncertain. Only connectors that the model has get a meter lane.",
       "public_note": "Live channel meters are implemented.",
       "references": [
         "crates/proto-xair/src/lib.rs",
@@ -312,8 +532,16 @@
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
         "app/lib/state/app_store_strips.dart",
-        "app/lib/state/app_store_meters.dart"
-      ]
+        "app/lib/state/app_store_meters.dart",
+        "crates/proto-xair/src/meter_banks.rs",
+        "crates/proto-xair/src/telemetry.rs",
+        "crates/proto-xair/src/rta.rs",
+        "crates/proto-xair/src/dyn_gr.rs",
+        "crates/proto-xair/src/models.rs"
+      ],
+      "acceptance": {
+        "streams": "Compare every lane with an independent subscription on this model and firmware, run past ten seconds, and check that a lost connection never leaves an old level on screen."
+      }
     },
     "fx": {
       "state": "partial",
@@ -326,49 +554,68 @@
       ]
     },
     "local_scenes": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed.",
+      "state": "partial",
+      "reason": "OpenFader scenes capture and recall strips, sends, inserts, memberships and input routes with reviews and readback. The driver has no whole-desk recall of its own. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
-        "crates/cli/src/operations.rs"
+        "crates/cli/src/operations.rs",
+        "crates/proto-xair/src/layer_action.rs",
+        "crates/proto-xair/src/fx_insert/scene.rs",
+        "crates/engine/src/drivers.rs",
+        "crates/engine/src/engine/providers/xair_routes.rs"
       ],
       "acceptance": {
         "local_automation": "CLI/MCP numbered and show/name scene requests remain local scenes, distinct from native snapshot slots. Saves require the current library revision and durable committed/rejected receipt; recall preserves provider scope, routing/output relationship guards, bounded fade and partial/uncertain results. Reject ambiguous names/indices and stale-session writes. Disconnected capture must identify retained/unknown provenance rather than fresh hardware state. Identical request IDs must not duplicate capture/save/recall; engine completion never certifies exact-model hardware recall."
-      }
+      },
+      "public_note": "OpenFader scenes can be saved and recalled."
     },
     "native_library": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Native snapshot change history is unavailable: this provider does not implement the optional history/subscribe hooks.",
+      "state": "partial",
+      "reason": "Mixer snapshots in slots 1 to 63 can be listed, recalled, saved, renamed and deleted, and slot 64 needs a separate review; X AIR Edit scene and channel files can be opened. An empty name does not prove an empty slot, and a recall is sent once without a check of its full contents. Snapshot change history and file transfer with the mixer are not provided. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
-        "crates/cli/src/operations.rs"
+        "crates/cli/src/operations.rs",
+        "crates/proto-xair/src/native_library.rs",
+        "crates/proto-xair/src/scene_file.rs",
+        "crates/proto-xair/src/scene_capture.rs",
+        "crates/engine/src/drivers.rs"
       ],
       "acceptance": {
         "local_automation": "CLI/MCP native snapshot listing/recall uses provider inventory, exact driver/epoch and expected inventory witnesses, advertised read/refresh/recall operations and native slot identifiers. Do not guess slots, numbering, counts or sibling defaults. Preserve confirmed/rejected/uncertain native receipts and keep native snapshots distinct from local scenes; no completed wrapper may promote unavailable or unconfirmed native results. Reject stale/disconnected mutation, repeated IDs with changed payload and unsupported providers; verify independent readback for the exact model/firmware.",
         "snapshot_history": "Verify provider-owned source identity, baseline/dedup, ingress timing, ordering, retention gaps and peer recalls on the exact model; missing hooks remain unavailable without inheriting sibling support."
-      }
+      },
+      "public_note": "Mixer snapshots and X AIR Edit files are integrated. Snapshot history is unavailable."
     },
     "processor_presets": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix.",
+      "state": "partial",
+      "reason": "Input EQ, filter, gate and compressor blocks can be captured and recalled, including linked pairs, with a guard on the complete block. The driver has no factory presets and no separate output processor preset domain. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "app/lib/core/processor_presets.dart",
         "app/lib/state/app_store_presets.dart",
-        "app/lib/widgets/processor_preset_library.dart"
+        "app/lib/widgets/processor_preset_library.dart",
+        "crates/proto-xair/src/input_processors.rs",
+        "crates/proto-xair/src/input_processors/paired.rs",
+        "crates/engine/src/drivers.rs"
       ],
       "acceptance": {
         "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer\u2019s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
-      }
+      },
+      "public_note": "Input processor presets are integrated. Factory presets are unavailable."
     },
     "console_controls": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "missing",
+      "reason": "The driver does not provide a native control tree. Its desk settings are offered as mixer settings instead. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "references": [
+        "crates/proto-xair/src/desk_settings.rs",
+        "crates/proto-xair/src/prefs.rs",
+        "crates/engine/src/drivers.rs"
+      ]
     },
     "recorder_names": {
       "state": "partial",
@@ -409,8 +656,16 @@
       ]
     },
     "output_processing": {
-      "state": "unreviewed",
-      "reason": "End-to-end feature audit and exact-model evidence have not been recorded in this matrix."
+      "state": "partial",
+      "reason": "Bus and main EQ mode, 31 graphic EQ bands, dynamics and insert selection have guarded writes and readback. The six buses and the main output are the only output processors. Output processor presets are not provided. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "references": [
+        "crates/proto-xair/src/output_geq.rs",
+        "crates/proto-xair/src/output_misc.rs",
+        "crates/proto-xair/src/eq.rs",
+        "crates/proto-xair/src/comp.rs",
+        "crates/engine/src/drivers.rs"
+      ],
+      "public_note": "Bus and main EQ and dynamics are integrated."
     }
   },
   "evidence": [],
