@@ -22,7 +22,17 @@ class MidiSurfaceButton extends StatelessWidget {
         final match = midi.armed && pickup != null && !pickup.captured;
         final label = match ? 'CC ${pickup.address.cc} → ${pickup.target}' : 'MIDI';
         final hint = midi.armed ? 'Disarm MIDI' : midi.error ?? 'MIDI controls';
-        return TextButton.icon(
+        return Tooltip(
+          message: hint,
+          child: ConsoleButton(
+          label: label,
+          variant: ConsoleButtonVariant.quiet,
+          accent: match || midi.error != null
+              ? colors.amber
+              : midi.armed
+              ? colors.accent
+              : colors.mutedText,
+          icon: midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
           onPressed: midi.armed
               ? midi.disarm
               : () => showModalBottomSheet<void>(
@@ -34,22 +44,7 @@ class MidiSurfaceButton extends StatelessWidget {
                   sheetAnimationStyle: AnimationStyle.noAnimation,
                   builder: (_) => _MidiSheet(controller),
                 ),
-          style: TextButton.styleFrom(
-            foregroundColor: match || midi.error != null
-                ? colors.amber
-                : midi.armed
-                ? colors.accent
-                : colors.mutedText,
-            minimumSize: const Size(60, 44),
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-          ),
-          icon: Icon(
-            midi.armed ? Icons.stop_circle_outlined : Icons.piano_outlined,
-            size: 19,
-            semanticLabel: hint,
-          ),
-          label: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-        );
+        ));
       },
     );
   }
