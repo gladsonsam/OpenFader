@@ -5,6 +5,7 @@ import '../controller.dart';
 import '../store.dart';
 import '../surface_layout.dart';
 import 'banks.dart';
+import 'layout_panel.dart' show showMixerPages;
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
 /// output is one tap away. Everything is read from the controller (the

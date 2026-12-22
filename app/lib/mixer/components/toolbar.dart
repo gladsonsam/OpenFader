@@ -41,6 +41,38 @@ class MixerToolbar extends StatelessWidget {
     this.pageTitle,
     required this.compact,
   });
+
+  /// Without the sidebar the bar shows the open page and opens the others.
+  static bool _paged(BuildContext context) =>
+      MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint;
+
+  Widget _issue(BuildContext context) => ConsoleIconButton(
+    label: 'Connection issue',
+    onPressed: () async {
+      final openConnections = await showConsoleChoice<bool>(
+        context,
+        title: 'Connection issue',
+        message: controller.error,
+        actions: const [
+          ConsoleDialogAction(
+            label: 'Close',
+            value: false,
+            variant: ConsoleButtonVariant.quiet,
+          ),
+          ConsoleDialogAction(
+            label: 'Connections',
+            value: true,
+            variant: ConsoleButtonVariant.primary,
+          ),
+        ],
+      );
+      if (context.mounted && openConnections == true) {
+        onNavigate(MixerDestination.connect);
+      }
+    },
+    child: Icon(Icons.info_outline, color: ConsolePalette.of(context).over),
+  );
+
   @override
   Widget build(BuildContext context) {
     if (pageTitle == null && readoutContent == null && controller.edit.active) {
@@ -50,6 +82,42 @@ class MixerToolbar extends StatelessWidget {
       valueListenable: controller.readoutFocus,
       builder: (context, focus, _) {
         final channel = controller.readoutChannel;
+        if (readoutContent == null && pageTitle == null && _paged(context)) {
+          return Row(
+            children: [
+              Expanded(child: _PageButton(controller)),
+              Container(
+                width: 1,
+                height: AppDesign.space2xl,
+                margin: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceXs,
+                ),
+                color: ConsolePalette.of(context).line,
+              ),
+              SizedBox(
+                width: AppDesign.touchTarget + AppDesign.spaceMd,
+                child: controller.error.isNotEmpty
+                    ? _issue(context)
+                    : _SelectedLevel(
+                        controller: controller,
+                        channel: channel,
+                        control: focus.control,
+                        compact: compact,
+                        caption: channel == null
+                            ? null
+                            : switch (focus.control) {
+                                MixerReadoutControl.volume => _targetLabel(
+                                  channel,
+                                ),
+                                final control =>
+                                  '${_targetLabel(channel)} '
+                                      '${_controlLabel(control)}',
+                              },
+                      ),
+              ),
+            ],
+          );
+        }
         return readoutContent ??
             (pageTitle != null
                 ? Row(
@@ -134,39 +202,7 @@ class MixerToolbar extends StatelessWidget {
                         child: controller.error.isNotEmpty
                             ? Align(
                                 alignment: Alignment.centerRight,
-                                child: ConsoleIconButton(
-                                  label: 'Connection issue',
-                                  onPressed: () async {
-                                    final openConnections =
-                                        await showConsoleChoice<bool>(
-                                          context,
-                                          title: 'Connection issue',
-                                          message: controller.error,
-                                          actions: const [
-                                            ConsoleDialogAction(
-                                              label: 'Close',
-                                              value: false,
-                                              variant:
-                                                  ConsoleButtonVariant.quiet,
-                                            ),
-                                            ConsoleDialogAction(
-                                              label: 'Connections',
-                                              value: true,
-                                              variant:
-                                                  ConsoleButtonVariant.primary,
-                                            ),
-                                          ],
-                                        );
-                                    if (context.mounted &&
-                                        openConnections == true) {
-                                      onNavigate(MixerDestination.connect);
-                                    }
-                                  },
-                                  child: Icon(
-                                    Icons.info_outline,
-                                    color: ConsolePalette.of(context).over,
-                                  ),
-                                ),
+                                child: _issue(context),
                               )
                             : !compact &&
                                   controller.connected &&
@@ -199,6 +235,9 @@ class MixerToolbar extends StatelessWidget {
                   ));
       },
     );
+    final gap = SizedBox(
+      width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+    );
     return MixerBarFrame(
       compact: compact,
       onHome: onHome,
@@ -206,9 +245,8 @@ class MixerToolbar extends StatelessWidget {
       readout: readout,
       actions: [
         ?pendingAction,
-        if (pageTitle == null &&
-            MediaQuery.sizeOf(context).width < AppDesign.mixerRailBreakpoint &&
-            controller.hasSolo) ...[
+        // A narrow bar has room for one of them. Tools has Effects too.
+        if (pageTitle == null && _paged(context) && controller.hasSolo)
           ConsoleIconButton(
             label: controller.store.exclusiveSoloEnabled
                 ? 'Release solo'
@@ -221,22 +259,21 @@ class MixerToolbar extends StatelessWidget {
               size: AppDesign.iconSize,
               color: ConsolePalette.of(context).solo,
             ),
+          )
+        else
+          ConsoleIconButton(
+            label: 'Effects',
+            selected: pageTitle == 'FX',
+            filled: true,
+            onPressed: () => onNavigate(MixerDestination.fx),
+            child: const EffectsIcon(),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
-        ],
-        ConsoleIconButton(
-          label: 'Effects',
-          selected: pageTitle == 'FX',
-          filled: true,
-          onPressed: () => onNavigate(MixerDestination.fx),
-          child: const EffectsIcon(),
-        ),
-        const SizedBox(width: AppDesign.spaceSm),
+        gap,
         MixerSettingsButton(
           active: pageTitle == 'Settings',
           onPressed: () => onNavigate(MixerDestination.settings),
         ),
-        const SizedBox(width: AppDesign.spaceSm),
+        gap,
         SizedBox(
           width: compact ? 56 : 80,
           height: AppDesign.touchTarget,
@@ -301,6 +338,9 @@ class MixerBarFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    final gap = SizedBox(
+      width: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
+    );
     return ConsoleControlBar(
       verticalPadding: AppDesign.toolbarVerticalPadding,
       minHeight: compact
@@ -314,11 +354,11 @@ class MixerBarFrame extends StatelessWidget {
       child: Row(
         children: [
           _BrandButton(onHome: onHome, label: homeLabel),
-          const SizedBox(width: AppDesign.spaceSm),
+          gap,
           Expanded(
             child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceSm,
+              padding: EdgeInsets.symmetric(
+                horizontal: compact ? AppDesign.spaceXs : AppDesign.spaceSm,
               ),
               height: AppDesign.touchTarget,
               decoration: BoxDecoration(
@@ -329,7 +369,7 @@ class MixerBarFrame extends StatelessWidget {
               child: readout,
             ),
           ),
-          const SizedBox(width: AppDesign.spaceSm),
+          gap,
           ...actions,
         ],
       ),
@@ -444,7 +484,11 @@ class _SelectedLevel extends StatefulWidget {
   final MixerChannel? channel;
   final MixerReadoutControl control;
   final bool compact;
+
+  /// What the value belongs to, over it.
+  final String? caption;
   const _SelectedLevel({
+    this.caption,
     required this.controller,
     required this.channel,
     required this.control,
@@ -761,14 +805,76 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           child: Center(
             widthFactor: 1,
             heightFactor: 1,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                text,
-                maxLines: 1,
-                style: _valueStyle(context, compact),
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.caption case final caption?)
+                  Text(
+                    caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: mixerType(
+                      context,
+                      AppDesign.caption,
+                      color: ConsolePalette.of(context).mutedText,
+                    ),
+                  ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    text,
+                    maxLines: 1,
+                    style: _valueStyle(context, compact),
+                  ),
+                ),
+              ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Names the open page and opens the others.
+class _PageButton extends StatelessWidget {
+  final MixerController controller;
+  const _PageButton(this.controller);
+
+  @override
+  Widget build(BuildContext context) {
+    final name = controller.activeLayer.name;
+    void open() => showMixerPages(context, controller);
+    return Semantics(
+      button: true,
+      excludeSemantics: true,
+      label: 'Page $name',
+      hint: 'Opens another page',
+      onTap: open,
+      child: InkWell(
+        onTap: open,
+        child: SizedBox(
+          height: AppDesign.touchTarget,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  name,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: mixerType(
+                    context,
+                    AppDesign.caption,
+                    weight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Icon(
+                Icons.expand_more,
+                size: AppDesign.removeIconSize,
+                color: ConsolePalette.of(context).mutedText,
+              ),
+            ],
           ),
         ),
       ),

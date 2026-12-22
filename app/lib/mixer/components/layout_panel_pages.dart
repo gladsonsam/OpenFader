@@ -261,7 +261,6 @@ class _PagesTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final page = controller.activeLayer;
     final palette = ConsolePalette.of(context);
-    final endpoint = controller.layerEndpoint;
     final pages = {for (final entry in controller.pages) entry.key: entry.page};
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -328,23 +327,11 @@ class _PagesTab extends StatelessWidget {
           height: AppDesign.touchTarget * 2,
           keys: pages.keys.toList(),
           place: edit.placePage,
-          tile: (key) => _Tile(
-            label: pages[key]!.name,
-            caption: pages[key]!.name,
-            height: AppDesign.touchTarget * 2,
-            padding: const EdgeInsets.all(AppDesign.spaceSm),
+          tile: (key) => _PageTile(
+            controller,
+            pages[key]!,
             selected: key == controller.selectionKey,
             onTap: () => controller.openPage(key),
-            child: PagePicture(
-              [
-                for (final channel in controller.channelsOf(pages[key]!))
-                  mixerTapeColor(palette, channel),
-              ],
-              main: palette.bus,
-              arranged: endpoint == null
-                  ? null
-                  : pages[key]!.arrangementFor(endpoint),
-            ),
           ),
           last: Builder(
             builder: (anchor) => _Tile(
@@ -360,6 +347,74 @@ class _PagesTab extends StatelessWidget {
     );
   }
 }
+
+/// A page as its strips in small, with its name.
+class _PageTile extends StatelessWidget {
+  final MixerController controller;
+  final MixerLayer page;
+  final bool selected;
+  final VoidCallback onTap;
+  const _PageTile(
+    this.controller,
+    this.page, {
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    final endpoint = controller.layerEndpoint;
+    return _Tile(
+      label: page.name,
+      caption: page.name,
+      height: AppDesign.touchTarget * 2,
+      padding: const EdgeInsets.all(AppDesign.spaceSm),
+      selected: selected,
+      onTap: onTap,
+      child: PagePicture(
+        [
+          for (final channel in controller.channelsOf(page))
+            mixerTapeColor(palette, channel),
+        ],
+        main: palette.bus,
+        arranged: endpoint == null ? null : page.arrangementFor(endpoint),
+      ),
+    );
+  }
+}
+
+/// Opens another page. True when one was chosen.
+Future<bool> showMixerPages(
+  BuildContext anchor,
+  MixerController controller,
+) async =>
+    await showAnchoredPopover<bool>(
+      anchor,
+      (popup) => ListenableBuilder(
+        listenable: controller,
+        builder: (context, _) => SingleChildScrollView(
+          primary: false,
+          padding: const EdgeInsets.all(AppDesign.spaceSm),
+          child: _Tiles(
+            least: AppDesign.touchTarget * 2,
+            children: [
+              for (final (:key, :page) in controller.pages)
+                _PageTile(
+                  controller,
+                  page,
+                  selected: key == controller.selectionKey,
+                  onTap: () {
+                    controller.openPage(key);
+                    Navigator.pop(popup, true);
+                  },
+                ),
+            ],
+          ),
+        ),
+      ),
+    ) ??
+    false;
 
 /// What stays around the strips on this mixer.
 class _SidebarTab extends StatelessWidget {

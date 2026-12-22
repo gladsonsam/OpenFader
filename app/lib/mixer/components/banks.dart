@@ -349,62 +349,6 @@ Future<void> showMixerMuteGroups(
   width: AppDesign.touchTarget * 6 + AppDesign.spaceSm * 3,
 );
 
-/// True when a page was chosen.
-Future<bool> showMixerPages(
-        BuildContext anchor, MixerController controller) async =>
-    await showAnchoredPopover<bool>(
-      anchor,
-      (popupContext) => ListenableBuilder(
-        listenable: controller,
-        builder: (context, _) {
-          Widget choice(String label, bool active, VoidCallback select) =>
-              ListTile(
-                dense: true,
-                minTileHeight: AppDesign.touchTarget,
-                minVerticalPadding: 0,
-                contentPadding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceSm,
-                ),
-                selected: active,
-                title: Tooltip(
-                  message: label,
-                  child: ConsoleText(
-                    label,
-                    role: ConsoleTextRole.controlLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                trailing: active
-                    ? Icon(
-                        Icons.check,
-                        color: ConsolePalette.of(context).accent,
-                        size: AppDesign.sectionTitle,
-                      )
-                    : null,
-                onTap: () {
-                  select();
-                  Navigator.pop(popupContext, true);
-                },
-              );
-          return ListView(
-            primary: false,
-            shrinkWrap: true,
-            padding: const EdgeInsets.all(AppDesign.spaceXs),
-            children: [
-              for (final (:key, :page) in controller.pages)
-                choice(
-                  page.name,
-                  key == controller.selectionKey,
-                  () => controller.openPage(key),
-                ),
-            ],
-          );
-        },
-      ),
-    ) ??
-    false;
-
 Future<void> showMixerGroupMembership(
         BuildContext context, MixerController controller) =>
     showConsoleDialog<void>(context,
