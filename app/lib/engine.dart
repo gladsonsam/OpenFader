@@ -1229,6 +1229,8 @@ class EngineState {
           return false;
         }
         _resetDesk();
+        // The load that ended was that of the older connection.
+        if (loadProgress?.finished == true) loadProgress = null;
         _waitingForEpochDriver = true;
         return true;
       case 'you':

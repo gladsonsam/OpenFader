@@ -786,7 +786,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     // Traffic since resume proves the session survived suspension untouched.
     if (store.engine.connected && store.lastTrafficMs >= resumeWall) return;
+    final mixing = _frontOfHouseRun == _conn.connectionRun;
     _conn.probe(host, mixerType: MixerType.fromDriver(store.engine.driver));
+    // The same mix goes on. The role was chosen already.
+    if (mixing) _frontOfHouseRun = _conn.connectionRun;
   }
 
   // Meter cadence and peak behavior follow the Appearance prefs.
