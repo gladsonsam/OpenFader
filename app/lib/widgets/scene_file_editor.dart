@@ -134,40 +134,36 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         formats.every((f) => f.capture == null)) {
       return (formats: formats, capture: false);
     }
-    return showConsoleDialog<_OpenChoice>(context,
-      builder: (context) => SimpleDialog(
-        title: const Text('Scenes & presets'),
-        children: [
-          if (mixer != null && formats.every((f) => f.capture == null))
-            ListTile(
-              enabled: false,
-              leading: const Icon(Icons.tune),
-              title: const Text('From mixer'),
-              subtitle: Text('Unavailable on $mixer'),
+    return showConsoleSelection<_OpenChoice>(
+      context,
+      title: 'Scenes & presets',
+      options: [
+        if (mixer != null && formats.every((f) => f.capture == null))
+          ConsoleSelectionOption(
+            label: 'From mixer',
+            detail: 'Unavailable on $mixer',
+            icon: Icons.tune,
+            enabled: false,
+            value: (formats: formats, capture: true),
+          ),
+        for (final format in formats)
+          if (format.capture case final source?)
+            ConsoleSelectionOption(
+              label: 'From mixer',
+              detail: '${source.label} · Read only',
+              icon: Icons.tune,
+              value: (formats: [format], capture: true),
             ),
-          for (final format in formats)
-            if (format.capture case final source?)
-              ListTile(
-                leading: const Icon(Icons.tune),
-                title: const Text('From mixer'),
-                subtitle: Text('${source.label} · Read only'),
-                onTap: () =>
-                    Navigator.pop(context, (formats: [format], capture: true)),
-              ),
-          for (final group in groups)
-            ListTile(
-              leading: const Icon(Icons.folder_open_outlined),
-              title: const Text('Open file'),
-              subtitle: Text(
-                distinct
-                    ? extensions.map((ext) => '.$ext').join(' · ')
-                    : group.single.label,
-              ),
-              onTap: () =>
-                  Navigator.pop(context, (formats: group, capture: false)),
-            ),
-        ],
-      ),
+        for (final group in groups)
+          ConsoleSelectionOption(
+            label: 'Open file',
+            detail: distinct
+                ? extensions.map((ext) => '.$ext').join(' · ')
+                : group.single.label,
+            icon: Icons.folder_open_outlined,
+            value: (formats: group, capture: false),
+          ),
+      ],
     );
   }
 
@@ -1078,11 +1074,9 @@ class _FieldDialogState extends State<_FieldDialog> {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final current = _numeric ? _parsed : null;
-    return AlertDialog(
-      backgroundColor: ConsolePalette.of(context).panel,
-      constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
-      scrollable: true,
-      title: Column(
+    return ConsoleDialog(
+      title: field['label'] as String,
+      titleWidget: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
@@ -1149,15 +1143,14 @@ class _FieldDialogState extends State<_FieldDialog> {
         ),
       ),
       actions: [
-        TextButton(
+        ConsoleButton(
+          label: 'Cancel',
+          variant: ConsoleButtonVariant.quiet,
+          size: ConsoleButtonSize.regular,
           onPressed: () => Navigator.pop(context),
-          child: const Text('Cancel'),
         ),
-        ConsoleButton(label: 'Set', variant: ConsoleButtonVariant.primary, onPressed: _submit),
+        ConsoleButton(label: 'Set', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: _submit),
       ],
-      shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-      actionsOverflowButtonSpacing: AppDesign.spaceSm,
-      buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     );
   }
 }
