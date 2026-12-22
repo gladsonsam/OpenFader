@@ -162,7 +162,7 @@ fn describe(
         return Ok((
             "bank".into(),
             "Input".into(),
-            input::source_label(mode, source),
+            input::source_label(driver.model_facts(), mode, source),
         ));
     }
     if path.ends_with("/grp/dca") || path.ends_with("/grp/mute") {

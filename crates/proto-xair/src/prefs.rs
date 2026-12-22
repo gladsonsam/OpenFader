@@ -305,14 +305,18 @@ pub(super) fn pref_row(
 }
 
 impl XAirDriver {
-    pub fn gain_compensation_control(&self) -> openfader_core::gain_compensation::SourceControl {
-        openfader_core::gain_compensation::SourceControl {
-            target: "device_setup",
-            surface: USB_INTERFACE.surface,
-            id: USB_INTERFACE.id,
-            value: USB_FULL as f32,
-            reason: USB_FULL_REASON,
-        }
+    /// `None` where the mixer has no USB interface mode to check.
+    pub fn gain_compensation_control(
+        &self,
+    ) -> Option<openfader_core::gain_compensation::SourceControl> {
+        self.usb_audio()
+            .then_some(openfader_core::gain_compensation::SourceControl {
+                target: "device_setup",
+                surface: USB_INTERFACE.surface,
+                id: USB_INTERFACE.id,
+                value: USB_FULL as f32,
+                reason: USB_FULL_REASON,
+            })
     }
 
     pub(super) fn refresh_pref(&self, session: std::sync::Arc<OscSession>, address: &'static str) {
