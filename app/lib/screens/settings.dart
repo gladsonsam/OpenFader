@@ -30,6 +30,7 @@ import 'settings_access.dart';
 import 'connection.dart' show MixerType;
 
 import '../mixer/layout_setups.dart';
+import '../mixer/start_layout.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
@@ -37,6 +38,7 @@ import '../ui/console.dart';
 import '../desktop/desktop_integration.dart';
 
 part 'settings/navigation.dart';
+part 'settings/search.dart';
 part 'settings/section_widgets.dart';
 part 'settings/controls.dart';
 part 'settings/connections.dart';
@@ -113,6 +115,9 @@ class U4SettingsPage extends StatefulWidget {
   final DesktopIntegration? desktop;
   final SettingsStore store;
   final SettingsSection? initialSection;
+
+  /// Opens where this was left, and keeps it up to date.
+  final SettingsPlace? place;
   final VoidCallback onClose;
   final bool embedded;
   final bool displayOnly;
@@ -125,6 +130,7 @@ class U4SettingsPage extends StatefulWidget {
   const U4SettingsPage({
     super.key,
     this.initialSection,
+    this.place,
     this.desktop,
     required this.store,
     required this.onClose,
@@ -140,8 +146,37 @@ class U4SettingsPage extends StatefulWidget {
 }
 
 class _U4SettingsPageState extends State<U4SettingsPage> {
-  SettingsSection _sel = SettingsSection.connections;
-  SettingsSection? _page;
+  late final _place = widget.place ?? SettingsPlace();
+  SettingsSection get _sel => _place._section;
+  SettingsSection? get _page => _place._page;
+
+  final _query = TextEditingController();
+  final _target = ValueNotifier<String?>(null);
+
+  List<_Found> get _found =>
+      _findSettings(_query.text, widget.store, widget.desktop != null);
+
+  void _openFound(_Found found) {
+    _query.clear();
+    _target.value = found.row;
+    _select(found.section);
+    // A row that is not there now must not light up on a later visit.
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _target.value = null;
+      }),
+    );
+  }
+
+  void _openFirst() {
+    if (_found.firstOrNull case final found?) _openFound(found);
+  }
+
+  Widget get _search => _SettingsSearchField(query: _query, onOpen: _openFirst);
+  Widget? get _results => _query.text.trim().isEmpty
+      ? null
+      : _SettingsResults(found: _found, onOpen: _openFound);
+
   bool _forward = true;
 
   void _select(SettingsSection? section) {
@@ -152,13 +187,15 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
     setState(() {
       _forward =
           section != null && (_page == null || section.index > _sel.index);
-      _page = section;
-      if (section != null) _sel = section;
+      _place._page = section;
+      if (section != null) _place._section = section;
     });
   }
 
   void _back() {
-    if (_page == null) {
+    if (_query.text.isNotEmpty) {
+      _query.clear();
+    } else if (_page == null) {
       widget.onClose();
     } else {
       _select(null);
@@ -169,14 +206,23 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   @override
   void dispose() {
     _feedback.dispose();
+    _query.dispose();
+    _target.dispose();
     super.dispose();
   }
 
   @override
   void initState() {
     super.initState();
-    _page = widget.initialSection;
-    _sel = widget.initialSection ?? SettingsSection.connections;
+    if (widget.initialSection case final section?) {
+      _place._page = _place._section = section;
+    }
+    // Opened with a mixer this one goes to the mixer itself.
+    if (_page == SettingsSection.layout) _place._page = null;
+    if (_sel == SettingsSection.layout) {
+      _place._section = SettingsSection.connections;
+    }
+    _query.addListener(() => setState(() {}));
   }
 
   void _showFeedback(String msg) {
@@ -215,6 +261,13 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
   Widget build(BuildContext context) {
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    return PageStorage(
+      bucket: _place._scrolls,
+      child: _SettingsTarget(notifier: _target, child: _scaffold(wide)),
+    );
+  }
+
+  Widget _scaffold(bool wide) {
     return Scaffold(
       backgroundColor: ConsolePalette.of(context).page,
       // Dialogs handle their own keyboard insets; keep navigation at full height.
@@ -233,7 +286,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 canPop: false,
                 onPopInvokedWithResult: (didPop, result) {
                   if (didPop) return;
-                  if (wide) return widget.onClose();
+                  if (wide && _query.text.isEmpty) return widget.onClose();
+                  if (wide) return _query.clear();
                   _back();
                 },
                 child: wide
@@ -384,6 +438,8 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
                 active: _sel,
                 onSelect: _select,
                 onHome: widget.onHome,
+                search: _search,
+                results: _results,
                 onQuit: widget.desktop?.requestQuit,
               ),
               Expanded(child: _slide(_sel, _detailScroll(_sel, wide: true))),
@@ -399,8 +455,17 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _topbar(title: 'Settings', showBack: true),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: _search,
+        ),
         Expanded(
-          child: SingleChildScrollView(
+          child: _results != null
+              ? Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                  child: _results,
+                )
+              : SingleChildScrollView(
             key: const PageStorageKey('settings-overview'),
             padding: const EdgeInsets.fromLTRB(16, 20, 16, 36),
             child: Column(
@@ -466,6 +531,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
               : _detail(section),
         );
         return SingleChildScrollView(
+          key: PageStorageKey(section),
           padding: padding,
           child: Align(alignment: Alignment.topLeft, child: detail),
         );

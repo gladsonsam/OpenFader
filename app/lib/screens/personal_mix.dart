@@ -20,13 +20,23 @@ class MixerEntry extends StatelessWidget {
     required this.store,
     required this.onSettings,
     required this.onEngineer,
+    required this.onMonitors,
+    required this.onSkip,
+    required this.freshLayout,
     required this.onMonitor,
     required this.onBack,
   });
 
   final PersonalMixStore store;
   final VoidCallback onSettings;
-  final VoidCallback onEngineer;
+  final VoidCallback onEngineer, onMonitors;
+
+  /// To the mixer as it is, to choose another time.
+  final VoidCallback onSkip;
+
+  /// The first run: the layout is not edited yet and follows the choice.
+  /// Otherwise there is only the way in to choose.
+  final bool freshLayout;
   final bool Function(MonitorChoice) onMonitor;
   final VoidCallback onBack;
 
@@ -67,6 +77,42 @@ class MixerEntry extends StatelessWidget {
       ),
     );
 
+    // All choices in view on a phone on its side.
+    final sideways = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+    final roles = [
+      ConsoleNavigationTile(
+        label: 'Front of house',
+        detail: freshLayout ? 'Mix the room' : 'Mix the room and monitors',
+        leading: symbol(Icons.tune, palette.accent),
+        outlined: true,
+        onTap: onEngineer,
+      ),
+      if (freshLayout)
+        ConsoleNavigationTile(
+          label: 'Monitors',
+          detail: 'Levels and mixes first',
+          leading: symbol(Icons.speaker, palette.amber),
+          outlined: true,
+          onTap: onMonitors,
+        ),
+      Builder(
+        builder: (anchor) => Semantics(
+          hint: reason ?? 'Choose your monitor mix',
+          child: ConsoleNavigationTile(
+            label: 'Musician',
+            detail: reason ?? 'Choose your monitor mix',
+            leading: symbol(
+              Icons.headphones,
+              reason == null ? palette.bus : palette.mutedText,
+            ),
+            trailing: const Icon(Icons.arrow_drop_down),
+            outlined: true,
+            onTap: reason == null ? () => _pick(anchor) : null,
+          ),
+        ),
+      ),
+    ];
+
     return Column(
       children: [
         Align(
@@ -81,8 +127,10 @@ class MixerEntry extends StatelessWidget {
             child: SingleChildScrollView(
               padding: AppDesign.pagePadding,
               child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppDesign.dialogMaxWidth,
+                constraints: BoxConstraints(
+                  maxWidth: sideways
+                      ? double.infinity
+                      : AppDesign.dialogMaxWidth,
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
@@ -94,36 +142,38 @@ class MixerEntry extends StatelessWidget {
                       textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: AppDesign.spaceXl),
-                    ConsoleNavigationTile(
-                      label: 'Front of house',
-                      detail: 'Mix the room and monitors',
-                      leading: symbol(Icons.tune, palette.accent),
-                      outlined: true,
-                      onTap: onEngineer,
-                    ),
-                    const SizedBox(height: AppDesign.spaceMd),
-                    Builder(
-                      builder: (anchor) => Semantics(
-                        hint: reason ?? 'Choose your monitor mix',
-                        child: ConsoleNavigationTile(
-                          label: 'Musician',
-                          detail: reason ?? 'Choose your monitor mix',
-                          leading: symbol(
-                            Icons.headphones,
-                            reason == null ? palette.bus : palette.mutedText,
-                          ),
-                          trailing: const Icon(Icons.arrow_drop_down),
-                          outlined: true,
-                          onTap: reason == null ? () => _pick(anchor) : null,
+                    if (sideways)
+                      IntrinsicHeight(
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          spacing: AppDesign.spaceMd,
+                          children: [
+                            for (final role in roles) Expanded(child: role),
+                          ],
                         ),
+                      )
+                    else
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        spacing: AppDesign.spaceMd,
+                        children: roles,
                       ),
-                    ),
                     const SizedBox(height: AppDesign.spaceSm),
-                    ConsoleButton(
-                      label: 'Back',
-                      variant: ConsoleButtonVariant.quiet,
-                      size: ConsoleButtonSize.regular,
-                      onPressed: onBack,
+                    Row(
+                      children: [
+                        for (final (label, action) in [
+                          ('Back', onBack),
+                          if (freshLayout) ('Skip', onSkip),
+                        ])
+                          Expanded(
+                            child: ConsoleButton(
+                              label: label,
+                              variant: ConsoleButtonVariant.quiet,
+                              size: ConsoleButtonSize.regular,
+                              onPressed: action,
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),
