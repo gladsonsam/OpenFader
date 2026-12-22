@@ -201,6 +201,23 @@ impl Engine {
         true
     }
 
+    /// Take and send the snapshot under one lock. A push landing between the
+    /// two would otherwise be sent first, then replaced by its older value.
+    fn replay_initial_params(&self, generation: u64, sampled: Instant) -> bool {
+        let sync = self.sync_state.lock().unwrap();
+        if self.connection_gen.load(Ordering::Acquire) != generation
+            || self.reads_suspended.load(Ordering::Acquire)
+        {
+            return false;
+        }
+        if !sync.master_recovery.as_ref().is_some_and(|m| sampled < m.since) {
+            for event in self.params_snapshot() {
+                self.broadcast_reconciled(event, &sync, sampled);
+            }
+        }
+        true
+    }
+
     /// Drain ready initial-read deltas under the same barrier as attach and
     /// invalidation. Read current verified cache values here: a newer push or
     /// write eviction must win over a value read earlier in the ready batch.
@@ -513,10 +530,8 @@ impl Engine {
             }
             // Replay each completed phase from verified cache only. Individual
             // reads already stream; this also covers attach/initial-caps gaps.
-            for event in self.params_snapshot() {
-                if !self.publish_initial(generation, event, start) {
-                    return;
-                }
+            if !self.replay_initial_params(generation, start) {
+                return;
             }
             if phase == 0 {
                 openfader_core::diagnostic!(
