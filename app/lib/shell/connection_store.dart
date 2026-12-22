@@ -39,11 +39,14 @@ class ShellConnectionStore extends ShellStoreAdapter
     String? output,
   })? _view;
   final _fillWait = Stopwatch();
+
+  /// A mixer that sends its faders slower than this opens without them.
+  static const _levelsLimit = Duration(seconds: 6);
   bool _viewUnavailable = false;
   bool get viewUnavailable => _viewUnavailable;
-  bool get waitingForView => _view != null || _viewUnavailable;
+  bool get waitingForView => _view != null || _viewUnavailable || _refilling;
   bool get recovering => _recovery.active ||
-      _view != null && engine.connected ||
+      (_view != null || _refilling) && engine.connected ||
       engine.linkState == 'reconnecting' && !_recovery.exhausted;
 
   void acceptCurrentView() {
@@ -101,6 +104,32 @@ class ShellConnectionStore extends ShellStoreAdapter
     notifyListeners();
   }
 
+  /// The connection was lost, and the mixer has not sent its faders and mutes
+  /// again. Until then there is nothing to show but the view from before.
+  bool _refilling = false;
+  final _refillWait = Stopwatch();
+
+  void _watchRefill() {
+    if (engine.driver == 'sim' ||
+        const {'offline', 'disconnected'}.contains(engine.linkState)) {
+      _refilling = false;
+    } else if (engine.linkState == 'reconnecting') {
+      _refilling = true;
+    }
+    if (!_refilling || !engine.connected || engine.mixerSilent) {
+      _refillWait
+        ..stop()
+        ..reset();
+      return;
+    }
+    _refillWait.start();
+    if (engine.loadProgress?.levelsReady == true ||
+        _refillWait.elapsed > _levelsLimit) {
+      _refilling = false;
+      notifyListeners();
+    }
+  }
+
   void _recoveryChanged() {
     if (!isDisposed) notifyListeners();
   }
@@ -129,6 +158,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       search?.call();
     }
     _restoreView();
+    _watchRefill();
     _watchProgress();
     _recovery.tick(
       enabled: _maySwitch && PrefsService.instance.reconnectLast,
@@ -306,6 +336,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void _settle() {
+    _watchRefill();
     if (!_maySwitch && (_scanning || _probing)) {
       _cancelConnection();
       if (_scanning) {
@@ -738,11 +769,11 @@ class ShellConnectionStore extends ShellStoreAdapter
           if (connected()) {
             // Open the mixer with its faders and mutes in place. One that
             // reads too slowly opens anyway, and fills in from there.
-            linked.start();
+            engine.mixerSilent ? linked.stop() : linked.start();
             final at = engine.loadProgress;
             if (at == null ||
                 at.levelsReady ||
-                linked.elapsed > const Duration(seconds: 6)) {
+                linked.elapsed > _levelsLimit) {
               break;
             }
           }
