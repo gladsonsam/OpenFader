@@ -14,6 +14,7 @@ import '../mixer/layout_file.dart';
 import '../mixer/layout_setups.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/mixer_setup.dart';
+import '../mixer/start_layout.dart';
 import '../settings/prefs.dart';
 
 /// Layout files over the system's own file and share dialogs.
@@ -113,6 +114,12 @@ class ShellLayoutFileStore implements LayoutFileStore {
     return left.isEmpty
         ? 'Layout opened'
         : 'Layout opened. ${left.join(' and ')} left out: not on this mixer.';
+  }
+
+  @override
+  Future<void> startFrom(StartLayout start) async {
+    _check();
+    await _prefs.openLayout(start.file, _mixer.mixerScope);
   }
 
   @override

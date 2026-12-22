@@ -3,12 +3,18 @@ part of '../settings.dart';
 class _Sidebar extends StatelessWidget {
   final SettingsSection active;
   final ValueChanged<SettingsSection> onSelect;
+  final Widget search;
+
+  /// In place of the sections while searching.
+  final Widget? results;
   final VoidCallback onHome;
   final Future<void> Function()? onQuit;
   const _Sidebar({
     required this.active,
     required this.onSelect,
     required this.onHome,
+    required this.search,
+    this.results,
     this.onQuit,
   });
 
@@ -27,8 +33,10 @@ class _Sidebar extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          search,
+          const SizedBox(height: AppDesign.spaceMd),
           Expanded(
-            child: SingleChildScrollView(
+            child: results ?? SingleChildScrollView(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [

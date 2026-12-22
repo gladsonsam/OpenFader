@@ -278,6 +278,13 @@ class _LayoutFileSection extends StatelessWidget {
           );
           if (open == true) toast(await layouts.open(picked.file));
         }),
+        Builder(
+          builder: (anchor) => layout(
+            'Starting layouts',
+            blocked,
+            () => _startFrom(context, anchor),
+          ),
+        ),
         layout(
           'Go back to previous layout',
           layouts.hasPrevious ? null : 'No earlier layout yet',
@@ -301,6 +308,25 @@ class _LayoutFileSection extends StatelessWidget {
       ],
     );
   }
+
+  Future<void> _startFrom(BuildContext context, BuildContext anchor) async {
+    final start = await showAnchoredMenu<StartLayout>(anchor, [
+      for (final start in StartLayout.values)
+        PopupMenuItem(value: start, child: Text(start.label)),
+    ]);
+    if (start == null || !context.mounted) return;
+    final open = await showConsoleConfirmation(
+      context,
+      title: 'Use this layout?',
+      message:
+          'The starting layout for ${start.label.toLowerCase()} replaces the present one. You can go back to the present layout.',
+      confirmLabel: 'Use layout',
+    );
+    if (open != true) return;
+    await store.layouts.startFrom(start);
+    toast('${start.label} layout is on');
+  }
+
   Future<void> _earlier(
     BuildContext context,
     BuildContext anchor,
