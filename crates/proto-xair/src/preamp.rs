@@ -11,6 +11,7 @@ pub(crate) mod signal;
 pub(crate) mod stage;
 
 const GAIN_SYNC: &str = "xair:gain_sync";
+const NO_AUX_PHANTOM: &str = "Aux inputs have no 48V";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct ActiveSource {
@@ -26,8 +27,26 @@ struct PreampTarget {
 }
 
 impl ActiveSource {
-    fn label(&self) -> String {
-        input::source_label(self.mode, self.index)
+    fn label(&self, model: Option<&ModelFacts>) -> String {
+        input::source_label(model, self.mode, self.index)
+    }
+    /// Why gain and 48 V are missing on a source without a preamp we control.
+    fn missing(&self, model: Option<&ModelFacts>) -> (String, String) {
+        let both = |reason: &str| (reason.to_owned(), reason.to_owned());
+        let Some(m) = model else {
+            return both("Unknown mixer model");
+        };
+        match (self.mode, self.index) {
+            (1, _) if m.usb_audio() => both("USB inputs have no preamp"),
+            (1, _) => both("No USB audio on this mixer"),
+            (_, 18) => both("No input selected"),
+            (_, 16 | 17) => both("USB player has no preamp"),
+            (_, n) if n < i32::from(m.inputs) => (
+                "Line gain not supported".into(),
+                "Line inputs have no 48V".into(),
+            ),
+            (_, n) => both(&format!("No connector for input {}", n + 1)),
+        }
     }
     /// Line inputs on the smaller models have a gain control, but no source
     /// agrees on its address. The aux gain exists only beside the aux input.
@@ -72,7 +91,7 @@ impl XAirDriver {
     }
 
     pub(super) async fn active_source_label(&self, strip: StripId) -> anyhow::Result<String> {
-        Ok(self.active_source(strip).await?.label())
+        Ok(self.active_source(strip).await?.label(self.model_facts()))
     }
 
     pub(super) async fn active_preamp_state(&self, strip: StripId) -> anyhow::Result<String> {
@@ -88,8 +107,17 @@ impl XAirDriver {
             }
             return scope.descriptor(self, &values);
         }
+        let (gain, phantom) = match target {
+            Some(t) => (None, (!t.phantom).then(|| NO_AUX_PHANTOM.to_owned())),
+            None => {
+                let (gain, phantom) = source.missing(self.model_facts());
+                (Some(gain), Some(phantom))
+            }
+        };
         Ok(serde_json::json!({
-            "source": source.label(),
+            "gain_reason": gain,
+            "phantom_reason": phantom,
+            "source": source.label(self.model_facts()),
             "gain_available": target.is_some(),
             "gain_min": target.map(|_| -12.0),
             "gain_max": target.map(|t| t.max_db),
@@ -202,7 +230,7 @@ impl XAirDriver {
         let members = self.preamp_control_members(strip).await?;
         check(&members)?;
         anyhow::ensure!(
-            *expected_source == ParamValue::Text(source.label()),
+            *expected_source == ParamValue::Text(source.label(self.model_facts())),
             "xair: input source changed; reopen the control"
         );
         for (id, value) in expected {
@@ -287,10 +315,9 @@ impl XAirDriver {
         param: &str,
     ) -> anyhow::Result<bool> {
         let source = self.active_source(strip).await?;
-        if source.mode == 1 || source.index == 18 {
-            return Ok(false);
-        }
-        Ok(param != "phantom" || source.index < 16)
+        Ok(source
+            .preamp(self.model_facts())
+            .is_ok_and(|target| param != "phantom" || target.phantom))
     }
 }
 
@@ -380,7 +407,7 @@ impl scope::Scope {
                     anyhow::bail!("xair: invalid linked gain readback");
                 };
                 gains.push(serde_json::json!({
-                    "source": input::source_label(0, i32::from(head - 1)),
+                    "source": input::source_label(self.model, 0, i32::from(head - 1)),
                     "gain_db": db,
                 }));
             }
@@ -458,7 +485,8 @@ impl XAirDriver {
         };
         authorize()?;
         anyhow::ensure!(
-            expected.get("source") == Some(&ParamValue::Text(scope.source.label())),
+            expected.get("source")
+                == Some(&ParamValue::Text(scope.source.label(self.model_facts()))),
             "xair: input source changed; reopen the control"
         );
         let prior = expected.get(param);

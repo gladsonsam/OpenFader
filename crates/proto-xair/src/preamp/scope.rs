@@ -179,7 +179,7 @@ impl Bank {
             members.push(StripId(ch));
             routes.push((ch, *route));
             if linked {
-                links.push((ch, peer.active_label()));
+                links.push((ch, peer.active_label(self.model)));
             }
         }
         if !target.phantom {
@@ -191,7 +191,7 @@ impl Bank {
         let partners: Vec<_> = heads
             .iter()
             .filter(|&&h| h != source.index)
-            .map(|&h| input::source_label(0, h))
+            .map(|&h| input::source_label(self.model, 0, h))
             .collect();
         // A quick gain edit must affect exactly this input. An active-only
         // consumer list misses the stereo Aux return and parked selectors.
@@ -207,10 +207,12 @@ impl Bank {
                 .enumerate()
                 .all(|(i, route)| i == usize::from(strip.0) || route.analog != source.index);
         let state = serde_json::json!({
-            "source": source.label(), "channel": strip.0, "generation": self.generation,
+            "source": source.label(self.model), "channel": strip.0, "generation": self.generation,
             "revision": self.revision,
             "gain_independent": gain_independent,
             "gain_available": gain, "gain_min": headamp::GAIN_MIN_DB, "gain_max": target.max_db,
+            "gain_reason": (!gain).then_some("Linked to an input without a preamp"),
+            "phantom_reason": (!target.phantom).then_some(NO_AUX_PHANTOM),
             "phantom_present": target.phantom, "phantom_available": phantom,
             "members": members.iter().map(|ch| ch.0).collect::<Vec<_>>(),
             "consumers": consumers,
