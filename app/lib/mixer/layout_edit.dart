@@ -112,6 +112,7 @@ class LayoutEdit {
   void begin([EditTab? open]) {
     if (_active || _mixer._disposed) return;
     _mixer.endSpill();
+    _mixer.choice.stop();
     _mixer.midi.disarm();
     final prefs = PrefsService.instance;
     final scope = _mixer.mixerScope;

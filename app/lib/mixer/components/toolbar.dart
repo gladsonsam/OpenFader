@@ -1,4 +1,5 @@
 import '../design.dart';
+import 'channel_choice.dart';
 import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
@@ -172,6 +173,11 @@ class MixerToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (pageTitle == null &&
+        readoutContent == null &&
+        controller.choice.active) {
+      return ChoiceBar(controller: controller, compact: compact, side: side);
+    }
     if (pageTitle == null && readoutContent == null && controller.edit.active) {
       return LayoutEditBar(
         controller: controller,
