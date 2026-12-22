@@ -37,6 +37,8 @@ const RETRY_MAX: Duration = Duration::from_millis(500);
 const RETRY_SLOWEST: Duration = Duration::from_millis(200);
 /// Time for a second reply to land before the address is read again.
 const RETRY_DRAIN: Duration = Duration::from_millis(60);
+/// No reply is slower than this.
+const RETRY_LATE: Duration = Duration::from_millis(2000);
 
 /// Reads in flight at once on a session that repeats them.
 const QUERY_WINDOW: usize = 16;
@@ -50,6 +52,31 @@ struct ReadRetry {
     heard: AtomicU64,
     /// Addresses read more than once, and when their late replies are due.
     draining: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Addresses read more than once, and how long an unasked packet may
+    /// still be the answer to one of those reads.
+    late: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+}
+
+/// Unconfirmed writes since `log_writes(true)`.
+#[derive(Default)]
+struct WriteLog {
+    sent: Vec<(String, Vec<OscType>)>,
+    /// When each address was last written, and what the mixer reported for
+    /// it afterwards without being asked. That is somebody else's change.
+    after: HashMap<String, (std::time::Instant, Option<Vec<OscType>>)>,
+}
+
+impl WriteLog {
+    fn reported(&mut self, at: std::time::Instant, msg: &OscMessage) {
+        if msg.args.is_empty() {
+            return;
+        }
+        if let Some((sent, value)) = self.after.get_mut(&msg.addr) {
+            if at > *sent {
+                *value = Some(msg.args.clone());
+            }
+        }
+    }
 }
 
 impl Default for ReadRetry {
@@ -60,6 +87,7 @@ impl Default for ReadRetry {
             round_trip: AtomicU64::default(),
             heard: AtomicU64::default(),
             draining: Default::default(),
+            late: Default::default(),
         }
     }
 }
@@ -75,6 +103,12 @@ impl ReadRetry {
         }
         let next = if old == 0 { sample } else { (old * 7 + sample) / 8 };
         self.round_trip.store(next.max(1), Ordering::Relaxed);
+    }
+
+    fn maybe_late(&self, addr: &str) -> bool {
+        let late = self.late.lock().unwrap();
+        late.get(addr)
+            .is_some_and(|until| *until > std::time::Instant::now())
     }
 
     fn interval(&self) -> Duration {
@@ -214,8 +248,7 @@ pub struct OscSession {
     socket: Arc<UdpSocket>,
     started: std::time::Instant,
     retry: Arc<ReadRetry>,
-    /// Writes since `log_writes(true)`, in order.
-    written: std::sync::Mutex<Option<Vec<(String, Vec<OscType>)>>>,
+    written: Arc<std::sync::Mutex<Option<WriteLog>>>,
     pending: Arc<Mutex<HashMap<String, PendingQuery>>>,
     /// Reply-slot guard, sharded by address hash (64 shards): queries to
     /// the SAME address stay serialized (the pending map holds one slot
@@ -271,9 +304,11 @@ impl OscSession {
 
         let started = std::time::Instant::now();
         let retry = Arc::new(ReadRetry::default());
+        let written = Arc::new(std::sync::Mutex::new(None::<WriteLog>));
 
         let recv = {
             let retry = retry.clone();
+            let written = written.clone();
             let socket = socket.clone();
             let pending = pending.clone();
             let meter_tx = meter_tx.clone();
@@ -367,6 +402,11 @@ impl OscSession {
                             // ingest these into live param caches); drops
                             // when nobody listens, lags slow readers.
                             drop(guard);
+                            if let Some(log) = written.lock().unwrap().as_mut() {
+                                if !retry.maybe_late(&msg.addr) {
+                                    log.reported(received, &msg);
+                                }
+                            }
                             if let Some(observe) = update_observer.get() {
                                 observe(&msg);
                             }
@@ -393,7 +433,7 @@ impl OscSession {
             socket,
             started,
             retry,
-            written: std::sync::Mutex::new(None),
+            written,
             pending,
             query_shards: (0..QUERY_SHARDS).map(|_| Mutex::new(())).collect(),
             meter_tx,
@@ -428,7 +468,7 @@ impl OscSession {
 
     /// Start a new log of unconfirmed writes, or drop it.
     pub fn log_writes(&self, on: bool) {
-        *self.written.lock().unwrap() = on.then(Vec::new);
+        *self.written.lock().unwrap() = on.then(WriteLog::default);
     }
 
     pub fn logging_writes(&self) -> bool {
@@ -441,7 +481,7 @@ impl OscSession {
         let mut seen = HashSet::new();
         let mut last: Vec<_> = log
             .iter()
-            .flatten()
+            .flat_map(|log| &log.sent)
             .rev()
             .filter(|(addr, _)| seen.insert(addr.as_str()))
             .cloned()
@@ -480,8 +520,18 @@ impl OscSession {
             return;
         }
         if let Some(log) = self.written.lock().unwrap().as_mut() {
-            log.push((addr.to_string(), args.to_vec()));
+            log.sent.push((addr.to_string(), args.to_vec()));
+            log.after
+                .insert(addr.to_string(), (std::time::Instant::now(), None));
         }
+    }
+
+    /// What the mixer reported for a logged write after it was sent, without
+    /// being asked. It does not echo our own writes, so another client set
+    /// it. The packet can get lost: None is no proof that nobody did.
+    pub fn reported_since_write(&self, addr: &str) -> Option<Vec<OscType>> {
+        let log = self.written.lock().unwrap();
+        log.as_ref()?.after.get(addr)?.1.clone()
     }
 
     pub async fn send_checked(
@@ -660,6 +710,12 @@ impl OscSession {
                 return Some(reply);
             }
             if sent.elapsed() < limit {
+                {
+                    let now = std::time::Instant::now();
+                    let mut late = self.retry.late.lock().unwrap();
+                    late.retain(|_, until| *until > now);
+                    late.insert(addr.to_string(), now + RETRY_LATE);
+                }
                 let _ = self.socket.send(bytes).await;
                 repeated = true;
                 interval = (interval * 5 / 4).min(RETRY_SLOWEST.max(interval));
