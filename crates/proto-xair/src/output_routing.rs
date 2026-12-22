@@ -110,10 +110,24 @@ fn build_targets() -> Vec<Target> {
 }
 /// Review the complete routable mono inventory. A direct input route
 /// can bypass a compensated monitor contribution at several tap points.
-pub(crate) fn direct_paths() -> impl Iterator<Item = &'static str> {
+/// Every model stores all routes, but one to a missing connector feeds nothing.
+pub(crate) fn direct_paths(
+    model: Option<&models::ModelFacts>,
+) -> impl Iterator<Item = &'static str> + '_ {
     targets()
         .iter()
         .filter(|t| t.tap.is_some())
+        .filter(move |t| {
+            let (Some(facts), Some((plane, n))) = (model, t.id.rsplit_once('/')) else {
+                return true;
+            };
+            match plane {
+                "physical/aux" => n.parse().is_ok_and(|n: u16| n <= facts.aux_outputs),
+                "physical/p16" => facts.ultranet,
+                "physical/usb" => facts.usb == models::UsbPort::Interface,
+                _ => true,
+            }
+        })
         .map(Target::root)
 }
 
