@@ -41,7 +41,10 @@ class _DraftViewState extends State<_DraftView> {
   @override
   void initState() {
     super.initState();
-    if (!current.busy) unawaited(store.inspectMixDraft());
+    // Reading reports its progress at once, which must not happen in a build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !current.busy) unawaited(store.inspectMixDraft());
+    });
   }
 
   Future<void> _action(_DraftAction action) async {

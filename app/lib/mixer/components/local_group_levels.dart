@@ -255,11 +255,11 @@ class _GroupLevelsState extends State<_GroupLevels> {
     return Column(
       children: [
         Expanded(
-          child: ListView.builder(
+          child: ConsoleMoreBelow(child: ListView.builder(
             padding: const EdgeInsets.symmetric(vertical: 6),
             itemCount: capture.members.length,
             itemBuilder: (_, index) => _member(index, colors),
-          ),
+          )),
         ),
         if (!widget.busy)
           Padding(

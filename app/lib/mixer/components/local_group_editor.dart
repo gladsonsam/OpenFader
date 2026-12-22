@@ -174,7 +174,7 @@ class _LocalEditorState extends State<_LocalEditor> {
               ),
             ),
           Expanded(
-            child: ListView.builder(
+            child: ConsoleMoreBelow(child: ListView.builder(
               padding: const EdgeInsets.symmetric(horizontal: 8),
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               itemCount: keys.length,
@@ -253,7 +253,7 @@ class _LocalEditorState extends State<_LocalEditor> {
                   ),
                 );
               },
-            ),
+            )),
           ),
           Padding(
             padding: const EdgeInsets.all(12),

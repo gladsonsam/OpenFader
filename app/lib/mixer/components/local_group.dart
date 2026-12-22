@@ -387,7 +387,7 @@ class _InputGroupsState extends State<_InputGroups> {
                             )
                           else if (live && selected != null)
                             Expanded(
-                              child: ListView(
+                              child: ConsoleMoreBelow(child: ListView(
                                 padding: const EdgeInsets.all(12),
                                 children: [
                                   for (final key in selected.strips)
@@ -401,7 +401,7 @@ class _InputGroupsState extends State<_InputGroups> {
                                       ),
                                     ),
                                 ],
-                              ),
+                              )),
                             )
                           else
                             const Spacer(),
