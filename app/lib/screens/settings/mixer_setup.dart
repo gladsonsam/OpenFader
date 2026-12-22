@@ -47,13 +47,18 @@ class _MixerSetupDetail extends StatelessWidget {
             title: name,
             children: [
               for (final action in group)
-                _ActionRow(
-                  label: action.label,
-                  desc: action.unavailable ?? store.setup.setupUnavailable,
-                  onTap: () => action.unavailable == null
-                      ? showSetupAction(context, store.setup, action)
-                      : null,
-                ),
+                if (action.unavailable ?? store.setup.setupUnavailable
+                    case final String reason)
+                  _PrefRow(
+                    label: action.label,
+                    desc: reason,
+                    trailing: const _ValueText('Unavailable'),
+                  )
+                else
+                  _ActionRow(
+                    label: action.label,
+                    onTap: () => showSetupAction(context, store.setup, action),
+                  ),
             ],
           ),
         _Section(
