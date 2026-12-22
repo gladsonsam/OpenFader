@@ -18,6 +18,11 @@ import '../core/control_reset.dart';
 import '../core/fx_presets.dart';
 import '../widgets/fx_presets.dart';
 
+/// Meter label and bank layout thresholds, in logical pixels.
+const _tinyMeterWidth = 86.0;
+const _narrowMeterWidth = 132.0;
+const _compactBankWidth = 550.0;
+
 class FxKnobVm {
   final String id;
   final String label;
@@ -532,7 +537,7 @@ class _RackTitle extends StatelessWidget {
     return LayoutBuilder(builder: (context, bounds) {
       // A short card should wrap between words. Fit an unusually long
       // algorithm name to the card and keep its full title in the editor.
-      final size = bounds.maxWidth < 86 ? 12.0 : bounds.maxWidth < 132 ? 13.0 : 16.0;
+      final size = bounds.maxWidth < _tinyMeterWidth ? 12.0 : bounds.maxWidth < _narrowMeterWidth ? 13.0 : 16.0;
       final width = math.max(bounds.maxWidth,
           6.5 * MediaQuery.textScalerOf(context).scale(size));
       return FittedBox(
@@ -1166,7 +1171,7 @@ class _KnobLayout extends StatelessWidget {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       if (children.isEmpty) return const SizedBox.shrink();
-      final compact = bounds.maxWidth < 550;
+      final compact = bounds.maxWidth < _compactBankWidth;
       final scale = MediaQuery.textScalerOf(context).scale(13) / 13;
       final minWidth = (compact ? 82.0 : 132.0) * math.max(1.0, scale);
       final capacity = math.max(1, (bounds.maxWidth / minWidth).floor());
@@ -1275,7 +1280,7 @@ class _FxRotaryState extends State<_FxRotary> {
     final palette = ConsolePalette.of(context);
     final adjustable = widget.enabled && widget.onChange != null;
     final canReset = adjustable && widget.resetFraction != null;
-    final compact = MediaQuery.sizeOf(context).width < 700;
+    final compact = MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
     return Semantics(
       container: true,
       excludeSemantics: true,
