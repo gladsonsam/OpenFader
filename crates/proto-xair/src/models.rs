@@ -177,14 +177,66 @@ pub(crate) fn combined_rta_write(firmware: &str) -> bool {
     firmware == "1.20"
 }
 
-/// What switching a bus link on copies is known. The evidence for 1.26 is a
-/// simulator that was measured on a 1.26 desk. 1.20 was not measured, so its
-/// link is switched without a list of the changes.
-pub(crate) fn bus_link_copies(firmware: &str) -> bool {
-    firmware == "1.26"
+/// When switching a bus link on copies a setting from the odd to the even bus.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum LinkCopy {
+    Never,
+    Always,
+    /// With the EQ, dynamics or fader and mute link preference.
+    Eq,
+    Dynamics,
+    Fader,
 }
 
-/// What a full reset changes is known. Same evidence as [`bus_link_copies`].
+/// The bus settings that firmware versions treat differently. Everything else
+/// is the same in both and stands in `bus_link`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct BusLinkRules {
+    pub key_source: LinkCopy,
+    pub key_filter: LinkCopy,
+    pub insert_on: LinkCopy,
+    /// LR assign, DCA and mute groups.
+    pub assignments: LinkCopy,
+    /// Sends of the aux and FX returns. Channel sends are always copied.
+    pub return_sends: LinkCopy,
+    /// What the review says stays separate.
+    pub separate: &'static str,
+}
+
+/// Measured on an XR18 with firmware 1.20 on 2026-12-22. Attack, hold,
+/// release, knee, mix, gain, auto, detector and envelope were not measured and
+/// are taken to follow the threshold. The readback check covers them.
+static BUS_LINK_120: BusLinkRules = BusLinkRules {
+    key_source: LinkCopy::Never,
+    key_filter: LinkCopy::Always,
+    insert_on: LinkCopy::Dynamics,
+    assignments: LinkCopy::Fader,
+    return_sends: LinkCopy::Never,
+    separate: "Names, insert slots, key sources and return sends stay separate.",
+};
+
+/// From a simulator that was measured on a 1.26 desk. Its project reports the
+/// sends from a user and did not measure the key source, key filter or insert
+/// of a bus.
+static BUS_LINK_126: BusLinkRules = BusLinkRules {
+    key_source: LinkCopy::Dynamics,
+    key_filter: LinkCopy::Dynamics,
+    insert_on: LinkCopy::Never,
+    assignments: LinkCopy::Always,
+    return_sends: LinkCopy::Always,
+    separate: "Names and inserts stay separate.",
+};
+
+/// Other firmware is unmeasured. Its link is switched without a review.
+pub(crate) fn bus_link_rules(firmware: &str) -> Option<&'static BusLinkRules> {
+    match firmware {
+        "1.20" => Some(&BUS_LINK_120),
+        "1.26" => Some(&BUS_LINK_126),
+        _ => None,
+    }
+}
+
+/// What a full reset changes is known. The evidence is the 1.26 simulator.
 pub(crate) fn known_reset(firmware: &str) -> bool {
     firmware == "1.26"
 }

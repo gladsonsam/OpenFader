@@ -330,16 +330,185 @@ extension XairSetup on XairProbe {
   }
 
   Future<void> _otherFirmware(FaultProxy proxy) async {
-    await check('Unmeasured firmware gets no reset or link review', () async {
+    Future<void> connectAs(String firmware) async {
       await command(Cmds.disconnect());
-      await proxy.set({'firmware': '1.20'});
+      await proxy.set({'firmware': firmware});
       caps = null;
       await attach(FaultProxy.address);
-      require(_action('bus_link') == null, 'Link review offered');
+    }
+
+    Future<void> noReset() async {
       require(_action('reset')?['unavailable'] is String, 'Reset offered');
       final reply = await setup('preview', 'reset', {});
       require(reply['status'] == 'refused', '$reply');
+    }
+
+    await check('Unmeasured firmware gets no reset or link review', () async {
+      await connectAs('1.17');
+      require(_action('bus_link') == null, 'Link review offered');
+      await noReset();
     });
+    await check('Firmware 1.20 reviews a bus link by its own rules', () async {
+      await connectAs('1.20');
+      await loaded();
+      await noReset();
+      await _olderLinkRules();
+    });
+    await check(
+      'A bus link that copies something else is not confirmed',
+      () async {
+        const path = '/config/buslink/3-4';
+        final before = await _busState(3);
+        final preview = await setup('preview', 'bus_link', {
+          'pair': 'pair_3_4',
+          'linked': 'true',
+        });
+        require(preview['status'] == 'preview', 'Bus link review: $preview');
+        // The simulator links like 1.26, so it also copies the return sends.
+        final applied = await setup('apply', 'bus_link', null, preview);
+        require(
+          applied['status'] == 'uncertain' &&
+              '${applied['message']}'.contains('readback differs'),
+          'Bus link: $applied',
+        );
+        await settles(path, 1);
+        final aux = sendPath('aux', 1, 4, 'level');
+        require(!same(before[aux], await native.read(aux)), 'Nothing differed');
+        await shows('bus_links', 'bus_link', 'pair_3_4', 1);
+        await linkBuses(3, false);
+      },
+    );
+    await check('Firmware 1.20 confirms a link that matches', () async {
+      // Both rule sets agree once these are equal on both buses.
+      for (final leaf in ['insert/on', 'dyn/keysrc', 'dyn/filter/f']) {
+        final value = await native.read('/bus/3/$leaf');
+        await native.write('/bus/4/$leaf', value);
+        await settles('/bus/4/$leaf', value);
+      }
+      for (final (leaf, wire) in <(String, Object)>[
+        ('/bus/3/config/color', 6),
+        ('/bus/3/dyn/thr', 0.375),
+        (sendPath('ch', 5, 3, 'level'), 0.25),
+      ]) {
+        await remember(leaf);
+        await native.write(leaf, wire);
+        await settles(leaf, wire);
+      }
+      await linkBuses(3, true);
+      require(await native.read('/bus/4/config/color') == 6, 'Color');
+      await linkBuses(3, false);
+    });
+  }
+
+  /// The copies measured on an XR18 with firmware 1.20, by link preference.
+  static bool _copiedOn120(String leaf, Set<String> policy) {
+    if (leaf == 'config/color' || leaf.startsWith('dyn/filter/')) return true;
+    if (const {'config/name', 'insert/sel', 'dyn/keysrc'}.contains(leaf)) {
+      return false;
+    }
+    if (leaf == 'insert/on' || leaf.startsWith('dyn/')) {
+      return policy.contains('dyn');
+    }
+    if (leaf.startsWith('eq/') || leaf.startsWith('geq/')) {
+      return policy.contains('eq');
+    }
+    return policy.contains('fdrmute');
+  }
+
+  Future<void> _olderLinkRules() async {
+    for (final (leaf, a, b) in <(String, Object, Object)>[
+      ('config/name', 'Left', 'Right'),
+      ('config/color', 3, 4),
+      ('dyn/filter/f', 0.5, 0.25),
+      ('dyn/filter/type', 1, 2),
+      ('dyn/filter/on', 1, 0),
+      ('dyn/keysrc', 2, 1),
+      ('dyn/on', 1, 0),
+      ('dyn/mode', 1, 0),
+      ('dyn/thr', 0.5, 0.25),
+      ('dyn/ratio', 4, 5),
+      ('insert/on', 1, 0),
+      ('insert/sel', 0, 1),
+      ('eq/on', 1, 0),
+      ('eq/mode', 1, 0),
+      ('eq/2/g', 0.25, 0.5),
+      ('geq/1k', 0.25, 0.5),
+      ('mix/on', 0, 1),
+      ('mix/fader', faderStep(0.4), faderStep(0.6)),
+      ('mix/lr', 1, 0),
+      ('mix/pan', 0.25, 0.25),
+      ('grp/dca', 5, 0),
+      ('grp/mute', 2, 0),
+    ]) {
+      for (final (path, wire) in [('/bus/3/$leaf', a), ('/bus/4/$leaf', b)]) {
+        await remember(path);
+        await native.write(path, wire);
+        await settles(path, wire);
+      }
+    }
+    for (final (family, n) in [('ch', 4), ('aux', 1), ('fxret', 2)]) {
+      for (final (leaf, a, b) in <(String, Object, Object)>[
+        ('level', 0.5, 0.25),
+        ('tap', 4, 3),
+        ('grpon', 1, 0),
+      ]) {
+        for (final (bus, wire) in [(3, a), (4, b)]) {
+          final path = sendPath(family, n, bus, leaf);
+          await remember(path);
+          await native.write(path, wire);
+          await settles(path, wire);
+        }
+      }
+    }
+    const all = {'eq', 'dyn', 'fdrmute'};
+    for (final id in all) {
+      await remember('/config/linkcfg/$id');
+    }
+    // All preferences come last: the next check links with them on.
+    for (final policy in [
+      const <String>{},
+      for (final id in all) {id},
+      all,
+    ]) {
+      for (final id in all) {
+        final on = policy.contains(id) ? 1 : 0;
+        await native.write('/config/linkcfg/$id', on);
+        await settles('/config/linkcfg/$id', on);
+      }
+      final state = await _busState(3);
+      final expected = <String>[
+        // The pan moves to the sides on both buses.
+        stripKey('bus', 3),
+        stripKey('bus', 4),
+        for (final odd in _busLeaves(3).where((p) => !p.endsWith('/mix/pan')))
+          if (!same(
+                state[odd],
+                state[odd.replaceFirst('/bus/3/', '/bus/4/')],
+              ) &&
+              _copiedOn120(odd.substring('/bus/3/'.length), policy))
+            stripKey('bus', 4),
+        for (final (family, n) in _senders)
+          if (family == 'ch')
+            for (final leaf in ['level', 'tap', 'grpon'])
+              if (!same(
+                state[sendPath(family, n, 3, leaf)],
+                state[sendPath(family, n, 4, leaf)],
+              ))
+                stripKey(family, n),
+      ]..sort();
+      final preview = await setup('preview', 'bus_link', {
+        'pair': 'pair_3_4',
+        'linked': 'true',
+      });
+      require(preview['status'] == 'preview', 'Bus link review: $preview');
+      final changes = ((preview['review'] as Map)['changes'] as List)
+          .cast<Map>();
+      final listed = [for (final c in changes) c['target'] as String]..sort();
+      require(
+        '$listed' == '$expected' && listed.contains(stripKey('ch', 4)),
+        'With $policy: listed $changes, expected $expected',
+      );
+    }
   }
 
   /// Last, because it changes nearly every setting.
