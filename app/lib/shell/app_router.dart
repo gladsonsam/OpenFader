@@ -6,6 +6,7 @@
 library;
 
 import '../boot/host_transport.dart';
+import '../core/app_window.dart';
 import '../boot/browser_session.dart';
 import '../boot/remote_host.dart';
 import '../desktop/desktop_integration.dart';
@@ -38,6 +39,7 @@ import 'workspace_home.dart';
 import '../screens/channel.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
+import '../mixer/components/layout_panel.dart' show cancelLayoutEdit;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
@@ -861,8 +863,51 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _go(AppTab.settings);
   }
 
+  bool get _choosingRole =>
+      _tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun;
+
+  void _leaveRoleChoice() => widget.api is RemoteHost
+      ? unawaited(_leaveServer())
+      : _openConnectionsHome();
+
+  /// One step of the system Back: closes what is open, then returns to the
+  /// mixer. From there the app goes to the background and stays connected.
+  /// Dialogs and menus are routes of their own and close before this.
+  void _systemBack() {
+    // Settings takes its own steps through its pages.
+    if (_tab == AppTab.settings) return;
+    if (_showStart || _personalMix.active) {
+      unawaited(AppWindow.toBackground());
+    } else if (_choosingRole) {
+      _leaveRoleChoice();
+    } else if (_tab != AppTab.mixer) {
+      _go(AppTab.mixer);
+    } else if (_mixer.edit.active) {
+      final panelOver =
+          MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
+      if (panelOver && _mixer.edit.tab != null) {
+        _mixer.edit.open(null);
+      } else {
+        unawaited(cancelLayoutEdit(context, _mixer));
+      }
+    } else if (_mixer.spill != null) {
+      _mixer.endSpill();
+    } else {
+      unawaited(AppWindow.toBackground());
+    }
+  }
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+    // The browser keeps its own way out of the connection screen.
+    canPop: kIsWeb && _showStart && _tab != AppTab.settings,
+    onPopInvokedWithResult: (didPop, _) {
+      if (!didPop) _systemBack();
+    },
+    child: _screen(context),
+  );
+
+  Widget _screen(BuildContext context) {
     final store = widget.store;
     // Front-door settings must not mount the mixer's FX, tools and
     // recorder shortcuts before a role is chosen.
@@ -900,8 +945,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       builder: (context, _) {
         // Choose a role once per opening, not on every return from a
         // processor or tool. A personal mix never mounts the FOH toolbar.
-        if (_personalMix.active ||
-            (_tab == AppTab.mixer && _frontOfHouseRun != _conn.connectionRun)) {
+        if (_personalMix.active || _choosingRole) {
           return U4Shell(
             header: const SizedBox.shrink(),
             bottomSafeArea: !_personalMix.active,
@@ -929,9 +973,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       setState(() {});
                       return true;
                     },
-                    onBack: widget.api is RemoteHost
-                        ? _leaveServer
-                        : _openConnectionsHome,
+                    onBack: _leaveRoleChoice,
                   ),
           );
         }

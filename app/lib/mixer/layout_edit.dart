@@ -144,6 +144,12 @@ class LayoutEdit {
     _mixer._layersChanged();
   }
 
+  /// Whether cancelling would lose something.
+  bool get changed {
+    final start = _start;
+    return start != null && !identical(_setup, start.states[start.at].setup);
+  }
+
   void cancel() {
     revert();
     final start = _start;

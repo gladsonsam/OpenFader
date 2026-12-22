@@ -20,6 +20,31 @@ import 'nameplate.dart';
 part 'layout_panel_strips.dart';
 part 'layout_panel_pages.dart';
 
+/// Leaves the edit without saving, and asks first if that loses something.
+Future<void> cancelLayoutEdit(
+  BuildContext context,
+  MixerController controller,
+) async {
+  final edit = controller.edit;
+  if (edit.changed) {
+    final discard = await showConsoleChoice<bool>(
+      context,
+      title: 'Discard changes?',
+      message: 'The layout goes back to how it was before this edit.',
+      cancelLabel: 'Keep editing',
+      actions: const [
+        ConsoleDialogAction(
+          label: 'Discard',
+          value: true,
+          variant: ConsoleButtonVariant.danger,
+        ),
+      ],
+    );
+    if (discard != true) return;
+  }
+  edit.cancel();
+}
+
 abstract final class LayoutPanelMetrics {
   static const tabsHeight = AppDesign.controlHeight + 2 * AppDesign.spaceXs;
   static const width = AppDesign.touchTarget * 7;
@@ -80,7 +105,9 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
         children: [
           ConsoleIconButton(
             label: 'Cancel',
-            onPressed: _saving ? null : edit.cancel,
+            onPressed: _saving
+                ? null
+                : () => cancelLayoutEdit(context, widget.controller),
             child: const Icon(Icons.close),
           ),
           const SizedBox(width: AppDesign.spaceXs),

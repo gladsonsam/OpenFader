@@ -112,6 +112,7 @@ Future<T?> showConsoleChoice<T>(
   required String title,
   String? message,
   required List<ConsoleDialogAction<T>> actions,
+  String cancelLabel = 'Cancel',
 }) => showConsoleDialog<T>(
   context,
   builder: (context) => ConsoleDialog(
@@ -119,7 +120,7 @@ Future<T?> showConsoleChoice<T>(
     message: message,
     actions: [
       ConsoleButton(
-        label: 'Cancel',
+        label: cancelLabel,
         variant: ConsoleButtonVariant.quiet,
         size: ConsoleButtonSize.regular,
         onPressed: () => Navigator.pop(context),

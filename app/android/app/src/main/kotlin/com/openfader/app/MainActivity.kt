@@ -43,6 +43,15 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "openfader/app"
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "toBackground" -> result.success(moveTaskToBack(true))
+                else -> result.notImplemented()
+            }
+        }
     }
 
     private fun connectivity(): ConnectivityManager? =

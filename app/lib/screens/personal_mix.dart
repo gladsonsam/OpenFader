@@ -161,15 +161,7 @@ class PersonalMixPage extends StatelessWidget {
   final Widget child;
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: false,
-    onPopInvokedWithResult: (didPop, result) {
-      if (!didPop) onLeave();
-    },
-    child: _body(context),
-  );
-
-  Widget _body(BuildContext context) {
+  Widget build(BuildContext context) {
     if (!store.valid) {
       return ConsoleStatus(
         label: 'This mix is no longer available. Choose your mix again.',
