@@ -21,7 +21,7 @@ impl Engine {
                     )
             })
             .cloned();
-        let (name, device) = match entry {
+        let naming = async { match entry {
             Some(d) => {
                 let mut name = d.name;
                 if d.kind == "console"
@@ -64,12 +64,18 @@ impl Engine {
                     }
                 }
             }
-        };
-        let sample_rate = drv.reported_sample_rate().await.unwrap_or(0);
+        }};
         // Some drivers serve query_info from their handshake cache. Prove the
         // control socket independently before advertising a connected desk.
-        let started = Instant::now();
-        let verified = !drv.is_hardware() || drv.control_health().await.is_ok();
+        let health = async {
+            let started = Instant::now();
+            let verified = !drv.is_hardware() || drv.control_health().await.is_ok();
+            (verified, started.elapsed())
+        };
+        // Independent reads: one round trip instead of three in a row.
+        let ((name, device), sample_rate, (verified, latency)) =
+            tokio::join!(naming, drv.reported_sample_rate(), health);
+        let sample_rate = sample_rate.unwrap_or(0);
         LinkState {
             state: if verified {
                 "connected"
@@ -81,7 +87,7 @@ impl Engine {
             ip: ip.to_owned(),
             fs: sample_rate,
             latency_ms: if verified && drv.is_hardware() {
-                started.elapsed().as_secs_f32() * 1000.0
+                latency.as_secs_f32() * 1000.0
             } else {
                 0.0
             },
@@ -517,8 +523,8 @@ impl Engine {
         let generation = self.connection_gen.load(Ordering::Acquire);
         let driver = self.active_driver();
         let drv = self.drv(&driver);
-        let info = drv.query_info().await?;
-        let sample_rate = drv.reported_sample_rate().await.unwrap_or(0);
+        let (info, sample_rate) = tokio::join!(drv.query_info(), drv.reported_sample_rate());
+        let (info, sample_rate) = (info?, sample_rate.unwrap_or(0));
         anyhow::ensure!(
             self.connection_gen.load(Ordering::Acquire) == generation,
             "connection changed during identity read"

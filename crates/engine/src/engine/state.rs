@@ -27,7 +27,7 @@ impl Engine {
     /// the unicast reply, mirroring the relay socket order).
     pub(super) async fn push_state_with_by(&self, by: &str, out: &mut Vec<Event>) {
         if self.active_drv().mutation_state_from_observations() {
-            out.push(self.observed_state_message(by));
+            out.push(self.observed_state_message(Some(by)));
         } else {
             out.push(self.state_message(Some(by)).await);
         }
@@ -112,7 +112,7 @@ impl Engine {
     /// Project confirmed values only: refresh_param evicts unconfirmed writes.
     /// An incomplete cache emits no legacy rows; descriptor-driven clients
     /// preserve topology and receive individual observed parameter events.
-    fn observed_state_message(&self, by: &str) -> Event {
+    pub(super) fn observed_state_message(&self, by: Option<&str>) -> Event {
         let name = self.active_driver();
         let driver = self.drv(&name);
         let topology = driver.topology();
@@ -153,7 +153,7 @@ impl Engine {
             driver: name,
             strips,
             main_fader,
-            by: Some(by.to_owned()),
+            by: by.map(str::to_owned),
             repeats_params: false,
         }
     }

@@ -424,7 +424,9 @@ impl Engine {
                     id: &found.id,
                     ip: &found.ip,
                 };
-                match self.select_driver(claimed, Some(&found.ip), target).await {
+                // The row above proved the port, so the driver need not search.
+                let dial = self.drv(claimed).dial_addr(&found.ip);
+                match self.select_driver(claimed, Some(&dial), target).await {
                     Ok(_) => {
                         self.post_switch(writer, out, false).await?;
                         out.push(self.devices_message());

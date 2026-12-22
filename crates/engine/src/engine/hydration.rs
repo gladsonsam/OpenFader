@@ -6,9 +6,9 @@ use super::*;
 const LOAD_LIMIT: Duration = Duration::from_secs(30);
 /// A load that ran this long stops once the mixer has gone quiet.
 const LOAD_PATIENCE: Duration = Duration::from_secs(5);
-const LOAD_QUIET: Duration = Duration::from_secs(2);
-/// Covers the repeats of a lost read. One silent value holds one slot only.
-const LOAD_READ_TIMEOUT: Duration = Duration::from_secs(3);
+const LOAD_QUIET: Duration = Duration::from_secs(4);
+/// Drivers limit each read themselves. This covers sections of many reads.
+const LOAD_READ_TIMEOUT: Duration = Duration::from_secs(10);
 const LOAD_TICK: Duration = Duration::from_millis(100);
 
 type Leaf = (u16, &'static str);
@@ -34,10 +34,10 @@ impl LoadRead {
     fn rank(&self, visible: &[u16]) -> (u8, bool, u8, u16) {
         let ch = self.leaves[0].0;
         if self.phase <= 2 {
-            (self.phase, false, 0, ch)
-        } else {
-            (3, !visible.contains(&ch), self.phase, ch)
+            return (self.phase, false, 0, ch);
         }
+        let shown = self.leaves.iter().any(|(ch, _)| visible.contains(ch));
+        (3, !shown, self.phase, ch)
     }
 }
 
@@ -45,9 +45,9 @@ impl Engine {
     /// Shared post-switch flow for `connect` / `connect_device` / `offline`:
     /// fast-first. Invalidate parameter caches and queue the
     /// paint-critical `state` + `caps` + cached `link` + `info` set
-    /// immediately: caps needs no I/O at all, and state/info share one
-    /// connect-burst budget (300 ms, not N x 2 s tails). The remainder
-    /// (state + info refresh on timeout, full FX params, routing, masters)
+    /// immediately: caps needs no I/O at all, and an in-process model
+    /// answers state/info at once. The remainder
+    /// (state + info of a hardware mixer, full FX params, routing, masters)
     /// lands via the fill worker ([`Engine::deferred_fill`]), one broadcast
     /// per frame as it arrives. When an offline change list is pending, the
     /// `offline_diff` is informational. Only reconnecting directly to the
@@ -87,25 +87,17 @@ impl Engine {
         // type queries ahead of channel levels and bus masters.
         self.note_writer_activity(writer);
         // Paint-critical frames first: caps + cached link need no I/O at
-        // all (the UI flips to online on caps); state + info share one
-        // burst budget off the command path.
+        // all (the UI flips to online on caps).
         out.push(self.caps_message());
         out.push(self.link_message_cached());
-        let burst = openfader_transport::session::CONNECT_BURST_TIMEOUT;
-        let fast = tokio::time::timeout(burst, async {
-            tokio::join!(self.state_message(Some(writer)), self.info_message())
-        })
-        .await;
-        if let Ok((state, info)) = fast {
+        // A mixer on the network answers after a round trip or more, and a
+        // full state takes dozens. The load brings the same values sooner.
+        if !self.active_drv().is_hardware() {
+            let (state, info) =
+                tokio::join!(self.state_message(Some(writer)), self.info_message());
             out.push(state);
-            // `info` is `Result`: silent desks stay silent, as before.
-            if let Ok(info) = info {
-                out.push(info);
-            }
+            out.extend(info);
         }
-        // Budget spent (slow venue wifi): the deferred fill re-emits
-        // both, so no frame is ever lost, first paint just waits for
-        // the fill instead of stalling the command on N x 2 s tails.
         // The read-only native slot frame is sync and needs no I/O, so it
         // always rides along (fresh status on every switch, never the
         // last desk's slots).
@@ -133,8 +125,15 @@ impl Engine {
         {
             return;
         }
-        if self.hydrating.load(Ordering::Acquire) == generation {
-            self.hydrate_initial(generation).await;
+        let identity = async {
+            if let Ok(info) = self.info_message().await {
+                self.broadcast(info);
+            }
+        };
+        if self.hydrating.load(Ordering::Acquire) != generation {
+            identity.await;
+        } else {
+            tokio::join!(identity, self.hydrate_initial(generation));
             if self.connection_gen.load(Ordering::Acquire) != generation {
                 return;
             }
@@ -153,16 +152,17 @@ impl Engine {
                     .compare_exchange(generation, 0, Ordering::AcqRel, Ordering::Acquire);
         }
         let sampled = Instant::now();
-        let state = self.state_message(None).await;
+        // Everything was just read. Ask again only when something is missing.
+        let state = match self.observed_state_message(None) {
+            Event::State { strips, .. } if strips.is_empty() => self.state_message(None).await,
+            state => state,
+        };
         if self.connection_gen.load(Ordering::Acquire) != generation {
             return;
         }
         {
             let sync = self.sync_state.lock().unwrap();
             self.broadcast_reconciled(state, &sync, sampled);
-        }
-        if let Ok(info) = self.info_message().await {
-            self.broadcast(info);
         }
         // Lower-priority rack/routing/assignment detail follows the controls;
         // the initial fill already streamed bus/subgroup/main master levels.
