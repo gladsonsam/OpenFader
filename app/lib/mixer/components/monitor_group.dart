@@ -71,11 +71,7 @@ class MonitorSpillBar extends StatelessWidget {
               ),
             ),
           ),
-          IconButton(
-            tooltip: 'Exit spill',
-            onPressed: controller.endSpill,
-            icon: const Icon(Icons.close, size: 20),
-          ),
+          ConsoleIconButton(label: 'Exit spill', onPressed: controller.endSpill, child: const Icon(Icons.close, size: 20)),
         ],
       ),
     );
@@ -349,25 +345,17 @@ class _GroupsState extends State<_Groups> {
                           ),
                         ),
                         if (!editor)
-                          IconButton(
-                            tooltip: 'New group',
-                            onPressed: current && !busy && !fine
+                          ConsoleIconButton(label: 'New group', onPressed: current && !busy && !fine
                                 ? () => _edit(null)
-                                : null,
-                            icon: const Icon(Icons.add, size: 21),
-                          ),
-                        IconButton(
-                          tooltip: moving
+                                : null, child: const Icon(Icons.add, size: 21)),
+                        ConsoleIconButton(label: moving
                               ? 'Stop group move'
                               : editor
                               ? 'Cancel'
-                              : 'Close',
-                          onPressed: saving || stopping ? null : _back,
-                          icon: Icon(
+                              : 'Close', onPressed: saving || stopping ? null : _back, child: Icon(
                             moving ? Icons.stop_circle_outlined : Icons.close,
                             size: 21,
-                          ),
-                        ),
+                          )),
                       ],
                     ),
                   ),
@@ -516,13 +504,9 @@ class _GroupsState extends State<_Groups> {
                   ),
                 )
               else
-                IconButton(
-                  tooltip: 'Delete group',
-                  onPressed: enabled
+                ConsoleIconButton(label: 'Delete group', onPressed: enabled
                       ? () => setState(() => deleting = true)
-                      : null,
-                  icon: const Icon(Icons.delete_outline, size: 20),
-                ),
+                      : null, child: const Icon(Icons.delete_outline, size: 20)),
             const Spacer(),
             if (deleting)
               TextButton(
@@ -593,16 +577,8 @@ class _GroupsState extends State<_Groups> {
                     : null,
               ),
             ),
-            IconButton(
-              tooltip: 'Edit group',
-              onPressed: enabled ? () => _edit(target) : null,
-              icon: const Icon(Icons.edit_outlined, size: 19),
-            ),
-            IconButton(
-              tooltip: 'Refresh levels',
-              onPressed: enabled ? () => _read(target) : null,
-              icon: const Icon(Icons.refresh, size: 20),
-            ),
+            ConsoleIconButton(label: 'Edit group', onPressed: enabled ? () => _edit(target) : null, child: const Icon(Icons.edit_outlined, size: 19)),
+            ConsoleIconButton(label: 'Refresh levels', onPressed: enabled ? () => _read(target) : null, child: const Icon(Icons.refresh, size: 20)),
           ],
         ),
       ),
@@ -663,21 +639,13 @@ class _GroupsState extends State<_Groups> {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         child: Row(
           children: [
-            IconButton(
-              tooltip: 'Cancel adjustment',
-              onPressed: () {
+            ConsoleIconButton(label: 'Cancel adjustment', onPressed: () {
                 offset.value = 0;
                 setState(() => fine = false);
-              },
-              icon: const Icon(Icons.undo),
-            ),
-            IconButton(
-              tooltip: 'Lower one step',
-              onPressed: active && index > 0
+              }, child: const Icon(Icons.undo)),
+            ConsoleIconButton(label: 'Lower one step', onPressed: active && index > 0
                   ? () => offset.value = steps[index - 1]
-                  : null,
-              icon: const Icon(Icons.remove),
-            ),
+                  : null, child: const Icon(Icons.remove)),
             Expanded(
               child: Semantics(
                 liveRegion: true,
@@ -695,21 +663,12 @@ class _GroupsState extends State<_Groups> {
                 ),
               ),
             ),
-            IconButton(
-              tooltip: 'Raise one step',
-              onPressed: active && index >= 0 && index + 1 < steps.length
+            ConsoleIconButton(label: 'Raise one step', onPressed: active && index >= 0 && index + 1 < steps.length
                   ? () => offset.value = steps[index + 1]
-                  : null,
-              icon: const Icon(Icons.add),
-            ),
-            IconButton(
-              tooltip: 'Apply $text',
-              color: colors.accent,
-              onPressed: active && delta != 0
+                  : null, child: const Icon(Icons.add)),
+            ConsoleIconButton(label: 'Apply $text', onPressed: active && delta != 0
                   ? () => _move(fresh, delta)
-                  : null,
-              icon: const Icon(Icons.check),
-            ),
+                  : null, child: IconTheme.merge(data: IconThemeData(color: colors.accent), child: const Icon(Icons.check))),
           ],
         ),
       );
