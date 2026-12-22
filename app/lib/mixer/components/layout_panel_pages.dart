@@ -50,10 +50,11 @@ class _ChannelsTab extends StatelessWidget {
     final known = {for (final option in controller.layerChannels) option.key};
     final keys = edit.pageKeys;
     final shown = keys.toSet();
-    final missing = [
-      for (final key in keys)
-        if (!known.contains(key)) key,
-    ];
+    final missing = <String, List<String>>{};
+    for (final key in keys) {
+      if (known.contains(key)) continue;
+      (missing[controller.missingReason(key)] ??= []).add(key);
+    }
     const least = AppDesign.touchTarget + AppDesign.spaceLg;
     const height = AppDesign.controlHeight + AppDesign.spaceLg;
     return Column(
@@ -115,15 +116,15 @@ class _ChannelsTab extends StatelessWidget {
               ],
             ),
           ],
-        // Saved for a mixer with more channels, or limited here.
-        if (missing.isNotEmpty) ...[
-          const _Heading('Not on this mixer'),
+        // On the page, but not on screen now. A tap takes it off the page.
+        for (final MapEntry(key: reason, value: keys) in missing.entries) ...[
+          _Heading(reason),
           _Tiles(
             least: least,
             children: [
-              for (final key in missing)
+              for (final key in keys)
                 _Tile(
-                  label: 'Remove $key, not available on this mixer',
+                  label: 'Remove ${controller.musicianStripName(key)}. $reason',
                   height: height,
                   caption: controller.musicianStripName(key),
                   onTap: () => edit.showChannel(key, false),

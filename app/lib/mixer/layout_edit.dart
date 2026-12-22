@@ -287,7 +287,10 @@ class LayoutEdit {
       _setup.copyWith(
         strips: strips,
         pages: [
-          for (final page in _setup.pages) page.copyWith(strips: const {}),
+          for (final page in _setup.pages)
+            page.scope == null || page.scope == _mixer.mixerScope
+                ? page.copyWith(strips: const {})
+                : page,
         ],
       ),
     );
@@ -604,11 +607,28 @@ class LayoutEdit {
   void shareWithMixers(bool all) {
     final current = page;
     if (current.builtIn) return;
+    final scope = _mixer.mixerScope;
     final pages = [..._setup.pages];
+    // Another mixer can have its own page with this ID, copied from here.
+    final id = pages.any((page) => page != current && page.id == current.id)
+        ? MixerLayer.newId()
+        : current.id;
     pages[pages.indexOf(current)] = all
-        ? current.copyWith(clearScope: true)
-        : current.copyWith(scope: _mixer.mixerScope);
-    _apply(_setup.copyWith(pages: pages));
+        ? current.copyWith(id: id, clearScope: true)
+        : current.copyWith(id: id, scope: scope);
+    const prefix = MixerController._layerSelectionPrefix;
+    final from = '$prefix${current.id}', to = '$prefix$id';
+    SurfaceLayout moved(SurfaceLayout surface) => surface.copyWith(
+      pageOrder: [for (final key in surface.pageOrder) key == from ? to : key],
+    );
+    var next = _setup.copyWith(pages: pages);
+    if (id != current.id) {
+      next = next.withSurface(scope, moved(_mixer.surface)).withSaved(scope, [
+        for (final saved in savedLayouts)
+          SavedSurface(saved.name, moved(saved.surface), saved.strips),
+      ]);
+    }
+    _apply(next, page: to);
   }
 
   void arrange(MusicianLayout? controls) {
@@ -623,26 +643,27 @@ class LayoutEdit {
   ]);
 
   /// Add shared pages. Nothing here is replaced: a page that differs from the
-  /// one with its ID or name becomes another page.
+  /// one with its ID or name becomes another page. Pages of another mixer are
+  /// not here.
   int importPages(List<MixerLayer> incoming) {
-    final pages = [..._setup.pages];
+    final pages = [..._setup.pages], here = [..._ownPages];
     for (final (index, page) in incoming.indexed) {
-      if (page.builtIn || pages.any((p) => !p.builtIn && p.sameAs(page))) {
+      if (page.builtIn || here.any((p) => p.sameAs(page))) {
         continue;
       }
       var name = page.name;
-      for (var n = 2; pages.any((p) => p.name == name); n++) {
+      for (var n = 2; here.any((p) => p.name == name); n++) {
         name = '${page.name} $n';
       }
-      pages.add(
-        page.copyWith(
-          id: pages.any((p) => p.id == page.id)
-              ? '${MixerLayer.newId()}_$index'
-              : page.id,
-          name: name,
-          clearScope: true,
-        ),
+      final added = page.copyWith(
+        id: pages.any((p) => p.id == page.id)
+            ? '${MixerLayer.newId()}_$index'
+            : page.id,
+        name: name,
+        clearScope: true,
       );
+      pages.add(added);
+      here.add(added);
     }
     final added = pages.length - _setup.pages.length;
     if (added > 0) _apply(_setup.copyWith(pages: pages));
@@ -656,17 +677,26 @@ class LayoutEdit {
 
   List<SavedSurface> get savedLayouts => _setup.savedFor(_mixer.mixerScope);
 
+  /// Saves what is on screen, with the changes of the open page.
   void saveLayout(String name) => _apply(
     _setup.withSaved(_mixer.mixerScope, [
       ...savedLayouts,
-      SavedSurface(name, _mixer.surface, {
-        for (final kind in StripKind.values) kind: _setup.strip(kind),
-      }),
+      SavedSurface(
+        name,
+        page.width == 0
+            ? _mixer.surface
+            : _mixer.surface.copyWith(width: page.width),
+        {
+          for (final kind in StripKind.values) kind: _mixer.stripLayout(kind),
+        },
+      ),
     ]),
   );
 
-  void useLayout(SavedSurface layout) => _apply(
-    _setup
+  /// The open page gives up its own strips and width, so the layout shows.
+  void useLayout(SavedSurface layout) => _putPage(
+    page.copyWith(strips: const {}, width: 0),
+    from: _setup
         .withSurface(_mixer.mixerScope, layout.surface)
         .copyWith(strips: {..._setup.strips, ...layout.strips}),
   );

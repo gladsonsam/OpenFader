@@ -410,6 +410,17 @@ class MixerController extends ChangeNotifier {
         layerChannel(store.engine, strip),
   ];
 
+  /// Why a channel saved on a page is not on screen now.
+  String missingReason(String key) {
+    final strip = store.engine.strips.where((s) => s.key == key).firstOrNull;
+    if (strip == null) return 'Not on this mixer';
+    if (!store.accessTargetAllowed(key)) return 'Limited for you';
+    if (!store.engine.hasConnector(strip.ch)) return noInputReason;
+    return store.sendsOnFaders
+        ? 'No send to ${store.masterName}'
+        : 'No fader here';
+  }
+
   /// The strips of any page, for its picture. Linked channels show once.
   List<MixerChannel> channelsOf(MixerLayer page) => _collapseLinked(
     _resolveKeys(
