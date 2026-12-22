@@ -142,7 +142,7 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get successContainer => pair(0xff1a2a12, 0xffdfefd1);
   Color get onSuccessContainer => pair(0xffbce996, 0xff2c570e);
   Color get overlay => text.withValues(alpha: .08);
-  Color get panKnob => const Color(0xffd8d8d4);
+  Color get panKnob => pair(0xffd8d8d4, 0xffd8d8d4, 0xffffffff, 0xff1c1c1c);
   Color get panGrip => const Color(0xff8e8e8a);
   Color get capBorder => Color(contrast ? 0xffc8c8c8 : 0xff555555);
   Color get faderSlot => const Color(0xff161616);

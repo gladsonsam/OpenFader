@@ -34,40 +34,45 @@ class _LookRow extends StatelessWidget {
               ('light', 'Light'),
               ('system', 'System'),
             ])
-              Expanded(
-                child: _Swatch(
-                  label: label,
-                  selected: prefs.appearance == value,
-                  onTap: () => prefs.setAppearance(value),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        height: AppDesign.touchTarget * 1.5,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (value != 'light')
-                              Expanded(
-                                child: _picture(context, Brightness.dark),
-                              ),
-                            if (value != 'dark')
-                              Expanded(
-                                child: _picture(context, Brightness.light),
-                              ),
-                          ],
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    maxWidth: AppDesign.touchTarget * 4,
+                  ),
+                  child: _Swatch(
+                    label: label,
+                    selected: prefs.appearance == value,
+                    onTap: () => prefs.setAppearance(value),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          height: AppDesign.touchTarget * 1.5,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (value != 'light')
+                                Expanded(
+                                  child: _picture(context, Brightness.dark),
+                                ),
+                              if (value != 'dark')
+                                Expanded(
+                                  child: _picture(context, Brightness.light),
+                                ),
+                            ],
+                          ),
                         ),
-                      ),
-                      Padding(
-                        padding: const EdgeInsets.all(AppDesign.spaceXs),
-                        child: ConsoleText(
-                          label,
-                          weight: FontWeight.w600,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
+                        Padding(
+                          padding: const EdgeInsets.all(AppDesign.spaceXs),
+                          child: ConsoleText(
+                            label,
+                            weight: FontWeight.w600,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

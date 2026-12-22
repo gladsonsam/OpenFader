@@ -331,7 +331,7 @@ class _ConsoleSliderPainter extends CustomPainter {
       const Radius.circular(6),
     );
     canvas.drawShadow(Path()..addRRect(cap), palette.well, 3, false);
-    canvas.drawRRect(cap, Paint()..color = palette.knob);
+    canvas.drawRRect(cap, Paint()..color = palette.panKnob);
     for (var dx = -5.0; dx <= 5; dx += 4) {
       canvas.drawLine(
         Offset(x + dx, 13),
