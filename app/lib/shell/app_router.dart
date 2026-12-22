@@ -1298,14 +1298,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                   : MixerEntry(
                       store: _personalMix,
                       onSettings: _openDisplaySettings,
-                      freshLayout: PrefsService.instance.canStartWith(
-                        _mixer.mixerScope,
-                      ),
+                      freshLayout:
+                          store.mixerIdentified &&
+                          PrefsService.instance.canStartWith(_mixer.mixerScope),
                       onEngineer: () => _startMixing(StartLayout.frontOfHouse),
                       onMonitors: () => _startMixing(StartLayout.monitors),
-                      onSkip: () => setState(
-                        () => _frontOfHouseRun = _conn.connectionRun,
-                      ),
+                      onSkip: () {
+                        // Coming back after a restart must not ask again.
+                        _rememberRole('front');
+                        setState(() => _frontOfHouseRun = _conn.connectionRun);
+                      },
                       onMonitor: (choice) {
                         if (!_personalMix.enter(choice)) return false;
                         _rememberRole(choice.id);

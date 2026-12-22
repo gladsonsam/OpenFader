@@ -1575,7 +1575,7 @@ class MixerController extends ChangeNotifier {
     select(_channel(strip));
     _followRevision++;
     revealPending = true;
-    notifyListeners();
+    _notifySelection();
   }
 
   void _selectFirst() {

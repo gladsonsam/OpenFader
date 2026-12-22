@@ -36,7 +36,10 @@ class PrefsService extends ChangeNotifier {
   static Future<void> ensureInitialized() => _initializing ??= _initialize();
   static Future<void> _initialize() async {
     try {
-      instance._prefs = await SharedPreferences.getInstance();
+      final prefs = instance._prefs = await SharedPreferences.getInstance();
+      if (!prefs.containsKey(_newKey)) {
+        await prefs.setBool(_newKey, prefs.getKeys().isEmpty);
+      }
       instance._scopes = MixerScopes(instance._prefs!);
       instance.channelIcons = ChannelIconRepository(instance._prefs!);
       await instance.channelIcons!.initialize();
@@ -49,6 +52,9 @@ class PrefsService extends ChangeNotifier {
     instance._applyWakeLock();
     instance.notifyListeners();
   }
+
+  /// Whether this version is the first one here. An update asks nothing new.
+  static const _newKey = 'openfader.newInstall';
 
   static const _accessKey = 'openfader.accessPolicy.v2';
   AccessPolicy? _accessPolicy;
@@ -376,7 +382,7 @@ class PrefsService extends ChangeNotifier {
   /// Whether nobody edited the layout of this mixer, so choosing what to do
   /// can still choose how it looks.
   bool canStartWith(String scope) {
-    if (_hasSetups(scope)) return false;
+    if (_prefs?.getBool(_newKey) != true || _hasSetups(scope)) return false;
     final present = _content(layoutOf(scope).share(scope));
     return StartLayout.values.any(
       (start) => _content(start.file.setup) == present,

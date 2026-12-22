@@ -22,6 +22,24 @@ class _MeterBarState extends State<MeterBar> {
   /// The lane under the pointer, by channel.
   final _held = ValueNotifier<int?>(null);
 
+  /// Kept until something other than the selection changes.
+  _Lanes? _lanes;
+  Object? _lanesFrom;
+  List<BridgeTap> _taps = const [];
+
+  _Lanes _lanesFor(double width) {
+    final controller = widget.controller;
+    final from = (controller, controller.contentRevision, width);
+    final last = _lanes;
+    if (last != null && _lanesFrom == from) return last;
+    _lanesFrom = from;
+    final channels = controller.meterLanes;
+    _taps = [
+      for (final channel in channels) controller.store.tapOf(channel.channel!),
+    ];
+    return _lanes = _Lanes(channels, width);
+  }
+
   @override
   void dispose() {
     _held.dispose();
@@ -32,7 +50,7 @@ class _MeterBarState extends State<MeterBar> {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final controller = widget.controller;
-    final channels = controller.meterLanes;
+    final selected = controller.selected?.key;
     final locked = controller.edit.active;
     return Semantics(
       container: true,
@@ -45,7 +63,7 @@ class _MeterBarState extends State<MeterBar> {
           color: palette.page,
           child: LayoutBuilder(
             builder: (context, room) {
-              final lanes = _Lanes(channels, room.maxWidth);
+              final lanes = _lanesFor(room.maxWidth);
               void point(PointerEvent event) =>
                   _held.value = lanes.at(event.localPosition);
               return IgnorePointer(
@@ -72,16 +90,14 @@ class _MeterBarState extends State<MeterBar> {
                             painter: _LanePainter(
                               lanes,
                               palette,
+                              selected,
                               locked ? null : controller.goTo,
                             ),
                           ),
                         ),
                         RepaintBoundary(
                           child: CustomPaint(
-                            painter: _LevelPainter(lanes, [
-                              for (final channel in channels)
-                                controller.store.tapOf(channel.channel!),
-                            ], palette),
+                            painter: _LevelPainter(lanes, _taps, palette),
                           ),
                         ),
                         ValueListenableBuilder(
@@ -202,14 +218,16 @@ class _Lanes {
 class _LanePainter extends CustomPainter {
   final _Lanes lanes;
   final ConsolePalette palette;
+  final String? selected;
   final void Function(int channel)? open;
-  _LanePainter(this.lanes, this.palette, this.open);
+  _LanePainter(this.lanes, this.palette, this.selected, this.open);
 
   @override
   void paint(Canvas canvas, Size size) {
     for (final (i, channel) in lanes.channels.indexed) {
       final slot = lanes.slot(i), column = lanes.column(i);
-      if (channel.selected) {
+      final selected = channel.key == this.selected;
+      if (selected) {
         canvas.drawRect(slot, Paint()..color = palette.keyFill);
       }
       canvas.drawRect(column, Paint()..color = palette.well);
@@ -221,7 +239,7 @@ class _LanePainter extends CustomPainter {
           size.height - AppDesign.spaceXs + 1,
         ),
         Paint()
-          ..color = channel.selected
+          ..color = selected
               ? palette.accent
               : mixerTapeColor(palette, channel),
       );
@@ -231,7 +249,7 @@ class _LanePainter extends CustomPainter {
           text: channel.number,
           style: AppDesign.type(
             AppDesign.tickLabel,
-            color: channel.selected ? palette.text : palette.mutedText,
+            color: selected ? palette.text : palette.mutedText,
           ),
         ),
         maxLines: 1,
@@ -254,7 +272,7 @@ class _LanePainter extends CustomPainter {
             properties: SemanticsProperties(
               button: true,
               enabled: open != null,
-              selected: channel.selected,
+              selected: channel.key == selected,
               label: 'Go to ${channel.number} ${channel.name}',
               textDirection: TextDirection.ltr,
               onTap: open == null ? null : () => open!(channel.channel!),
@@ -263,7 +281,11 @@ class _LanePainter extends CustomPainter {
       ];
 
   @override
-  bool shouldRepaint(_LanePainter old) => true;
+  bool shouldRepaint(_LanePainter old) =>
+      old.lanes != lanes ||
+      old.palette != palette ||
+      old.selected != selected ||
+      (old.open == null) != (open == null);
 }
 
 /// All levels at once. The mixer's meter values say when to paint.
@@ -325,5 +347,6 @@ class _LevelPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_LevelPainter old) => true;
+  bool shouldRepaint(_LevelPainter old) =>
+      old.lanes != lanes || old.palette != palette;
 }

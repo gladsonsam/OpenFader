@@ -34,7 +34,8 @@ class MixerEntry extends StatelessWidget {
   /// To the mixer as it is, to choose another time.
   final VoidCallback onSkip;
 
-  /// The layout is not edited yet, so it follows the choice made here.
+  /// The first run: the layout is not edited yet and follows the choice.
+  /// Otherwise there is only the way in to choose.
   final bool freshLayout;
   final bool Function(MonitorChoice) onMonitor;
   final VoidCallback onBack;
@@ -81,18 +82,19 @@ class MixerEntry extends StatelessWidget {
     final roles = [
       ConsoleNavigationTile(
         label: 'Front of house',
-        detail: 'Mix the room',
+        detail: freshLayout ? 'Mix the room' : 'Mix the room and monitors',
         leading: symbol(Icons.tune, palette.accent),
         outlined: true,
         onTap: onEngineer,
       ),
-      ConsoleNavigationTile(
-        label: 'Monitors',
-        detail: freshLayout ? 'Levels and mixes first' : 'Keeps your layout',
-        leading: symbol(Icons.speaker, palette.amber),
-        outlined: true,
-        onTap: onMonitors,
-      ),
+      if (freshLayout)
+        ConsoleNavigationTile(
+          label: 'Monitors',
+          detail: 'Levels and mixes first',
+          leading: symbol(Icons.speaker, palette.amber),
+          outlined: true,
+          onTap: onMonitors,
+        ),
       Builder(
         builder: (anchor) => Semantics(
           hint: reason ?? 'Choose your monitor mix',
@@ -161,7 +163,7 @@ class MixerEntry extends StatelessWidget {
                       children: [
                         for (final (label, action) in [
                           ('Back', onBack),
-                          ('Skip', onSkip),
+                          if (freshLayout) ('Skip', onSkip),
                         ])
                           Expanded(
                             child: ConsoleButton(
