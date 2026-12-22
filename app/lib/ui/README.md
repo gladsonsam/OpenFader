@@ -32,6 +32,13 @@ acyclic and avoid accidentally coupling primitives to the whole library.
   outcomes, Cancel returns null), `showConsoleTextInput` / `showConsoleNameDialog`
   (text, with optional inline `validate`), `showConsoleDialog` + `ConsoleDialog`
   for custom content; `consoleDialogActions` gives its Cancel + primary pair.
+- Messages: `showConsoleNotice` with a `ConsoleNotice`. Use its named forms
+  (`mixerNotFound`, `networkLost`, `connectionLost`, `refused`, `noAccess`,
+  `unavailable`, `unreadableFile`) for what can normally go wrong. It says what
+  happened in one short sentence, has at most one button with the next step,
+  and lies over the toolbar (`ConsoleNoticeSlot`), so nothing moves and no fader
+  is covered. A page without content uses `ConsoleStatus`. Show errors through
+  `plainError`, never as raw exception text.
 - Selection list: `showConsoleSelection` (pick one of several options, optional
   detail line and check on the selected one; Cancel returns null).
 - Tappable row that opens a page or action: `ConsoleNavigationTile` (label,

@@ -1,0 +1,63 @@
+/// A failure as one short sentence for the operator. Raw exception text and
+/// addresses inside it never reach the screen; sentences written by the app
+/// are kept.
+String plainError(Object? error, {String fallback = 'That did not work.'}) {
+  var text = switch (error) {
+    null => '',
+    final StateError error => error.message,
+    final String text => text,
+    _ => '$error',
+  }.trim();
+  text = text.replaceFirst(
+    RegExp(r'^(Exception|Bad state|StateError|Error): '),
+    '',
+  );
+  final low = text.toLowerCase();
+  bool has(List<String> words) => words.any(low.contains);
+  if (has(const ['network is unreachable', 'errno = 101', 'network is down'])) {
+    return 'This device is not on a network.';
+  }
+  if (has(const ['failed host lookup', 'no address found'])) {
+    return 'That address was not found on this network.';
+  }
+  if (has(const [
+    'connection refused',
+    'no route to host',
+    'host is down',
+    'errno = 111',
+    'errno = 113',
+  ])) {
+    return 'Nothing answered at that address.';
+  }
+  if (has(const ['timed out', 'timeoutexception', 'timeout'])) {
+    return 'There was no answer in time.';
+  }
+  if (has(const [
+    'connection reset',
+    'broken pipe',
+    'connection closed',
+    'websocket',
+    'socketexception',
+  ])) {
+    return 'The connection was lost.';
+  }
+  if (has(const ['permission denied', 'errno = 13'])) {
+    return 'This device did not allow it.';
+  }
+  if (has(const ['no space left', 'errno = 28'])) {
+    return 'There is no storage space left.';
+  }
+  if (has(const ['formatexception', 'filesystemexception', 'pathnotfound'])) {
+    return 'The file could not be read.';
+  }
+  return _readable(text) ? text : fallback;
+}
+
+/// Sentences of the app start like one and hold no code.
+bool _readable(String text) =>
+    text.isNotEmpty &&
+    text.length <= 160 &&
+    RegExp('^[A-Z0-9"“]').hasMatch(text) &&
+    !RegExp(
+      r'[{}<>]|::|\w+(Exception|Error)\b|\berrno\b|\bnull\b|\b\w+_\w+\b|\n',
+    ).hasMatch(text);
