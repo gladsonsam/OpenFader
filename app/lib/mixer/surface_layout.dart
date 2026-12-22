@@ -234,3 +234,31 @@ class SavedSurface {
   @override
   int get hashCode => name.hashCode;
 }
+
+/// The rows of the strips under a name, to use on any page or type of strip.
+class SavedStrips {
+  final String name;
+
+  /// Never empty.
+  final Map<StripKind, StripLayout> strips;
+  const SavedStrips(this.name, this.strips);
+
+  /// A type it was not saved for looks like the first one that was.
+  StripLayout layout(StripKind kind) => strips[kind] ?? strips.values.first;
+
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'strips': stripsToJson(strips),
+  };
+
+  static List<SavedStrips> decodeAll(Object? data) {
+    final saved = <SavedStrips>[];
+    if (data is! List) return saved;
+    for (final item in data.whereType<Map>()) {
+      final name = item['name'], strips = stripsFromJson(item['strips']);
+      if (name is! String || name.trim().isEmpty || strips.isEmpty) continue;
+      saved.add(SavedStrips(name, strips));
+    }
+    return saved;
+  }
+}

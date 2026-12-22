@@ -258,10 +258,11 @@ class LayoutEdit {
   /// Whether the chosen types do not all look the same now.
   bool get mixed => _kinds.any((kind) => _mixer.stripLayout(kind) != layout);
 
-  void strips(StripLayout Function(StripLayout) change) {
-    final changed = {
-      for (final kind in _kinds) kind: change(_mixer.stripLayout(kind)),
-    };
+  void strips(StripLayout Function(StripLayout) change) =>
+      _stripsOf((kind) => change(_mixer.stripLayout(kind)));
+
+  void _stripsOf(StripLayout Function(StripKind) change) {
+    final changed = {for (final kind in _kinds) kind: change(kind)};
     final page = this.page;
     if (pageOnly) {
       _putPage(page.copyWith(strips: {...page.strips, ...changed}));
@@ -275,6 +276,28 @@ class LayoutEdit {
       from: _setup.copyWith(strips: {..._setup.strips, ...changed}),
     );
   }
+
+  List<SavedStrips> get savedStrips => _setup.looksFor(_mixer.mixerScope);
+
+  /// Saves the rows of the chosen types, over [replaced] if there is one.
+  void saveStrips(String name, {SavedStrips? replaced}) {
+    final next = SavedStrips(name, {
+      for (final kind in _kinds) kind: _mixer.stripLayout(kind),
+    });
+    _apply(
+      _setup.withLooks(_mixer.mixerScope, [
+        for (final saved in savedStrips)
+          if (identical(saved, replaced)) next else saved,
+        if (replaced == null) next,
+      ]),
+    );
+  }
+
+  void useStrips(SavedStrips saved) => _stripsOf((kind) => saved.layout(kind));
+
+  void deleteStrips(SavedStrips saved) => _apply(
+    _setup.withLooks(_mixer.mixerScope, [...savedStrips]..remove(saved)),
+  );
 
   /// Show the send to a mix, or not. Without any left, the row goes.
   void toggleSend(String key) {
@@ -697,9 +720,7 @@ class LayoutEdit {
         page.width == 0
             ? _mixer.surface
             : _mixer.surface.copyWith(width: page.width),
-        {
-          for (final kind in StripKind.values) kind: _mixer.stripLayout(kind),
-        },
+        {for (final kind in StripKind.values) kind: _mixer.stripLayout(kind)},
       ),
     ]),
   );
