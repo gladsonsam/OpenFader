@@ -99,6 +99,9 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
     fn send_destination(&self, slot: u16) -> Option<SendDestination> {
         send_destinations::legacy_send_destination(slot, 8, 4)
     }
+    fn param_recall_group(&self, param: &str) -> Option<&'static str> {
+        send_destinations::legacy_recall_group(param, 8, 4)
+    }
 
     // ---- Groups ----
     fn group_assign_caps(&self) -> (bool, bool) {
@@ -138,6 +141,11 @@ impl_dyn_driver!(openfader_proto_dl32s::Dl32sDriver {
     }
     fn routing_control(&self, target: &str) -> &str {
         match target { "a" => "source_a", "b" => "source_b", _ => "source" }
+    }
+    fn output_destination_ids(&self) -> Vec<String> {
+        // Every output exists on every model this driver serves.
+        static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        IDS.get_or_init(|| crate::drivers::routing::output_ids(DynDriver::routing_planes(self))).clone()
     }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         let mut planes = routing::input_planes(self);

@@ -447,7 +447,9 @@ class _MixerPageState extends State<MixerPage> {
                 stripWidth,
                 MixerStripMetrics.editStripMinWidth,
               );
-              Widget strip(MixerChannel ch) => MixerStrip(
+              Widget strip(MixerChannel ch) => ch.unavailable != null
+                  ? UnavailableStrip(key: ValueKey(ch.key), channel: ch)
+                  : MixerStrip(
                 key: ValueKey(ch.key),
                 channel: ch,
                 controller: controller,
@@ -753,8 +755,7 @@ class _MixerPageState extends State<MixerPage> {
                                 layout: arrangement,
                               )
                             : !widget.personalMix &&
-                                pageChannels.isEmpty &&
-                                pinned.isEmpty &&
+                                controller.store.engine.strips.isEmpty &&
                                 !editing
                             ? emptyState()
                             : Row(
@@ -793,6 +794,12 @@ class _MixerPageState extends State<MixerPage> {
                                                   controller.faderTouchActive,
                                               builder: (context, held, _) =>
                                                   ListView.builder(
+                                                    // Keeps its place while the
+                                                    // mixer reconnects.
+                                                    key: PageStorageKey((
+                                                      'mixer-strips',
+                                                      widget.personalMix,
+                                                    )),
                                                     physics: held
                                                         ? const NeverScrollableScrollPhysics()
                                                         : null,

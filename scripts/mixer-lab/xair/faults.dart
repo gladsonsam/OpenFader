@@ -49,6 +49,13 @@ class FaultProxy {
     await done;
   }
 
+  /// What the engine sent under the watched prefix since the last call.
+  Future<List<List<Object?>>> seen() async {
+    final reply = _replies.stream.first.timeout(const Duration(seconds: 10));
+    _process.stdin.writeln(jsonEncode({'seen': true}));
+    return [for (final row in jsonDecode(await reply) as List) row as List];
+  }
+
   Future<void> clear() => set({
     'drop': 0,
     'duplicate': 0,
@@ -58,6 +65,7 @@ class FaultProxy {
     'target': '127.0.0.1:10024',
     'model': null,
     'firmware': null,
+    'watch': null,
   });
 
   Future<void> stop() async {

@@ -182,7 +182,10 @@ impl Client<'_> {
                 Ok(StripId(e.resolve_strip(0, Some(key))?))
             })
             .collect::<Result<Vec<_>>>()?;
-        let limit = e.policy_of(self.writer).max_fader;
+        let limit = e
+            .policy_of(self.writer)
+            .max_fader
+            .context("This mixer has no known level scale")?;
         openfader_core::validate_fader(limit)?;
         let mut max_tick = (limit * f32::from(profile.intervals)).round() as u16;
         if f32::from(max_tick) / f32::from(profile.intervals) > limit {

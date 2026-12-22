@@ -198,6 +198,8 @@ async fn caps_and_params_snapshot() {
     a.send(Cmd::Hello {
         binary_meters: None,
         taps: None,
+        meter_batches: None,
+        strip_params: None,
     })
     .await
     .unwrap();
@@ -215,6 +217,8 @@ async fn caps_and_params_snapshot() {
     a.send(Cmd::Hello {
         binary_meters: None,
         taps: None,
+        meter_batches: None,
+        strip_params: None,
     })
     .await
     .unwrap();

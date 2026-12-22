@@ -236,7 +236,6 @@ impl Engine {
                         for bus in &monitor.members {
                             locks.check(self, writer, resolve(bus)?, bus)?;
                         }
-                        policy.allow_fader(strip, driver.send_level_position(monitor.send_db)?)?;
                     }
                     let dropped = self.param_dropped.read().unwrap();
                     ensure!(
@@ -271,11 +270,9 @@ impl Engine {
                     delta.is_finite()
                         && *delta != 0.0
                         && (preview.trim_db + delta).is_finite()
-                        && levels.iter().all(|db| {
-                            driver
-                                .send_level_position(db - delta)
-                                .is_ok_and(|level| policy.allow_fader(strip, level).is_ok())
-                        })
+                        && levels
+                            .iter()
+                            .all(|db| driver.send_level_position(db - delta).is_ok())
                 });
                 ensure!(!preview.deltas_db.is_empty(), "No permitted monitor step");
                 let mut bytes = [0u8; 16];
@@ -331,10 +328,6 @@ impl Engine {
             self.gain_fields(&req, strip, &preview)?;
             let check = || -> Result<()> {
                 access(&locks, Some(&preview))?;
-                for monitor in preview.monitors() {
-                    policy
-                        .allow_fader(strip, driver.send_level_position(monitor.send_db - delta)?)?;
-                }
                 ensure!(
                     self.gain_reviews
                         .0

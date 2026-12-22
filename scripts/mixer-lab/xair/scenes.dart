@@ -18,6 +18,7 @@ const _shared = <String, (Object, Object)>{
   '/ch/01/gate/thr': (0.6, 0.2),
   '/ch/01/dyn/ratio': (5, 2),
   '/ch/01/mix/01/level': (0.5, 0.0),
+  '/ch/01/mix/07/level': (0.5, 0.25),
   '/headamp/01/gain': (0.5, 0.25),
   '/ch/16/mix/fader': (0.5, 0.0),
   '/rtn/1/mix/fader': (0.6, 0.1),
@@ -37,6 +38,7 @@ const _connectors = <String, (Object, Object)>{
   '/routing/p16/01/src': (27, 0),
   '/routing/usb/01/src': (28, 0),
   '/rtn/1/config/rtnsrc': (4, 0),
+  '/config/solo/source': (5, 1),
   '/ch/02/preamp/rtnsw': (1, 0),
   '/headamp/09/gain': (0.5, 0.25),
 };
@@ -227,6 +229,23 @@ extension XairScenes on XairProbe {
       });
     });
 
+    await check('Recall bus sends only, then FX sends only', () async {
+      final expected = await _put(table, false);
+      for (final (group, path) in const [
+        ('sends_bus', '/ch/01/mix/01/level'),
+        ('sends_fx', '/ch/01/mix/07/level'),
+      ]) {
+        await _apply(
+          _scoped(1, {
+            'groups': [group],
+            'globals': <String>[],
+          }),
+        );
+        expected[path] = saved[path]!;
+        await _holds(expected);
+      }
+    });
+
     await check(
       'Outdated and impossible scene requests are rejected',
       () async {
@@ -300,6 +319,8 @@ extension XairScenes on XairProbe {
           _ => from.usbInterface,
         };
         for (final path in _connectors.keys) {
+          // Smaller mixers save a monitor source too, just not this one.
+          if (path == '/config/solo/source' && !from.usbInterface) continue;
           if (!_has(path) || !had(path)) await settles(path, before[path]!);
         }
         final skipped = (result['skipped'] as List? ?? const []).cast<String>();
@@ -310,6 +331,7 @@ extension XairScenes on XairProbe {
           if (from.usbInterface && !console.usbInterface) ...[
             'USB send 1-18',
             'USB return sources',
+            'Monitor source',
             'Source of channel 2',
           ],
           if (from.micPreamps > console.micPreamps)

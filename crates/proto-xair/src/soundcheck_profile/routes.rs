@@ -1,6 +1,6 @@
 //! Guarded reads and writes of the selectors a soundcheck changes, and the
 //! capture layout they produce.
-use crate::{addrs::INPUT_CHANNELS, XAirDriver};
+use crate::{addrs::INPUT_CHANNELS, return_routing::ReturnRoute, XAirDriver};
 use openfader_core::{soundcheck_selectors, MixerDriver, ParamValue, StripId};
 use serde_json::Value;
 
@@ -195,18 +195,34 @@ impl XAirDriver {
                 _ => anyhow::bail!("Unknown aux selector"),
             };
             check(&[AUX])?;
-            let route = self.soundcheck_aux_route().await?;
+            let review = self.return_review(AUX).await?;
+            let mut values = [review.route.usb_pair, review.route.bank];
             anyhow::ensure!(
-                (state.is_null() || state["aux"] == serde_json::json!(route))
-                    && route[index] == expected,
+                (state.is_null() || state["aux"] == serde_json::json!(values))
+                    && i32::from(values[index]) == expected,
                 "Aux routing conflict"
             );
-            let actual = self
-                .soundcheck_aux_write(route, index, desired, check)
+            values[index] = u8::try_from(desired)?;
+            let route = ReturnRoute {
+                usb_pair: values[0],
+                bank: values[1],
+            };
+            self.set_return_route_guarded(AUX, review, route, check)
                 .await?;
             let mut next = state.clone();
             if !next.is_null() {
-                next["aux"] = serde_json::json!(actual);
+                next["aux"] = serde_json::json!(values);
+                // Count only this confirmed step. A change made elsewhere
+                // keeps the plan out of date, even after it is reversed.
+                let row = &mut next["returns"][AUX.0.to_string()];
+                let revision = row["revision"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow::anyhow!("Missing aux return"))?;
+                *row = serde_json::json!({
+                    "usb_pair": route.usb_pair,
+                    "bank": route.bank,
+                    "revision": revision + u64::from(route != review.route),
+                });
             }
             return Ok(next);
         }

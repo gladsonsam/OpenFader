@@ -27,6 +27,7 @@ abstract interface class _AppStoreStripsContract {
   bool? _nativeInputReady(int ch, String field);
   bool _writeNativeInput(int ch, String field, Object value);
   void _syncSendParamNotes();
+  void _noteEq(int ch, String field);
 }
 
 class _MixSend {
@@ -86,6 +87,38 @@ mixin _AppStoreStrips on _AppStoreContext {
   final Map<int, _StripPanMotion> _panMotions = {};
   final Map<int, ValueNotifier<bool>> _soloNotes = {};
   final Map<int, ValueNotifier<int>> _controlReadyNotes = {};
+
+  // Counts the EQ band edits of a strip, for the parts that draw its curve.
+  // Band 0 is the high-pass filter.
+  final Map<int, ValueNotifier<int>> _eqNotes = {};
+  final Map<(int, int), int> _eqRevisions = {};
+  @override
+  ValueListenable<int> eqChangesOf(int ch) =>
+      _eqNotes.putIfAbsent(ch, () => ValueNotifier(0));
+  @override
+  int eqBandRevision(int band) => _eqRevisions[(_channel, band)] ?? 0;
+  @override
+  void _noteEq(int ch, String field) {
+    final band = field.startsWith('eq')
+        ? int.parse(field.substring(2, field.indexOf('_')))
+        : 0;
+    final key = engine.outputRelationships.isEmpty
+        ? null
+        : engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
+    final peers =
+        key == null ? null : _outputRelationship(key)?.members;
+    // An edit of the open strip also depends on its linked partner's values.
+    for (final target in {
+      ch,
+      _channel,
+      if (peers != null)
+        for (final strip in engine.strips)
+          if (peers.contains(strip.key)) strip.ch,
+    }) {
+      _eqRevisions.update((target, band), (n) => n + 1, ifAbsent: () => 1);
+      _eqNotes[target]?.value++;
+    }
+  }
 
   // Persist the opt-in against this mixer. If a supported desk loses its
   // catalogue, stay blocked until the operator explicitly leaves this mode.
@@ -163,6 +196,15 @@ mixin _AppStoreStrips on _AppStoreContext {
                 engine.capsReady &&
                 (engine.supportedParams.contains(field) || field == 'solo') &&
                 engine.valueKnown(ch, field)));
+  }
+
+  /// Whether the mix on the faders has its own mute. Some mixers have only a
+  /// level for each send.
+  bool surfaceMuteOffered(int ch) {
+    if (!sendsOnFaders) return true;
+    final level = _mixerSendLevel(ch);
+    return level == null ||
+        engine.supportedParams.contains(level.replaceFirst('_level', '_on'));
   }
 
   int _controlReady(int ch) => ch < 0
@@ -901,10 +943,13 @@ mixin _AppStoreStrips on _AppStoreContext {
   // MixerStore
   // ------------------------------------------------------------------
   @override
-  List<Strip> get assignmentStrips => List.unmodifiable(engine.strips);
+  List<Strip> get assignmentStrips => List.unmodifiable(
+    engine.strips.where((s) => engine.hasConnector(s.ch)),
+  );
 
   @override
   bool isMixerStripVisible(Strip strip) {
+    if (!engine.hasConnector(strip.ch)) return false;
     // A stale saved layer or legacy state snapshot cannot extend the current
     // provider's declared geometry. Never derive channel existence from an
     // unhydrated control value (or a permission/lock readiness bit).
@@ -968,7 +1013,12 @@ mixin _AppStoreStrips on _AppStoreContext {
     }
     final built = List<Strip>.unmodifiable(
       visible
-          .where(isMixerStripVisible)
+          // A view the user saved keeps a channel this model has no input for.
+          .where(
+            (s) =>
+                isMixerStripVisible(s) ||
+                _bank.startsWith('custom:') && !engine.hasConnector(s.ch),
+          )
           .map(
             (s) => Strip(
               ch: s.ch,
@@ -1047,7 +1097,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   String get emptyBankMessage {
     final leaf = _selectedViewLeaf;
     if (_bank.startsWith('custom:')) return 'No channels in this view.';
-    if (leaf == null) return 'Waiting for channels…';
+    if (leaf == null) {
+      return sendsOnFaders && engine.strips.isNotEmpty
+          ? 'No sends to $masterName here'
+          : 'Waiting for channels…';
+    }
     final label = _viewLabel(leaf);
     if (!_viewMembershipReady(leaf)) return 'Waiting for $label membership…';
     final scopes = engine.parameterMetadata[leaf]?['scopes'];
@@ -1062,13 +1116,17 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (cached != null) return cached;
     final Map<String, (int, int)> built = {
       for (final f in engine.topology)
-        for (var offset = 0; offset < (f['count'] as num).toInt(); offset += 16)
+        for (
+          var offset = 0;
+          offset < EngineState.connectedCount(f);
+          offset += 16
+        )
           f['key'] == 'ch'
               ? 'ch${offset ~/ 16 + 1}'
               : "${f['key']}:${(f['first'] as num).toInt() + offset}": (
             (f['first'] as num).toInt() + offset,
             (f['first'] as num).toInt() +
-                math.min(offset + 16, (f['count'] as num).toInt()),
+                math.min(offset + 16, EngineState.connectedCount(f)),
           ),
     };
     _bankRangesCache = built;
@@ -1291,9 +1349,14 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   double? _sendParamValue(int ch, String field) {
-    final context = _paramOutputContext(ch, field);
-    if (context == null) return null;
-    final canonical = _canonicalSendField(field, context);
+    // An input or return has no output to resolve for its own controls. A send
+    // always has one, so a send without it stays unknown.
+    String? canonical = field;
+    if (field.startsWith('send') || _paramOutputTarget(ch, field) != null) {
+      final context = _paramOutputContext(ch, field);
+      if (context == null) return null;
+      canonical = _canonicalSendField(field, context);
+    }
     if (canonical == null) return null;
     final value = ps.optimisticValue(_maps, ch, canonical);
     return value is num ? value.toDouble() : null;
@@ -1584,11 +1647,22 @@ mixin _AppStoreStrips on _AppStoreContext {
       ? 'muted'
       : 'open';
 
+  /// "Bus 1-6" names the family and its range. Null without bus strips.
+  String? get _busFamilyLabel {
+    final label = engine.topology
+        .where((family) => family['kind'] == 'bus')
+        .firstOrNull?['label'];
+    if (label is! String) return null;
+    final word = label.replaceFirst(RegExp(r'\s*\d.*$'), '').trim();
+    return word.isEmpty ? null : word;
+  }
+
   @override
   List<MixerBusRow> get busRows {
     final cached = _busRowsCache;
     if (cached != null) return cached;
     final mainTarget = _primaryMainTarget;
+    final busLabel = _busFamilyLabel;
     final built = List<MixerBusRow>.unmodifiable([
       if (mainTarget.isNotEmpty)
         MixerBusRow(
@@ -1613,6 +1687,7 @@ mixin _AppStoreStrips on _AppStoreContext {
               () => ValueNotifier(double.nan),
             ),
             role: MixerBusRole.aux,
+            roleLabel: busLabel,
           ),
       ..._stripMixRows,
       if (engine.capsReady)

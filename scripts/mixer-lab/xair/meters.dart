@@ -63,7 +63,7 @@ class MeterFeed {
   }
 
   static Future<MeterFeed> open(Uri uri) async {
-    final feed = MeterFeed._(await WebSocket.connect('$uri'));
+    final feed = MeterFeed._(await openEngine(uri));
     feed.socket.add(Cmds.hello(false, true));
     return feed;
   }
@@ -195,7 +195,7 @@ extension XairMeters on XairProbe {
       for (var i = 0; i < 18; i++) 'physical/usb/${_pad(i + 1)}': (5, [24 + i]),
     'physical/phones': (5, [42, 43]),
     for (var i = 0; i < console.inputs; i++)
-      'input/mic/${_pad(i + 1)}': (2, [i]),
+      'input/${i < console.micPreamps ? 'mic' : 'line'}/${_pad(i + 1)}': (2, [i]),
     for (var i = 0; i < 2; i++)
       'input/${console.usbInterface ? 'aux' : 'usb'}/${_pad(i + 1)}': (
         2,

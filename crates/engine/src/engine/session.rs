@@ -205,7 +205,7 @@ impl Engine {
             let changed = previous != driver || prior.as_ref().is_some_and(|old| old != &scope);
             *prior = Some(scope);
             drop(prior);
-            *self.active.write().unwrap() = driver.to_string();
+            self.activate_driver(driver);
             // Fail closed if this intent is cancelled during identity reads.
             // Never bind a newly selected socket to the previous desk's link.
             *self.link.write().unwrap() = if drv.is_hardware() {

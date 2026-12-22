@@ -186,7 +186,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       names: () => {
         for (final family in widget.store.engine.topology)
           if (family['kind'] == 'in')
-            for (var i = 0; i < (family['count'] as num).toInt(); i++)
+            for (var i = 0; i < EngineState.connectedCount(family); i++)
               (family['first'] as num).toInt() + i:
                   widget.store.assignmentStrips
                       .where(
@@ -1429,7 +1429,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           final screen =
               MediaQuery.sizeOf(context).width -
               MediaQuery.paddingOf(context).horizontal;
-          final railWidth = MixerGeometry.railWidth(screen);
+          final railWidth = MixerGeometry.mixerRailWidth(screen);
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [

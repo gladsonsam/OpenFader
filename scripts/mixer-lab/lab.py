@@ -9,6 +9,7 @@ import functools
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import signal
 import socket
@@ -19,6 +20,7 @@ import urllib.request
 
 sys.dont_write_bytecode = True
 from probes import SCENARIOS, stages
+import virtual_audio
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent.parent
@@ -114,12 +116,15 @@ def build_host(**kwargs):
     CACHE.mkdir(parents=True, exist_ok=True)
     with (CACHE / 'build.lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        call(['cargo', 'build', '--locked', '-p', 'openfader-serve'], cwd=ROOT, **kwargs)
-        target = host_binary()
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staged = target.with_name(f'{target.name}.{os.getpid()}')
-        shutil.copy2(cargo_host(), staged)
-        staged.replace(target)
+        call(['cargo', 'build', '--locked', '-p', 'openfader-serve', '-p', 'openfader-audio', '--bins'],
+             cwd=ROOT, **kwargs)
+        # The host starts the audio helper beside its own executable.
+        for name in ('openfader-serve', 'openfader-capture-helper'):
+            target = host_binary().with_name(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staged = target.with_name(f'{name}.{os.getpid()}')
+            shutil.copy2(cargo_host().with_name(name), staged)
+            staged.replace(target)
 
 
 def fingerprint(path):
@@ -210,8 +215,19 @@ def http_ready(port):
         return False
 
 
+def host_audio(model, directory, scenario):
+    """Host settings for the model's USB interface and for client access, where a check uses them."""
+    if not simulated(model) or scenario not in (None, 'routing', 'sends') or sys.platform != 'linux':
+        return {}
+    directory = directory.resolve()
+    config = directory / 'asound.conf'
+    virtual_audio.write_config(config, f'{MATRIX["fixtures"][model]["expected_model"]} lab interface')
+    return {'ALSA_CONFIG_PATH': str(config), 'OPENFADER_DATA_DIR': str(directory / 'recorder'),
+            'OPENFADER_RECORDER_TOKEN': secrets.token_hex(32)}
+
+
 @contextlib.contextmanager
-def environment(model, directory, with_host=True):
+def environment(model, directory, with_host=True, audio=None):
     check_ports(model)
     command, env, ready = emulator_command(model)
     with contextlib.ExitStack() as stack:
@@ -230,7 +246,7 @@ def environment(model, directory, with_host=True):
         if simulated(model):
             # X Air models of one run share a scene library, to recall across models.
             host_command += ['--data-dir', directory.parent / 'library']
-        host = stack.enter_context(process(host_command, hostlog))
+        host = stack.enter_context(process(host_command, hostlog, audio))
         wait_ready(host, lambda: http_ready(port), 'OpenFader host')
         yield emulator, port
         if emulator.poll() is not None or host.poll() is not None:
@@ -310,7 +326,8 @@ def run(models, output, quick=False, scenario=None):
             build_host(stdout=build_log, stderr=subprocess.STDOUT)
         active = [m for m in models if MATRIX['fixtures'][m]['status'] == 'runnable']
         preflight(active)
-        report['executables'] = {'openfader': fingerprint(host_binary())}
+        report['executables'] = {'openfader': fingerprint(host_binary()),
+                                 'audio_helper': fingerprint(host_binary().with_name('openfader-capture-helper'))}
         if any(not simulated(m) for m in active):
             report['executables']['emulator'] = fingerprint(TARGET / 'debug/openfader-sidecar-lab')
             report['adapter_lock_sha256'] = hashlib.sha256((ADAPTER / 'Cargo.lock').read_bytes()).hexdigest()
@@ -326,7 +343,8 @@ def run(models, output, quick=False, scenario=None):
             directory.mkdir()
             emulator = None
             try:
-                with environment(model, directory) as (emulator, port):
+                audio = host_audio(model, directory, scenario)
+                with environment(model, directory, audio=audio) as (emulator, port):
                     result['status'] = 'pass'
                     result['stages'] = []
                     with (directory / 'verification.log').open('w') as log:
@@ -339,7 +357,7 @@ def run(models, output, quick=False, scenario=None):
                             probe = call([dart(), script, '--ws', f'ws://127.0.0.1:{port}/ws',
                                           '--report', directory / f'{name}.json', *extra],
                                          stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False,
-                                         env={**os.environ, 'OPENFADER_LAB_EMULATOR': second})
+                                         env={**os.environ, **audio, 'OPENFADER_LAB_EMULATOR': second})
                             stage.update(exit_code=probe.returncode,
                                          status={0: 'pass', 2: 'blocked'}.get(probe.returncode, 'fail'))
                             if probe.returncode == 2:

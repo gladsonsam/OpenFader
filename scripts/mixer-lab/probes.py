@@ -3,7 +3,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCENARIOS = {
-    'xair': ('processing', 'sends', 'groups', 'fx', 'routing', 'scenes', 'recall', 'recorder', 'meters', 'lifecycle'),
+    'xair': ('processing', 'sends', 'groups', 'fx', 'routing', 'scenes', 'recall', 'recorder', 'meters', 'lifecycle', 'setup'),
     'x32': ('processing', 'fx', 'routing', 'reconnect', 'native', 'console', 'input-processors'),
     'wing': ('processing', 'fx', 'source', 'sends', 'lifecycle', 'processors', 'console'),
 }

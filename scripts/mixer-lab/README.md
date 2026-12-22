@@ -18,6 +18,11 @@ Requires Python 3.10+, Git, stable Rust, OpenFader's native build dependencies a
 Dart from the pinned Flutter SDK. Set `DART=/path/to/flutter/bin/dart` if needed.
 No display, audio interface, JUCE or Sidecar GUI is required.
 
+On Linux, the X Air `routing` scenario gives the engine a virtual 18-channel
+interface to check soundcheck routing. It is an ALSA configuration file used only
+by that run. It needs no root access, kernel module or change to the system audio
+setup, and it carries silence.
+
 ```sh
 python3 scripts/mixer-lab/lab.py setup
 python3 scripts/mixer-lab/lab.py matrix
@@ -44,8 +49,8 @@ python3 scripts/mixer-lab/lab.py run all
 [xair-simulator](https://github.com/placidorevilla/xair-simulator). It was measured on
 an XR18 with firmware 1.26; its other five models are derived from product
 specifications, so a pass there checks our model handling, not that hardware.
-Scenarios are `processing`, `sends`, `groups`, `fx`, `routing`, `scenes`, `meters`
-and `lifecycle`. `setup xairsim` fetches only this simulator.
+Scenarios are `processing`, `sends`, `groups`, `fx`, `routing`, `scenes`, `meters`,
+`setup` and `lifecycle`. `setup xairsim` fetches only this simulator.
 
 With no models, `run` selects runnable fixtures; `all` also includes blocked
 fixtures. Exit codes: 0 passed, 1 failed, 2 explicit coverage blockers. `--quick`

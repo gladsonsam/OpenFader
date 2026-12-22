@@ -1,4 +1,4 @@
-//! Shared XR18 Automix controls. Firmware 1.20 exposes two ordered X/Y
+//! Shared Automix controls. XR18 firmware 1.20 exposes two ordered X/Y
 //! pairs. A direct leaf write must leave all three other switches intact.
 use super::*;
 use openfader_core::destinations::{DestinationChoice, DestinationControl, DestinationValue};

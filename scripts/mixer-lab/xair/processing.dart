@@ -1069,5 +1069,125 @@ extension XairProcessing on XairProbe {
       final threshold = to.firstWhere((l) => l.field == 'gate_thr');
       await settles(threshold.path, threshold.wire(threshold.steps ~/ 4));
     });
+
+    await check('Recall output processors as a preset does', () async {
+      final listed = {
+        for (final t
+            in (caps!['guarded_processor_targets'] as List).cast<Map>())
+          t['processor']: (t['strip_keys'] as List).cast<String>(),
+      };
+      for (final processor in ['eq', 'compressor']) {
+        for (final (family, n) in [('bus', 1), ('bus', 6), ('main', 1)]) {
+          require(
+            listed[processor]!.contains(stripKey(family, n)),
+            '$processor presets are not offered on $family $n',
+          );
+        }
+      }
+      require(
+        !listed['gate']!.any((key) => key.startsWith('bus')) &&
+            !listed['channel_processing']!.any((key) => key.startsWith('bus')),
+        'A bus offers a processor it does not have',
+      );
+      List<Leaf> block(String root, String processor) => processor == 'eq'
+          ? _eq(root, 6)
+          : _compressor(root, key: root != '/lr');
+      for (final (processor, fromStrip, fromRoot, toStrip, toKey, toRoot) in [
+        ('eq', buses[0], '/bus/1', buses[1], stripKey('bus', 6), '/bus/6'),
+        (
+          'compressor',
+          buses[0],
+          '/bus/1',
+          buses[1],
+          stripKey('bus', 6),
+          '/bus/6',
+        ),
+        ('eq', buses[1], '/bus/6', main, stripKey('main', 1), '/lr'),
+        ('compressor', buses[1], '/bus/6', main, stripKey('main', 1), '/lr'),
+      ]) {
+        int at(Leaf l) => l.steps == 2 ? 1 : l.steps ~/ 3;
+        await native.write('$fromRoot/eq/mode', 0);
+        await native.write('$toRoot/eq/mode', 0);
+        await _command(fromStrip, block(fromRoot, processor), at);
+        final source = await _processor(
+          fromStrip,
+          fromStrip == buses[0] ? stripKey('bus', 1) : stripKey('bus', 6),
+          processor,
+        );
+        require(source['snapshot'] is Map, 'Capture: ${source['message']}');
+        final first = await _processor(toStrip, toKey, processor);
+        require(first['snapshot'] is Map, 'Target: ${first['message']}');
+        final stale = first['snapshot'] as Map;
+        var guard = stale;
+        // A preset leaves the switches of its target alone.
+        bool switched(Leaf l) => l.field.endsWith('_on');
+        final all = block(toRoot, processor);
+        final to = [...all.where((l) => !switched(l))];
+        final switches = {
+          for (final leaf in all.where(switched))
+            leaf.path: await native.read(leaf.path),
+        };
+        for (final leaf in to) {
+          await remember(leaf.path);
+          final value = _processorRow(
+            source['snapshot'] as Map,
+            leaf.field,
+          )['value'];
+          if (_processorRow(guard, leaf.field)['value'] == value) continue;
+          final step = await _processor(
+            toStrip,
+            toKey,
+            processor,
+            field: leaf.field,
+            value: value,
+            guard: guard,
+          );
+          require(step['snapshot'] is Map, '${leaf.field}: ${step['message']}');
+          guard = step['snapshot'] as Map;
+        }
+        require(!identical(guard, stale), 'The recall changed nothing');
+        for (final leaf in to) {
+          await settles(leaf.path, leaf.wire(at(leaf)));
+        }
+        for (final e in switches.entries) {
+          await settles(e.key, e.value);
+        }
+        final on = await _processor(
+          toStrip,
+          toKey,
+          processor,
+          field: switches.keys.first.endsWith('/eq/on') ? 'eq_on' : 'comp_on',
+          value: switches.values.first == 0,
+          guard: guard,
+        );
+        require(on['snapshot'] == null, 'A recall changed the switch');
+        final field = processor == 'eq' ? 'eq1_gain' : 'comp_thr';
+        final late = await _processor(
+          toStrip,
+          toKey,
+          processor,
+          field: field,
+          value: -3.0,
+          guard: stale,
+        );
+        require(late['snapshot'] == null, 'A stale recall was accepted');
+        final leaf = to.firstWhere((l) => l.field == field);
+        await settles(leaf.path, leaf.wire(at(leaf)));
+      }
+      // A graphic EQ and a linked pair need their own operation.
+      const mode = '/bus/1/eq/mode', link = '/config/buslink/1-2';
+      for (final (path, on, processor) in [
+        (mode, 1, 'eq'),
+        (link, 1, 'compressor'),
+      ]) {
+        await remember(path);
+        await native.write(path, on);
+        await settles(path, on);
+        final reply = await _processor(buses[0], stripKey('bus', 1), processor);
+        require(reply['snapshot'] == null, '$path = $on: captured $processor');
+        await native.write(path, 0);
+        await settles(path, 0);
+      }
+    });
   }
 }

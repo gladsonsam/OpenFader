@@ -3,7 +3,9 @@
 
 Read one JSON object per line on stdin and answer "ok". Keys that are missing keep
 their value: drop, duplicate (0 to 1), delay, jitter (seconds; jitter reorders),
-silent (true or false), target ("host:port"), model, firmware (text in identity replies).
+silent (true or false), target ("host:port"), model, firmware (text in identity replies),
+watch (address prefix). {"seen": true} answers with the packets sent to the mixer under
+the watched prefix, as [address, first argument], and forgets them.
 """
 import argparse
 import asyncio
@@ -42,10 +44,26 @@ def rename(data, model, firmware):
     return b''.join(map(padded, texts))
 
 
+def message(data):
+    """Address and first argument of a packet. Enough for single settings."""
+    end = data.index(b'\0')
+    at = (end // 4 + 1) * 4
+    tags_end = data.find(b'\0', at)
+    tags = data[at:tags_end].decode()
+    at = (tags_end // 4 + 1) * 4
+    value = None
+    if tags.startswith(',s'):
+        value = data[at:data.index(b'\0', at)].decode()
+    elif tags.startswith(',i'):
+        value = int.from_bytes(data[at:at + 4], 'big', signed=True)
+    return [data[:end].decode(), value]
+
+
 class Proxy:
     def __init__(self, target, seed):
         self.faults = {'drop': 0.0, 'duplicate': 0.0, 'delay': 0.0, 'jitter': 0.0, 'silent': False,
-                       'target': target, 'model': None, 'firmware': None}
+                       'target': target, 'model': None, 'firmware': None, 'watch': None}
+        self.seen = []
         self.random = random.Random(seed)
         self.listener = None
         self.upstream = {}
@@ -62,6 +80,9 @@ class Proxy:
                 send(data)
 
     async def forward(self, data, client):
+        watch = self.faults['watch']
+        if watch is not None and data.startswith(watch.encode()):
+            self.seen.append(message(data))
         if client not in self.upstream:
             # One socket per client: the mixer tells clients apart by port.
             ready = asyncio.get_running_loop().create_future()
@@ -109,6 +130,10 @@ async def main():
     print('ready', flush=True)
     while line := await loop.run_in_executor(None, sys.stdin.readline):
         change = json.loads(line)
+        if change.pop('seen', False):
+            print(json.dumps(proxy.seen), flush=True)
+            proxy.seen = []
+            continue
         if unknown := set(change) - set(proxy.faults):
             raise ValueError(f'Unknown settings: {sorted(unknown)}')
         if 'target' in change:

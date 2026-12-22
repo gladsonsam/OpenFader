@@ -1,7 +1,7 @@
 //! Input command arms.
 
 use super::*;
-use openfader_core::access::{parameter_level, send_field};
+use openfader_core::access::{fader_level, send_field};
 
 /// Send leaves that resolve through a provider send destination.
 const SEND_LEAVES: [&str; 6] = ["level", "mute", "on", "tap", "pan", "grpon"];
@@ -101,8 +101,6 @@ impl Engine {
         ch: u16,
         field: &str,
         written: &Value,
-        writer: &str,
-        out: &mut Vec<Event>,
     ) -> anyhow::Result<Option<Value>> {
         let current = || {
             session.0 == self.active_driver()
@@ -110,7 +108,8 @@ impl Engine {
         };
         anyhow::ensure!(current(), "mixer session changed");
         let peers = self.drv(session.0).linked_readbacks(StripId(ch), field);
-        let (primary, reads) = tokio::join!(
+        // Reading a partner publishes its value where it changed.
+        let (primary, _) = tokio::join!(
             self.refresh_param(StripId(ch), field, written),
             futures::future::join_all(
                 peers
@@ -119,18 +118,6 @@ impl Engine {
             )
         );
         anyhow::ensure!(current(), "mixer session changed");
-        for ((member, field), value) in peers.into_iter().zip(reads) {
-            if let Some(value) = value {
-                out.push(Event::Param {
-                    ch: member.0,
-                    field,
-                    value,
-                    by: Some(writer.to_owned()),
-                    key: self.active_strip_key(member.0),
-                    authority: Some("verified".into()),
-                });
-            }
-        }
         Ok(primary)
     }
 
@@ -327,7 +314,7 @@ impl Engine {
         // the write landed without readback proof (DL32S always: no echo,
         // no independent query).
         let (value, authority) = match self
-            .refresh_input_control((&driver, epoch), ch, field, &written, writer, out)
+            .refresh_input_control((&driver, epoch), ch, field, &written)
             .await?
         {
             Some(v) => (v, Some("verified".to_string())),
@@ -341,7 +328,7 @@ impl Engine {
             key: self.active_strip_key(ch),
             authority,
         });
-        self.push_state_with_by(writer, out).await;
+        self.push_state_after_strip(ch, field, writer, out).await;
         Ok(None)
     }
 
@@ -628,8 +615,7 @@ impl Engine {
                     }
                 }
                 let send_topology = send.then(|| self.driver_topology(&driver));
-                let level =
-                    parameter_level(&field, &pv, |db| self.drv(&driver).send_level_position(db))?;
+                let level = fader_level(&field, &pv)?;
                 let authorize = |policy: &Policy, member: StripId| {
                     if !send || member.0 == ch {
                         policy.allow_direct_edit(member, || self.driver_topology(&driver))?;
@@ -928,7 +914,7 @@ impl Engine {
                         .then(|| param_value_json(&observed))
                         .filter(|v| cache.get(&ch).and_then(|row| row.get(&field)) == Some(v))
                 } else {
-                    self.refresh_input_control((&driver, generation), ch, &field, &value, writer, out)
+                    self.refresh_input_control((&driver, generation), ch, &field, &value)
                         .await?
                 };
                 if live_preamp.is_some() {
@@ -961,7 +947,10 @@ impl Engine {
                     authority,
                 });
                 self.project_param_dependents(ch, &field, writer, out).await;
-                self.push_state_with_by(writer, out).await;
+                // The state holds names, faders and mutes only.
+                if matches!(field.as_str(), "name" | "fader" | "mute") {
+                    self.push_state_after_strip(ch, &field, writer, out).await;
+                }
                 Ok(None)
             }
             Cmd::ParamGuarded { .. } => unreachable!("guarded parameter normalized above"),

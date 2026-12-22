@@ -49,6 +49,9 @@ class _MixerRailState extends State<MixerRail> {
             for (final role in MixerBusRole.values)
               if (outputs.any((o) => o.role == role)) role,
           ];
+          String roleLabel(MixerBusRole role) =>
+              outputs.firstWhere((o) => o.role == role).roleLabel ??
+              _roleLabel(role);
           final hasPages = controller.pageCount > 1;
           final hasSolo = controller.hasSolo;
           final footer = (hasSolo ? rowHeight : 0.0) +
@@ -58,7 +61,7 @@ class _MixerRailState extends State<MixerRail> {
           // Role labels need about 56 points each; a narrow rail stacks them.
           final filterCols = box.maxWidth < 2 * 56 + 3 * AppDesign.spaceXs
               ? 1
-              : _columns(['All', ...filters.map(_roleLabel)]);
+              : _columns(['All', ...filters.map(roleLabel)]);
           final filterHeight =
               filters.length > 1 ? ((filters.length + filterCols) ~/ filterCols) * rowHeight : 0.0;
           final listMin = headingHeight + rowHeight * 2;
@@ -181,10 +184,10 @@ class _MixerRailState extends State<MixerRail> {
                         toggle: true,
                         semanticLabel: 'Show all outputs'),
                     for (final role in filters)
-                      key(_roleLabel(role), () => setState(() => _filter = role),
+                      key(roleLabel(role), () => setState(() => _filter = role),
                           on: activeFilter == role,
                           toggle: true,
-                          semanticLabel: 'Show ${_roleLabel(role)} outputs'),
+                          semanticLabel: 'Show ${roleLabel(role)} outputs'),
                   ], filterCols),
                 Expanded(
                     child: ListView(

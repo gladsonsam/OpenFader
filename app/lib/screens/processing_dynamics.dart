@@ -114,7 +114,13 @@ class _DynTab extends StatelessWidget {
         : ConsolePalette.of(context).processingPurple;
     Widget choiceControl(_KnobDef k, List<ParameterChoice> steps) {
       final isStepControl = k.prop == 'ratio' || k.prop == 'knee';
+      final index = parameterStepIndex(steps, k.value);
+      final stepped = k.prop == 'ratio' &&
+          steps.length >= 2 &&
+          d.ranges[k.prop] != null &&
+          index >= 0;
       final picker = _ParameterChoices(
+          valueOnly: stepped,
           store: store,
           leaf: '${kind.name}_${k.prop}',
           label: k.label,
@@ -125,11 +131,7 @@ class _DynTab extends StatelessWidget {
           enabled: !isStepControl || d.ranges[k.prop] != null,
           onOpened: isStepControl ? () => focus(k) : null,
           onChanged: (v) => apply(k, v));
-      if (k.prop != 'ratio' || steps.length < 2 || d.ranges[k.prop] == null) {
-        return picker;
-      }
-      final index = parameterStepIndex(steps, k.value);
-      if (index < 0) return picker;
+      if (!stepped) return picker;
       final reset = knobMetadata[k.prop]?['default'];
       final resetIndex =
           parameterStepIndex(steps, reset is num ? reset.toDouble() : null);
@@ -140,24 +142,27 @@ class _DynTab extends StatelessWidget {
       }
 
       final release = edits[k.prop] != null;
-      return Column(mainAxisSize: MainAxisSize.min, children: [
-        picker,
-        ConsoleSlider(
+      // One row like its neighbours; the listed values open at its end.
+      return Row(children: [
+        Expanded(child: ConsoleSlider(
             key: ValueKey((target, Object.hashAll(steps), edits[k.prop])),
             label: k.label,
             text: steps[index].label,
             value: index.toDouble(),
             min: 0,
             max: (steps.length - 1).toDouble(),
-            showLabel: false,
             compact: true,
+            inline: true,
+            fontSize: AppDesign.body,
             resetEnabled: resetIndex >= 0,
             resetValue: resetIndex >= 0 ? resetIndex.toDouble() : null,
             color: sliderColor(),
             solidFill: true,
             onFocus: () => focus(k),
             onChanged: release ? (_) {} : choose,
-            onChangeEnd: release ? choose : null),
+            onChangeEnd: release ? choose : null)),
+        const SizedBox(width: AppDesign.spaceXs),
+        picker,
       ]);
     }
 
@@ -431,7 +436,7 @@ class _AdvancedDynamics extends StatelessWidget {
         ('hold', 'Hold', 'ms'),
         ('mix', 'Mix', '%'),
       ],
-      ('filter_freq', 'Key filter frequency', 'Hz'),
+      ('filter_freq', 'Key frequency', 'Hz'),
     ];
     final toggles = <(String, String)>[
       if (kind == DynKind.comp) ('auto', 'Auto time'),

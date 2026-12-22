@@ -317,7 +317,7 @@
   "features": {
     "identity": {
       "state": "implemented",
-      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance. The driver accepts only the six models in its table, with an optional V2 or W suffix; any other name is refused and gets no controls.",
+      "reason": "Mixer discovery and connection are implemented. The shared UI always remembers successful network connections with their address and driver; explicit Forget remains available. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Local CLI/MCP shared adapter wiring is present; exact-model automation acceptance remains Testing needed. Shared initial hydration coalesces immediately ready verified parameter reads per strip while retaining typed events and phase replays; this changes delivery cost, not exact-model hardware acceptance. The driver accepts only the six models in its table, with an optional V2 or W suffix; any other name is refused and gets no controls. Mixer setup shows autosave and offers reviewed changes. Stored Wi-Fi names, security, channels and keys can be changed, but the mixer cannot confirm a key and reports no scan results. Date and time are sent to the models that date USB files; XR18 and X18 ignore them and MR18 is not confirmed. A reset is offered on firmware 1.26, where the changed settings were measured in a simulator. Models without USB audio can return inputs from a USB bank to analog, and list no USB MIDI connections.",
       "public_note": "Mixer discovery and connection are implemented.",
       "references": [
         "app/lib/screens/start.dart",
@@ -340,13 +340,19 @@
         "crates/proto-xair/src/models.rs",
         "crates/proto-xair/src/lifecycle.rs",
         "crates/transport/src/discovery.rs",
-        "crates/engine/src/engine/discovery.rs"
+        "crates/engine/src/engine/discovery.rs",
+        "crates/proto-xair/src/setup.rs",
+        "crates/proto-xair/src/wifi.rs",
+        "crates/proto-xair/src/analog_inputs.rs",
+        "crates/proto-xair/src/prefs.rs",
+        "crates/proto-xair/src/midi_setup.rs"
       ],
       "acceptance": {
         "server_discovery": "Shared connections UI also lists distinct native/browser server hints; this does not establish mixer discovery or server compatibility for this model. Verify mixed lists and existing model discovery independently.",
         "local_automation": "CLI/MCP status exposes host readiness separately from mixer link, driver, epoch and authority. Explicit connect requires the registered driver and actual hardware address; disconnect/reconnect and provider replacement must invalidate stale writes and retained-state authority. A running local host without a mixer must not report mixer connectivity. Simulation-only hosts reject hardware connect; --direct is explicitly separate. Exact-model discovery, firmware and device acceptance remain independent.",
         "automation_transport": "Attach CLI and stdio MCP only to the existing local host using its protected session descriptor and bearer token. Reject missing/invalid credentials, remote audiences and malformed arguments; never silently select direct-driver mode, start a host, enable a listener or connect a default mixer. Keep MCP stdout protocol-only. Replaying identical request_id and payload on the same host returns the original or pending receipt without another operation; reject reuse with changed payload. Verify queue/budget refusal and caller timeout/disconnect without cancellation or automatic write retry. Host restart ends the deduplication lifetime; report uncertain outcomes honestly and inspect state before any new action.",
-        "recovery": "Check discovery, a silent mixer, a restart, reconnect, refused offline edits, shared control with another client, and delayed, lost, repeated and reordered packets. No value may be shown as confirmed without a reading from the mixer."
+        "recovery": "Check discovery, a silent mixer, a restart, reconnect, refused offline edits, shared control with another client, and delayed, lost, repeated and reordered packets. No value may be shown as confirmed without a reading from the mixer.",
+        "setup_actions": "On each model and firmware: store both Wi-Fi networks and reconnect over them with a new key, set the clock and read the date of a recorded file, and compare every setting before and after a reset with the review."
       }
     },
     "catalogue": {
@@ -448,15 +454,18 @@
     },
     "stereo_links": {
       "state": "partial",
-      "reason": "Input pairs can be linked and unlinked after a review of both channels, and linked edits check both members. Bus links are read and respected but cannot be changed: the driver does not provide the output link write. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "reason": "Input pairs can be linked and unlinked after a review of both channels, and linked edits check both members. On firmware 1.20 and 1.26 the three bus links have the same review: it lists every bus and send setting the mixer copies, and the readback must match it. The two versions have separate rules in models.rs. 1.20 was measured on an XR18 on 2026-12-22: the compressor settings and insert on/off follow the dynamics preference, LR assign, DCA and mute groups follow the fader and mute preference, the key filter is always copied, and the key source and return sends never are. The 1.26 rules come from the simulator, which copies return sends, always copies the assignments and never copies the insert. Its project bases bus links on a 1.26 desk, but takes the sends from a user report and gives no bus measurement for the insert, key source or key filter, so those differences can be firmware or simulator faults. What a link does with solo is unmeasured on both, so both buses need the same solo state. Other firmware is unmeasured and keeps the plain link switch. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/proto-xair/src/input_link.rs",
         "crates/proto-xair/src/linked_controls.rs",
         "crates/proto-xair/src/linked_edits.rs",
         "crates/proto-xair/src/link_settings.rs",
-        "crates/engine/src/drivers/xair.rs"
+        "crates/engine/src/drivers/xair.rs",
+        "crates/proto-xair/src/bus_link.rs",
+        "crates/proto-xair/src/assignments.rs",
+        "crates/proto-xair/src/setup.rs"
       ],
-      "public_note": "Input stereo links are integrated. Bus links are read only."
+      "public_note": "Input and bus stereo links are integrated."
     },
     "input_routing": {
       "state": "partial",
@@ -513,19 +522,20 @@
     },
     "solo": {
       "state": "implemented",
-      "reason": "Solo control is implemented for supported strips. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Solo control is implemented for supported strips. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. The monitor source list leaves out Aux and USB 17/18 on models without those inputs.",
       "public_note": "Solo control is implemented for supported strips.",
       "references": [
         "crates/proto-xair/src/lib.rs",
         "crates/engine/src/drivers/xair.rs",
         "landing/src/content/docs/mixers.md",
         "app/lib/mixer/controller.dart",
-        "app/lib/state/app_store_strips.dart"
+        "app/lib/state/app_store_strips.dart",
+        "crates/proto-xair/src/monitor_settings.rs"
       ]
     },
     "meters": {
       "state": "implemented",
-      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged. Level, gain reduction, automix, output and RTA streams are renewed every two seconds because the desk stops them after five. Slot positions were compared on firmware 1.20 and with a simulator of 1.26; on other firmware the connector and DCA lanes are marked uncertain. Only connectors that the model has get a meter lane.",
+      "reason": "Live channel meters are implemented. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately. Shared scalar meter publication suppresses repeated unavailable NaN notifications while retaining availability transitions, silence, peak hold/fall and clip reset; exact-model telemetry acceptance is unchanged. Level, gain reduction, automix, output and RTA streams are renewed every two seconds because the desk stops them after five. Slot positions were compared on firmware 1.20 and with a simulator of 1.26; on other firmware the connector and DCA lanes are marked uncertain. Only connectors that the model has get a meter lane. The RTA can hold peaks for 1 to 8 seconds or until reset. The app holds them, because the mixer never reports its own hold time and its effect on the stream is unknown.",
       "public_note": "Live channel meters are implemented.",
       "references": [
         "crates/proto-xair/src/lib.rs",
@@ -538,7 +548,8 @@
         "crates/proto-xair/src/telemetry.rs",
         "crates/proto-xair/src/rta.rs",
         "crates/proto-xair/src/dyn_gr.rs",
-        "crates/proto-xair/src/models.rs"
+        "crates/proto-xair/src/models.rs",
+        "app/lib/core/audio_spectrum_peaks.dart"
       ],
       "acceptance": {
         "streams": "Compare every lane with an independent subscription on this model and firmware, run past ten seconds, and check that a lost connection never leaves an old level on screen."
@@ -596,19 +607,21 @@
     },
     "processor_presets": {
       "state": "partial",
-      "reason": "Input EQ, filter, gate and compressor blocks can be captured and recalled, including linked pairs, with a guard on the complete block. The driver has no factory presets and no separate output processor preset domain. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "reason": "Input EQ, filter, gate and compressor blocks can be captured and recalled, including linked pairs, with a guard on the complete block. EQ and compressor presets also work on the six buses and the main output, and graphic EQ presets keep their own domain. A bus preset needs an unlinked bus, and bypass switches never follow a preset. The driver has no factory presets. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "app/lib/core/processor_presets.dart",
         "app/lib/state/app_store_presets.dart",
         "app/lib/widgets/processor_preset_library.dart",
         "crates/proto-xair/src/input_processors.rs",
         "crates/proto-xair/src/input_processors/paired.rs",
-        "crates/engine/src/drivers/xair.rs"
+        "crates/engine/src/drivers/xair.rs",
+        "app/lib/widgets/output_processor_presets.dart",
+        "crates/proto-xair/src/output_geq.rs"
       ],
       "acceptance": {
         "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer\u2019s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
       },
-      "public_note": "Input processor presets are integrated. Factory presets are unavailable."
+      "public_note": "Input and output processor presets are integrated. Factory presets are unavailable."
     },
     "console_controls": {
       "state": "partial",
@@ -660,7 +673,7 @@
     },
     "output_processing": {
       "state": "partial",
-      "reason": "Bus and main EQ mode, 31 graphic EQ bands, dynamics and insert selection have guarded writes and readback. The six buses and the main output are the only output processors. Output processor presets are not provided. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "reason": "Bus and main EQ mode, 31 graphic EQ bands, dynamics and insert selection have guarded writes and readback. The six buses and the main output are the only output processors. Output presets are tracked with the processor presets. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/proto-xair/src/output_geq.rs",
         "crates/proto-xair/src/output_misc.rs",

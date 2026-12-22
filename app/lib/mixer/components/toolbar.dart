@@ -373,7 +373,13 @@ class _MixerConnectionStatus extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge(notes),
       builder: (context, _) {
-        final ready = notes.where((note) => note.value & 3 == 3).length;
+        // A mute this mix does not have is not something to wait for.
+        var ready = 0;
+        for (var i = 0; i < notes.length; i++) {
+          final wanted =
+              controller.store.surfaceMuteOffered(channels[i].channel!) ? 3 : 1;
+          if (notes[i].value & wanted == wanted) ready++;
+        }
         final syncing =
             notes.isNotEmpty &&
             ready < notes.length &&

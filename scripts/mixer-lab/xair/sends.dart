@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../../../app/lib/engine_protocol.dart';
 import '../osc.dart';
 import 'client.dart';
+import 'limited_client.dart';
 import 'mixing.dart';
 import 'reviews.dart';
 
@@ -19,6 +20,7 @@ extension XairSends on XairProbe {
     await _subgroups();
     await _locks();
     await _sessions();
+    await _musicianLimit();
     await sendReviews();
   }
 
@@ -166,6 +168,49 @@ extension XairSends on XairProbe {
           }
         }(),
     ]);
+  }
+
+  /// Sends use the mixer's full range. The main mix fader stops at -10 dB on
+  /// the mixer's own scale.
+  Future<void> _musicianLimit() async {
+    await check('A musician owns their sends, not the main mix', () async {
+      final ch = strip('ch', 1), key = stripKey('ch', 1);
+      final musician = await limitedClient([key, stripKey('bus', 1)]);
+      final send = sendPath('ch', 1, 1, 'level'), fader = faderPath('ch', 1);
+      final other = sendPath('ch', 1, 2, 'level');
+      for (final path in [send, other, fader]) {
+        await remember(path);
+      }
+      String level(int slot, num db) => Cmds.paramGuarded(
+        ch,
+        'send${slot}_level',
+        db,
+        _seen(ch, 'ch', 1, slot, 'level'),
+      );
+      try {
+        require(
+          same(musician.latest['client_policy']!['max_fader'], sendWire(-10)),
+          'Limit is ${musician.latest['client_policy']}',
+        );
+        for (final db in [-20.0, -9.75, 10.0]) {
+          await musician.command(level(1, db));
+          await settles(send, sendWire(db));
+          await holds(ch, 'send1_level', db);
+        }
+        final before = await native.read(other);
+        await musician.command(level(2, -20), reject: true);
+        await musician.command(Cmds.fader(ch, 0.5, key));
+        await settles(fader, faderStep(0.5));
+        await musician.command(Cmds.fader(ch, 0.51, key), reject: true);
+        require(
+          same(await native.read(other), before) &&
+              same(await native.read(fader), faderStep(0.5)),
+          'A refused level reached the mixer',
+        );
+      } finally {
+        await musician.close();
+      }
+    });
   }
 
   Future<void> _sendLevels() async {
