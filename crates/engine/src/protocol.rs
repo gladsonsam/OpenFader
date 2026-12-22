@@ -2463,7 +2463,6 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
 }
 
 impl Cmd {
-    /// The surface commands which predate epoch-bearing review requests.
     /// Moves of one control share a key. Each sets an absolute value, so the
     /// newest one replaces those that still wait.
     pub fn control_key(&self) -> Option<String> {
@@ -2520,6 +2519,7 @@ impl Cmd {
         (cmd, ch, field)
     }
 
+    /// The surface commands which predate epoch-bearing review requests.
     pub(crate) fn live_edit(&self) -> bool {
         matches!(
             self,
