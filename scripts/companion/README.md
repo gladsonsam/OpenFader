@@ -21,7 +21,7 @@ npm test
 npm run package
 ```
 
-Import `openfader-local-1.0.0.tgz` in Companion's module management interface,
+Import `openfader-local-1.1.0.tgz` in Companion's module management interface,
 then add **OpenFader Local / Local host**. API 2.0 requires Companion 4.3+;
 Verify the target Companion version before deployment. In the connection settings, choose
 the full path of the installed `openfader-cli.exe`, normally beside OpenFader.
@@ -74,6 +74,47 @@ Configure group labels, mute/unmute target arrays and recording channel indices
 from the connected provider and selected audio interface. Keep installation
 configuration in a private local file; verify inventory and routing before use.
 
+## Live levels
+
+Each strip or output with a level gets two variables. Their names use the stable
+key with `/` replaced by `_`:
+
+| Variable | Example | Value |
+| --- | --- | --- |
+| `level_<key>` | `level_ret_01` | dBFS, from -60 to 0 |
+| `meter_<key>` | `meter_ret_01` | The same level from 0 (-60 dBFS) to 100 (0 dBFS) |
+
+Silence and anything below -60 dBFS reads as -60 and 0. An unavailable level is an
+empty string in both variables. That covers a disconnected mixer, a strip that
+stops reporting, and a level older than one second. A variable is created when
+its first level arrives and stays defined until the module restarts. A stereo
+target shows its louder side. Levels update up to ten times a second.
+
+To add a meter to a key in Companion 5, add a **Gauge** element, keep Minimum 0
+and Maximum 100, and set **Value** to an expression. Replace `openfader` with the
+name of your connection:
+
+- One strip: `$(openfader:meter_ch_01)`
+- The louder of two: `max($(openfader:meter_ret_01), $(openfader:meter_ret_02))`
+- **Enabled**, to hide the bar without a level: `isNumber($(openfader:meter_ch_01))`
+
+On this scale -18 dBFS is 70, -12 dBFS is 80 and -6 dBFS is 90, which are useful
+color stops. Use `level_<key>` for text and conditions. Companion draws an empty
+gauge value as 0, so a -60 to 0 gauge on `level_<key>` would show an unavailable
+level as full.
+
+The module reports levels where the connected provider measures them:
+
+- **DL32S inputs** (`ch/NN`) are measured before the mute and fader. A muted
+  channel still shows its signal.
+- **DL32S returns** (`ret/NN`) use the mixer's Return IN meter. It comes before
+  the return compressor in the mixer's own meter list, so a muted return should
+  still show arriving sound. This has not been confirmed on a mixer.
+- **Other mixers** differ by strip type. Check a muted strip before relying on it.
+
+Levels need both this module version and a CLI that sends them. With an older
+CLI, or an older module, everything else works and no level variables appear.
+
 ## Bridge contract
 
 `openfader-cli companion` accepts and emits bounded newline-delimited JSON.
@@ -84,6 +125,13 @@ and `recorder`. Unknown values remain null/absent, never model defaults. Strip
 parameter authority is preserved separately from observed values. A live link
 is not a general claim that every value has independent hardware readback.
 
+A `levels` message has the same `schema`, `version` and `instance_id`, plus
+`floor_db` and `levels`, an object of stable key to dBFS. It is sent every 100 ms
+while any level is available, and holds only the latest values. A key that is
+absent is unavailable. One message with empty `levels` follows the loss of every
+level. Positional host meters are named from the strip list of the same mixer
+connection, never from an assumed layout.
+
 Requests are `{instance_id,request_id,operation,args}`. Operation names and typed
 arguments match the MCP tools in `crates/cli/src/operations.rs`. The bridge
 rejects old/absent host IDs, absent request IDs and administrative raw HTTP,
@@ -93,7 +141,8 @@ protection ends when the host restarts. Do not reuse an old action against a new
 host. Keep an uncertain ID for diagnosis instead of pressing again blindly.
 
 The process holds one WebSocket session and refreshes engine and recorder state
-with GET every 750 ms. Polling does not spend the 4096 mutation receipt budget.
+with GET every 750 ms. Levels come from that session, so they do not wait for a
+refresh. Polling does not spend the 4096 mutation receipt budget.
 
 Section export configuration is `{"take_id":"take","channels":[0,1]}`.
 Channels are explicit recording interface indices, starting at zero. The host
@@ -101,10 +150,10 @@ creates full-service MP3/tracks and every boundary section MP3/WAV/tracks,
 retaining Off/unnamed/repeated labels. It chooses a unique transfers destination;
 no export-format or label-dropping option is implied.
 
-For the CLI restart/feedback protocol integration test (an isolated fake host,
+For the CLI restart, feedback and level integration tests (an isolated fake host,
 no hardware), build `openfader-cli` and set `OPENFADER_CLI_TEST` to its absolute
-executable path before `npm test`. Without that variable, only that optional
-integration test is skipped. The ordinary module tests still run.
+executable path before `npm test`. Without that variable, only those optional
+integration tests are skipped. The ordinary module tests still run.
 
 The module requests only Companion’s child-process runtime permission, required
 to launch the local CLI and read Windows drive capacity. If denied, the
