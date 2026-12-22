@@ -480,11 +480,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                         ),
                       ),
                       if (options?.loadRemap != null && !readingRemap)
-                        IconButton(
-                          tooltip: mapped == null ? 'Remap inputs' : 'Back to inputs',
-                          onPressed: mapped == null ? _openRemap : _backToInputs,
-                          icon: Icon(mapped == null ? Icons.alt_route : Icons.arrow_back, size: 21),
-                        ),
+                        ConsoleIconButton(label: mapped == null ? 'Remap inputs' : 'Back to inputs', onPressed: mapped == null ? _openRemap : _backToInputs, child: Icon(mapped == null ? Icons.alt_route : Icons.arrow_back, size: 21)),
                     ],
                   ),
                   if (!readingRemap && notice != null)
