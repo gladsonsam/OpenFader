@@ -69,6 +69,9 @@ class MixerChannel {
   /// Legacy simulation processing fixture index; never icon identity.
   final int artwork;
   final ChannelColorChoice? colorChoice;
+
+  /// The color was not read yet, so none is shown.
+  final bool colorPending;
   final ResolvedChannelIcon icon;
   final double fader, pan;
   final bool muted, solo, selected, master;
@@ -89,6 +92,7 @@ class MixerChannel {
     required this.channel,
     required this.artwork,
     this.colorChoice,
+    this.colorPending = false,
     this.icon = const ResolvedChannelIcon(
       ChannelIconSelection.followProvider(),
     ),
@@ -639,11 +643,14 @@ class MixerController extends ChangeNotifier {
     key: s.key,
     name:
         nameOverride ??
-        (s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+        (store.identityPending(s.ch, 'name')
+            ? _stripNumber(s)
+            : s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
     number: _stripNumber(s),
     channel: s.ch,
     artwork: demo ? s.ch.clamp(0, 7) : -1,
     colorChoice: store.channelColorChoice(s.ch),
+    colorPending: store.identityPending(s.ch, 'color'),
     icon: _icon(s.ch),
     fader: levelOverride ?? store.mixerFaderOf(s.ch).value,
     pan: store.panOf(s.ch),
@@ -703,6 +710,7 @@ class MixerController extends ChangeNotifier {
           ? const ResolvedChannelIcon(ChannelIconSelection.followProvider())
           : _icon(strip.ch),
       colorChoice: strip != null ? store.channelColorChoice(strip.ch) : null,
+      colorPending: strip != null && store.identityPending(strip.ch, 'color'),
       fader: store.masterFader,
       pan: 0,
       muted: store.masterMuted,
@@ -867,6 +875,18 @@ class MixerController extends ChangeNotifier {
               engine.capsReady &&
               store.mixerIdentified &&
               store.banks.isNotEmpty;
+  }
+
+  /// Whether the open page has its names and colors.
+  bool identityRead({required bool personalMix}) {
+    if (!_pagesReady) return false;
+    final master = _masterStrip;
+    return [
+      ...personalMix ? _monitorSources : _effectiveStrips,
+      ?master,
+    ].every((strip) =>
+        !store.identityPending(strip.ch, 'name') &&
+        !store.identityPending(strip.ch, 'color'));
   }
 
   /// Restore the saved layer/view for this exact mixer connection once the

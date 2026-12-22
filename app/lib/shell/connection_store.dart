@@ -41,7 +41,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   final _fillWait = Stopwatch();
 
   /// A mixer that sends its faders slower than this opens without them.
-  static const _levelsLimit = Duration(seconds: 6);
+  static const levelsLimit = Duration(seconds: 6);
   bool _viewUnavailable = false;
   bool get viewUnavailable => _viewUnavailable;
   bool get waitingForView => _view != null || _viewUnavailable || _refilling;
@@ -132,7 +132,7 @@ class ShellConnectionStore extends ShellStoreAdapter
       return;
     }
     _refillWait.start();
-    if (ready || _refillWait.elapsed > _levelsLimit) {
+    if (ready || _refillWait.elapsed > levelsLimit) {
       _refilling = false;
       _readSession = engine.session;
       notifyListeners();
@@ -782,7 +782,7 @@ class ShellConnectionStore extends ShellStoreAdapter
             final at = engine.loadProgress;
             if (at == null ||
                 at.levelsReady ||
-                linked.elapsed > _levelsLimit) {
+                linked.elapsed > levelsLimit) {
               break;
             }
           }

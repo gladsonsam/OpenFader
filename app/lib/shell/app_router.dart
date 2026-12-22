@@ -539,6 +539,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (read) unawaited(_saveView());
     }
     final view = _lastView;
+    if (view == null || !engine.connected || engine.mixerSilent) {
+      _viewWait
+        ..stop()
+        ..reset();
+    } else {
+      _viewWait.start();
+    }
     if (view != null) {
       final live = !_showStart && !_needsMixer(AppTab.mixer);
       final left = _showStart
@@ -633,7 +640,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final at = _conn.loadProgress.value;
     final error = _conn.connectError;
     final hint = _conn.progressHint;
-    final waiting = _showStart || _conn.probing || _conn.recovering;
+    final waiting = _showStart ||
+        _conn.probing ||
+        _conn.recovering ||
+        widget.store.engine.connected && _viewWaitsForNames;
     final failed = error != null || !waiting;
     final reading = at != null && !at.finished &&
         (_showStart || _conn.probing || widget.store.engine.connected);
@@ -844,7 +854,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
-      _updateViewNote();
+      _viewWait.isRunning ? _followView() : _updateViewNote();
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
@@ -1483,9 +1493,20 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       ? () => unawaited(openSceneFileEditor(context, widget.store))
       : null;
 
+  final _viewWait = Stopwatch();
+
+  /// The view from before knows the names and colors that the mixer has not
+  /// sent yet, so it stays until they are in.
+  bool get _viewWaitsForNames =>
+      _lastView != null &&
+      _viewWait.elapsed < ShellConnectionStore.levelsLimit &&
+      !_mixer.identityRead(personalMix: _personalMix.active);
+
   bool _needsMixer(AppTab tab) {
     final engine = widget.store.engine;
-    return (!engine.connected || _conn.waitingForView) &&
+    return (!engine.connected ||
+            _conn.waitingForView ||
+            tab == AppTab.mixer && _viewWaitsForNames) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
         const {
