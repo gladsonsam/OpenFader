@@ -210,7 +210,11 @@ impl Engine {
         {
             return false;
         }
-        if !sync.master_recovery.as_ref().is_some_and(|m| sampled < m.since) {
+        if !sync
+            .master_recovery
+            .as_ref()
+            .is_some_and(|m| sampled < m.since)
+        {
             for event in self.params_snapshot() {
                 self.broadcast_reconciled(event, &sync, sampled);
             }

@@ -473,7 +473,9 @@ impl FaderGrid {
         let steps = f32::from(self.intervals);
         let step = match self.rounding {
             FaderRounding::Truncate(scale) => (written * scale).trunc(),
-            FaderRounding::Nearest => (f64::from(written) * f64::from(self.intervals)).round() as f32,
+            FaderRounding::Nearest => {
+                (f64::from(written) * f64::from(self.intervals)).round() as f32
+            }
         };
         step.min(steps) / steps
     }
