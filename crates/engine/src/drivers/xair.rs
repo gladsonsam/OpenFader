@@ -163,6 +163,13 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.write_param_guarded_checked(strip, param, value, expected, check).await
     }
 
+    async fn recall_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        if matches!(param, "gain" | "phantom") {
+            return self.write_scene_preamp(strip, param, value, expected, check).await;
+        }
+        self.set_param_guarded_checked(strip, param, value, expected, check).await
+    }
+
     // ---- Levels, mutes and names ----
     fn main_level_profile(&self) -> Option<openfader_core::local_group::MainLevelProfile> {
         openfader_proto_xair::XAirDriver::main_level_profile(self)
@@ -703,6 +710,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     ) -> anyhow::Result<u64> {
         self.replace_fx_algorithm(edit, check).await
     }
+    async fn load_fx_slot(
+        &self,
+        seen: &openfader_core::fx::edit::Slot,
+        values: Option<&openfader_core::fx::FxPresetValues>,
+        check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        openfader_proto_xair::XAirDriver::load_fx_slot(self, seen, values, check).await
+    }
     fn fx_insert_supported(&self) -> bool { self.known_model() }
     async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         openfader_proto_xair::XAirDriver::get_fx_insert(self, slot).await
@@ -803,6 +818,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                         && p.min.is_finite() && p.max.is_finite() && p.min > 0.0 && p.min < p.max
                 }));
             out.push(crate::protocol::FxTypeCaps {
+                number: self.known_model().then_some(u32::from(index)),
                 tap_target,
                     slots: Vec::new(),
                 id: code.to_string(),
@@ -893,6 +909,18 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn guarded_scene_fx(&self) -> bool {
         self.known_model()
+    }
+    async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        if !self.known_model() {
+            return Ok(None);
+        }
+        self.read_scene_link_state().await.map(Some)
+    }
+    async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        openfader_proto_xair::XAirDriver::log_scene_writes(self, on).await
+    }
+    async fn confirm_scene_writes(&self, check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        openfader_proto_xair::XAirDriver::confirm_scene_writes(self, check).await
     }
     async fn apply_reviewed_scene_fx(
         &self,

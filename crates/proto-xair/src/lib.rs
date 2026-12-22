@@ -86,10 +86,12 @@ mod param_guarded;
 mod param_read;
 mod param_rules;
 mod param_write;
+mod scene_writes;
 mod setup;
 mod surface;
 mod target_solo;
 mod telemetry;
+mod usb_recorder;
 mod wifi;
 
 use discovery::*;
@@ -116,6 +118,7 @@ pub struct XAirDriver {
     mixer_name_changes: tokio::sync::watch::Sender<openfader_core::mixer_name::Change>,
     link_cache: LinkCache,
     safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
+    usb_recorder: usb_recorder::Recorder,
     safe_levels_write: tokio::sync::Mutex<()>,
     autosave: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     usb_interface: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
@@ -221,6 +224,7 @@ impl XAirDriver {
             link_cache: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             link_writes: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             safe_levels: Default::default(),
+            usb_recorder: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
             autosave: Default::default(),
             usb_interface: Default::default(),
@@ -371,6 +375,13 @@ impl XAirDriver {
         Ok(guard)
     }
 
+    /// The live session without its lock, for reads. Holding the lock over
+    /// a query makes every other read wait a full round trip.
+    async fn live_session(&self) -> anyhow::Result<std::sync::Arc<OscSession>> {
+        let guard = self.session().await?;
+        Ok(guard.as_ref().unwrap().clone())
+    }
+
     /// One-argument write on the live session.
     async fn send_one(&self, addr: &str, arg: OscType) -> anyhow::Result<()> {
         let guard = self.session().await?;
@@ -379,6 +390,24 @@ impl XAirDriver {
 }
 
 impl MixerDriver for XAirDriver {
+    fn console_controls_capability(
+        &self,
+    ) -> openfader_core::console_controls::ConsoleControlsCapability {
+        self.usb_recorder_capability()
+    }
+    async fn console_controls_node(
+        &self,
+        path: &str,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> {
+        self.usb_recorder_node(path).await
+    }
+    async fn console_control_write(
+        &self,
+        request: &openfader_core::console_controls::ConsoleControlWrite,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
+        self.write_usb_recorder(request, check).await
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         // A requested value and its nearest physical step must both fit.
         let level = mix::send_db_to_wire(db)?;

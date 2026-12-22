@@ -217,10 +217,8 @@ impl XAirDriver {
     /// Read the complete four-bit mute-group membership in a single query.
     pub async fn snapshot_mute_group_mask(&self, strip: StripId) -> anyhow::Result<u32> {
         let (_, root) = self.assign_root(strip.0, "mute-group assign")?;
-        let guard = self.session().await?;
-        let reply = guard
-            .as_ref()
-            .unwrap()
+        let session = self.live_session().await?;
+        let reply = session
             .query(&groups::grp_mute(&root))
             .await?;
         let mask = groups::mask_from_msg(&reply)?;
@@ -287,8 +285,8 @@ impl XAirDriver {
 
     pub(super) async fn driver_get_mute_group(&self, group: u8) -> anyhow::Result<bool> {
         let addr = addrs::mute_group(group)?;
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(&addr).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(&addr).await?;
         match reply.args.as_slice() {
             [value] => groups::master(value)
                 .ok_or_else(|| anyhow::anyhow!("{addr}: invalid mute group master")),
@@ -352,10 +350,8 @@ impl XAirDriver {
     ) -> anyhow::Result<bool> {
         let (kind, root) = self.assign_root(ch.0, "mute-group assign")?;
         let _ = kind;
-        let guard = self.session().await?;
-        let reply = guard
-            .as_ref()
-            .unwrap()
+        let session = self.live_session().await?;
+        let reply = session
             .query(&groups::grp_mute(&root))
             .await?;
         let mask = groups::mask_from_msg(&reply)?;

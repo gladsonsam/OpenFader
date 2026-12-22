@@ -134,26 +134,24 @@ impl XAirDriver {
         }
         let mut first = Vec::new();
         for pass in 0..2 {
-            for s in (0..addrs::INPUT_CHANNELS).step_by(2) {
-                let (a, b) = tokio::try_join!(
-                    self.active_source(StripId(s)),
-                    self.active_source(StripId(s + 1))
-                )?;
-                for (ch, source) in [(s, a), (s + 1, b)] {
-                    if pass == 0 {
-                        if source.mode == 0
-                            && physical.contains(&source.index)
-                            && !members.contains(&StripId(ch))
-                        {
-                            members.push(StripId(ch));
-                        }
-                        first.push(source);
-                    } else {
-                        ensure!(
-                            first[usize::from(ch)] == source,
-                            "Shared input route changed"
-                        );
+            let sources = futures::future::try_join_all(
+                (0..addrs::INPUT_CHANNELS).map(|ch| self.active_source(StripId(ch))),
+            )
+            .await?;
+            for (ch, source) in (0..).zip(sources) {
+                if pass == 0 {
+                    if source.mode == 0
+                        && physical.contains(&source.index)
+                        && !members.contains(&StripId(ch))
+                    {
+                        members.push(StripId(ch));
                     }
+                    first.push(source);
+                } else {
+                    ensure!(
+                        first[usize::from(ch)] == source,
+                        "Shared input route changed"
+                    );
                 }
             }
         }

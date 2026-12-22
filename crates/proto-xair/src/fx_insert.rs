@@ -1,6 +1,7 @@
 //! The rack's /fx/N/insert mode is independent of strip insert/on and
 //! insert/sel. No strip selector value is derived from a rack slot.
 use super::*;
+mod load;
 mod parameters;
 mod preset;
 mod replacement;
@@ -352,6 +353,31 @@ impl XAirDriver {
             .collect()
     }
 
+    /// The slot controls after reading every slot again. The periodic refresh
+    /// alone can be lost for longer than its evidence lasts.
+    pub(super) async fn fresh_fx_insert_controls(
+        &self,
+        session: &OscSession,
+    ) -> anyhow::Result<Vec<DestinationControl>> {
+        let slots = fx::SLOT_MIN..=fx::SLOT_MAX;
+        let paths = slots
+            .flat_map(|slot| [fx::fx_type(slot), fx::fx_insert(slot)])
+            .collect::<anyhow::Result<Vec<_>>>()?;
+        session.query_all(&paths, TIMEOUT).await?;
+        let received = self.fx_insert.lock().unwrap().received.clone();
+        tokio::time::timeout(TIMEOUT, async {
+            loop {
+                let next = received.notified();
+                if self.fx_insert.lock().unwrap().slots.iter().all(Slot::fresh) {
+                    return self.fx_insert_controls();
+                }
+                next.await;
+            }
+        })
+        .await
+        .map_err(|_| anyhow::anyhow!("FX mode unconfirmed"))
+    }
+
     /// Use the algorithm query as a barrier before reading the mode. Wait for
     /// the ordered receive loop to process both replies so a direct query
     /// cannot jump past a peer's intervening change and its reversal.
@@ -362,17 +388,16 @@ impl XAirDriver {
         row: &DestinationControl,
         mode: bool,
     ) -> anyhow::Result<Instant> {
-        let (effect_at, effect) = session
-            .query_received_timeout(&fx::fx_type(slot)?, TIMEOUT)
-            .await?;
+        let (type_path, mode_path) = (fx::fx_type(slot)?, fx::fx_insert(slot)?);
+        let ((effect_at, effect), (mode_at, reply)) = tokio::try_join!(
+            session.query_received_timeout(&type_path, TIMEOUT),
+            session.query_received_timeout(&mode_path, TIMEOUT)
+        )?;
         let effect = fx::parse_fx_type(&effect.args)?;
         anyhow::ensure!(
             fx::fx_effect_name(effect) == row.target_name.as_deref(),
             "FX algorithm changed"
         );
-        let (mode_at, reply) = session
-            .query_received_timeout(&fx::fx_insert(slot)?, TIMEOUT)
-            .await?;
         anyhow::ensure!(
             parse_mode(&reply.args) == Some(mode),
             "FX insert mode did not match the requested state"

@@ -44,6 +44,7 @@ impl XAirDriver {
         };
         let session =
             std::sync::Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        session.retry_reads();
         // Authoritative discovery ping: a UDP "connect" always succeeds, so
         // without this a silent desk would link as connected and then time
         // out every query (phantom link, tap-to-connect looks dead with no
@@ -180,6 +181,10 @@ impl XAirDriver {
         let preamp_revision = self.preamp_scope.changes.clone();
         let gain_revisions = self.preamp_scope.gain_revisions.clone();
         let route_revisions = self.preamp_scope.routes.clone();
+        for head in self.preamp_scope.heads.iter() {
+            head.store(-1, std::sync::atomic::Ordering::Release);
+        }
+        let heads = self.preamp_scope.heads.clone();
         let capture_revision = self.capture_revision.clone();
         let task = tokio::spawn(async move {
             let mut preamp = super::preamp::observations::Observations::default();
@@ -245,6 +250,9 @@ impl XAirDriver {
                                 .and_then(|rest| rest.split_once('/'))
                                 .and_then(|(ch, _)| ch.parse::<usize>().ok());
                             invalidate_routes(received_at, channel);
+                        }
+                        if let Some((ch, head)) = preamp.listening(&msg.addr) {
+                            heads[ch].store(head, std::sync::atomic::Ordering::Release);
                         }
                         // Keep the processor guard's own ordered cursor within the
                         // session ring. A command still drains it at dispatch.
@@ -617,6 +625,7 @@ impl XAirDriver {
         let receive_since = self.receive_since.clone();
         let preamp_tx = self.update_tx.clone();
         let preamp_changes = self.preamp_scope.changes.clone();
+        let listening = self.preamp_scope.heads.clone();
         let generation = self.connection_generation.clone();
         let names = self.mixer_name_changes.clone();
         let endpoint = addr.to_owned();
@@ -718,13 +727,32 @@ impl XAirDriver {
                 } else {
                     None
                 };
-                if let Some(strip) = strip {
+                let dirty = |strip, param: &str| {
                     let _ = preamp_tx.send(openfader_core::ParamUpdate {
                         received_at: update.received_at,
                         strip: StripId(strip),
-                        param: "_preamp_dirty".into(),
+                        param: param.into(),
                         value: ParamValue::Bool(true),
                     });
+                };
+                match strip {
+                    Some(u16::MAX) => {
+                        dirty(u16::MAX, "_preamp_dirty");
+                        // The last request is read first. The channels on this
+                        // input must not wait behind all the others.
+                        let head = msg
+                            .addr
+                            .strip_prefix("/headamp/")
+                            .and_then(|rest| rest.get(..2)?.parse::<i32>().ok());
+                        for (ch, on) in listening.iter().enumerate().rev() {
+                            let on = on.load(std::sync::atomic::Ordering::Acquire);
+                            if head == Some(on + 1) {
+                                dirty(ch as u16, "_preamp_dirty");
+                            }
+                        }
+                    }
+                    Some(ch) => dirty(ch, "_preamp_routes_dirty"),
+                    None => {}
                 }
             }
         });
@@ -837,8 +865,8 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_query_info(&self) -> anyhow::Result<MixerInfo> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::INFO).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::INFO).await?;
         let peer = self.peer.lock().await.clone();
         Ok(Self::info_from_strings(osc::string_args(&reply), peer))
     }

@@ -7,6 +7,10 @@ pub struct ConsoleControlsCapability {
     pub available: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<String>,
+    /// A write changes nothing outside this tree, so the engine keeps every
+    /// other value it has read.
+    #[serde(skip)]
+    pub self_contained: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

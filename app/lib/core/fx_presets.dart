@@ -19,7 +19,7 @@ class FxPresetValues {
         algorithm < 0 ||
         parameters is! Map ||
         parameters.isEmpty ||
-        parameters.length > 30) {
+        parameters.length > 64) {
       throw const FormatException('Invalid FX preset values.');
     }
     final values = <String, double>{};
@@ -91,16 +91,52 @@ String? fxPresetNameError(String name) =>
     ? 'Use a name of 1–64 characters.'
     : null;
 
+/// A numbered slot as the user saw it. [effect] is the provider's stable
+/// number for the algorithm and [fields] the parameters a preset stores.
+typedef FxPresetSlot = ({
+  String target,
+  int epoch,
+  int slot,
+  String algorithm,
+  int effect,
+  Object guard,
+  Map<String, double> params,
+  List<String> fields,
+});
+
 class FxPresetTarget {
   final String driver;
   final int session;
   final int accessEpoch;
   final List<DestinationControlVm> controls;
+  final FxPresetSlot? slot;
   FxPresetTarget(
     this.driver,
     this.session,
     this.accessEpoch,
     List<DestinationControlVm> controls,
-  ) : controls = List.unmodifiable(controls);
-  String get target => controls.first.target;
+  ) : controls = List.unmodifiable(controls),
+      slot = null;
+  FxPresetTarget.numbered(
+    this.driver,
+    this.session,
+    this.accessEpoch,
+    FxPresetSlot this.slot,
+  ) : controls = const [];
+
+  String get target => slot?.target ?? controls.first.target;
+  int get epoch => slot?.epoch ?? controls.first.epoch;
+
+  /// What the engine compares with the mixer before it writes.
+  List<Object?> get guard => switch (slot) {
+    final slot? => [
+      {
+        'slot': slot.slot,
+        'algorithm': slot.algorithm,
+        'guard': slot.guard,
+        'expected': slot.params,
+      },
+    ],
+    null => [for (final row in controls) row.descriptor],
+  };
 }

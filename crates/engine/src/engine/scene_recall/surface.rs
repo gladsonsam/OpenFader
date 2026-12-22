@@ -26,6 +26,10 @@ pub(super) struct Position {
 }
 
 impl Position {
+    fn mute_now(&self, released: bool) -> bool {
+        self.target_mute || (!released && self.muted)
+    }
+
     fn matches_level(&self, driver: &dyn DynDriver, observed: f32) -> bool {
         driver
             .param_readback_equivalent(
@@ -156,7 +160,8 @@ impl ScopedSceneFade<'_> {
         );
         self.recall_mutes = false;
         self.pin_inputs(strips).await?;
-        for &(saved, index) in strips {
+        let levels = self.levels(strips.iter().map(|(_, index)| *index)).await?;
+        for (&(saved, index), (start, muted)) in strips.iter().zip(levels) {
             let strip = StripId(index);
             (self.check)()?;
             let mut members = [Vec::new(), Vec::new()];
@@ -196,10 +201,6 @@ impl ScopedSceneFade<'_> {
                 );
             }
             let [faders, mutes] = members;
-            let start = validate_fader(self.driver.get_fader(strip).await?)?;
-            (self.check)()?;
-            let muted = self.driver.get_mute(strip).await?;
-            (self.check)()?;
             ensure!(
                 !self.positions.contains_key(&index),
                 "Duplicate scene strip"
@@ -273,14 +274,39 @@ impl ScopedSceneFade<'_> {
         self.verify_inputs().await
     }
 
+    /// Read the level and mute of several strips at the same time.
+    async fn levels(&self, strips: impl Iterator<Item = u16>) -> Result<Vec<(f32, bool)>> {
+        (self.check)()?;
+        let mut reads = Vec::new();
+        for index in strips {
+            reads.push(async move {
+                let (level, muted) = futures::try_join!(
+                    self.driver.get_fader(StripId(index)),
+                    self.driver.get_mute(StripId(index))
+                )?;
+                Ok::<_, anyhow::Error>((validate_fader(level)?, muted))
+            });
+        }
+        let levels = futures::future::try_join_all(reads).await?;
+        (self.check)()?;
+        Ok(levels)
+    }
+
     async fn verify(&self, released: bool) -> Result<()> {
-        for (&index, row) in &self.positions {
+        // An echo of an earlier fade step can still be on its way and look
+        // like the reply. A real change is still there on the third read.
+        let mut levels = Vec::new();
+        for wait in [0, 100, 200] {
+            tokio::time::sleep(Duration::from_millis(wait)).await;
+            levels = self.levels(self.positions.keys().copied()).await?;
+            if self.positions.values().zip(&levels).all(|(row, now)| {
+                row.matches_level(self.driver.as_ref(), now.0) && now.1 == row.mute_now(released)
+            }) {
+                break;
+            }
+        }
+        for ((&index, row), (level, muted)) in self.positions.iter().zip(levels) {
             let strip = StripId(index);
-            (self.check)()?;
-            let level = validate_fader(self.driver.get_fader(strip).await?)?;
-            (self.check)()?;
-            let muted = self.driver.get_mute(strip).await?;
-            (self.check)()?;
             if !released && row.muted && !row.target_mute {
                 // Refuse a changed send scope before opening any earlier
                 // source. The same check runs again at actual dispatch.
@@ -289,7 +315,7 @@ impl ScopedSceneFade<'_> {
             }
             ensure!(
                 row.matches_level(self.driver.as_ref(), level)
-                    && muted == (row.target_mute || (!released && row.muted)),
+                    && muted == row.mute_now(released),
                 "Strip {} level or mute changed during scene recall",
                 usize::from(index) + 1
             );
@@ -355,9 +381,45 @@ impl ScopedSceneFade<'_> {
         if !self.positions.is_empty() {
             // A delayed fader ACK is not proof that a level was applied.
             tokio::time::sleep(Duration::from_millis(20)).await;
+            self.resend_lost_levels().await?;
             self.verify(false).await?;
         }
         Ok(())
+    }
+
+    /// A fader that stopped on the way to its level missed a packet. The
+    /// level is absolute, so it can go out again. Anything outside that way
+    /// was moved by someone else and is left to `verify`.
+    async fn resend_lost_levels(&self) -> Result<()> {
+        for _ in 0..5 {
+            let mut lost = self.short_of_level().await?;
+            if lost.is_empty() {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let still = self.short_of_level().await?;
+            lost.retain(|strip| still.contains(strip));
+            for strip in lost {
+                let level = self.positions[&strip].level;
+                self.write(StripId(strip), "fader", ParamValue::Float(level))
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn short_of_level(&self) -> Result<Vec<u16>> {
+        let levels = self.levels(self.positions.keys().copied()).await?;
+        Ok(self
+            .positions
+            .iter()
+            .zip(levels)
+            .filter(|((_, row), (now, _))| {
+                let way = row.start.min(row.level)..=row.start.max(row.level);
+                !row.matches_level(self.driver.as_ref(), *now) && way.contains(now)
+            })
+            .map(|((&strip, _), _)| strip)
+            .collect())
     }
 
     pub(super) async fn finish(&self) -> Result<()> {
@@ -369,6 +431,7 @@ impl ScopedSceneFade<'_> {
             .values()
             .any(|row| row.muted && !row.target_mute)
         {
+            self.released.store(true, Ordering::Release);
             self.switches(false).await?;
             self.verify(true).await?;
         }

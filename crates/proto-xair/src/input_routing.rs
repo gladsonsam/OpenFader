@@ -215,10 +215,15 @@ impl XAirDriver {
         let usb = input::config_rtnsrc(ch);
         let bank = format!("/ch/{ch:02}/preamp/rtnsw");
         let read = || async {
+            let (analog, usb, bank) = tokio::try_join!(
+                session.query(&analog),
+                session.query(&usb),
+                session.query(&bank)
+            )?;
             Ok::<_, anyhow::Error>(InputRoute {
-                analog: input::source_selector(&session.query(&analog).await?, 18)?,
-                usb: input::source_selector(&session.query(&usb).await?, 17)?,
-                bank: input::source_selector(&session.query(&bank).await?, 1)?,
+                analog: input::source_selector(&analog, 18)?,
+                usb: input::source_selector(&usb, 17)?,
+                bank: input::source_selector(&bank, 1)?,
             })
         };
         let state = read().await?;

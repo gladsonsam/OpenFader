@@ -65,16 +65,30 @@ impl XAirDriver {
             // A rejoin can change existing pairs before their masks are restored.
             Rejoin::review(&session).await?;
         }
-        let mut moves = BTreeMap::new();
-        for ((mute, index), edits) in requested {
-            let strip = StripId(index);
+        let session = &session;
+        let reads = requested.keys().map(|&(mute, index)| async move {
             let kind = if mute {
                 Membership::Mute
             } else {
                 Membership::Dca(None)
             };
             let (_, root) = self.assign_root(index, kind.name())?;
-            let mut link = Link::read(self, &session, strip).await?;
+            let path = kind.path(&root);
+            let (link, reply) = tokio::try_join!(
+                Link::read(self, session, StripId(index)),
+                session.query_timeout(&path, TIMEOUT)
+            )?;
+            Ok::<_, anyhow::Error>((link, groups::mask_from_msg(&reply)?))
+        });
+        let reads = futures::future::try_join_all(reads).await?;
+        let mut moves = BTreeMap::new();
+        for (((mute, index), edits), (mut link, before)) in requested.into_iter().zip(reads) {
+            let strip = StripId(index);
+            let kind = if mute {
+                Membership::Mute
+            } else {
+                Membership::Dca(None)
+            };
             if let Some(link) = &mut link {
                 if link.channel {
                     if let Some((pair, on)) = inputs.iter().find(|(pair, _)| pair.contains(&index))
@@ -87,8 +101,6 @@ impl XAirDriver {
                 }
                 link.follows = link.linked && policy;
             }
-            let before =
-                groups::mask_from_msg(&session.query_timeout(&kind.path(&root), TIMEOUT).await?)?;
             let wanted = edits.into_iter().try_fold(before, |mask, (bit, value)| {
                 groups::mask_with(mask, bit, value, kind.name())
             })?;
@@ -144,6 +156,7 @@ impl ReviewedMemberships<'_> {
             check(members)
         };
         let mut results = Vec::new();
+        let mut unchanged = Vec::new();
         for (&(group, index), row) in &self.moves {
             if group != mute {
                 continue;
@@ -156,14 +169,8 @@ impl ReviewedMemberships<'_> {
             if row.before == row.wanted {
                 // No write or lock override for a no-op, including an unchanged
                 // side of a scoped pair. Do not silently accept later drift.
-                current(&[])?;
-                let session = self.driver.session().await?.as_ref().unwrap().clone();
                 let (_, root) = self.driver.assign_root(index, kind.name())?;
-                let reply = session.query_timeout(&kind.path(&root), TIMEOUT).await?;
-                ensure!(
-                    groups::mask_from_msg(&reply)? == row.wanted,
-                    "Group assignments changed since review"
-                );
+                unchanged.push((kind.path(&root), row.wanted));
                 continue;
             }
             if row
@@ -181,6 +188,18 @@ impl ReviewedMemberships<'_> {
                 let _ = self.driver.update_tx.send(update.clone());
             }
             results.extend(updates);
+        }
+        if !unchanged.is_empty() {
+            current(&[])?;
+            let session = self.driver.live_session().await?;
+            let paths: Vec<_> = unchanged.iter().map(|(path, _)| path).collect();
+            let replies = session.query_all(&paths, TIMEOUT).await?;
+            for ((_, reply), (_, wanted)) in replies.iter().zip(&unchanged) {
+                ensure!(
+                    groups::mask_from_msg(reply)? == *wanted,
+                    "Group assignments changed since review"
+                );
+            }
         }
         current(&[])?;
         Ok(results)

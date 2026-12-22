@@ -476,6 +476,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                     });
                 }
                 out.push(crate::protocol::FxTypeCaps {
+                number: None,
                     tap_target: None,
                     slots: ((slot)..(slot + 4)).collect(),
                     id: (*name).to_string(),

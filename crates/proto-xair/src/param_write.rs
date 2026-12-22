@@ -607,8 +607,7 @@ impl XAirDriver {
                 // No standalone leaf: read the container (keeping the
                 // current weight) and rewrite it with the new enable bit.
                 // Two queries, one write — the enable survives verbatim.
-                let guard = self.session().await?;
-                let session = guard.as_ref().unwrap();
+                let session = self.live_session().await?;
                 let reply = session.query(&automix::automix(&root)).await?;
                 let (group, w) = automix::automix_group_from_msg(&reply)?;
                 let next = if on {
