@@ -1,7 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layer_action.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../design.dart';
 
 /// This editor receives only descriptors. It cannot invoke an action.
@@ -91,10 +91,10 @@ class LayerStepEditor extends StatelessWidget {
               },
             ),
           ),
-        IconButton(
-          tooltip: 'Remove $name',
+        ConsoleIconButton(
+          label: 'Remove $name',
           onPressed: () => onChanged(orderedSteps(steps.where((other) => step != other))),
-          icon: const Icon(Icons.remove_circle_outline, size: 20),
+          child: const Icon(Icons.remove_circle_outline, size: 20),
         ),
       ],
     );
