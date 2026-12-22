@@ -416,18 +416,12 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
           return Expanded(
               child: Semantics(
                   selected: selected,
-                  child: TextButton(
-                      onPressed: () => setState(() => _localTab = local),
-                      style: TextButton.styleFrom(
-                          minimumSize: const Size(0, AppDesign.touchTarget),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          shape: const RoundedRectangleBorder(
-                              borderRadius: AppDesign.radius),
-                          backgroundColor: selected ? palette.selected : null,
-                          foregroundColor:
-                              selected ? palette.accent : palette.mutedText),
-                      child: FittedBox(
-                          fit: BoxFit.scaleDown, child: Text(label)))));
+                  child: ConsoleButton(
+                      label: label,
+                      variant: ConsoleButtonVariant.quiet,
+                      selected: selected,
+                      padding: ConsoleButtonPadding.tight,
+                      onPressed: () => setState(() => _localTab = local))));
         }
         return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           DecoratedBox(
