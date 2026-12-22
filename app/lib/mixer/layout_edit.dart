@@ -502,7 +502,9 @@ class LayoutEdit {
   void restorePage() => _apply(_setup.withoutPage(page));
 
   /// Channels of the page, including ones the mixer does not show now.
-  List<String> get pageKeys =>
+  List<String> get pageKeys => _keysOf(page);
+
+  List<String> _keysOf(MixerLayer page) =>
       page.followsBank ? _mixer.store.bankKeys(page.id) : page.channelKeys;
 
   void _putKeys(List<String> keys) => _putPage(
@@ -525,6 +527,28 @@ class LayoutEdit {
     final group = _withPeer(key);
     final keys = [...pageKeys]..removeWhere(group.contains);
     _putKeys(on ? [...keys, ...group] : keys);
+  }
+
+  MixerLayer? _pageAt(String key) =>
+      _mixer.pages.where((entry) => entry.key == key).firstOrNull?.page;
+
+  /// Whether the page [page] has the channel [key].
+  bool isOnPage(String page, String key) {
+    final at = _pageAt(page);
+    return at != null && _keysOf(at).contains(key);
+  }
+
+  /// Put a channel on another page as well. The open page keeps it.
+  void putOnPage(String page, String key) {
+    final at = _pageAt(page);
+    if (at == null || isOnPage(page, key)) return;
+    final group = _withPeer(key);
+    _putPage(
+      at.copyWith(
+        channelKeys: List.unmodifiable({..._keysOf(at), ...group}),
+        followsBank: false,
+      ),
+    );
   }
 
   /// Show or hide every one of [channels].

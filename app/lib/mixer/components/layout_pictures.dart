@@ -124,13 +124,16 @@ class StripPartPicture extends StatelessWidget {
         size: AppDesign.iconSize,
         color: p.text,
       ),
-      StripPart.groups => Row(
-        mainAxisSize: MainAxisSize.min,
-        spacing: AppDesign.spaceXs / 2,
-        children: [
-          mark('D1', p.bus, p.inkOn(p.bus)),
-          mark('M2', p.mute, p.onDanger),
-        ],
+      StripPart.groups => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: AppDesign.spaceXs / 2,
+          children: [
+            mark('D1', p.bus, p.inkOn(p.bus)),
+            mark('M2', p.mute, p.onDanger),
+          ],
+        ),
       ),
       StripPart.button => Icon(
         Icons.crop_16_9,
