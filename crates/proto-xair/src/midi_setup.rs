@@ -16,6 +16,9 @@ const IDS: [(&str, &str); 7] = [
     ("pass_thru", "USB-DIN Pass Thru"),
 ];
 
+/// The first rows belong to the DIN sockets, which every model has.
+const DIN_ROWS: usize = 3;
+
 struct Failure<'a> {
     driver: &'a XAirDriver,
     generation: u64,
@@ -29,11 +32,22 @@ impl Drop for Failure<'_> {
     }
 }
 impl XAirDriver {
+    /// USB MIDI needs the port that connects to a computer. A model with only a
+    /// USB stick port still answers for all seven bits.
+    fn midi_rows(&self) -> &'static [(&'static str, &'static str)] {
+        if self.usb_audio() {
+            &IDS
+        } else {
+            &IDS[..DIN_ROWS]
+        }
+    }
+
     pub(super) fn midi_setup_controls(&self) -> Vec<DestinationControl> {
         let Some((generation, c, members)) = self.pref_rows(&self.midi_setup) else {
             return vec![];
         };
-        IDS.iter()
+        self.midi_rows()
+            .iter()
             .enumerate()
             .map(|(bit, (id, label))| {
                 pref_row(
@@ -61,7 +75,7 @@ impl XAirDriver {
         snapshot: &[DestinationControl],
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<DestinationControl> {
-        let bit = IDS.iter().position(|(x, _)| *x == id);
+        let bit = self.midi_rows().iter().position(|(x, _)| *x == id);
         anyhow::ensure!(
             bit.is_some() && (value == 0.0 || value == 1.0),
             "Invalid MIDI setup control or value"
@@ -78,7 +92,7 @@ impl XAirDriver {
         };
         anyhow::ensure!(
             valid()
-                && snapshot.len() == 7
+                && snapshot.len() == self.midi_rows().len()
                 && self.midi_setup_controls() == snapshot
                 && snapshot.iter().all(|r| r
                     .current

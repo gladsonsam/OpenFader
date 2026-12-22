@@ -1064,7 +1064,11 @@ mixin _AppStoreStrips on _AppStoreContext {
   String get emptyBankMessage {
     final leaf = _selectedViewLeaf;
     if (_bank.startsWith('custom:')) return 'No channels in this view.';
-    if (leaf == null) return 'Waiting for channels…';
+    if (leaf == null) {
+      return sendsOnFaders && engine.strips.isNotEmpty
+          ? 'No sends to $masterName here'
+          : 'Waiting for channels…';
+    }
     final label = _viewLabel(leaf);
     if (!_viewMembershipReady(leaf)) return 'Waiting for $label membership…';
     final scopes = engine.parameterMetadata[leaf]?['scopes'];

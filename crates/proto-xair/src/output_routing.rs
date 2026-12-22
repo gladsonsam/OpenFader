@@ -63,8 +63,19 @@ fn fitted(model: &ModelFacts, plane: &str, count: u16) -> u16 {
     }
 }
 
-fn source_fitted(model: &ModelFacts, group: &str) -> bool {
-    !matches!(group, "USB" | "USBPair") || model.usb_audio()
+/// Sources of one group that this model has. Every model keeps the same source
+/// numbers on the wire.
+fn source_count(model: &ModelFacts, group: &str, count: usize) -> usize {
+    match group {
+        "Ch" => count.min(model.inputs.into()),
+        "USB" | "USBPair" if !model.usb_audio() => 0,
+        _ => count,
+    }
+}
+
+/// `number` counts from 1.
+fn source_fitted(model: &ModelFacts, group: &str, number: usize) -> bool {
+    source_count(model, group, number) >= number
 }
 
 fn fitted_sources(
@@ -73,8 +84,8 @@ fn fitted_sources(
 ) -> Vec<(&'static str, &'static str, usize)> {
     groups
         .iter()
-        .copied()
-        .filter(|(group, ..)| source_fitted(model, group))
+        .map(|&(group, label, count)| (group, label, source_count(model, group, count)))
+        .filter(|(.., count)| *count > 0)
         .collect()
 }
 
@@ -121,13 +132,15 @@ pub(crate) fn family_stereo_sources() -> Vec<(&'static str, &'static str, usize)
     STEREO.to_vec()
 }
 
-/// What this model lacks from a saved output row. `None` means it fits.
-pub fn missing_route(model: &ModelFacts, id: &str, group: &str) -> Option<String> {
+/// What this model lacks from a saved output row. `None` means it fits. The
+/// source number counts from 1.
+pub fn missing_route(model: &ModelFacts, id: &str, group: &str, number: usize) -> Option<String> {
     let target = targets().iter().find(|t| t.id == id)?;
     if !target.fits(model) {
         return Some(target.label.clone());
     }
-    (!source_fitted(model, group)).then(|| format!("{} USB source", target.label))
+    let kind = if group == "Ch" { "channel" } else { "USB" };
+    (!source_fitted(model, group, number)).then(|| format!("{} {kind} source", target.label))
 }
 
 /// A complete capture names every tapped output of one known model.
@@ -751,7 +764,11 @@ impl XAirDriver {
         let t = self.output_target(id)?;
         let value = source
             .split_once(' ')
-            .filter(|(group, _)| self.model_facts().is_some_and(|m| source_fitted(m, group)))
+            .and_then(|(group, number)| Some((group, number.parse().ok()?)))
+            .filter(|&(group, number)| {
+                self.model_facts()
+                    .is_some_and(|m| source_fitted(m, group, number))
+            })
             .and_then(|_| encode(t.groups, source))
             .ok_or_else(|| anyhow::anyhow!("Output source is not advertised"))?;
         self.write_output(t, false, value, expected, check)

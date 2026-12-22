@@ -379,6 +379,15 @@ class _InputTab extends StatelessWidget {
                 : store.preampPhantomReason ??
                     '48V unavailable for this source'
             : null);
+    final gainReason = store.localAccessMessage('gain') ??
+        (store.preampGainAvailable == false
+            ? store.preampGainReason ?? 'Gain unavailable for this source'
+            : null);
+    // Dimmed controls say why; one reason that covers both is shown once.
+    final preampReasons = {
+      if (store.paramApplies('gain')) ?gainReason,
+      if (store.paramApplies('phantom')) ?phantomReason,
+    };
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
     final gainLabel = pair != null
@@ -686,8 +695,27 @@ class _InputTab extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (store.paramApplies('phantom') && !store.paramApplies('trim'))
-          Align(alignment: Alignment.centerLeft, child: phantomKey(context)),
+        if (store.paramApplies('phantom') &&
+            !store.paramApplies('trim'))
+          Row(
+            children: [
+              const Expanded(
+                child: ConsoleText(
+                  'Phantom',
+                  role: ConsoleTextRole.body,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              phantomKey(context),
+            ],
+          ),
+        if (preampReasons.isNotEmpty)
+          ConsoleText(
+            preampReasons.join('. '),
+            role: ConsoleTextRole.caption,
+            tone: ConsoleTextTone.muted,
+          ),
       ],
     );
 
@@ -1235,7 +1263,9 @@ class _InputPreampControl extends StatelessWidget {
             : range == null || missingStep
             ? '${readout(value)}, range unavailable'
             : readout(value));
-    void focusPreamp() {
+    // A guarded edit waits for its readback, so it commits once on release.
+    final release = scope != null || stage != null;
+    void focusPreamp([double? dragged]) {
       if (!enabled) return;
       onFocus(
         _parameterFocus(
@@ -1244,6 +1274,7 @@ class _InputPreampControl extends StatelessWidget {
           section,
           label,
           () {
+            if (dragged != null) return readout(dragged);
             final live = store.paramNum(leaf);
             return live == null ? 'Loading…' : readout(live);
           },
@@ -1251,6 +1282,17 @@ class _InputPreampControl extends StatelessWidget {
           increment: increment,
         ),
       );
+    }
+
+    void commit(double v) {
+      if (stage != store.inputStageContext(leaf)) return;
+      if (scope != null &&
+          (scope.context != store.preampScope?.context ||
+              scope.gain != store.preampScope?.gain)) {
+        return;
+      }
+      store.setPreamp(leaf, increment?.snap(v) ?? v);
+      focusPreamp();
     }
 
     return ConsoleSlider(
@@ -1285,16 +1327,10 @@ class _InputPreampControl extends StatelessWidget {
       text: text,
       enabled: enabled,
       onFocus: enabled ? focusPreamp : null,
-      onChanged: (v) {
-        if (stage != store.inputStageContext(leaf)) return;
-        if (scope != null &&
-            (scope.context != store.preampScope?.context ||
-                scope.gain != store.preampScope?.gain)) {
-          return;
-        }
-        store.setPreamp(leaf, increment?.snap(v) ?? v);
-        focusPreamp();
-      },
+      onChanged: release
+          ? (v) => focusPreamp(increment?.snap(v) ?? v)
+          : commit,
+      onChangeEnd: release ? commit : null,
       trailing: trailing,
     );
   }

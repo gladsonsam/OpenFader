@@ -431,7 +431,7 @@ class _AdvancedDynamics extends StatelessWidget {
         ('hold', 'Hold', 'ms'),
         ('mix', 'Mix', '%'),
       ],
-      ('filter_freq', 'Key filter frequency', 'Hz'),
+      ('filter_freq', 'Key frequency', 'Hz'),
     ];
     final toggles = <(String, String)>[
       if (kind == DynKind.comp) ('auto', 'Auto time'),
