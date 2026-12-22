@@ -327,6 +327,7 @@ impl XAirDriver {
                     id: "insert_mode".into(),
                     label: "Mode".into(),
                     tap_tempo: false,
+                    switch: None,
                     gesture: None,
                     // Keep a verified mode readable by send controls while
                     // incomplete owner data prevents a rack transition.

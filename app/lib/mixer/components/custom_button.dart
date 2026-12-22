@@ -14,6 +14,12 @@ import 'banks.dart';
 class _ButtonNow {
   final String name;
 
+  /// The words on the button, where they are not the kind and [name].
+  final String? label, place;
+
+  /// Lights like a mute.
+  final bool mutes;
+
   /// What the mixer reports. Null has no on and off, or is not known.
   final bool? on;
 
@@ -30,6 +36,9 @@ class _ButtonNow {
   final FutureOr<String?> Function()? act;
   const _ButtonNow(
     this.name, {
+    this.label,
+    this.place,
+    this.mutes = false,
     this.on,
     this.reason,
     this.review,
@@ -45,6 +54,9 @@ class _ButtonNow {
     if (controller.connected) return now;
     return _ButtonNow(
       now.name,
+      label: now.label,
+      place: now.place,
+      mutes: now.mutes,
       on: null,
       mix: now.mix,
       reason: 'Mixer disconnected',
@@ -156,6 +168,9 @@ class _ButtonNow {
         }
         return _ButtonNow(
           target.name,
+          label: target.label,
+          place: target.place,
+          mutes: target.mutes,
           on: target.on,
           reason: target.reason,
           review: target.review,
@@ -230,6 +245,8 @@ class _Held {
     if (_ButtonNow.of(controller, action).on == !to) return;
     final name = action.kind == ButtonKind.muteGroup
         ? 'Mute group ${action.name}'
+        : action.kind == ButtonKind.effect
+        ? action.name
         : '${action.name} ${action.kind.label.toLowerCase()}';
     controller.store.showControlNotice(
       'Check $name. It may still be ${to ? 'on' : 'off'}.',
@@ -311,7 +328,11 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     builder: (context, _) {
       final now = _now;
       final hold = widget.button.hold && _action.kind.switches;
-      final verb = [if (hold) 'Hold', _action.kind.label, ?now.mix].join(' · ');
+      final verb = [
+        if (hold) 'Hold',
+        now.label ?? _action.kind.label,
+        ?now.mix,
+      ].join(' · ');
       final p = ConsolePalette.of(context);
       final edit = widget.onEdit;
       final off = now.reason != null && edit == null;
@@ -336,6 +357,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
         tone: switch (_action.kind) {
           ButtonKind.mute || ButtonKind.muteGroup => ConsoleKeyTone.mute,
           ButtonKind.solo => ConsoleKeyTone.solo,
+          _ when now.mutes => ConsoleKeyTone.mute,
           _ => ConsoleKeyTone.accent,
         },
         foreground: off ? p.mutedText : null,
@@ -347,7 +369,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
           mainAxisSize: MainAxisSize.min,
           children: [
             line(verb, AppDesign.minorText, FontWeight.w500),
-            line(now.name, AppDesign.body, FontWeight.w600),
+            line(now.place ?? now.name, AppDesign.body, FontWeight.w600),
           ],
         ),
       );

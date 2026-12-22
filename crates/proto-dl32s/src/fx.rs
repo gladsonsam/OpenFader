@@ -7,7 +7,7 @@ mod specs;
 mod writes;
 use super::Dl32sDriver;
 use openfader_core::{
-    destinations::{DestinationControl, DestinationValue},
+    destinations::{DestinationControl, DestinationSwitch, DestinationValue},
     fx::dl32s,
 };
 use openfader_transport::mackie::{MackieSession, MackieValueCache};
@@ -165,6 +165,8 @@ impl FxState {
                         verified: true,
                     });
             }
+            row.switch =
+                matches!(spec.id, "mute" | "send_mute").then_some(DestinationSwitch::Mute);
             if spec.is_binary() {
                 let (off, on) = match spec.id {
                     "send_source" => ("Post Fader", "Pre Fader"),

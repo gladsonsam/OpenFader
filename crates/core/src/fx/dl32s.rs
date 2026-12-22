@@ -2,7 +2,7 @@
 //! Anchors: control reference guide 5.1 pp165–172.
 //! Defaults seed simulation only; production never fabricates values.
 use crate::destinations::{
-    DestinationChoice, DestinationControl, DestinationRange, DestinationValue,
+    DestinationChoice, DestinationControl, DestinationRange, DestinationSwitch, DestinationValue,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -330,6 +330,7 @@ impl Field {
             step: None,
         });
         row.tap_tempo = self.tap;
+        row.switch = (self.id == "enable").then_some(DestinationSwitch::On);
         row.current = value.map(|value| DestinationValue {
             value,
             verified: true,
@@ -354,6 +355,6 @@ pub fn selector(
             .map(|a| DestinationChoice { value: a.id as f32, label: a.label.to_string() }).collect(),
         range: None, current: current.filter(|id| algorithm(*id).is_some()).map(|id| DestinationValue { value: id as f32, verified: true }),
         revision: Some(revision), generation: Some(generation), members: Vec::new(), send_slot: None,
-        preset: false, tap_tempo: false, gesture: None,
+        preset: false, tap_tempo: false, switch: None, gesture: None,
     }
 }

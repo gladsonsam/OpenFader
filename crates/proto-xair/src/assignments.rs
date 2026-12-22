@@ -801,6 +801,7 @@ impl XAirDriver {
                     id: format!("pair_{first}_{}", first + 1),
                     label: format!("Bus {first}–{}", first + 1),
                     tap_tempo: false,
+                    switch: None,
                     gesture: None,
                     choices: vec![
                         DestinationChoice {

@@ -48,9 +48,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
     if (_nativeRack) {
       return [
         for (final control in destinationControls)
-          if (!control.readOnly &&
-              (control.canTapTempo ||
-                  !control.numeric && control.choices.length == 2))
+          if (!control.readOnly && (control.canTapTempo || control.isSwitch))
             _nativeButton(control, limited),
       ];
     }
@@ -61,6 +59,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
             ButtonKind.effect,
             '${s.slot}',
             _buttonName(s),
+            place: 'FX ${s.slot}',
             on: s.on,
             reason: _allowed(s) ? null : limited(false),
             act: () async {
@@ -75,6 +74,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
             ButtonKind.tap,
             '${s.slot}',
             _buttonName(s),
+            place: 'FX ${s.slot}',
             reason: _tapBindingOf(s, linked: false) == null
                 ? limited(_allowed(s))
                 : null,
@@ -108,21 +108,24 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         ButtonKind.tap,
         key,
         control.destinationName,
+        place: control.targetLabel,
         reason: reason,
         act: () => tapDestinationControl(control),
       );
     }
-    final [off, on] = control.choices;
     return ButtonTarget(
       ButtonKind.effect,
       key,
-      '${control.destinationName} ${control.label}',
-      on: control.valueLabel == null ? null : control.value == on.value,
+      [
+        '${control.targetLabel} ${control.label}',
+        ?control.targetName,
+      ].join(', '),
+      label: control.label,
+      place: control.targetLabel,
+      mutes: control.isMute,
+      on: control.valueLabel == null ? null : control.value == 1,
       reason: reason,
-      act: () => setDestinationControl(
-        control,
-        control.value == on.value ? off.value : on.value,
-      ),
+      act: () => setDestinationControl(control, control.value == 1 ? 0 : 1),
     );
   }
 
@@ -142,17 +145,22 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       _globalAccessAllowed && engine.fxStateControls;
 
   bool get _nativeRack => engine.destinationControls.any(
-        (control) => control.surface == 'fx' && control.id == 'algorithm',
-      );
+    (control) => control.surface == 'fx' && control.id == 'algorithm',
+  );
 
   @override
   List<DestinationControlVm> get destinationControls {
     final native = _nativeRack;
     // A supplemental slot mode belongs in the existing slot detail. Keep it
     // off the card list even while the rack's initial FX event is pending.
-    return List.unmodifiable(engine.destinationControls.where((control) =>
-        control.surface == 'fx' && (native || control.id != 'insert_mode')));
+    return List.unmodifiable(
+      engine.destinationControls.where(
+        (control) =>
+            control.surface == 'fx' && (native || control.id != 'insert_mode'),
+      ),
+    );
   }
+
   @override
   bool destinationControlIsCurrent(DestinationControlVm control) =>
       !app.fxPresetBusy(control.target) &&
@@ -264,7 +272,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
           slot: s.slot,
           revision: s.algorithm,
           name: 'FX ${s.slot}',
-          type: _typeMetadata(s.type)?['id'] as String? ??
+          type:
+              _typeMetadata(s.type)?['id'] as String? ??
               (s.type.isEmpty ? '-' : s.type),
           on: s.on,
           bypass: s.bypass,
@@ -279,8 +288,7 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
                 tap: app.outputMeterFor(target),
           },
           mode: modes[s.controlTarget],
-          presetTarget:
-              s.guarded && _typeMetadata(s.type)?['number'] is int
+          presetTarget: s.guarded && _typeMetadata(s.type)?['number'] is int
               ? s.controlTarget
               : null,
         ),
@@ -297,7 +305,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   }
 
   @override
-  List<String> get typeOptions => !_globalAccessAllowed ||
+  List<String> get typeOptions =>
+      !_globalAccessAllowed ||
           engine.clientPolicy?.allowRecall == false ||
           (_cur?.guarded == true && !app.fxTypeEditable(_cur!))
       ? const []
@@ -382,7 +391,9 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   @override
   String? get bank {
     final available = banks;
-    return available.contains(_selectedBank) ? _selectedBank : available.firstOrNull;
+    return available.contains(_selectedBank)
+        ? _selectedBank
+        : available.firstOrNull;
   }
 
   @override
@@ -423,7 +434,10 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
   // Each drag holds its initial callback. Keep just the last requested
   // detent while one edit is in flight and only advance on its own receipt.
   Future<String?> Function(double) _writer(
-      FxParameter start, int steps, FxPair? pair) {
+    FxParameter start,
+    int steps,
+    FxPair? pair,
+  ) {
     final epoch = _editEpoch;
     final access = controlAccessEpoch;
     var before = start;
@@ -437,14 +451,20 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       busy = true;
       try {
         while (latest != null) {
-          if (isDisposed || epoch != _editEpoch || access != controlAccessEpoch ||
+          if (isDisposed ||
+              epoch != _editEpoch ||
+              access != controlAccessEpoch ||
               _cur?.algorithm != before.algorithm) {
             stopped = true;
             return null;
           }
           final desired = latest!;
           latest = null;
-          final result = await app.writeFxParameter(before, desired, paired: pair);
+          final result = await app.writeFxParameter(
+            before,
+            desired,
+            paired: pair,
+          );
           final applied = result.applied;
           if (applied == null) {
             stopped = true;
@@ -470,17 +490,18 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         if (parameter is Map<String, dynamic> && parameter['id'] is String)
           parameter['id'] as String: parameter,
     };
-    final unknownIds = c.params.keys
-        .where((id) => !definitions.containsKey(id))
-        .toList()
-      ..sort();
+    final unknownIds =
+        c.params.keys.where((id) => !definitions.containsKey(id)).toList()
+          ..sort();
     final selectedBank = bank;
     final editable = !c.guarded || app.fxSlotEditable(c);
     final ids = [
       for (final id in definitions.keys)
         if (c.params.containsKey(id) &&
-            (selectedBank == null || definitions[id]?['bank'] == null ||
-                definitions[id]?['bank'] == selectedBank)) id,
+            (selectedBank == null ||
+                definitions[id]?['bank'] == null ||
+                definitions[id]?['bank'] == selectedBank))
+          id,
       ...unknownIds,
     ];
     FxKnobVm makeKnob(String id) {
@@ -495,7 +516,8 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final scale = meta?['scale'];
       final hall = fxPositionScale(engine.driver, meta);
       final nativeDefault = meta?['default'];
-      final valid = rawMin != null &&
+      final valid =
+          rawMin != null &&
           rawMax != null &&
           rawMin.isFinite &&
           rawMax.isFinite &&
@@ -514,14 +536,17 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
       final value = hall != null
           ? hall.display(hall.position(normalized))
           : choices.isNotEmpty
-              ? (normalized * max).roundToDouble()
-              : valid && scale == 'log'
-                  ? min * math.pow(max / min, normalized)
-                  : min + (max - min) * normalized;
+          ? (normalized * max).roundToDouble()
+          : valid && scale == 'log'
+          ? min * math.pow(max / min, normalized)
+          : min + (max - min) * normalized;
       final before = c.parameter(id);
       final pair = _linkedBanks ? c.pairFor(id) : null;
       final steps = hall?.steps ?? (choices.length - 1);
-      final edit = before != null && editable && steps > 0 &&
+      final edit =
+          before != null &&
+              editable &&
+              steps > 0 &&
               (!_linkedBanks || pair != null)
           ? _writer(before, steps, pair)
           : null;
@@ -546,12 +571,13 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
         numericEntry: hall == null || choices.isNotEmpty
             ? null
             : () => (
-                  initial: hall.entryText(hall.position(normalized)),
-                  range: '${hall.entryText(0)} … ${hall.entryText(hall.steps)}',
-                ),
+                initial: hall.entryText(hall.position(normalized)),
+                range: '${hall.entryText(0)} … ${hall.entryText(hall.steps)}',
+              ),
         choices: choices,
         increment: steps > 0 && (c.guarded || hall != null) ? 1 / steps : 0.01,
-        resetFraction: hall != null &&
+        resetFraction:
+            hall != null &&
                 nativeDefault is num &&
                 nativeDefault.isFinite &&
                 nativeDefault >= 0 &&

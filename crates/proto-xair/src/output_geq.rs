@@ -293,6 +293,7 @@ impl XAirDriver {
                         band_label(fx::GEQ_BANDS[index - 1])
                     },
                     tap_tempo: false,
+                    switch: None,
                     gesture: None,
                     choices: if index == 0 {
                         ["PEQ", "GEQ", "TEQ"]

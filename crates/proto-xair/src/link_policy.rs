@@ -118,6 +118,7 @@ impl XAirDriver {
                 id: IDS[i].into(),
                 label: labels[i].into(),
                 tap_tempo: false,
+                switch: None,
                 gesture: None,
                 choices: vec![
                     DestinationChoice {

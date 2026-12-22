@@ -87,6 +87,7 @@ impl Cache {
                 id: IDS[i].into(),
                 label: LABELS[i].into(),
                 tap_tempo: false,
+                switch: None,
                 gesture: None,
                 // A missing source stays listed only while the mixer uses it.
                 choices: CHOICES[i]

@@ -166,6 +166,7 @@ impl OutputProcessingCache {
                 label: spec.label.clone(),
                 gesture: None,
                 tap_tempo: false,
+                switch: None,
                 description: if spec.bank == Bank::System {
                     "Shared temperature compensation for alignment delays on all outputs. Changing this changes delay times while preserving speaker distances.".into()
                 } else {

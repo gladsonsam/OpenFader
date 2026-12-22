@@ -117,6 +117,7 @@ impl Cache {
                 id: (*id).into(),
                 label: ["Enable X", "Enable Y", "Lock X", "Lock Y"][i].into(),
                 tap_tempo: false,
+                switch: None,
                 gesture: None,
                 choices: ["Off", "On"]
                     .iter()

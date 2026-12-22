@@ -748,6 +748,7 @@ fn output_control_row(
         id: control.into(),
         label: label.into(),
         tap_tempo: false,
+        switch: None,
         gesture: None,
         choices: choices
             .iter()

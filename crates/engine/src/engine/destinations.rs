@@ -115,6 +115,13 @@ impl Engine {
                 let positions = std::mem::replace(&mut row["choices"], json!([]));
                 row["range"]["positions"] = positions;
             }
+            if let Some(switch) = control.switch {
+                use openfader_core::destinations::DestinationSwitch;
+                row["switch"] = json!(match switch {
+                    DestinationSwitch::Mute => "mute",
+                    DestinationSwitch::On => "on",
+                });
+            }
             if control.tap_tempo { row["tap_tempo"] = json!(true); }
             row
         }).collect()

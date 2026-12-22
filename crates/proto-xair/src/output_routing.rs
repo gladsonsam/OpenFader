@@ -735,6 +735,7 @@ impl XAirDriver {
                     id: "tap".into(),
                     label: "Tap position".into(),
                     tap_tempo: false,
+                    switch: None,
                     gesture: Some("tap_mute_pairs"),
                     choices: TAP_LABELS
                         .iter()

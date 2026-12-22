@@ -245,6 +245,18 @@ class DestinationControlVm {
   }
 
   bool get numeric => min != null && max != null;
+
+  /// Off is 0 and on is 1. A choice between two values is not a switch.
+  bool get isSwitch =>
+      !numeric &&
+      const {'mute', 'on'}.contains(_descriptor['switch']) &&
+      choices.length == 2 &&
+      choices.first.value == 0 &&
+      choices.last.value == 1;
+
+  /// On silences something.
+  bool get isMute => isSwitch && _descriptor['switch'] == 'mute';
+
   bool get canTapTempo =>
       !readOnly &&
       tapTempo &&

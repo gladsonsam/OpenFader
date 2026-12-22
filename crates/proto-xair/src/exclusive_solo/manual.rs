@@ -110,6 +110,7 @@ impl Cache {
             id: id.into(),
             label: label.into(),
             tap_tempo: false,
+            switch: None,
             gesture: None,
             choices,
             range: None,

@@ -318,6 +318,7 @@ impl XAirDriver {
                     id: field_id(index),
                     label: ["Insert", "Insert source", "Stereo balance"][index].into(),
                     tap_tempo: false,
+                    switch: None,
                     gesture: None,
                     choices: match index {
                         0 => ["Off", "On"]

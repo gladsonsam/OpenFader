@@ -35,7 +35,7 @@ class _ButtonsTab extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         spacing: AppDesign.spaceXs,
         children: [
-          Icon(_icon(button.action.kind), size: AppDesign.iconSize),
+          Icon(_icon(button.action), size: AppDesign.iconSize),
           if (on != null)
             Flexible(
               child: ConsoleText(
@@ -52,7 +52,14 @@ class _ButtonsTab extends StatelessWidget {
     ),
   );
 
-  static IconData _icon(ButtonKind kind) => switch (kind) {
+  bool _mutes(ButtonAction action) =>
+      controller.buttonTargets?.targets.any(
+        (t) => t.kind == action.kind && t.key == action.target && t.mutes,
+      ) ??
+      false;
+
+  IconData _icon(ButtonAction action) => switch (action.kind) {
+    ButtonKind.effect when _mutes(action) => Icons.volume_off_outlined,
     ButtonKind.mute || ButtonKind.muteGroup => Icons.volume_off_outlined,
     ButtonKind.solo => Icons.headset_outlined,
     ButtonKind.effect => Icons.power_settings_new,

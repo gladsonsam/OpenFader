@@ -134,6 +134,7 @@ impl Cache {
             ],
             gesture: None,
             tap_tempo: false,
+            switch: None,
             range: None,
             current,
         })

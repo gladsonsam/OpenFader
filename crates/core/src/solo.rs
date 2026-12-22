@@ -24,7 +24,7 @@ pub fn controls() -> Vec<DestinationControl> {
                 revision: Some(0), generation: Some(0), preset: false,
                 surface: "solo".into(), send_slot: None, id: id.into(), label: format!("{label} solo"),
                 description: "Own hard solo. VCA member highlighting is separate; linked partners are protected without extra writes.".into(),
-                tap_tempo: false, gesture: None,
+                tap_tempo: false, switch: None, gesture: None,
                 choices: vec![DestinationChoice { value: 0., label: "Off".into() }, DestinationChoice { value: 1., label: "On".into() }],
                 range: None, current: Some(DestinationValue { value: 0., verified: true }),
             });

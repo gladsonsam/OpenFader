@@ -443,6 +443,8 @@ class _FxCard extends StatelessWidget {
         ? 'Unavailable'
         : target.controls.any((c) => c.authority == 'accepted')
         ? 'Unconfirmed'
+        : target.controls.any((c) => c.isMute && c.value == 1)
+        ? 'Muted'
         : 'Live';
     return Semantics(
       container: true,

@@ -298,6 +298,7 @@ pub(super) fn pref_row(
         id: id.into(),
         label: label.into(),
         tap_tempo: false,
+        switch: None,
         gesture: None,
         choices: vec![
             DestinationChoice {

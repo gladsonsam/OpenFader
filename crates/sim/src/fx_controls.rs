@@ -1,7 +1,7 @@
 //! DL32S catalogue simulation. Native defaults are simulation seeds only.
 use crate::SimDriver;
 use openfader_core::{
-    destinations::{DestinationControl, DestinationValue},
+    destinations::{DestinationControl, DestinationSwitch, DestinationValue},
     fx::dl32s,
 };
 use std::{collections::BTreeMap, sync::atomic::Ordering};
@@ -56,6 +56,7 @@ impl FxSlot {
             r.id = id.to_string();
             r.label = label.to_string();
             r.description = format!("Simulated FX {slot} {label}");
+            r.switch = matches!(id, "mute" | "send_mute").then_some(DestinationSwitch::Mute);
             r.choices.clear();
             if binary {
                 r.choices = [

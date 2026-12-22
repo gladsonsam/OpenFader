@@ -131,6 +131,13 @@ class ButtonTarget {
   final ButtonKind kind;
   final String key, name;
 
+  /// The words on the button: what it does, and where. Without them it shows
+  /// its kind and [name].
+  final String? label, place;
+
+  /// On silences something.
+  final bool mutes;
+
   /// What the mixer reports. Null has no on and off, or is not known.
   final bool? on;
 
@@ -146,6 +153,9 @@ class ButtonTarget {
     this.kind,
     this.key,
     this.name, {
+    this.label,
+    this.place,
+    this.mutes = false,
     this.on,
     this.reason,
     this.review,

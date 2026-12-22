@@ -107,6 +107,7 @@ impl XAirDriver {
                 id: IDS[i].into(),
                 label: if i == 0 { "Hard Mutes" } else { "DCA Groups" }.into(),
                 tap_tempo: false,
+                switch: None,
                 gesture: None,
                 choices: vec![
                     DestinationChoice {

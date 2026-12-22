@@ -23,7 +23,7 @@ pub fn reference_controls() -> Vec<DestinationControl> {
             target: target.into(), target_label: target_label.into(), target_name: None,
             send_slot: None, surface: "global".into(), id: id.into(), label: label.into(),
             gesture: (target == "talkback" && id == "enable").then_some("talkback"),
-            tap_tempo: false, description: description.into(),
+            tap_tempo: false, switch: None, description: description.into(),
             choices, range, current: Some(DestinationValue { value: default, verified: true }),
         });
     };

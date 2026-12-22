@@ -34,6 +34,14 @@ pub struct DestinationCondition {
     pub values: Vec<f32>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DestinationSwitch {
+    /// On silences something.
+    Mute,
+    /// On makes something work.
+    On,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct DestinationControl {
     pub active_when: Option<DestinationCondition>,
@@ -61,6 +69,9 @@ pub struct DestinationControl {
     /// This numeric control accepts a tapped period in ms/s, or a tempo
     /// in BPM. Providers opt in only where tapping is supported.
     pub tap_tempo: bool,
+    /// What 1 means, where 0 and 1 are off and on. None for a choice between
+    /// two values, such as pre and post fader.
+    pub switch: Option<DestinationSwitch>,
     /// Explicit provider opt-in to control interactions. `talkback` and
     /// `insert_power` are separate verified 0/1 switches. `insert_source`
     /// is a selector only. `insert_source_pairs` presents the unassigned

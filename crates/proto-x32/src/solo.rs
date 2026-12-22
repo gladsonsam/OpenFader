@@ -261,6 +261,7 @@ fn solo_row(
         id: "solo".to_string(),
         label: "Solo".to_string(),
         tap_tempo: false,
+        switch: None,
         gesture: None,
         choices: vec![
             DestinationChoice {

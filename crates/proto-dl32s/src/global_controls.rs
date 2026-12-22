@@ -69,7 +69,7 @@ fn specs() -> &'static [(u32, DestinationControl)] {
                 members: Vec::new(), revision: Some(0), generation: Some(0), preset: false,
                 target: "rta".into(), target_label: "Shared RTA".into(), target_name: None,
                 send_slot: None, surface: "output_rta".into(), id: id.into(), label: label.into(),
-                gesture: None, tap_tempo: false,
+                gesture: None, tap_tempo: false, switch: None,
                 description: "Shared analyzer. Changes also affect other connected controllers. Unknown source families remain unavailable.".into(),
                 choices: choices.into_iter().map(|(value, label)| openfader_core::destinations::DestinationChoice { value, label }).collect(),
                 range: None, current: None,

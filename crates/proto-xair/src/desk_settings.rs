@@ -150,6 +150,7 @@ fn controls_from_cache(
             id: spec.ids[i].into(),
             label: spec.labels[i].into(),
             tap_tempo: false,
+            switch: None,
             gesture: None,
             choices: (spec.steps)(i).unwrap_or_else(|| {
                 (spec.choices)(i)
