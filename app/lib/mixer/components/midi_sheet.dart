@@ -5,6 +5,9 @@ import '../controller.dart';
 import '../design.dart';
 import '../musician_layout.dart';
 
+/// Narrowest row that keeps the label beside its controls.
+const _minRowWidth = 144.0;
+
 /// Only arranged faders expose MIDI. An armed controller is always stoppable
 /// in one tap, even while a physical knob is waiting for pickup.
 class MidiSurfaceButton extends StatelessWidget {
@@ -287,7 +290,7 @@ class _MidiSheetState extends State<_MidiSheet> {
       final source = _port('Input', midi.inputs, input, _selectInput);
       final feedback = _port('Feedback', midi.outputs, output, (port) => output = port);
       final labelSize = MediaQuery.textScalerOf(context).scale(16);
-      if (bounds.maxWidth < 144 + 12 * labelSize) {
+      if (bounds.maxWidth < _minRowWidth + 12 * labelSize) {
         return Column(children: [source, const SizedBox(height: 8), feedback]);
       }
       return Row(
