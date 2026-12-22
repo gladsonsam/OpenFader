@@ -572,6 +572,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         !_personalMix.active && _choosingRole) {
       return view.dispose();
     }
+    view.mixer.selectLike(_mixer);
     _viewNote = _ownNote;
     setState(() => _lastView = view);
     _updateViewNote();
