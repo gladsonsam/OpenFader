@@ -168,10 +168,7 @@ class _MixerNameDialogState extends State<_MixerNameDialog> {
                   ),
           ),
           actions: [
-            TextButton(
-              onPressed: _writing ? null : () => Navigator.pop(context),
-              child: Text(current || conflict ? 'Cancel' : 'Close'),
-            ),
+            ConsoleButton(label: current || conflict ? 'Cancel' : 'Close', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: _writing ? null : () => Navigator.pop(context)),
             if (conflict)
               ConsoleButton(
                 label: 'Refresh',
