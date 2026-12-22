@@ -488,12 +488,11 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
       if (delta.different > 0) '${delta.different} different',
       if (delta.extra > 0) '${delta.extra} extra',
     ].join(' · ');
-    return TextButton.icon(
-      icon: Icon(Icons.info_outline, size: 18, color: p.amber),
-      label: Text(
-        'Layout · $summary',
-        style: AppDesign.type(AppDesign.smallLabel, color: p.amber),
-      ),
+    return ConsoleButton(
+      icon: Icons.info_outline,
+      label: 'Layout · $summary',
+      variant: ConsoleButtonVariant.quiet,
+      accent: p.amber,
       onPressed: () => showConsoleDialog<void>(context,
         builder: (context) => ConsoleDialog(
           title: 'Compare layouts',
