@@ -1307,6 +1307,21 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
+  bool muteConfirmed(int ch) {
+    final field =
+        (sendsOnFaders ? _mixerSendLevel(ch) : null)?.replaceFirst(
+          '_level',
+          '_on',
+        ) ??
+        'mute';
+    return ![
+      ch,
+      ?_canonicalParamChannel(ch, field),
+      ...?mixerFaderScope(ch)?.members,
+    ].any((member) => ps.isPending(_maps, member, field));
+  }
+
+  @override
   ValueNotifier<bool> channelMuteOf(int ch) =>
       _channelMuteNotes.putIfAbsent(ch, () {
         final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;

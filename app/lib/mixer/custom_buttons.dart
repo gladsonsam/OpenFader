@@ -206,6 +206,9 @@ class ButtonTarget {
   /// Has to be confirmed before anything is sent.
   final MixerActionReview? review;
 
+  /// Ends when what [review] confirmed is done, with what went wrong.
+  final Future<String?> Function()? result;
+
   /// Returns what went wrong.
   final Future<String?> Function()? act;
   const ButtonTarget(
@@ -218,6 +221,7 @@ class ButtonTarget {
     this.on,
     this.reason,
     this.review,
+    this.result,
     this.act,
   });
 }

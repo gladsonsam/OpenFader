@@ -23,11 +23,17 @@ class _ButtonNow {
   /// What the mixer reports. Null has no on and off, or is not known.
   final bool? on;
 
+  /// False while [on] is only what was asked for.
+  final bool confirmed;
+
   /// Why it does nothing now.
   final String? reason;
 
   /// Has to be confirmed first.
   final MixerActionReview? review;
+
+  /// Ends when what was confirmed is done, with what went wrong.
+  final Future<String?> Function()? result;
 
   /// Which mix the change is for.
   final String? mix;
@@ -40,8 +46,10 @@ class _ButtonNow {
     this.place,
     this.mutes = false,
     this.on,
+    this.confirmed = true,
     this.reason,
     this.review,
+    this.result,
     this.mix,
     this.act,
   });
@@ -98,6 +106,7 @@ class _ButtonNow {
               : !ch.master && !store.surfaceMuteOffered(at)
               ? store.channelMuteOf(at).value
               : null,
+          confirmed: at < 0 || store.muteConfirmed(at),
           mix: ch.master ? null : controller.sendsOnFadersBusName,
           reason: can
               ? locked
@@ -181,6 +190,7 @@ class _ButtonNow {
           on: target.on,
           reason: target.reason,
           review: target.review,
+          result: target.result,
           act: target.act,
         );
     }
@@ -369,31 +379,29 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     final opens = step.kind == ButtonKind.page || step.kind == ButtonKind.mix;
     final to = opens ? true : step.to;
     if (to != null && now.on == null) return 'Its state is not known';
-    if (to != null && now.on == to) return null;
-    if (now.review case final review?) {
+    if (to != null && now.on == to && now.confirmed) return null;
+    if (to != null && now.on == to) {
+      // Asked for just now. Only the answer is missing.
+    } else if (now.review case final review?) {
       if (!screen.mounted || !await reviewMixerAction(screen, review)) {
         return 'Not confirmed';
       }
+      if (await now.result?.call() case final error?) return error;
     } else if (await now.act?.call() case final error?) {
       return error;
     }
     if (to == null) return null;
     // The next step can depend on this one.
-    final done = Completer<String?>();
-    final changes = _ButtonNow.changes(controller, step);
-    void check() {
-      if (!done.isCompleted && read().on == to) done.complete(null);
+    var asked = false;
+    for (var waited = 0; waited < 30; waited++) {
+      final now = read();
+      if (!controller.connected) return 'Mixer disconnected';
+      if (now.confirmed && now.on == to) return null;
+      if (now.confirmed && asked) return 'The mixer did not accept it';
+      asked = asked || !now.confirmed;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-
-    final patience = Timer(const Duration(seconds: 3), () {
-      if (!done.isCompleted) done.complete('The mixer did not answer');
-    });
-    changes.addListener(check);
-    check();
-    final problem = await done.future;
-    patience.cancel();
-    changes.removeListener(check);
-    return problem;
+    return 'The mixer did not answer';
   }
 
   Widget _buildSteps(BuildContext context) {

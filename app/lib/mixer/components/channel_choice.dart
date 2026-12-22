@@ -412,23 +412,10 @@ class _GroupPicker extends StatelessWidget {
 }
 
 /// Moves all levels together. What is between them stays.
-class _LevelSteps extends StatefulWidget {
+class _LevelSteps extends StatelessWidget {
   final MixerController controller;
   final ValueChanged<String?> onDone;
   const _LevelSteps(this.controller, {required this.onDone});
-
-  @override
-  State<_LevelSteps> createState() => _LevelStepsState();
-}
-
-class _LevelStepsState extends State<_LevelSteps> {
-  double _moved = 0;
-
-  void _step(double by) {
-    final problem = widget.controller.choice.moveLevels(by, step: this);
-    if (problem == null) setState(() => _moved += by);
-    widget.onDone(problem);
-  }
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -436,12 +423,18 @@ class _LevelStepsState extends State<_LevelSteps> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        ConsoleText(
-          '${_moved > 0 ? '+' : ''}${_moved.round()} dB',
-          role: ConsoleTextRole.sectionTitle,
+        ListenableBuilder(
+          listenable: controller.choice,
+          builder: (context, _) {
+            final moved = controller.choice.movedLevels.round();
+            return ConsoleText(
+              '${moved > 0 ? '+' : ''}$moved dB',
+              role: ConsoleTextRole.sectionTitle,
+            );
+          },
         ),
         ConsoleText(
-          widget.controller.master.name,
+          controller.master.name,
           role: ConsoleTextRole.caption,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -457,7 +450,8 @@ class _LevelStepsState extends State<_LevelSteps> {
                   semanticLabel: '${by > 0 ? 'Up' : 'Down'} ${by.abs()} dB',
                   expand: true,
                   horizontalPadding: 0,
-                  onPressed: () => _step(by.toDouble()),
+                  onPressed: () =>
+                      onDone(controller.choice.moveLevels(by.toDouble())),
                 ),
               ),
           ],

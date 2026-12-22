@@ -62,7 +62,7 @@ class ChannelChoice extends ChangeNotifier {
     if (!_active) return;
     _active = false;
     _keys.clear();
-    _last = null;
+    _done.clear();
     _levels = null;
     _progress = null;
     _mixer.notifyListeners();
@@ -77,6 +77,7 @@ class ChannelChoice extends ChangeNotifier {
   void toggle(MixerChannel channel) {
     if (!_active || _progress != null || !canChoose(channel)) return;
     if (!_keys.remove(channel.key)) _keys.add(channel.key);
+    _levels = null;
     notifyListeners();
   }
 
@@ -84,23 +85,26 @@ class ChannelChoice extends ChangeNotifier {
     if (!_active || _progress != null) return;
     final here = _here.map((channel) => channel.key);
     on ? _keys.addAll(here) : _keys.removeAll(here.toList());
+    _levels = null;
     notifyListeners();
   }
 
   void chooseNone() {
     if (!_active || _progress != null) return;
     _keys.clear();
+    _levels = null;
     notifyListeners();
   }
 
   // --- undo -----------------------------------------------------------------
-  /// [mix] is set for what belongs to the mix on the faders.
-  ({List<_Changed> changes, Object? mix})? _last;
+  /// What was changed since the start, the last one at the end. [mix] is set
+  /// for what belongs to the mix on the faders.
+  final _done = <({List<_Changed> changes, Object? mix})>[];
 
-  /// Why the last change cannot be undone here, or null.
-  String? get undoReason => _last == null
+  /// Why the last of them cannot be undone here, or null.
+  String? get undoReason => _done.isEmpty
       ? 'Nothing to undo'
-      : _last!.mix != null && _last!.mix != _store.mixerFaderDestination
+      : _done.last.mix != null && _done.last.mix != _store.mixerFaderDestination
       ? 'Go back to the mix it was made in'
       : null;
   bool get canUndo => undoReason == null && _progress == null;
@@ -108,8 +112,8 @@ class ChannelChoice extends ChangeNotifier {
   /// Puts every channel back that still is as the change left it.
   Future<String?> undo() async {
     if (!canUndo) return null;
-    final changes = _last!.changes;
-    _last = null;
+    final changes = _done.removeLast().changes;
+    _levels = null;
     return _each(changes, (change) async {
       final failed = await change.undo?.call();
       return (name: change.name, undo: null, failed: failed != null);
@@ -137,7 +141,10 @@ class ChannelChoice extends ChangeNotifier {
     }
     if (!_active) return null;
     _progress = null;
-    if (keep && done.isNotEmpty) _last = (changes: done, mix: null);
+    if (keep && done.isNotEmpty) {
+      _done.add((changes: done, mix: null));
+      _levels = null;
+    }
     notifyListeners();
     return _failed(failed);
   }
@@ -204,6 +211,7 @@ class ChannelChoice extends ChangeNotifier {
         final error = await _store.colorChannel(item.target, value);
         Future<String?> back() async {
           final now = _store.captureNameTarget(item.target.channel);
+          if (now != null && _store.colorForChannel(now) == before) return null;
           if (now == null || _store.colorForChannel(now) != value) {
             return 'Changed since';
           }
@@ -311,7 +319,9 @@ class ChannelChoice extends ChangeNotifier {
       done.add((
         name: channel.name,
         undo: () async {
-          if (note.value != muted || _mixer.muteLocked(channel)) {
+          // Someone else already did.
+          if (note.value != muted) return null;
+          if (_mixer.muteLocked(channel)) {
             return 'Changed since';
           }
           _store.setMute(ch, !muted);
@@ -320,7 +330,8 @@ class ChannelChoice extends ChangeNotifier {
       ));
     }
     if (done.isNotEmpty) {
-      _last = (changes: done, mix: _store.mixerFaderDestination);
+      _levels = null;
+      _done.add((changes: done, mix: _store.mixerFaderDestination));
     }
     notifyListeners();
     return _failed(failed);
@@ -329,78 +340,106 @@ class ChannelChoice extends ChangeNotifier {
   // --- level ----------------------------------------------------------------
   static double get _top => posToDb(1);
 
+  /// The steps since the last other change. Each level is worked out from its
+  /// [start] and the [total], so a channel that went all the way down comes
+  /// back with the others. [back] is what undo returns to.
+  ({
+    Object? mix,
+    double total,
+    Map<String, ({MixerChannel channel, double start, double back, double set})>
+    moved,
+  })?
+  _levels;
+  double get movedLevels =>
+      _levels?.mix == _store.mixerFaderDestination ? _levels?.total ?? 0 : 0;
+
   /// Moves the levels of the mix on the faders by [db] and keeps what is
-  /// between them. Steps with the same [step] are one change to undo.
-  String? moveLevels(double db, {required Object step}) {
+  /// between them. Steps one after the other are one change to undo.
+  String? moveLevels(double db) {
     if (_progress != null) return null;
-    final moves = <({MixerChannel channel, double before, double after})>[];
-    final failed = <String>[];
-    for (final channel in channels) {
-      final before = posToDb(_store.mixerFaderOf(channel.channel!).value);
-      if (!before.isFinite) continue;
-      if (!_store.canEditMixerFader(channel.channel!)) {
-        failed.add(channel.name);
-        continue;
-      }
-      // Not one can go further, or the balance between them would be lost.
-      if (before + db > _top + .05) return '${channel.name} is at the top.';
-      moves.add((channel: channel, before: before, after: before + db));
-    }
     final mix = _store.mixerFaderDestination;
-    if (_levels?.step != step || _levels?.mix != mix) {
-      _levels = (step: step, mix: mix, moved: {});
-    }
-    final moved = _levels!.moved;
-    for (final (:channel, :before, :after) in moves) {
-      final note = _store.mixerFaderOf(channel.channel!);
-      final from = note.value;
-      _mixer._setQuietly(channel, after);
-      if (note.value == from) {
-        failed.add(channel.name);
+    if (_levels?.mix != mix) _levels = null;
+    final before = _levels?.total ?? 0, total = before + db;
+    final moved = {...?_levels?.moved};
+    final failed = <String>[];
+    final moves =
+        <({MixerChannel channel, double start, double back, double now})>[];
+    for (final channel in channels) {
+      final now = _store.mixerFaderOf(channel.channel!).value;
+      var known = moved[channel.key];
+      // Someone else moved it between two steps. That is where it starts now.
+      if (known != null && !_near(known.set, now)) known = null;
+      final level = faderDb(now);
+      if (known == null && !level.isFinite) {
+        moved.remove(channel.key);
         continue;
       }
-      final first = moved[channel.key];
+      final start = known?.start ?? level - before;
+      // Not one can go further, or the balance between them would be lost.
+      if (start + total > _top + .05) return '${channel.name} is at the top.';
+      moves.add((
+        channel: channel,
+        start: start,
+        back: known?.back ?? level,
+        now: now,
+      ));
+    }
+    if (db < 0 && moves.every((move) => move.now == 0)) {
+      return moves.isEmpty ? null : 'All of them are down.';
+    }
+    var any = false;
+    for (final (:channel, :start, :back, :now) in moves) {
+      final note = _store.mixerFaderOf(channel.channel!);
+      final may = _store.canEditMixerFader(channel.channel!);
+      // Null is where it already is.
+      final wanted = may
+          ? _store.mixerEntryPosition(channel.channel, start + total) ?? now
+          : now;
+      if (wanted != now) _mixer._setQuietly(channel, start + total);
+      final refused = !may || wanted != now && note.value == now;
+      if (refused) failed.add(channel.name);
+      any = any || !refused;
+      if (refused && !moved.containsKey(channel.key)) continue;
       moved[channel.key] = (
         channel: channel,
-        // Someone else moved it between two steps.
-        before: first == null || !_near(first.set, from)
-            ? before
-            : first.before,
+        // One that stays behind goes on from where it is.
+        start: refused && now > 0 ? faderDb(now) - total : start,
+        back: back,
         set: note.value,
       );
     }
-    if (moved.isNotEmpty) {
-      _last = (
+    if (any) {
+      // Steps of one run are one change.
+      if (_levels != null) _done.removeLast();
+      _levels = (mix: mix, total: total, moved: moved);
+      _done.add((
         mix: mix,
         changes: [
-          for (final (:channel, :before, :set) in moved.values)
+          for (final (:channel, :back, :set, start: _) in moved.values)
             (
               name: channel.name,
               undo: () async {
                 final note = _store.mixerFaderOf(channel.channel!);
+                final wanted = _store.mixerEntryPosition(channel.channel, back);
+                if (wanted == null) return null;
                 if (!_near(note.value, set)) return 'Changed since';
-                _mixer._setQuietly(channel, before);
-                return null;
+                _mixer._setQuietly(channel, back);
+                return _near(note.value, wanted) ? null : 'Not possible now';
               },
             ),
         ],
-      );
+      ));
     }
     notifyListeners();
     return _failed(failed);
   }
 
-  ({
-    Object step,
-    Object? mix,
-    Map<String, ({MixerChannel channel, double before, double set})> moved,
-  })?
-  _levels;
-
   /// The mixer rounds a level to its own steps.
   static bool _near(double a, double b) => (a - b).abs() <= .01;
 
-  bool get hasLevels => channels.any(
-    (c) => posToDb(_store.mixerFaderOf(c.channel!).value).isFinite,
-  );
+  bool get hasLevels =>
+      movedLevels != 0 ||
+      channels.any(
+        (c) => faderDb(_store.mixerFaderOf(c.channel!).value).isFinite,
+      );
 }
