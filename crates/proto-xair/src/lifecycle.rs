@@ -19,19 +19,6 @@ impl XAirDriver {
         resolve_peer(host, addrs::PORT)
     }
 
-    /// True for X Air and M Air `/info` models. X32 and M32 desks answer the
-    /// same `/info` shape on the fallback port, so check the model before
-    /// applying any X Air map.
-    pub(super) fn is_xair_model(model: &str) -> bool {
-        models::facts(model).is_some()
-            || model
-                .chars()
-                .filter(char::is_ascii_alphanumeric)
-                .collect::<String>()
-                .to_lowercase()
-                .contains("xair")
-    }
-
     /// Map a raw `/info` reply to [`MixerInfo`]. Hardware order (baseline
     /// §1, XR18 FW 1.20 `/info` → `[V0.04, Studio, XR18, 1.20]`):
     /// index 1 = name, 2 = model, 3 = firmware (index 0 is the protocol
@@ -82,13 +69,13 @@ impl XAirDriver {
                 "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
             );
         };
-        // Provider-owned identity: the 10023 fallback can reach an
-        // X32/M32 desk whose `/info` shape matches ours. Never apply
-        // X-Air maps to a foreign model.
+        // The 10023 fallback can reach an X32 or M32, which answers `/info` the
+        // same way. A model missing from the table has unknown connectors and
+        // ranges, so it gets no controls, even when its name looks related.
         let strings = openfader_transport::osc::string_args(&reply);
         let model = strings.get(2).cloned().unwrap_or_default();
         anyhow::ensure!(
-            Self::is_xair_model(&model),
+            models::facts(&model).is_some(),
             "not an X-Air mixer (model {model:?} at {peer}) - refusing to apply X-Air maps"
         );
         session.set_meter_decoder(meter_banks::primary)?;
