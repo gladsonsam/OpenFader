@@ -298,6 +298,30 @@ impl Engine {
                 index: r.index,
             });
         }
+        // Routes the provider reports but does not offer as a destination.
+        let topology = drv.topology();
+        let mut read_only: Vec<_> = input_bulk
+            .iter()
+            .flatten()
+            .filter(|(_, (_, guard))| guard["read_only"] == true)
+            .collect();
+        read_only.sort_by_key(|(id, _)| *id);
+        for ((strip, target), (label, guard)) in read_only {
+            let Some((group, index)) = parse_route_label(label) else {
+                continue;
+            };
+            destinations.push(PatchEntry {
+                guard: Some(guard.clone()),
+                destination: None,
+                authority: Some("provider_display".to_string()),
+                target: target.clone(),
+                strip: *strip,
+                key: openfader_core::strip_key_for_index(&topology, usize::from(*strip)),
+                label: format!("{group} {index:02}"),
+                group,
+                index,
+            });
+        }
         for dest in catalog
             .iter()
             .flat_map(|p| &p.destinations)
