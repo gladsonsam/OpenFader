@@ -183,7 +183,9 @@ class ConsoleButton extends StatelessWidget {
               ),
             ),
         child: Row(
-          mainAxisSize: MainAxisSize.min,
+          mainAxisSize: alignment == MainAxisAlignment.spaceBetween
+              ? MainAxisSize.max
+              : MainAxisSize.min,
           mainAxisAlignment: alignment,
           children: [
             if (leading != null) ...[
