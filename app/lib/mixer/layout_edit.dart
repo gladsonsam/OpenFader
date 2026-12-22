@@ -47,7 +47,8 @@ class LayoutEdit {
 
   String? get _heldScope => _active ? _scope : null;
 
-  MixerSetup get _setup => _draft ?? PrefsService.instance.setup;
+  MixerSetup get _setup =>
+      _draft ?? PrefsService.instance.layoutOf(_mixer.mixerScope);
   MixerLayer get page => _mixer.activeLayer;
 
   ({List<_EditState> states, int at, VoidCallback ended})? _held;
@@ -113,9 +114,9 @@ class LayoutEdit {
     final scope = _mixer.mixerScope;
     if (_states.isEmpty ||
         _scope != scope ||
-        _states[_at].setup.encode() != prefs.setupText) {
+        _states[_at].setup.encode() != prefs.layoutOf(scope).encode()) {
       final page = _mixer.selectionKey;
-      _states = [(setup: prefs.setup, from: page, page: page)];
+      _states = [(setup: prefs.layoutOf(scope), from: page, page: page)];
       _at = 0;
     }
     _scope = scope;
@@ -145,8 +146,9 @@ class LayoutEdit {
     _pointing = null;
     final start = _start!;
     if (!identical(_setup, start.states[start.at].setup)) {
-      await PrefsService.instance.keepPreviousLayout();
-      await PrefsService.instance.saveSetup(_setup);
+      final scope = _mixer.mixerScope;
+      await PrefsService.instance.keepPreviousLayout(scope);
+      await PrefsService.instance.saveLayout(_setup, scope);
     }
     _active = false;
     _start = null;

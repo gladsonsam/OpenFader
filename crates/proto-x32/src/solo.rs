@@ -406,7 +406,7 @@ impl X32Driver {
     pub async fn set_solo_state(&self, strip: StripId, soloed: bool) -> anyhow::Result<()> {
         let path = self.solo_addr(strip).await?;
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         session
             .send(&path, vec![rosc::OscType::Int(i32::from(soloed))])
@@ -427,7 +427,7 @@ impl X32Driver {
     /// as uncertain rather than reporting fake success.
     pub async fn clear_solos(&self) -> anyhow::Result<()> {
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         session
             .send(crate::addrs::CLEAR_SOLO, vec![rosc::OscType::Int(1)])
@@ -534,7 +534,7 @@ impl X32Driver {
             before.generation == Some(generation),
             "x32: solo session changed"
         );
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         ensure!(
             check() && crate::routing::generation_for_session(&session)? == generation,

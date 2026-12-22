@@ -27,6 +27,7 @@ import '../mixer/geometry.dart';
 
 import '../engine.dart';
 import '../ffi_engine.dart';
+import '../mixer/components/talkback_key.dart';
 import '../mixer/components/meter.dart';
 import '../mixer/components/bar_keys.dart';
 import '../mixer/components/toolbar.dart';
@@ -45,6 +46,7 @@ import 'shell.dart';
 import 'marketing_fixture.dart';
 import 'workspace_home.dart';
 import '../screens/channel.dart';
+import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
@@ -90,6 +92,7 @@ enum AppTab {
   scenes('Scenes'),
   fx('FX'),
   routing('Routing'),
+  names('Channel names'),
   connect('Connection'),
   settings('Settings'),
   debug('Diagnostics'),
@@ -1430,6 +1433,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         MixerDestination.scenes => AppTab.scenes,
         MixerDestination.fx => AppTab.fx,
         MixerDestination.routing => AppTab.routing,
+        MixerDestination.names => AppTab.names,
         MixerDestination.connect => AppTab.connect,
         MixerDestination.settings => AppTab.settings,
         MixerDestination.debug => AppTab.debug,
@@ -1450,6 +1454,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           AppTab.fx,
           AppTab.meters,
           AppTab.routing,
+          AppTab.names,
         }.contains(tab);
   }
 
@@ -1548,6 +1553,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _mixer.edit.begin();
   }
 
+  Talkback? get _talkback {
+    DestinationControlVm? control() => widget.store.engine.destinationControls
+        .where((row) => row.talkbackGesture)
+        .firstOrNull;
+    final now = control();
+    if (now == null) return null;
+    return (
+      gesture: _settings.talkbackGesture(now),
+      on: () => control()?.value == 1,
+      changes: _settings,
+    );
+  }
+
   BarActions _barActions(BuildContext context) {
     final engine = widget.store.engine;
     final waiting = _needsMixer(_tab);
@@ -1570,6 +1588,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
       activity: _activity(context),
+      talkback: _talkback,
       unavailable: {
         if (known && engine.fx.isEmpty)
           BarItem.effects: 'This mixer has no effects.',
@@ -1577,8 +1596,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           BarItem.routing: 'This mixer has no routing to change.',
         if (widget.api is! HostTransport)
           BarItem.recorder: 'Recording is not possible on this device.',
+        if (known && _talkback == null)
+          BarItem.talkback: 'This mixer has no talkback to switch here.',
+        if (!known) BarItem.talkback: 'Connect a mixer to talk.',
         if (engine.strips.isEmpty)
-          BarItem.layout: 'Connect a mixer to change its layout.',
+          for (final item in const [BarItem.layout, BarItem.setups])
+            item: 'Connect a mixer to change its layout.',
       },
     );
   }
@@ -1597,7 +1620,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   /// What the mixer had when it was last here, so no tile moves while it is
   /// away.
-  bool _hasSnapshotSteps = false, _hasConsoleControls = false;
+  bool _hasSnapshotSteps = false,
+      _hasConsoleControls = false,
+      _hasTalkback = false;
 
   Widget _pageContent(AppTab t, AppStore store) {
     if (store.engine.connected && store.engine.capsReady) {
@@ -1605,6 +1630,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         store.engine.driver,
       ).supportsSnapshotSteps;
       _hasConsoleControls = store.engine.consoleControls;
+      _hasTalkback = _talkback != null;
     }
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
       return Center(
@@ -1656,6 +1682,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.home => WorkspaceHome(
         snapshotSteps: _hasSnapshotSteps,
         consoleControls: _hasConsoleControls,
+        talkback: _hasTalkback,
+        setups:
+            PrefsService.instance.layoutSetups(_mixer.mixerScope).length > 1,
         onSnapshotSteps: snapshotStepShortcut(
           context,
           _scenes,
@@ -1704,6 +1733,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.meters => U4MetersPage(
         store: store,
         onClose: () => _go(AppTab.mixer),
+      ),
+      AppTab.names => ChannelNamesPage(
+        key: ValueKey((store.engine.driver, store.connectionEpoch)),
+        store: store,
+        groups: () => _mixer.namedStrips,
       ),
       AppTab.channel =>
         store.outputProcessingTarget != null

@@ -102,7 +102,7 @@ pub(super) async fn broadcast(
             ))
         }
     };
-    let _lane = driver.writes.lock().await;
+    let _lane = driver.writes.write().await;
     driver.ensure_current(&session)?;
     if !check() {
         return Ok(receipt(

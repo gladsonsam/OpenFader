@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
 import '../../widgets/channel_symbol.dart';
 import '../controller.dart';
 import '../surface_layout.dart';
-import 'banks.dart' show mixerSoloAction;
+import 'banks.dart' show mixerSoloAction, showMixTools;
+import 'layout_setup_menu.dart';
+import 'talkback_key.dart';
 
 /// Something that goes on in the background, such as a recording.
 typedef BarActivity = ({
@@ -24,6 +28,9 @@ class BarActions {
   final VoidCallback? onOpenTools, onSnapshotSteps, onRecorder, onEditLayout;
   final BarActivity? activity;
 
+  /// Null when the mixer has no talkback to switch.
+  final Talkback? talkback;
+
   /// Why a key does nothing here. It keeps its place and says so.
   final Map<BarItem, String> unavailable;
   const BarActions({
@@ -35,6 +42,7 @@ class BarActions {
     this.onRecorder,
     this.onEditLayout,
     this.activity,
+    this.talkback,
     this.unavailable = const {},
   });
 }
@@ -74,7 +82,10 @@ abstract final class BarMetrics {
 class BarItemIcon extends StatelessWidget {
   final BarItem item;
   final Color? color;
-  const BarItemIcon(this.item, {super.key, this.color});
+
+  /// While it is switched on.
+  final bool on;
+  const BarItemIcon(this.item, {super.key, this.color, this.on = false});
 
   @override
   Widget build(BuildContext context) => switch (item) {
@@ -88,6 +99,11 @@ class BarItemIcon extends StatelessWidget {
         BarItem.scenes => Icons.bookmarks_outlined,
         BarItem.routing => Icons.alt_route,
         BarItem.recorder => Icons.fiber_manual_record,
+        BarItem.talkback =>
+          on ? Icons.record_voice_over : Icons.record_voice_over_outlined,
+        BarItem.mixTools => Icons.handyman_outlined,
+        BarItem.names => Icons.label_outline,
+        BarItem.setups => Icons.switch_account_outlined,
         BarItem.connections => Icons.router_outlined,
         BarItem.layout => Icons.dashboard_customize_outlined,
       },
@@ -130,7 +146,22 @@ class BarKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final talkback = actions.talkback;
+    if (item != BarItem.talkback ||
+        talkback == null ||
+        actions.unavailable[item] != null) {
+      return _key(context);
+    }
+    return TalkbackKey(
+      talkback: talkback,
+      builder: (context, on) => _key(context, live: on),
+    );
+  }
+
+  /// [live] while the talkback behind the key is on.
+  Widget _key(BuildContext context, {bool? live}) {
     final p = ConsolePalette.of(context);
+    final on = live ?? false;
     final solo = item == BarItem.solo;
     final soloed = solo && controller.hasSolo;
     final reason = solo && !soloed
@@ -141,6 +172,8 @@ class BarKey extends StatelessWidget {
         () => actions.onNavigate(to);
     final action = open
         ? actions.onHome
+        : live != null
+        ? () {}
         : switch (item) {
             BarItem.solo =>
               controller.store.canClearSolos
@@ -153,6 +186,14 @@ class BarKey extends StatelessWidget {
             BarItem.scenes => go(MixerDestination.scenes),
             BarItem.routing => go(MixerDestination.routing),
             BarItem.recorder => actions.onRecorder,
+            BarItem.talkback => null,
+            BarItem.mixTools => () => unawaited(
+              showMixTools(context, controller),
+            ),
+            BarItem.names => go(MixerDestination.names),
+            BarItem.setups => () => unawaited(
+              showLayoutSetups(context, controller),
+            ),
             BarItem.connections => go(MixerDestination.connect),
             BarItem.layout => actions.onEditLayout,
           };
@@ -176,7 +217,15 @@ class BarKey extends StatelessWidget {
       return ConsoleTile(
         label: name,
         reason: reason,
-        icon: BarItemIcon(item, color: soloed ? p.solo : p.text),
+        icon: BarItemIcon(
+          item,
+          on: on,
+          color: soloed
+              ? p.solo
+              : on
+              ? p.mute
+              : p.text,
+        ),
         onTap: tap,
       );
     }
@@ -186,8 +235,12 @@ class BarKey extends StatelessWidget {
         icon: null,
         onPressed: tap,
         unavailableReason: reason,
-        on: soloed || open,
-        tone: solo ? ConsoleKeyTone.solo : ConsoleKeyTone.accent,
+        on: soloed || open || on,
+        tone: solo
+            ? ConsoleKeyTone.solo
+            : on
+            ? ConsoleKeyTone.mute
+            : ConsoleKeyTone.accent,
         foreground: reason != null && !solo ? p.mutedText : null,
         size: ConsoleDensity.of(context).largeTargets
             ? ConsoleKeySize.regular
@@ -199,11 +252,19 @@ class BarKey extends StatelessWidget {
     final icon = Opacity(
       // The key itself dims when it cannot be tapped at all.
       opacity: reason == null || tap == null ? 1 : .4,
-      child: BarItemIcon(item, color: soloed ? p.solo : null),
+      child: BarItemIcon(
+        item,
+        on: on,
+        color: soloed
+            ? p.solo
+            : on
+            ? p.mute
+            : null,
+      ),
     );
     final key = ConsoleIconButton(
       label: reason == null ? label : '$label. $reason',
-      selected: open,
+      selected: open || on,
       filled: true,
       onPressed: tap,
       child: activity == null

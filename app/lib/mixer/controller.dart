@@ -38,6 +38,7 @@ enum MixerDestination {
   scenes,
   fx,
   routing,
+  names,
   connect,
   settings,
   debug,
@@ -340,7 +341,8 @@ class MixerController extends ChangeNotifier {
   }
 
   /// Pages, strips and surface as shown now, including an unfinished edit.
-  MixerSetup get setup => edit._draft ?? PrefsService.instance.setup;
+  MixerSetup get setup =>
+      edit._draft ?? PrefsService.instance.layoutOf(mixerScope);
   SurfaceLayout get surface => setup.surface(mixerScope);
 
   /// The page on the mixer. The choice belongs to this mixer, so another one
@@ -596,6 +598,31 @@ class MixerController extends ChangeNotifier {
     };
   }
 
+  /// All strips with a name, by kind, in the order of the mixer.
+  List<NamedStrips> get namedStrips {
+    final groups = <String, List<NamedStrip>>{};
+    for (final strip in store.assignmentStrips) {
+      if (!store.accessTargetAllowed(strip.key)) continue;
+      final family = store.engine.topology.where((row) {
+        final first = (row['first'] as num).toInt();
+        return strip.ch >= first &&
+            strip.ch < first + (row['count'] as num).toInt();
+      }).firstOrNull;
+      final title = family == null || family['kind'] == 'in'
+          ? 'Channels'
+          : '${family['label'] ?? 'Strips'}';
+      (groups[title] ??= []).add((
+        channel: strip.ch,
+        number: _singleNumber(strip),
+        name: _channel(strip).name,
+      ));
+    }
+    return [
+      for (final MapEntry(:key, :value) in groups.entries)
+        (title: key, strips: value),
+    ];
+  }
+
   MixerChannel _channel(
     Strip s, {
     bool? selected,
@@ -777,6 +804,27 @@ class MixerController extends ChangeNotifier {
     _followRevision++;
   }
 
+  /// Counts every change except which strip is selected, so strips that did
+  /// not gain or lose the selection can stay as they are.
+  int get contentRevision => _contentRevision;
+  int _contentRevision = 0;
+  int _storeRevision = -1;
+
+  @override
+  void notifyListeners() {
+    _contentRevision++;
+    super.notifyListeners();
+  }
+
+  void _notifySelection() {
+    if (_storeRevision != store.contentRevision) {
+      _storeRevision = store.contentRevision;
+      notifyListeners();
+    } else {
+      super.notifyListeners();
+    }
+  }
+
   void _changed() {
     if (_disposed) return;
     final session = (store.engine.driver, store.connectionEpoch);
@@ -798,7 +846,7 @@ class MixerController extends ChangeNotifier {
     _sanitizeSelection();
     _followSolo();
     _alignPageSelection();
-    notifyListeners();
+    _notifySelection();
   }
 
   /// Whether the mixer has reported the pages it comes with.
@@ -843,7 +891,10 @@ class MixerController extends ChangeNotifier {
           channelKeys: [for (final strip in strips) strip.key],
           scope: scope,
         );
-        await prefs.saveSetup(prefs.setup.withPage(page));
+        await prefs.saveLayout(
+          prefs.layoutOf(scope).withPage(page),
+          scope,
+        );
         await prefs.setMixerSelection(
           scope,
           '$_layerSelectionPrefix${page.id}',
@@ -1044,7 +1095,7 @@ class MixerController extends ChangeNotifier {
     // A driver change or direct navigation can leave the open channel behind
     // the mixer selection. openChannel is a no-op when already aligned.
     if (channel.channel != null) store.openChannel(channel.channel!);
-    if (selectionChanged) notifyListeners();
+    if (selectionChanged) _notifySelection();
   }
 
   void selectFader(MixerChannel channel) {
@@ -1285,7 +1336,41 @@ class MixerController extends ChangeNotifier {
     setPosition(ch, MixerFaderScale.positionForDb(0), scope: scope);
   }
 
+  static const muteLockedReason = 'Mute locked. Hold it to unlock.';
+
+  /// Both sides of a linked pair, as they mute together.
+  Set<String> _muteLockKeys(MixerChannel ch) {
+    final key = ch.master ? store.masterProcessingTarget : ch.key;
+    final strips = store.engine.strips;
+    final at = strips.where((s) => s.key == key).firstOrNull?.ch;
+    final pair = store.engine.stereoPairs
+        .where((pair) => pair.contains(at))
+        .firstOrNull;
+    return {
+      key,
+      if (pair != null && store.engine.params[at]?['link'] == true)
+        for (final strip in strips)
+          if (pair.contains(strip.ch)) strip.key,
+    };
+  }
+
+  bool muteLocked(MixerChannel ch) {
+    final locks = PrefsService.instance.muteLocks(mixerScope);
+    return locks.isNotEmpty && _muteLockKeys(ch).any(locks.contains);
+  }
+
+  Future<void> setMuteLocked(MixerChannel ch, bool locked) {
+    final keys = _muteLockKeys(ch);
+    final locks = PrefsService.instance.muteLocks(mixerScope);
+    return PrefsService.instance.setMuteLocks(
+      mixerScope,
+      locked ? locks.union(keys) : locks.difference(keys),
+    );
+  }
+
+  /// Does nothing while the mute is locked. Mute groups and scenes still work.
   void toggleMute(MixerChannel ch, {bool Function()? guard}) {
+    if (muteLocked(ch)) return;
     if (ch.master) {
       store.setMasterMuted(!store.masterMutedNote.value);
     } else {

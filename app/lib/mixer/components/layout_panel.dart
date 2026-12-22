@@ -65,7 +65,7 @@ IconData _tabIcon(EditTab tab) => switch (tab) {
   EditTab.channels => Icons.apps,
   EditTab.pages => Icons.layers_outlined,
   EditTab.bars => Icons.view_sidebar_outlined,
-  EditTab.buttons => Icons.smart_button,
+  EditTab.buttons => Icons.crop_16_9,
 };
 
 /// Takes the place of the mixer toolbar during an edit, at the same size.

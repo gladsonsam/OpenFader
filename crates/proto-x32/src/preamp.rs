@@ -62,7 +62,11 @@ impl X32Driver {
             NoPreamp("The input source is off.".into())
         );
         let addr = ha_index_addr(strip)?;
-        let index = self.read_int(&addr).await?;
+        self.headamp(self.read_int(&addr).await?)
+    }
+
+    /// The preamp behind a headamp index of this model.
+    fn headamp(&self, index: i32) -> anyhow::Result<i32> {
         ensure!(
             (0..=127).contains(&index),
             NoPreamp("This source has no mic preamp.".into())
@@ -104,22 +108,26 @@ impl X32Driver {
             _ => anyhow::bail!("x32: invalid source label"),
         };
         let resolved = self.resolve_headamp(strip).await;
+        ensure!(
+            self.source_label(strip).await? == ParamValue::Text(source.clone()),
+            "x32: input source changed during preamp context read"
+        );
+        if let Ok(index) = &resolved {
+            ensure!(
+                self.resolve_headamp(strip).await? == *index,
+                "x32: routed headamp changed during preamp context read"
+            );
+        }
+        Ok(Self::preamp_state(&source, resolved))
+    }
+
+    fn preamp_state(source: &str, resolved: anyhow::Result<i32>) -> String {
         let reason = resolved
             .as_ref()
             .err()
             .and_then(|error| Some(error.downcast_ref::<NoPreamp>()?.0.clone()));
         let headamp = resolved.ok();
-        ensure!(
-            self.source_label(strip).await? == ParamValue::Text(source.clone()),
-            "x32: input source changed during preamp context read"
-        );
-        if let Some(index) = headamp {
-            ensure!(
-                self.resolve_headamp(strip).await? == index,
-                "x32: routed headamp changed during preamp context read"
-            );
-        }
-        Ok(serde_json::json!({
+        serde_json::json!({
             "source": source,
             "headamp": headamp,
             "gain_reason": reason,
@@ -129,7 +137,42 @@ impl X32Driver {
             "gain_max": headamp.map(|_| 60.0),
             "phantom_available": headamp.is_some(),
         })
-        .to_string())
+        .to_string()
+    }
+
+    /// Source, state, gain and phantom of one input. The route is read before
+    /// and after the values, as it is for each of them alone.
+    pub(crate) async fn read_preamp(
+        &self,
+        strip: StripId,
+    ) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> {
+        let session = self.session()?;
+        let route = || futures::future::try_join(self.source_label(strip), self.read_ha_index(strip));
+        let (label, index) = route().await?;
+        let ParamValue::Text(source) = &label else {
+            anyhow::bail!("x32: invalid source label");
+        };
+        let resolved = if source == "OFF" {
+            Err(NoPreamp("The input source is off.".into()).into())
+        } else {
+            self.headamp(index)
+        };
+        let mut values = Vec::with_capacity(4);
+        if let Ok(index) = &resolved {
+            let (gain, phantom) = headamp_mapping(*index)?;
+            let (gain, phantom) =
+                futures::future::try_join(self.read(&gain), self.read(&phantom)).await?;
+            values.extend([(strip.0, "gain", gain), (strip.0, "phantom", phantom)]);
+        }
+        ensure!(
+            route().await? == (label.clone(), index),
+            "x32: input source changed during preamp read"
+        );
+        self.ensure_current(&session)?;
+        let state = Self::preamp_state(source, resolved);
+        values.push((strip.0, "x32:preamp_state", ParamValue::Text(state)));
+        values.push((strip.0, "source", label));
+        Ok(values)
     }
 
     /// Display read: resolved headamp value, or an error when no
@@ -249,7 +292,8 @@ impl X32Driver {
             "x32: unknown preamp context field"
         );
         let session = self.session()?;
-        let _guard = self.writes.lock().await;
+        let headamp = format!("/headamp/{captured_headamp:03}");
+        let _guard = self.setting_guard(&session, &headamp).await;
         self.ensure_current(&session)?;
         let index = self.resolve_headamp(strip).await?;
         ensure!(

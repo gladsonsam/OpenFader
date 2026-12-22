@@ -19,7 +19,21 @@ class MixerScopes {
   static const selectionKey = 'openfader.mixerSelection.v1';
   static const exclusiveSoloKey = 'openfader.exclusiveSolo';
 
-  static const _copied = [selectionKey, exclusiveSoloKey];
+  static const muteLocksKey = 'openfader.muteLocks';
+
+  /// The layout of a mixer that no longer shares the common one.
+  static const ownLayoutKey = 'openfader.layout.own';
+  static const setupsKey = 'openfader.layout.setups';
+  static const backupsKey = 'openfader.layout.backups';
+
+  static const _copied = [
+    selectionKey,
+    exclusiveSoloKey,
+    muteLocksKey,
+    ownLayoutKey,
+    setupsKey,
+    backupsKey,
+  ];
 
   /// Everything an earlier version saved under an address.
   static const _addressed = [

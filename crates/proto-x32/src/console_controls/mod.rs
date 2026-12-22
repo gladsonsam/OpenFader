@@ -165,7 +165,7 @@ impl X32Driver {
         if let Some(path) = &eq_path {
             m.path.clone_from(path);
         }
-        let _guard = self.writes.lock().await;
+        let _guard = self.writes.write().await;
         self.ensure_current(&session)?;
         if !check() {
             return Ok(receipt(

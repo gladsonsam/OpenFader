@@ -14,7 +14,7 @@ class WorkspaceHome extends StatelessWidget {
   final VoidCallback? onSnapshotSteps;
 
   /// What the mixer has. A tile stays while the mixer is away.
-  final bool snapshotSteps, consoleControls;
+  final bool snapshotSteps, consoleControls, talkback, setups;
 
   /// The tile of a key that can also be in the toolbar or the sidebar.
   final Widget Function(BarItem item) item;
@@ -33,6 +33,8 @@ class WorkspaceHome extends StatelessWidget {
       this.onSnapshotSteps,
       this.snapshotSteps = false,
       this.consoleControls = false,
+      this.talkback = false,
+      this.setups = false,
       required this.item,
       this.onQuit,
       this.onLeaveServer,
@@ -81,6 +83,9 @@ class WorkspaceHome extends StatelessWidget {
                                   onSnapshotSteps),
                             item(BarItem.routing),
                             item(BarItem.recorder),
+                            if (talkback) item(BarItem.talkback),
+                            item(BarItem.mixTools),
+                            item(BarItem.names),
                             Builder(
                                 builder: (anchor) => tile(
                                     'Pages',
@@ -102,6 +107,7 @@ class WorkspaceHome extends StatelessWidget {
                               BarItem.settings,
                             ])
                               item(key),
+                            if (setups) item(BarItem.setups),
                           ]),
                       const SizedBox(height: AppDesign.spaceLg),
                       ConsoleFeedback(message: serverError),

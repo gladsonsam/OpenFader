@@ -1,4 +1,5 @@
 import '../mixer/layout_file.dart';
+import '../mixer/layout_setups.dart';
 
 /// A layout file someone chose, not used yet.
 typedef PickedLayout = ({String name, LayoutFile file});
@@ -26,4 +27,20 @@ abstract interface class LayoutFileStore {
 
   /// Swaps the present layout with the one from before.
   Future<void> goBack();
+
+  /// Layouts under a name for the mixer that is open, to switch between.
+  /// A change always belongs to the one in use.
+  List<LayoutSetup> get setups;
+
+  /// The id of the one in use.
+  String get setup;
+  Future<void> useSetup(LayoutSetup setup);
+
+  /// Adds a copy of the present layout and uses it.
+  Future<void> addSetup(String name);
+  Future<void> renameSetup(LayoutSetup setup, String name);
+  Future<void> deleteSetup(LayoutSetup setup);
+
+  /// Kept by themselves before each change, newest first.
+  List<LayoutBackup> get backups;
 }

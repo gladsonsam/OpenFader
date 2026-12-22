@@ -39,7 +39,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     fn needs_hydration(&self) -> bool { true }
     /// Every value is a read of its own here, so a slow network needs more
     /// of them under way. Not confirmed on a real mixer.
-    fn load_inflight(&self) -> usize { 16 }
+    fn load_inflight(&self) -> usize { self.read_window() }
     fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
         openfader_proto_x32::X32Driver::param_section(self, strip, param)
     }
@@ -51,6 +51,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     // ---- Strips and parameter catalogue ----
+    /// The mixer has each color twice, the second time in the text.
+    fn swatch_inverted(&self, param: &str, value: f32) -> bool { param == "color" && value >= 8.0 }
     fn param_read_only(&self, param: &str) -> bool {
         // The source label derives from the routed input selector and is
         // not a patch write; the band count derives from the strip family;
@@ -555,6 +557,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         target.is_empty() || x32_routing::feeds_channels(target)
     }
     fn scene_reads_first(&self) -> bool { true }
+    fn scene_shared_preamp(&self, params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
+        crate::engine::providers::x32_scene_fit::saved_headamp(params)
+    }
+    fn scene_strips_at_once(&self) -> usize { 8 }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         self.read_scene_link_state().await.map(Some)
     }

@@ -4,6 +4,8 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/name_action.dart';
+import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
@@ -531,7 +533,9 @@ class _MixerStripState extends State<MixerStrip> {
         Widget child, {
         double leadingHitInset = 0,
         double inset = AppDesign.spaceXs,
+        bool live = false,
       }) {
+        if (live) child = _LiveControl(child: child);
         // Hidden rows must stay positioned children. A plain zero-size
         // child would be a non-positioned Stack child, and the Stack would
         // then size itself to that child whenever its width is loose (the
@@ -632,6 +636,7 @@ class _MixerStripState extends State<MixerStrip> {
                   onControlFocus: onControlFocus,
                 ),
           leadingHitInset: isMaster && !personal ? 0 : panOverhang,
+          live: true,
         ),
         // A strip without these keeps their height, so the faders line up.
         StripElement.source: place(
@@ -708,6 +713,7 @@ class _MixerStripState extends State<MixerStrip> {
         ),
         StripElement.fader: place(
           StripElement.fader,
+          live: true,
           MixerFaderCell(
             personalMixValid: widget.personalMixValid,
             channel: ch,
@@ -737,6 +743,8 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.nameplate,
           inset: 0,
           MixerNameplate(
+            // A gesture never ends on the channel of another page.
+            key: ValueKey(controller.stripLayer),
             channel: ch,
             members: controller.linkedMembers(ch),
             showArtwork: layout.showArtwork && ch.showsArtwork,
@@ -753,6 +761,12 @@ class _MixerStripState extends State<MixerStrip> {
             onOpenAt: onOpenAt,
             readOnly: personal,
             onRename: personal ? null : _nameplateRename(isMaster, chIndex),
+            // The name of the master chooses the mix.
+            gestures: isMaster
+                ? standardNameGestures
+                : PrefsService.instance.nameGestures,
+            onMute: () => toggleStripMute(context, controller, ch, ready),
+            onSolo: () => toggleStripSolo(context, controller, ch, ready),
           ),
         ),
       };
@@ -863,6 +877,13 @@ class _MixerStripState extends State<MixerStrip> {
           anchorBounds: bounds,
           icons: icons,
           onOpen: onOpen,
+          muteLock: (
+            locked: () => controller.muteLocked(channel),
+            toggle: () => controller.setMuteLocked(
+              channel,
+              !controller.muteLocked(channel),
+            ),
+          ),
         );
       } else {
         showConsoleFeedback(
@@ -872,4 +893,17 @@ class _MixerStripState extends State<MixerStrip> {
       }
     };
   }
+}
+
+/// A control whose value can change many times a second. Anything that rebuilds
+/// below a [LayoutBuilder] lays that builder out and paints it again, which here
+/// is the whole strip. With a builder and a boundary of its own, only this
+/// control is painted.
+class _LiveControl extends StatelessWidget {
+  final Widget child;
+  const _LiveControl({required this.child});
+
+  @override
+  Widget build(BuildContext context) =>
+      RepaintBoundary(child: LayoutBuilder(builder: (context, _) => child));
 }
