@@ -1242,6 +1242,22 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   Widget _monitorReadout() => ListenableBuilder(
     listenable: _mixer,
+    builder: (context, _) => Stack(
+      fit: StackFit.expand,
+      children: [
+        Align(alignment: Alignment.centerLeft, child: _monitorLevel()),
+        if (_personalMix.valid && widget.store.engine.mixerSilent)
+          MixerSilentLane(
+            compact:
+                MediaQuery.sizeOf(context).width <
+                AppDesign.compactToolbarBreakpoint,
+          ),
+      ],
+    ),
+  );
+
+  Widget _monitorLevel() => ListenableBuilder(
+    listenable: _mixer,
     builder: (context, _) {
       if (!_personalMix.valid) return const SizedBox.shrink();
       final selected = _mixer.monitorSelection;

@@ -98,6 +98,12 @@ class MixerToolbar extends StatelessWidget {
                   valueListenable: controller.readoutFocus,
                   builder: (context, focus, _) => _level(context, focus),
                 ),
+                if (_silent)
+                  MixerSilentLane(
+                    wide: true,
+                    compact: true,
+                    onTap: () => onNavigate(MixerDestination.connect),
+                  ),
                 if (pendingAction case final action?)
                   Align(alignment: Alignment.centerRight, child: action),
               ],
@@ -107,6 +113,8 @@ class MixerToolbar extends StatelessWidget {
       ),
     );
   }
+
+  bool get _silent => controller.connected && controller.store.engine.mixerSilent;
 
   Widget _page() => switch (controller.spill) {
     final spill? => _SpillButton(controller, spill),
@@ -327,6 +335,11 @@ class MixerToolbar extends StatelessWidget {
                 child: _ActivityLane(activity!),
               ),
             ),
+          if (_silent)
+            MixerSilentLane(
+              compact: compact,
+              onTap: () => onNavigate(MixerDestination.connect),
+            ),
           if (pendingAction case final action?)
             Align(alignment: Alignment.centerRight, child: action),
         ],
@@ -342,6 +355,79 @@ class _NoKey extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       const SizedBox.square(dimension: AppDesign.touchTarget);
+}
+
+/// Over the end of the readout while the mixer does not answer. The value under
+/// it may be old by then.
+class MixerSilentLane extends StatelessWidget {
+  final bool compact;
+
+  /// Takes the whole readout.
+  final bool wide;
+  final VoidCallback? onTap;
+  const MixerSilentLane({
+    super.key,
+    required this.compact,
+    this.wide = false,
+    this.onTap,
+  });
+
+  static const _text = 'Mixer not answering';
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Align(
+      alignment: Alignment.centerRight,
+      child: SizedBox(
+        width: wide
+            ? double.infinity
+            : AppDesign.touchTarget * (compact ? 1.5 : 5),
+        height: double.infinity,
+        child: Semantics(
+          liveRegion: true,
+          button: onTap != null,
+          label: _text,
+          excludeSemantics: true,
+          onTap: onTap,
+          child: Material(
+            color: p.panel,
+            child: InkWell(
+              onTap: onTap,
+              child: Row(
+                mainAxisAlignment: wide
+                    ? MainAxisAlignment.center
+                    : MainAxisAlignment.end,
+                spacing: AppDesign.spaceSm,
+                children: [
+                  if (wide || !compact)
+                    Icon(
+                      Icons.link_off,
+                      size: AppDesign.removeIconSize,
+                      color: p.amber,
+                    ),
+                  Flexible(
+                    child: Text(
+                      _text,
+                      maxLines: 2,
+                      textAlign: wide ? TextAlign.start : TextAlign.end,
+                      overflow: TextOverflow.ellipsis,
+                      style: mixerType(
+                        context,
+                        compact ? AppDesign.minorText : AppDesign.body,
+                        weight: FontWeight.w600,
+                        color: p.amber,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// In place of the connection at the end of the readout.
