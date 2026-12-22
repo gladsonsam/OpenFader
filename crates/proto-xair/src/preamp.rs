@@ -247,19 +247,10 @@ impl XAirDriver {
             .connection_generation
             .load(std::sync::atomic::Ordering::Acquire);
         if self.known_model() {
-            // A stored scene carries the source alone. A live edit is never
-            // repeated: the person at the control decides that.
-            let sends = if expected.len() == 1 { SCENE_SENDS } else { 1 };
-            let mut send = 1;
-            loop {
-                let result = self
-                    .write_verified_preamp(strip, param, value.clone(), expected, check, false)
-                    .await;
-                match result {
-                    Err(e) if send < sends && e.is::<WriteLost>() => send += 1,
-                    result => return result.map(drop),
-                }
-            }
+            return self
+                .write_verified_preamp(strip, param, value, expected, check, false)
+                .await
+                .map(drop);
         }
         let source = self.active_source(strip).await?;
         let target = source.preamp(self.model_facts())?;
@@ -498,6 +489,28 @@ impl XAirDriver {
         );
         self.write_verified_preamp(strip, "gain", value, expected, check, true)
             .await
+    }
+
+    /// Set the gain or phantom power a scene asks for. Only a recall may send
+    /// a lost write again. On a live edit the person at the control decides.
+    pub async fn write_scene_preamp(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        let mut send = 1;
+        loop {
+            let result = self
+                .write_active_preamp_guarded_checked(strip, param, value.clone(), expected, check)
+                .await;
+            match result {
+                Err(e) if send < SCENE_SENDS && e.is::<WriteLost>() => send += 1,
+                result => return result,
+            }
+        }
     }
 
     /// Caller holds the same lane as patch, link and preamp-policy writes.

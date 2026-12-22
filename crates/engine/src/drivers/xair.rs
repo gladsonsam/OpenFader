@@ -150,6 +150,13 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.write_param_guarded_checked(strip, param, value, expected, check).await
     }
 
+    async fn recall_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
+        if matches!(param, "gain" | "phantom") {
+            return self.write_scene_preamp(strip, param, value, expected, check).await;
+        }
+        self.set_param_guarded_checked(strip, param, value, expected, check).await
+    }
+
     // ---- Levels, mutes and names ----
     fn main_level_profile(&self) -> Option<openfader_core::local_group::MainLevelProfile> {
         openfader_proto_xair::XAirDriver::main_level_profile(self)
