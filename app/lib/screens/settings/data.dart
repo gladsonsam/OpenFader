@@ -88,7 +88,7 @@ class _DataDetail extends StatelessWidget {
                 label: 'Reset preferences',
                 title: 'Reset preferences?',
                 body: () =>
-                    'Display, meter and connection preferences will return to their defaults. Saved mixes and mixer addresses will stay.',
+                    'Display, meter and connection preferences will return to their defaults. Layers, saved layouts, mixes and mixer addresses will stay.',
                 confirmLabel: 'Reset preferences',
                 run: store.resetPrefs,
                 done: 'Preferences reset'),
@@ -97,6 +97,15 @@ class _DataDetail extends StatelessWidget {
         _Section(
           title: 'Reset',
           children: [
+            action(
+                label: 'Delete layouts',
+                danger: true,
+                title: 'Delete all layouts?',
+                body: () =>
+                    '${store.prefs.mixerLayers.length} layer(s), custom views, arranged controls, saved layouts and channel strip settings will be removed for every mixer. This cannot be undone.',
+                confirmLabel: 'Delete layouts',
+                run: store.deleteLayouts,
+                done: 'Layouts deleted'),
             action(
                 label: 'Delete local mixes',
                 danger: true,

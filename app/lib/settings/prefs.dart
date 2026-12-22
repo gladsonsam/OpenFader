@@ -481,11 +481,10 @@ class PrefsService extends ChangeNotifier {
   }
 
   /// Restore display, meter, and connection defaults. Access limits, mixes,
-  /// recents, and addresses are untouched (separate destructive actions own those).
+  /// recents, addresses, layers and saved layouts are untouched. Separate
+  /// destructive actions own those.
   Future<void> resetToDefaults() async {
     final p = await _store();
-    _stripLayoutTimer?.cancel();
-    _pendingStripLayout = null;
     for (final key in [
       'openfader.talkbackMode',
       'openfader.autoFind',
@@ -506,18 +505,28 @@ class PrefsService extends ChangeNotifier {
       'openfader.followLastSolo',
       ...p.getKeys().where((key) => key.startsWith(_exclusiveSoloPrefix)),
       'openfader.autoBackup',
-      stripLayoutKey,
-      layersKey,
-      activeLayerIdKey,
-      for (final key in p.getKeys().where(
-        (key) => key.startsWith('$mixerSelectionPrefix.') ||
-            key.startsWith('$_surfaceKey.') || key.startsWith('$_savedSurfacesKey.'),
-      ))
-        key,
     ]) {
       await _remove(p, key);
     }
     _applyWakeLock();
+    notifyListeners();
+  }
+
+  /// Delete every layer, view, saved layout and strip setting on this device.
+  Future<void> deleteLayouts() async {
+    final p = await _store();
+    _stripLayoutTimer?.cancel();
+    _pendingStripLayout = null;
+    for (final key in p.getKeys().where((key) =>
+        key == stripLayoutKey ||
+        key == layersKey ||
+        key == activeLayerIdKey ||
+        key.startsWith('$mixerSelectionPrefix.') ||
+        key.startsWith('$_surfaceKey.') ||
+        key.startsWith('$_savedSurfacesKey.') ||
+        key.startsWith('${MixerScopes.viewsKey}.'))) {
+      await _remove(p, key);
+    }
     notifyListeners();
   }
 

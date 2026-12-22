@@ -114,6 +114,7 @@ abstract class SettingsStore extends ChangeNotifier {
   Future<void> clearCache();
   Future<void> forgetMixers();
   Future<void> resetPrefs();
+  Future<void> deleteLayouts();
   Future<void> deleteMixes();
   Future<void> fullReset();
   Future<void> exportDiagnostics();

@@ -274,6 +274,12 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
   }
 
   @override
+  Future<void> deleteLayouts() async {
+    await prefs.deleteLayouts();
+    notifyListeners();
+  }
+
+  @override
   Future<void> deleteMixes() async {
     await _mixes.deleteAll();
     notifyListeners();
