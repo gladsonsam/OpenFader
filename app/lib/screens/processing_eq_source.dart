@@ -73,10 +73,7 @@ void _showSourcePicker(
                       name.isEmpty ? label : name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppDesign.type(
-                        15,
-                        color: solo || selected ? tint : palette.text,
-                      ),
+                      style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: solo || selected ? tint : palette.text),
                     ),
                   ),
                   if (name.isNotEmpty && name != label) ...[
@@ -86,7 +83,7 @@ void _showSourcePicker(
                         label,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: AppDesign.type(13, color: palette.mutedText),
+                        style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: palette.mutedText),
                       ),
                     ),
                   ],
@@ -133,7 +130,7 @@ void _showSourcePicker(
                         Expanded(
                           child: Text(
                             'Solo priority',
-                            style: AppDesign.type(15, color: palette.text),
+                            style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: palette.text),
                           ),
                         ),
                         IgnorePointer(
@@ -207,11 +204,7 @@ class _RtaBadge extends StatelessWidget {
                   display,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppDesign.type(
-                    13,
-                    weight: FontWeight.w600,
-                    color: tint,
-                  ),
+                  style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: tint, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
