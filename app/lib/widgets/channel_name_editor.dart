@@ -20,9 +20,15 @@ String _identityLabel(ChannelNameTarget target) => target.label ?? target.key;
 String _pairLabel(Iterable<ChannelNameTarget> pair) =>
     pair.map((t) => t.compactLabel ?? _identityLabel(t)).join(' + ');
 
+/// Whether taps on the mute of the strip are kept off.
+typedef MuteLock = ({bool Function() locked, Future<void> Function() toggle});
+
 Future<void> showChannelNameEditor(
     BuildContext context, ChannelNameStore store, ChannelNameTarget target,
-    {Rect? anchorBounds, bool icons = false, VoidCallback? onOpen}) {
+    {Rect? anchorBounds,
+    bool icons = false,
+    VoidCallback? onOpen,
+    MuteLock? muteLock}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
       : null;
@@ -46,7 +52,7 @@ Future<void> showChannelNameEditor(
     context,
     (_) => _NameEditor(
         store: store, target: target, presets: presets, processing: processing, icons: icons,
-        onOpen: onOpen),
+        onOpen: onOpen, muteLock: muteLock),
     anchorBounds: anchorBounds,
   );
 }
@@ -75,9 +81,11 @@ class _NameEditor extends StatefulWidget {
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
+  final MuteLock? muteLock;
   const _NameEditor({
     required this.store,
     this.onOpen,
+    this.muteLock,
     required this.icons,
     required this.target,
     required this.presets,
@@ -675,6 +683,11 @@ class _NameEditorState extends State<_NameEditor> {
           reason: assignments.isEmpty
               ? 'This channel has no available assignments.'
               : null),
+      if (widget.muteLock case final lock?)
+        _option(lock.locked() ? 'Unlock mute' : 'Lock mute',
+            lock.locked() ? Icons.lock : Icons.lock_open,
+            () => _run(lock.toggle),
+            navigates: false),
       _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
     ]);
   }

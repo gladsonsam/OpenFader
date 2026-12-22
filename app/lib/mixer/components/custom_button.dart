@@ -89,13 +89,16 @@ class _ButtonNow {
           );
         }
         final can = ready & 2 != 0;
+        final locked = controller.muteLocked(ch);
         final destination = store.mixerFaderDestination;
         return _ButtonNow(
           ch.name,
           on: can ? controller.muteNoteOf(ch.channel, ch.master).value : null,
           mix: ch.master ? null : controller.sendsOnFadersBusName,
           reason: can
-              ? null
+              ? locked
+                    ? 'Mute locked. Hold Mute on the strip to unlock.'
+                    : null
               : ch.master || store.surfaceMuteOffered(at)
               ? 'Mute unavailable'
               : 'No send mute on this mixer',
