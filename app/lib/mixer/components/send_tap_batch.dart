@@ -203,11 +203,12 @@ class _TapDialogState extends State<_TapDialog> {
                       color: item.muted ? p.amber : p.text,
                     ),
                   if (applying)
-                    TextButton.icon(
-                      style: TextButton.styleFrom(foregroundColor: p.amber),
+                    ConsoleButton(
+                      label: 'Stop',
+                      icon: Icons.stop_rounded,
+                      variant: ConsoleButtonVariant.quiet,
+                      accent: p.amber,
                       onPressed: stopping ? null : _stop,
-                      icon: const Icon(Icons.stop_rounded, size: 20),
-                      label: const Text('Stop'),
                     )
                   else
                     ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
@@ -292,18 +293,11 @@ class _TapDialogState extends State<_TapDialog> {
                         Expanded(
                           child: Semantics(
                             container: true,
-                            child: TextButton.icon(
-                              style: TextButton.styleFrom(alignment: Alignment.centerLeft),
-                              onPressed: reading
-                                  ? null
-                                  : () => setState(() {
-                                      if (selected.length == eligible.length) {
-                                        selected.clear();
-                                      } else {
-                                        selected.addAll(eligible);
-                                      }
-                                    }),
-                              icon: Icon(
+                            child: ConsoleButton(
+                              variant: ConsoleButtonVariant.quiet,
+                              alignment: MainAxisAlignment.start,
+                              label: '${selected.length} selected',
+                              leading: Icon(
                                 selected.isEmpty
                                     ? Icons.check_box_outline_blank
                                     : selected.length == eligible.length
@@ -314,14 +308,15 @@ class _TapDialogState extends State<_TapDialog> {
                                     ? 'Deselect all'
                                     : 'Select all',
                               ),
-                              label: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                child: Text(
-                                  '${selected.length} selected',
-                                  semanticsLabel:
-                                      '${selected.length} of ${eligible.length} selected',
-                                ),
-                              ),
+                              onPressed: reading
+                                  ? null
+                                  : () => setState(() {
+                                      if (selected.length == eligible.length) {
+                                        selected.clear();
+                                      } else {
+                                        selected.addAll(eligible);
+                                      }
+                                    }),
                             ),
                           ),
                         ),
@@ -397,21 +392,12 @@ class _TapDialogState extends State<_TapDialog> {
                             fit: FlexFit.loose,
                             child: Semantics(
                               container: true,
-                              child: FilledButton.icon(
-                                style: FilledButton.styleFrom(
-                                  minimumSize: const Size(0, 44),
-                                  backgroundColor: item.needsMute ? p.amber : p.accent,
-                                  foregroundColor: p.onAccent,
-                                ),
+                              child: ConsoleButton(
+                                label: item.needsMute ? 'Mute & apply' : 'Apply',
+                                variant: ConsoleButtonVariant.primary,
+                                accent: item.needsMute ? p.amber : p.accent,
+                                icon: item.needsMute ? Icons.volume_off_rounded : Icons.check,
                                 onPressed: applying ? null : () => _apply(item),
-                                icon: Icon(
-                                  item.needsMute ? Icons.volume_off_rounded : Icons.check,
-                                  size: 18,
-                                ),
-                                label: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Text(item.needsMute ? 'Mute & apply' : 'Apply'),
-                                ),
                               ),
                             ),
                           ),
