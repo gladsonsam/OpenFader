@@ -18,6 +18,11 @@ Requires Python 3.10+, Git, stable Rust, OpenFader's native build dependencies a
 Dart from the pinned Flutter SDK. Set `DART=/path/to/flutter/bin/dart` if needed.
 No display, audio interface, JUCE or Sidecar GUI is required.
 
+On Linux, the X Air `routing` scenario gives the engine a virtual 18-channel
+interface to check soundcheck routing. It is an ALSA configuration file used only
+by that run. It needs no root access, kernel module or change to the system audio
+setup, and it carries silence.
+
 ```sh
 python3 scripts/mixer-lab/lab.py setup
 python3 scripts/mixer-lab/lab.py matrix

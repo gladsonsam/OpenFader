@@ -4,6 +4,7 @@ import '../../../app/lib/core/destination_controls.dart';
 import '../../../app/lib/engine_protocol.dart';
 import '../osc.dart';
 import 'client.dart';
+import 'soundcheck.dart';
 
 /// Source order of the mixer's own selectors.
 const _mono = {
@@ -351,12 +352,7 @@ extension XairRouting on XairProbe {
       },
     );
 
-    await check('Soundcheck routing', () async {
-      throw Blocked(
-        'The engine only checks soundcheck routing with an audio interface '
-        'selected, and the lab has none',
-      );
-    });
+    await soundcheckPass();
     await check('Return sources', () async {
       const usb = 'input/return_usb', bank = 'input/return_bank';
       final trim = params.where((p) => p['id'] == 'xair:return_trim').toList();

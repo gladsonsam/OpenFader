@@ -1,6 +1,4 @@
 // Manual command and wire checks for one simulated X Air console.
-import 'dart:io';
-
 import 'osc.dart';
 import 'xair/client.dart';
 import 'xair/fx.dart';
@@ -28,7 +26,7 @@ Future<void> main(List<String> args) async {
   final probe = XairProbe(
     uri,
     console!,
-    await WebSocket.connect(uri.toString()),
+    await openEngine(uri),
   );
   final passes = {
     'processing': probe.processingPass,

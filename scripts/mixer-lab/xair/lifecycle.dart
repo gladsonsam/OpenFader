@@ -77,7 +77,7 @@ class FaderFeed {
   }
 
   static Future<FaderFeed> open(Uri uri) async {
-    final feed = FaderFeed._(await WebSocket.connect('$uri'));
+    final feed = FaderFeed._(await openEngine(uri));
     feed.socket.add(Cmds.hello(false, true));
     return feed;
   }
