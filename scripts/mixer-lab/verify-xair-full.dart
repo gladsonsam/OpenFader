@@ -8,6 +8,7 @@ import 'xair/groups.dart';
 import 'xair/lifecycle.dart';
 import 'xair/meters.dart';
 import 'xair/processing.dart';
+import 'xair/recall.dart';
 import 'xair/routing.dart';
 import 'xair/scenes.dart';
 import 'xair/sends.dart';
@@ -37,6 +38,7 @@ Future<void> main(List<String> args) async {
     'fx': probe.fxPass,
     'routing': probe.routingPass,
     'scenes': probe.scenesPass,
+    'recall': probe.recallPass,
     'meters': probe.metersPass,
     'lifecycle': probe.lifecyclePass,
   };
