@@ -146,6 +146,7 @@ class MixerToggleCell extends StatelessWidget {
           listenable: Listenable.merge([muteNote, groupNote, channelNote]),
           builder: (context, _) => MixerToggle(
             locked: locked,
+            reserved: !ownMute,
             onLock: ready & 2 != 0 ? lock : null,
             key: ValueKey(layer),
             label: !send
@@ -231,6 +232,9 @@ class MixerToggle extends StatelessWidget {
 
   /// Whether taps are kept off, and what holding the key does about it.
   final bool locked;
+
+  /// Shows what is set elsewhere and cannot be changed from here.
+  final bool reserved;
   final VoidCallback? onLock;
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
@@ -245,6 +249,7 @@ class MixerToggle extends StatelessWidget {
       this.mutedBy,
       required this.on,
       this.locked = false,
+      this.reserved = false,
       this.onLock,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
@@ -295,7 +300,7 @@ class MixerToggle extends StatelessWidget {
                                       backgroundColor: Colors.transparent,
                                       foregroundColor: skin.text,
                                       disabledForegroundColor:
-                                          on ? skin.text : p.mutedText,
+                                          on ? skin.text : p.disabledText,
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: AppDesign.spaceXs),
                                       minimumSize:
@@ -350,8 +355,7 @@ class MixerToggle extends StatelessWidget {
   /// Marks sit on the upper corners, above the height of the word, so nothing
   /// moves or is covered when one appears.
   Widget _mark(ConsolePalette p, Widget button) {
-    // On, but not to be changed from here.
-    final locked = this.locked || on && onPressed == null;
+    final locked = this.locked || (on || reserved) && onPressed == null;
     if (mutedBy == null && !locked) return button;
     // The key can be lower than the room it takes taps in.
     final above = math.max(0.0, (AppDesign.touchTarget - visualHeight) / 2);

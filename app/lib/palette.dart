@@ -108,6 +108,9 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   Color get line => pair(0xff2c2c2c, 0xff9aa6b1, 0xff8c8c8c, 0xff505050);
   Color get text => pair(0xffebebeb, 0xff131c24, 0xffffffff, 0xff000000);
   Color get mutedText => pair(0xffa0a0a0, 0xff354350, 0xffe2e2e2, 0xff1c1c1c);
+  /// On keys that cannot be used. High contrast has no muted text to tell.
+  Color get disabledText =>
+      pair(0xffa0a0a0, 0xff354350, 0xff9a9a9a, 0xff595959);
   Color get accent => switch (accentName) {
     _ when isAccentCode(accentName) => _ownAccent(),
     'ocean' => pair(0xff6bc9ff, 0xff00669a),
