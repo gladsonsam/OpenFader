@@ -192,11 +192,7 @@ Future<void> showMixerBuses(
                         final direct = actions.singleOrNull;
                         return Row(children: [
                           Expanded(child: button),
-                          Builder(builder: (anchor) => IconButton(
-                              tooltip: direct?.label ?? 'Mix actions',
-                              color: color,
-                              icon: Icon(direct?.icon ?? Icons.more_horiz, size: 20),
-                              onPressed: () async {
+                          Builder(builder: (anchor) => ConsoleIconButton(label: direct?.label ?? 'Mix actions', onPressed: () async {
                                 final action = direct ?? await showAnchoredMenu<_MixTool>(
                                   anchor, [
                                     for (final option in actions)
@@ -213,7 +209,7 @@ Future<void> showMixerBuses(
                                 if (action == null || !panel.mounted) return;
                                 tool = action;
                                 Navigator.pop(panel);
-                              })),
+                              }, child: IconTheme.merge(data: IconThemeData(color: color), child: Icon(direct?.icon ?? Icons.more_horiz, size: 20)))),
                         ]);
                       })));
         });
