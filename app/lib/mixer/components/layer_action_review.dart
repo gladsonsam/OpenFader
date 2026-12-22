@@ -559,21 +559,11 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       alignment: WrapAlignment.end,
                       children: [
                         if (running)
-                          FilledButton.icon(
-                            onPressed: handle?.cancelActions,
-                            icon: const Icon(Icons.stop, size: 18),
-                            label: const Text('Stop'),
-                          )
+                          ConsoleButton(label: 'Stop', variant: ConsoleButtonVariant.primary, onPressed: handle?.cancelActions, leading: const Icon(Icons.stop, size: 18))
                         else
-                          TextButton(
-                            onPressed: _close,
-                            child: Text(
-                              ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done',
-                            ),
-                          ),
+                          ConsoleButton(label: ready || shown.stage == LayerStage.checking ? 'Cancel' : 'Done', variant: ConsoleButtonVariant.quiet, onPressed: _close),
                         if (choosing)
-                          FilledButton(
-                            onPressed: selectedCount == 0
+                          ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, onPressed: selectedCount == 0
                                 ? null
                                 : () {
                                     if (field != chosenField ||
@@ -586,20 +576,13 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                                           ? options!.choose?.call(field, selected)
                                           : mapped.choose(field, mapping),
                                     );
-                                  },
-                            child: const Text('Review'),
-                          )
+                                  })
                         else if (ready)
-                          FilledButton(
-                            onPressed: () => handle?.runActions(shown),
-                            child: Text(
-                              changes.isEmpty
+                          ConsoleButton(label: changes.isEmpty
                                   ? 'Verify'
                                   : widget.scene == null
                                   ? 'Run'
-                                  : 'Recall $label',
-                            ),
-                          ),
+                                  : 'Recall $label', variant: ConsoleButtonVariant.primary, onPressed: () => handle?.runActions(shown)),
                       ],
                     ),
                   ),
