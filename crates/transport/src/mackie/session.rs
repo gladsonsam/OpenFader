@@ -135,6 +135,7 @@ struct NameStore {
 type ValueAdmission = dyn Fn(u8, u32, &[u32]) -> bool + Send + Sync;
 
 struct Caches {
+    silence: Arc<crate::edit::Silence>,
     value_admission: StdMutex<Option<Arc<ValueAdmission>>>,
     values: StdMutex<ValueStore>,
     type2_values: StdMutex<ValueStore>,
@@ -198,6 +199,7 @@ impl Caches {
         let names =
             openfader_core::snapshot_history::SnapshotNames::new(history.cursor().source_id);
         Self {
+            silence: Arc::default(),
             value_admission: StdMutex::default(),
             values: StdMutex::default(),
             type2_values: StdMutex::default(),
@@ -338,12 +340,31 @@ impl MackieValueCache {
     }
 }
 
+/// The sending half of the connection. Empty once it was cut.
+struct WriteLane(Option<OwnedWriteHalf>);
+
+impl WriteLane {
+    fn open(&mut self) -> std::io::Result<&mut OwnedWriteHalf> {
+        self.0
+            .as_mut()
+            .ok_or_else(|| std::io::ErrorKind::NotConnected.into())
+    }
+
+    async fn write_all(&mut self, bytes: &[u8]) -> std::io::Result<()> {
+        self.open()?.write_all(bytes).await
+    }
+
+    async fn flush(&mut self) -> std::io::Result<()> {
+        self.open()?.flush().await
+    }
+}
+
 /// Live Mackie TCP session. Cloneable via Arc internals through `&self`
 /// methods, mirroring [`crate::session::OscSession`].
 pub struct MackieSession {
     // File operations share a device-side handle; never interleave transfers.
     file_lane: Mutex<()>,
-    write: Arc<Mutex<OwnedWriteHalf>>,
+    write: Arc<Mutex<WriteLane>>,
     seq: StdMutex<u8>,
     pending: Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: Arc<Caches>,
@@ -366,7 +387,7 @@ impl MackieSession {
         let pending: Arc<StdMutex<HashMap<u8, PendingRequest>>> =
             Arc::new(StdMutex::new(HashMap::new()));
         let caches = Arc::new(Caches::fresh());
-        let write = Arc::new(Mutex::new(write));
+        let write = Arc::new(Mutex::new(WriteLane(Some(write))));
 
         let rx_task = {
             let write = write.clone();
@@ -426,6 +447,17 @@ impl MackieSession {
     /// Best-effort shutdown: stop the background tasks. Also runs on drop.
     pub fn close(&self) {
         self.shutdown("session closed");
+    }
+
+    /// Close without delivering what the mixer has not received yet.
+    async fn cut(&self) {
+        if let Some(lane) = self.write.lock().await.0.take() {
+            if let Err(error) = lane.as_ref().set_zero_linger() {
+                openfader_core::diagnostic!("connection cut without discarding its data: {error}");
+            }
+            lane.forget();
+        }
+        self.shutdown("connection cut");
     }
 
     fn shutdown(&self, reason: &str) {
@@ -490,10 +522,15 @@ impl MackieSession {
         if !body.len().is_multiple_of(4) {
             anyhow::bail!("request body length must be a multiple of 4");
         }
+        let writes = ValueRead::request(command, &body).is_none();
         let (seq, rx) = {
             let (tx, rx) = oneshot::channel();
             let mut guard = self.write.lock().await;
             anyhow::ensure!(authorize(), "Request authority changed before dispatch");
+            if writes {
+                crate::edit::admit_write(&self.caches.silence)?;
+            }
+            self.caches.silence.asked();
             let seq = self.next_seq();
             self.pending
                 .lock()
@@ -519,7 +556,25 @@ impl MackieSession {
                 p.remove(&seq);
             }
         };
-        match tokio::time::timeout(timeout, rx).await {
+        let answer = tokio::time::timeout(timeout, rx);
+        let answer = async {
+            if writes && crate::edit::current().is_some() {
+                tokio::select! {
+                    biased;
+                    answer = answer => answer,
+                    () = self.caches.silence.lasted() => {
+                        // The system would deliver the edit whenever the
+                        // mixer returns. Only a cut connection drops it.
+                        crate::edit::unanswered();
+                        self.cut().await;
+                        Ok(Ok(Err(RequestFailed("The mixer did not answer.".into()))))
+                    }
+                }
+            } else {
+                answer.await
+            }
+        };
+        match answer.await {
             Ok(Ok(Ok(msg))) => Ok(msg),
             Ok(Ok(Err(e))) => {
                 forget();

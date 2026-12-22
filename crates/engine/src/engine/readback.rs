@@ -71,6 +71,7 @@ impl Engine {
             })
             .unwrap_or_else(|| refresh_agrees(&v, written));
         if !equivalent {
+            openfader_transport::edit::contradicted();
             self.evict_param_unless_fresh(ch, param, write_started);
             return None;
         }

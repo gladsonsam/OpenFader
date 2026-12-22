@@ -34,6 +34,7 @@ import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
 import '../core/timings.dart';
 import '../settings/prefs.dart';
+import '../settings/last_views.dart';
 import '../settings/recents.dart';
 import '../state/app_store.dart';
 import '../u4law.dart' show fmtDb, panText;
@@ -67,6 +68,8 @@ import '../widgets/scene_file_editor.dart';
 import '../screens/settings.dart';
 
 import 'connection_store.dart';
+import 'last_view.dart';
+import 'last_view_screen.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
 import 'settings_store.dart';
@@ -103,6 +106,9 @@ class AppShell extends StatefulWidget {
 
   final bool isRealEngine;
 
+  /// Shown until the last mixer is connected again. The shell disposes it.
+  final LastView? lastView;
+
   const AppShell({
     super.key,
     this.desktop,
@@ -110,6 +116,7 @@ class AppShell extends StatefulWidget {
     required this.store,
     this.initialTab = AppTab.mixer,
     required this.isRealEngine,
+    this.lastView,
   });
 
   @override
@@ -169,6 +176,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late final ShellConsoleControlsStore _consoleControls;
   late final ShellRecorderStore _recorder;
   bool _desktopQuitting = false;
+
+  /// The mixer from memory, while the real one is not there.
+  LastView? _lastView;
+  late final LastViewRecorder _views;
 
   @override
   void initState() {
@@ -232,6 +243,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         PrefsService.instance.startupDest != 'last';
     _personalMix = ShellPersonalMixStore(widget.store);
     _conn = ShellConnectionStore(widget.store);
+    _views = LastViewRecorder(widget.store);
+    _conn.addListener(_followView);
+    _lastView = widget.lastView;
     _routing = ShellRoutingStore(widget.store);
     _scenes = ShellScenesStore(widget.store);
     _settings = ShellSettingsStore(widget.store);
@@ -377,6 +391,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         if (api is RemoteHost) {
           await api.disconnect();
         } else {
+          await _saveView();
           await widget.store.sendCommand(Cmds.disconnect());
         }
       }
@@ -467,6 +482,143 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
   }
 
+  void _dropView() {
+    final view = _lastView;
+    if (view == null) return;
+    _lastView = null;
+    if (mounted) setState(() {});
+    // The page that shows it goes first.
+    WidgetsBinding.instance.addPostFrameCallback((_) => view.dispose());
+  }
+
+  bool _allRead = false;
+
+  /// Keep the view of a mixer that was read, show it when the connection is
+  /// lost, and drop it when another mixer answers.
+  void _followView() {
+    if (widget.api is RemoteHost) return;
+    final engine = widget.store.engine;
+    final read = engine.connected && engine.loadProgress?.finished == true;
+    if (read != _allRead) {
+      _allRead = read;
+      if (read) unawaited(_saveView());
+    }
+    final view = _lastView;
+    if (view != null) {
+      final live = !_showStart && !_needsMixer(AppTab.mixer);
+      final left = _showStart
+          ? _coldReconnectAddr == null
+          : engine.driver == 'sim' ||
+                const {'offline', 'disconnected'}.contains(engine.linkState);
+      if (live || left || view.contradicts(engine)) _dropView();
+      return;
+    }
+    final lost = _views.lost;
+    if (lost == null || _showStart || !_needsMixer(AppTab.mixer)) {
+      if (engine.connected) _views.lost = null;
+      return;
+    }
+    _views.lost = null;
+    unawaited(_saveView(lost));
+    unawaited(_showLost(lost));
+  }
+
+  Future<void> _showLost(String text) async {
+    final view = await LastView.open(
+      text,
+      role: _personalMix.active ? _personalMix.id : 'front',
+      keepSelection: true,
+    );
+    if (view == null) return;
+    if (!mounted || _lastView != null || !_needsMixer(AppTab.mixer) ||
+        !_personalMix.active && _choosingRole) {
+      return view.dispose();
+    }
+    setState(() => _lastView = view);
+  }
+
+  Future<void> _saveView([String? lost]) async {
+    final addr = PrefsService.instance.lastMixerAddr;
+    // A mixer that was forgotten leaves nothing behind.
+    if (_conn.canonicalHost(addr) !=
+            _conn.canonicalHost(widget.store.engine.linkIp) ||
+        !RecentMixers.instance.items.any((row) => row.addr == addr)) {
+      return;
+    }
+    final view = lost ?? _views.capture();
+    if (view != null) await LastViews.save(addr, view);
+  }
+
+  /// Leave the mixer from memory for the list of mixers.
+  void _leaveView() {
+    _coldReconnectAddr = null;
+    widget.store.removeListener(_watchColdReconnect);
+    _conn.removeListener(_watchColdReconnect);
+    if (_conn.probing) {
+      _conn.cancelProbe();
+    } else {
+      _conn.dismissConnectError();
+    }
+    _dropView();
+    if (!_showStart) _openConnectionsHome();
+  }
+
+  void _retryView() {
+    final addr = _conn.lastProbe;
+    final host = addr == null || addr.isEmpty
+        ? PrefsService.instance.lastMixerAddr
+        : addr;
+    _conn.dismissConnectError();
+    if (_showStart) {
+      unawaited(_reconnectLast(host));
+    } else {
+      _conn.probe(
+        host,
+        mixerType: MixerType.fromDriver(widget.store.engine.driver),
+      );
+      // The same mix goes on. The role was chosen already.
+      _frontOfHouseRun = _conn.connectionRun;
+    }
+  }
+
+  Widget _lastViewScreen(LastView view) => ListenableBuilder(
+    listenable: Listenable.merge([_conn, _conn.loadProgress]),
+    builder: (context, _) {
+      final at = _conn.loadProgress.value;
+      final error = _conn.connectError;
+      final hint = _conn.progressHint;
+      final waiting = _showStart || _conn.probing || _conn.recovering;
+      final failed = error != null || !waiting;
+      return LastViewScreen(
+        view: view,
+        step: failed
+            ? 'Not connected'
+            : at == null || at.finished
+            ? _showStart
+                  ? 'Connecting to ${_conn.targetName}'
+                  : 'Connection lost. Trying again'
+            : at.label,
+        count: failed || at == null || at.finished ? '' : at.count,
+        progress: at == null || at.finished ? null : at.fraction,
+        message: error ?? (failed ? 'The mixer did not answer.' : hint),
+        failed: failed,
+        actions: [
+          ConsoleButton(
+            label: 'Connections',
+            variant: ConsoleButtonVariant.secondary,
+            onPressed: _leaveView,
+          ),
+          if (failed || hint.isNotEmpty)
+            ConsoleButton(
+              label: 'Try again',
+              variant: ConsoleButtonVariant.primary,
+              onPressed: _retryView,
+            ),
+        ],
+      );
+    },
+  );
+
   void _rememberRole(String role) {
     final addr = _conn.lastProbe;
     if (addr == null || _conn.isOffline || widget.api is RemoteHost) return;
@@ -515,6 +667,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _scenes.suspendRecall();
     }
     if (state == AppLifecycleState.resumed) _conn.resumeDiscovery();
+    if (state == AppLifecycleState.paused && widget.api is! RemoteHost) {
+      unawaited(_saveView());
+    }
     if (widget.desktop != null || widget.api is RemoteHost) return;
     if (state == AppLifecycleState.paused) {
       _resumeVerdict?.cancel();
@@ -621,6 +776,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _shellLoop?.cancel();
     PrefsService.instance.removeListener(_onPrefs);
     widget.store.removeListener(_syncChannelFocus);
+    _conn.removeListener(_followView);
+    _views.dispose();
+    _lastView?.dispose();
     _mixer.dispose();
     _channelFocus.dispose();
     _fxReadout.dispose();
@@ -974,6 +1132,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // recorder shortcuts before a role is chosen.
     if (_showStart && _tab == AppTab.settings) return _pageFor(_tab, store);
     if (_showStart) {
+      if (_lastView case final view?) return _lastViewScreen(view);
       return ListenableBuilder(
         listenable: store,
         builder: (context, _) => ConnectionsStartScreen(
@@ -1008,6 +1167,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // waiting screen once the previous mix has been independently resolved.
         listenable: _conn,
         builder: (context, _) {
+          if (_lastView case final view?
+              when _tab == AppTab.mixer && _needsMixer(_tab)) {
+            return _lastViewScreen(view);
+          }
           // Choose a role once per opening, not on every return from a
           // processor or tool. A personal mix never mounts the FOH toolbar.
           if (_personalMix.active || _choosingRole) {

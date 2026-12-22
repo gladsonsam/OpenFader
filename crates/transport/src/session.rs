@@ -303,6 +303,7 @@ pub struct OscSession {
     socket: Arc<UdpSocket>,
     started: std::time::Instant,
     retry: Arc<ReadRetry>,
+    silence: Arc<crate::edit::Silence>,
     written: Arc<std::sync::Mutex<Option<WriteLog>>>,
     pending: Arc<Mutex<HashMap<String, PendingQuery>>>,
     query_locks: QueryLocks,
@@ -353,10 +354,12 @@ impl OscSession {
 
         let started = std::time::Instant::now();
         let retry = Arc::new(ReadRetry::default());
+        let silence = Arc::new(crate::edit::Silence::default());
         let written = Arc::new(std::sync::Mutex::new(None::<WriteLog>));
 
         let recv = {
             let retry = retry.clone();
+            let silence = silence.clone();
             let written = written.clone();
             let socket = socket.clone();
             let pending = pending.clone();
@@ -388,6 +391,7 @@ impl OscSession {
                     let received = std::time::Instant::now();
                     let at = (received - started).as_micros() as u64;
                     retry.heard.store(at, Ordering::Relaxed);
+                    silence.heard();
                     for msg in osc::flatten(packet) {
                         // Drivers can claim opaque receive addresses before
                         // the shared level parser consumes their payloads.
@@ -493,6 +497,7 @@ impl OscSession {
             latest_meter,
             meter_decoder,
             received_address_forwarding,
+            silence,
             hold_writes: AtomicBool::new(false),
             _recv: recv,
             _keepalive: keep,
@@ -585,9 +590,13 @@ impl OscSession {
     }
 
     pub async fn send(&self, addr: &str, args: Vec<OscType>) -> anyhow::Result<()> {
-        self.check_hold(reads_only(addr, &args))?;
+        let reads = reads_only(addr, &args);
+        self.check_hold(reads)?;
+        let bytes = osc::encode_message(addr, args.clone())?;
+        if !reads {
+            crate::edit::admit_write(&self.silence)?;
+        }
         self.log_write(addr, &args);
-        let bytes = osc::encode_message(addr, args)?;
         self.socket.send(&bytes).await?;
         Ok(())
     }
@@ -623,6 +632,9 @@ impl OscSession {
             self.socket.writable().await?;
             check()?;
             self.check_hold(reads)?;
+            if !reads {
+                crate::edit::admit_write(&self.silence)?;
+            }
             match self.socket.try_send(&bytes) {
                 Ok(_) => {
                     self.log_write(addr, &args);
@@ -739,7 +751,11 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
-        self.query_received(addr, args, timeout, accepts, true).await
+        crate::edit::read(
+            &self.silence,
+            self.query_received(addr, args, timeout, accepts, true),
+        )
+        .await
     }
 
     async fn query_received(
@@ -768,6 +784,7 @@ impl OscSession {
             .lock()
             .await
             .insert(addr.to_string(), PendingQuery { tx, accepts });
+        self.silence.asked();
         if let Err(error) = self.socket.send(&bytes).await {
             self.pending.lock().await.remove(addr);
             return Err(error.into());
@@ -782,6 +799,7 @@ impl OscSession {
             Ok(Err(_)) => anyhow::bail!("{addr}: reply channel closed"),
             Err(_) => {
                 self.pending.lock().await.remove(addr);
+                crate::edit::unanswered();
                 anyhow::bail!("{addr}: timed out after {timeout:?}")
             }
         }
