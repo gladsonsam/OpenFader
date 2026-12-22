@@ -5,6 +5,7 @@
 // Stats frames are not yet parsed into EngineState.
 library;
 
+import '../core/native_library_policy.dart';
 import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
@@ -796,6 +797,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                       textInputAction: TextInputAction.go,
                       decoration: InputDecoration(
                         labelText: 'Password',
+                        helperText: ' ',
                         errorText: error,
                       ),
                       onSubmitted: (_) => connect(),
@@ -1192,6 +1194,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           AppTab.mixer,
           AppTab.channel,
           AppTab.fx,
+          AppTab.meters,
           AppTab.routing,
         }.contains(tab);
   }
@@ -1338,7 +1341,17 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _pageFor(AppTab t, AppStore store) =>
       KeyedSubtree(key: ValueKey(t), child: _pageContent(t, store));
 
+  /// What the mixer had when it was last here, so no tile moves while it is
+  /// away.
+  bool _hasSnapshotSteps = false, _hasConsoleControls = false;
+
   Widget _pageContent(AppTab t, AppStore store) {
+    if (store.engine.connected && store.engine.capsReady) {
+      _hasSnapshotSteps = nativeLibraryPolicy(
+        store.engine.driver,
+      ).supportsSnapshotSteps;
+      _hasConsoleControls = store.engine.consoleControls;
+    }
     if (t == AppTab.scenes && store.blockedAccess.isNotEmpty) {
       return Center(
         child: Padding(
@@ -1387,6 +1400,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     }
     return switch (t) {
       AppTab.home => WorkspaceHome(
+        snapshotSteps: _hasSnapshotSteps,
+        consoleControls: _hasConsoleControls,
         onSnapshotSteps: snapshotStepShortcut(
           context,
           _scenes,

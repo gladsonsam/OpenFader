@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 // Shell adapter: scenes responsibility. The shell owns polling.
 import '../engine.dart';
 import '../core/layer_action.dart';
+import '../core/plain_error.dart';
 import '../core/scenes_store.dart';
 import '../mixer/custom_buttons.dart';
 import '../state/app_store.dart' show SceneInputRecall;
@@ -25,6 +26,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   LocalRecallNotice? _recallNotice;
   Object? _noticeOwner;
   Object? _pendingContext;
+
+  /// From before the mixer was back.
+  String _pastError = '';
 
   Object get _mixer => (engine.session, engine.syncEpoch, engine.driver,
       engine.clientId, app.controlAccessEpoch);
@@ -66,9 +70,17 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   bool get busy => _busy || nativeBusy || app.libraryResetting || app.libraryActive;
 
   // Preserve the layout while our own operation is pending. A native
-  // refresh must not reveal inactive buttons in a read-only library.
+  // refresh must not reveal inactive buttons in a read-only library. A mixer
+  // that is away does not take the buttons with it.
   @override
-  bool get showLibraryActions => online || _busy;
+  bool get showLibraryActions =>
+      online ||
+      _busy ||
+      !engine.connected &&
+          engine.clientPolicy?.waiting != true &&
+          engine.clientPolicy?.allowsSharedChanges != false &&
+          app.blockedAccess.isEmpty &&
+          engine.localLibrary?.status == LocalLibraryHealth.ready;
 
   @override
   String? get libraryDescription {
@@ -93,8 +105,9 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   String? get status {
     // Global errors remain visible as separate context, never evidence for
     // the outcome of a particular library request.
-    final error = app.visibleError;
-    if (error.isEmpty) return _status;
+    final raw = app.visibleError;
+    if (!engine.connected || raw.isEmpty || raw == _pastError) return _status;
+    final error = plainError(raw);
     return _status == null ? error : '$error\n$_status';
   }
 
@@ -140,6 +153,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
   }
 
   void _settle() {
+    if (!engine.connected) _pastError = app.visibleError;
     if (isDisposed || !_busy) return;
     if (!engine.connected || _pendingContext != _context) {
       app.cancelLocalLibraryOperations(this,
