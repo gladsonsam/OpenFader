@@ -82,17 +82,13 @@ fn preamp_missing(model: &ModelFacts, source: &str) -> Option<(&'static str, Opt
 }
 
 fn set_input_route(row: &mut StoredRoute, live: InputRoute) {
-    let (group, index) = match row.target.as_str() {
-        "analog" => match live.analog {
-            n @ 0..=15 => ("Mic", n + 1),
-            n @ 16..=17 => ("Aux", n - 15),
-            _ => ("", 0),
-        },
-        "usb" => ("USB", live.usb + 1),
-        _ => ("Bank", live.bank + 1),
-    };
+    let (group, index) = live
+        .source(&row.target)
+        .ok()
+        .flatten()
+        .unwrap_or_default();
     row.group = group.into();
-    row.index = index as u8;
+    row.index = index;
 }
 
 pub(crate) async fn fit(

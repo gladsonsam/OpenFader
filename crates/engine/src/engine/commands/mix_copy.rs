@@ -182,6 +182,21 @@ fn verify_plan(selection: &Selection, caps: &Capabilities, plan: &Plan) -> anyho
     Ok(changes)
 }
 
+/// A copy may close an open destination only for a writer who could do so.
+fn allow_destination_mute(
+    policy: &Policy,
+    strip: StripId,
+    topology: impl FnOnce() -> Vec<openfader_core::StripFamily>,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        policy.allow_master_mute().is_ok()
+            && policy.allow_direct_edit(strip, topology).is_ok()
+            && policy.allow_mute(strip).is_ok(),
+        "Mute the destination first"
+    );
+    Ok(())
+}
+
 impl Engine {
     // A departing writer loses authority immediately. A read-only repair for
     // the remaining clients still belongs to the same live mixer session.
@@ -240,12 +255,7 @@ impl Engine {
             for key in &plan.destination.members {
                 let strip = member(key)?;
                 if will_mute {
-                    anyhow::ensure!(
-                        policy.allow_master_mute().is_ok()
-                            && policy.allow_direct_edit(strip, || topology.clone()).is_ok()
-                            && policy.allow_mute(strip).is_ok(),
-                        "Mute the destination first"
-                    );
+                    allow_destination_mute(&policy, strip, || topology.clone())?;
                 }
             }
             for row in &plan.rows {

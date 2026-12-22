@@ -32,7 +32,7 @@ pub(super) const EQ_TYPE_IDS: [&str; 6] = [
     "eq1_type", "eq2_type", "eq3_type", "eq4_type", "eq5_type", "eq6_type",
 ];
 
-/// Decode advertised XR18 controls in engineering units, including query
+/// Decode advertised controls in engineering units, including query
 /// replies and captured typed containers. Dynamics/input/send leaves share
 /// their query codecs. One send level fans out to canonical and legacy IDs.
 /// Private group IDs are consumed by the engine's typed library fanout;

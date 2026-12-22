@@ -164,6 +164,7 @@ fn examples() -> Vec<(String, Value)> {
                     color_default: 2,
                     params_scope: vec!["in".to_string()],
                     strip_keys: vec![],
+                    connected: None,
                 }],
                 meter_taps: vec![
                     "in".to_string(),

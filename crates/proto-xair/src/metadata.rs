@@ -1,4 +1,4 @@
-/// XR18 strip index map (global, 36 strips). Channels 0..16 keep their
+/// Strip index map (global, 36 strips). Channels 0..16 keep their
 /// historic meaning; buses stay single-digit on the wire (T2); the FX-return
 /// family lives at `/rtn/N` (the firmware map has no `/fxrtn` root —
 /// `/fxrtn/N/*` is silent on FW 1.20); the stereo aux input lives at
@@ -83,7 +83,7 @@ pub const XAIR_TOPOLOGY: [openfader_core::StripFamily; 7] = [
     },
 ];
 
-/// XR18 color indices follow the X-Air OSC color enumeration (0–7 and inverted 8–15).
+/// Color indices follow the X-Air OSC color enumeration (0–7 and inverted 8–15).
 pub const XAIR_COLOR_SWATCHES: &[openfader_core::params::ParamSwatch] = &[
     openfader_core::params::ParamSwatch {
         value: 0.0,
@@ -167,7 +167,7 @@ pub const XAIR_COLOR_SWATCHES: &[openfader_core::params::ParamSwatch] = &[
     },
 ];
 
-/// Total addressable strips on the XR18 map (16 + 4 + 6 + 4 + 1 + 4 + 1).
+/// Total addressable strips on the map (16 + 4 + 6 + 4 + 1 + 4 + 1).
 pub const XAIR_STRIPS: usize = 36;
 
 /// Param-plane capabilities implemented by this driver. Most have a strict

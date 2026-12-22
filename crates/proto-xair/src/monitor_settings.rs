@@ -1,4 +1,4 @@
-//! XR18 shared monitoring. One complete Csolo reply renews every setting.
+//! Shared monitoring. One complete Csolo reply renews every setting.
 //! All admission and confirmation checks use the same ordered receiver.
 use super::*;
 use anyhow::Context;

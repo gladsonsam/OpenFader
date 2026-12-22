@@ -1,4 +1,4 @@
-//! XR18 native snapshot slots. These are separate from OpenFader scenes.
+//! Native snapshot slots. These are separate from OpenFader scenes.
 use super::*;
 use openfader_core::native_library::{receipt, Check};
 use serde_json::{json, Value};

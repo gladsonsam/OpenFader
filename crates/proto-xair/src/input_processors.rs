@@ -1,4 +1,4 @@
-//! XR18 processor preset and channel clipboard guard. The desk has no
+//! Processor preset and channel clipboard guard. The desk has no
 //! compare-and-set. Serialize local writers, keep the observed revision of
 //! every field (including bypass and link witnesses) and read the whole
 //! block back from the wire. A matching UDP write alone proves nothing.

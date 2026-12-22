@@ -1,4 +1,4 @@
-//! Verified interactive edits on the XR18. A strip pair can share its
+//! Verified interactive edits on the mixer. A strip pair can share its
 //! detector filter even when each side is keyed from a different source.
 //! A gesture sends one leaf or one fully verified PEQ band.
 mod identity;
