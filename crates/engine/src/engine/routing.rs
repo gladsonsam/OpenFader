@@ -461,6 +461,7 @@ impl Engine {
         }
         let driver = self.active_driver();
         let topo = self.driver_topology(&driver);
+        let mut unchanged = Vec::new();
         for row in routing {
             check()?;
             let output_destination = drv
@@ -482,6 +483,10 @@ impl Engine {
                     format!("{} {}", row.group, row.index)
                 };
                 let state = drv.output_route(&row.target)?;
+                if state.source == source {
+                    unchanged.push((row, state));
+                    continue;
+                }
                 drv.set_output_route(&row.target, &source, &state, &|| check().is_ok())
                     .await?;
                 continue;
@@ -505,6 +510,11 @@ impl Engine {
             };
             self.project_routing_patch(strip, writer, &patch, out).await;
         }
+        let live = || check().is_ok();
+        futures::future::try_join_all(unchanged.iter().map(|(row, state)| {
+            drv.set_output_route(&row.target, &state.source, state, &live)
+        }))
+        .await?;
         out.push(self.routing_message().await);
         Ok(())
     }

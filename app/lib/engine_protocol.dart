@@ -23,9 +23,9 @@ class Cmds {
   static String fxReset(String requestId, FxPresetTarget target) => jsonEncode({
     'cmd': 'fx_reset',
     'request_id': requestId,
-    'epoch': target.controls.first.epoch,
+    'epoch': target.epoch,
     'target': target.target,
-    'guard': target.controls.map((r) => r.descriptor).toList(),
+    'guard': target.guard,
   });
 
   static String fxPreset(
@@ -35,10 +35,10 @@ class Cmds {
   ) => jsonEncode({
     'cmd': 'fx_preset',
     'request_id': requestId,
-    'epoch': target.controls.first.epoch,
+    'epoch': target.epoch,
     'target': target.target,
     'values': values.toJson(),
-    'guard': target.controls.map((r) => r.descriptor).toList(),
+    'guard': target.guard,
   });
 
   static String consoleControls(String requestId, String path) => jsonEncode({

@@ -1,6 +1,7 @@
 part of 'app_store.dart';
 
 abstract interface class _AppStoreFxContract {
+  bool fxTypeEditable(FxSlot slot);
   bool _fxCommandAllowed(Map command);
   void _receiveFxResult(Map<String, dynamic> frame);
   void _pollFxEdits();
@@ -49,6 +50,7 @@ mixin _AppStoreFx on _AppStoreContext {
   int _fxSequence = 0;
 
   bool fxSlotEditable(FxSlot slot) =>
+      !(slot.controlTarget != null && fxPresetBusy(slot.controlTarget!)) &&
       !_fxReplacements.values.any((r) => r.before.slot == slot.slot) &&
       _fxSlotAllowed(slot);
 
@@ -104,6 +106,7 @@ mixin _AppStoreFx on _AppStoreContext {
         );
   }
 
+  @override
   bool fxTypeEditable(FxSlot slot) =>
       fxSlotEditable(slot) &&
       !_fxEdits.values.any((e) => e.before.algorithm.slot == slot.slot) &&

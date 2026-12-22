@@ -136,8 +136,8 @@ impl XAirDriver {
                 .owner_labels()
                 .context("Insert assignments unavailable")?;
             let changes = state.owner_revision.wrapping_sub(before.owner_revision);
-            let controls = self.fx_insert_controls();
             let session = self.session().await?.as_ref().unwrap().clone();
+            let controls = self.fresh_fx_insert_controls(&session).await?;
             let owners = fx_routes::ModeOwners::new(&session, &before.values)?;
             owners.confirm(&session).await?;
             for (&slot, &(effect, mode)) in rack {

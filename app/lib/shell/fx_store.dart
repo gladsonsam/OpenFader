@@ -191,6 +191,10 @@ class ShellFxStore extends ShellStoreAdapter implements FxStore {
                 tap: app.outputMeterFor(target),
           },
           mode: modes[s.controlTarget],
+          presetTarget:
+              s.guarded && _typeMetadata(s.type)?['number'] is int
+              ? s.controlTarget
+              : null,
         ),
     ];
   }

@@ -317,7 +317,10 @@ impl XAirDriver {
                     let _ = sock.send(query).await;
                 }
                 mask_phase = (mask_phase + 1) % 3;
-                if links_renewed.elapsed() >= std::time::Duration::from_secs(2) {
+                // A recall relies on this evidence throughout. Refresh it on
+                // every tick then, so a few lost replies cannot expire it.
+                let period = std::time::Duration::from_secs(2);
+                if session.logging_writes() || links_renewed.elapsed() >= period {
                     links_renewed = std::time::Instant::now();
                     if known_model {
                         for query in &fx_queries {

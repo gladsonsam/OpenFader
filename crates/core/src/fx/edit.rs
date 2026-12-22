@@ -40,6 +40,16 @@ pub struct Replace {
     pub expected: BTreeMap<String, f32>,
 }
 
+/// The complete slot a preset or a reset was opened on.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slot {
+    pub slot: u8,
+    pub algorithm: String,
+    pub guard: Guard,
+    pub expected: BTreeMap<String, f32>,
+}
+
 /// A driver samples all three fields under the same lock. Empty parameter
 /// maps leave an unavailable or just-replaced algorithm uneditable.
 #[derive(PartialEq)]

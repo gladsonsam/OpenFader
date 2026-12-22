@@ -4,7 +4,7 @@ use super::*;
 use openfader_core::fx::edit::{Replace, View};
 use std::collections::BTreeMap;
 
-fn effect(name: &str) -> anyhow::Result<u8> {
+pub(super) fn effect(name: &str) -> anyhow::Result<u8> {
     (fx::FX_TYPE_MIN..=fx::FX_TYPE_MAX)
         .find(|i| fx::fx_effect_name(*i) == Some(name))
         .ok_or_else(|| anyhow::anyhow!("Unknown FX algorithm."))

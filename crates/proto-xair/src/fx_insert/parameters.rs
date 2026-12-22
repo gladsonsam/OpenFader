@@ -52,6 +52,37 @@ pub(super) fn image(effect: u8, args: &[OscType]) -> Option<Vec<f32>> {
         .collect()
 }
 
+/// One-based parameters a preset of this effect stores.
+pub(super) fn stored(effect: u8) -> impl Iterator<Item = u8> {
+    (1..=fx::fx_param_count(effect).unwrap_or(0)).filter(move |&par| {
+        fx::fx_param_def(effect, par)
+            .is_some_and(|def| def.preset && !def.inferred && positions(effect, par).is_some())
+    })
+}
+
+/// Steps between the ends of a control.
+fn positions(effect: u8, par: u8) -> Option<u32> {
+    fx::fx_position_def(effect, par)
+        .map(|p| p.steps)
+        .or_else(|| {
+            let options = fx::fx_param_def(effect, par)?.options?;
+            Some(options.len().saturating_sub(1) as u32)
+        })
+        .filter(|steps| *steps > 0)
+}
+
+/// The desk rounds a value between two positions, so refuse it.
+pub(super) fn check_position(effect: u8, par: u8, value: f32) -> anyhow::Result<()> {
+    let value = fx::check_value(value)?;
+    let steps = positions(effect, par)
+        .ok_or_else(|| anyhow::anyhow!("FX positions unavailable."))? as f32;
+    anyhow::ensure!(
+        (value * steps).round() / steps == value,
+        "Invalid FX position."
+    );
+    Ok(())
+}
+
 impl Parameters {
     pub(super) fn reset(&mut self) {
         self.revision = self.revision.wrapping_add(1);
@@ -72,20 +103,7 @@ impl Parameters {
                 && self.values.values().all(|sample| sample.value.is_some())
         });
         if self.ready {
-            self.preset_fields = self
-                .values
-                .keys()
-                .copied()
-                .filter(|&par| {
-                    fx::fx_param_def(effect, par).is_some_and(|def| {
-                        def.preset
-                            && !def.inferred
-                            && (fx::fx_position_def(effect, par).is_some_and(|p| p.steps > 0)
-                                || def.options.is_some_and(|v| v.len() > 1))
-                    })
-                })
-                .map(|par| format!("par{par:02}"))
-                .collect();
+            self.preset_fields = stored(effect).map(|par| format!("par{par:02}")).collect();
             self.pairs = fx::fx_link_offset(effect)
                 .into_iter()
                 .flat_map(|n| {
@@ -506,21 +524,9 @@ impl Knob {
         let address = fx::fx_param(edit.slot, par - 1)?;
         let def = fx::fx_param_def(effect, par)
             .ok_or_else(|| anyhow::anyhow!("FX parameter unavailable."))?;
-        let steps = fx::fx_position_def(effect, par)
-            .map(|p| p.steps)
-            .or_else(|| {
-                def.options
-                    .map(|options| options.len().saturating_sub(1) as u32)
-            })
-            .filter(|s| *s > 0)
-            .ok_or_else(|| anyhow::anyhow!("FX positions unavailable."))?
-            as f32;
         let value = edit.value;
         fx::check_value(expected)?;
-        anyhow::ensure!(
-            (value * steps).round() / steps == value,
-            "Invalid FX position."
-        );
+        check_position(effect, par, value)?;
         let arg = XAirDriver::fx_parameter_arg(effect, par, value, Some(def))?;
         Ok(Self {
             par,

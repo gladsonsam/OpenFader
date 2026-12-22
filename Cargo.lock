@@ -1710,6 +1710,7 @@ name = "openfader-proto-xair"
 version = "0.1.6"
 dependencies = [
  "anyhow",
+ "futures",
  "openfader-core",
  "openfader-transport",
  "rosc",

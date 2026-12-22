@@ -94,11 +94,13 @@ impl Engine {
         check()?;
         let mut rows = Vec::new();
         let mut missing = 0;
-        for target in &targets {
-            check()?;
-            let result = drv.read_output_geq(target).await;
-            check()?;
-            match result? {
+        let blocks = futures::future::try_join_all(
+            targets.iter().map(|target| drv.read_output_geq(target)),
+        )
+        .await?;
+        check()?;
+        for (target, block) in targets.iter().zip(blocks) {
+            match block {
                 Some(block) => rows.push(output_eq_target_from_controls(target, &block)?),
                 None => missing += 1,
             }
@@ -371,11 +373,17 @@ impl Engine {
         }
         // Verify every selected output after the complete write sequence,
         // including unchanged bands and outputs that needed no commands.
-        for target in prepared {
-            check()?;
-            let block = drv.read_output_geq(&target.saved.target).await?
+        check()?;
+        let blocks = futures::future::try_join_all(
+            prepared
+                .iter()
+                .map(|target| drv.read_output_geq(&target.saved.target)),
+        )
+        .await?;
+        check()?;
+        for (target, block) in prepared.iter().zip(blocks) {
+            let block = block
                 .ok_or_else(|| anyhow::anyhow!("snapshot output EQ final readback unavailable; mixer may be partly changed"))?;
-            check()?;
             let actual = validate_target_recall(&target.saved, &block)?;
             anyhow::ensure!(
                 target_matches(&target.saved, &actual),

@@ -201,8 +201,10 @@ pub(super) fn layout(family: &str, rest: &str, count: usize) -> Result<Layout> {
         row.key = format!("headamp/{id}");
         let label = match n {
             1..=16 => "Mic gain",
-            17 => "Aux L gain",
-            18 => "Aux R gain",
+            // Headamp 17 sets both aux sides. The mixer stores 18 as well,
+            // but it has no function.
+            17 => "Aux gain",
+            18 => "Unused gain",
             _ => "File-only gain",
         };
         field(

@@ -26,15 +26,15 @@ impl XAirDriver {
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut values = [false; 7];
         for pass in 0..2 {
-            for (index, address) in LEAVES.iter().enumerate() {
-                anyhow::ensure!(
-                    self.connected.load(Ordering::Acquire)
-                        && self.connection_generation.load(Ordering::Acquire) == generation,
-                    "Link settings session changed"
-                );
-                let reply = session
-                    .query_timeout(address, Duration::from_millis(350))
-                    .await?;
+            anyhow::ensure!(
+                self.connected.load(Ordering::Acquire)
+                    && self.connection_generation.load(Ordering::Acquire) == generation,
+                "Link settings session changed"
+            );
+            let replies = session
+                .query_all(&LEAVES, Duration::from_millis(350))
+                .await?;
+            for (index, (address, (_, reply))) in LEAVES.iter().zip(replies).enumerate() {
                 let value = match reply.args.as_slice() {
                     [OscType::Int(value @ 0..=1)] => *value == 1,
                     _ => anyhow::bail!("Invalid link settings reply at {address}"),
