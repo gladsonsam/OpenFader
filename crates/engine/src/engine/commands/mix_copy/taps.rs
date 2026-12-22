@@ -144,7 +144,6 @@ impl Engine {
                 let strip = admit(&row.key)?;
                 if row.changes(plan.tap) {
                     policy.allow_direct_edit(strip, || self.active_drv().topology())?;
-                    policy.allow_fader(strip, row.before.normalized)?;
                 }
             }
         } else {

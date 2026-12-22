@@ -259,10 +259,7 @@ impl Engine {
                 }
             }
             for row in &plan.rows {
-                let id = member(&row.key)?;
-                if row.before.level_db != row.after.level_db {
-                    policy.allow_fader(id, row.after.normalized)?;
-                }
+                member(&row.key)?;
             }
         } else {
             if let Some(key) = selection.source.live_key() {

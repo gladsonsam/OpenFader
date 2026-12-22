@@ -154,13 +154,13 @@ impl Engine {
         self.set_client_policy(id, policy)
     }
 
-    /// The role's level limit, on the active mixer's scale.
+    /// The role's fader limit, on the active mixer's scale.
     pub(super) fn with_level_limit(&self, policy: Policy) -> Policy {
         let driver = self.active_drv();
         policy.with_level_limit(|db| driver.send_level_position(db))
     }
 
-    /// Switch the active driver and move every client's level limit to it.
+    /// Switch the active driver and move every client's fader limit to it.
     pub(super) fn activate_driver(&self, name: &str) {
         *self.active.write().unwrap() = name.to_owned();
         for (id, client) in self.clients.write().unwrap().iter_mut() {
