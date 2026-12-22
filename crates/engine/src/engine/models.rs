@@ -110,6 +110,8 @@ impl StoredShow {
 /// Link re-broadcast interval (R2): the `link` event goes out on every
 /// change plus on this cadence with a fresh round-trip measurement.
 pub const LINK_INTERVAL: Duration = Duration::from_secs(2);
+/// Clients hear that a connected mixer does not answer after this long.
+pub const SILENT_AFTER: Duration = Duration::from_secs(2);
 
 /// R2 file-transfer upload cap (16 MiB): bounds one WS JSON frame's base64
 /// payload so a bad client cannot blow the engine's memory.

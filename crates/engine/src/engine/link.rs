@@ -244,6 +244,20 @@ impl Engine {
             ip: link.ip.clone(),
             fs: link.fs,
             latency_ms: link.latency_ms,
+            silent: link.state == "connected" && self.silent.load(Ordering::Acquire),
+        }
+    }
+
+    /// Tell clients when the connected mixer stops answering and when it
+    /// answers again.
+    pub(super) fn watch_silence(&self) {
+        let _sync = self.sync_state.lock().unwrap();
+        let silent = !self.reads_suspended.load(Ordering::Acquire)
+            && self.active_drv().silent_for() >= SILENT_AFTER;
+        if self.silent.swap(silent, Ordering::AcqRel) != silent
+            && self.link.read().unwrap().state == "connected"
+        {
+            self.broadcast(self.link_message_cached());
         }
     }
 

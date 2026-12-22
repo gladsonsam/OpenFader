@@ -88,6 +88,11 @@ impl Dl32sDriver {
         Ok(())
     }
 
+    /// How long this mixer has left a request without any answer.
+    pub fn silent_for(&self) -> std::time::Duration {
+        self.silence.lock().unwrap().silent_for()
+    }
+
     /// The live session, locked for the guard's lifetime.
     pub(super) async fn session(&self) -> anyhow::Result<LiveSession<'_>> {
         let guard = self.session.lock().await;
@@ -308,6 +313,7 @@ impl Dl32sDriver {
         });
         let session = Arc::new(session);
         *self.session.lock().await = Some(session.clone());
+        *self.silence.lock().unwrap() = session.silence();
         crate::native_library::start_inventory_load(
             session,
             self.native.clone(),
@@ -325,6 +331,7 @@ impl Dl32sDriver {
         if let Some(session) = self.session.lock().await.take() {
             session.close();
         }
+        *self.silence.lock().unwrap() = Arc::default();
         *self.addr.lock().await = None;
         if let Ok(mut m) = self.meters.lock() {
             *m = MeterState {

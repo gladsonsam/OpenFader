@@ -88,7 +88,7 @@ pub use models::{
     StoredNamedScene, StoredOutputEq, StoredOutputEqTarget, StoredOutputTaps, StoredRoute,
     StoredRta, StoredScene, StoredShow, StoredStrip, DESK_SAMPLE_RATE, FILE_MAX_BYTES,
     FX_POLL_EVERY, GR_CHANNELS, LINK_INTERVAL, LOCK_TTL, PARAM_POLL_INTERVAL, POLL_TIMEOUT_STRIKES,
-    SCENE_MAX, SCENE_MIN, SPECTRUM_CHANNELS,
+    SCENE_MAX, SCENE_MIN, SILENT_AFTER, SPECTRUM_CHANNELS,
 };
 use models::{
     bus_event_key, mute_group_event_key, pv_bool, strip_is_kind, subgroup_event_key,
@@ -319,6 +319,8 @@ pub struct Engine {
     /// dead control path still surfaces as `reconnecting` after bounded failures and is
     /// never masked by fresh meters.
     health_strikes: AtomicU8,
+    /// The connected mixer has not answered for [`SILENT_AFTER`].
+    silent: AtomicBool,
     // Long-lived selector leases must also see a complete interruption
     // between their checks, without changing the connection generation.
     control_recoveries: Arc<AtomicU64>,
@@ -535,6 +537,7 @@ impl Engine {
             sync_state: std::sync::Mutex::new(SyncState::default()),
             repair_dirty: AtomicBool::new(false),
             health_strikes: AtomicU8::new(0),
+            silent: AtomicBool::new(false),
             control_recoveries: Arc::default(),
             read_failures: RwLock::new(HashMap::new()),
             offline: RwLock::new(OfflineState::default()),

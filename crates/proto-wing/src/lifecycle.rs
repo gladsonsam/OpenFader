@@ -115,6 +115,13 @@ impl WingDriver {
         })
     }
 
+    /// How long this mixer has left a request without any answer.
+    pub fn silent_for(&self) -> Duration {
+        let link = self.link.read().unwrap();
+        link.as_ref()
+            .map_or(Duration::ZERO, |link| link.session.silence().silent_for())
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(link) = self.link.read().unwrap().as_ref() {
             link.session.hold_writes(hold);

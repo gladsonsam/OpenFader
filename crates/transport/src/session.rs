@@ -504,6 +504,11 @@ impl OscSession {
         }
     }
 
+    /// When this mixer leaves requests unanswered.
+    pub fn silence(&self) -> Arc<crate::edit::Silence> {
+        self.silence.clone()
+    }
+
     /// Repeat unanswered reads for as long as the mixer is still heard.
     pub fn retry_reads(&self) {
         self.retry.enabled.store(true, Ordering::Relaxed);
