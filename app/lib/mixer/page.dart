@@ -63,6 +63,7 @@ class _MixerPageState extends State<MixerPage> {
 
   /// How the strips were placed by the last build.
   _StripGrid _grid = const _StripGrid();
+  int _pinRoom = 0;
   EdgeDraggingAutoScroller? _edgeScroll;
 
   @override
@@ -203,8 +204,8 @@ class _MixerPageState extends State<MixerPage> {
     );
   }
 
-  /// Moves a strip with the pointer. [preview] shows it over another place,
-  /// or over the panel for null, and tells which place that is now.
+  /// Moves a strip with the pointer. [target] names the place below its middle
+  /// and [change] is what putting it there does, or null for no change.
   LayoutDrag _carry({
     required Offset at,
     required String slot,
@@ -657,7 +658,6 @@ class _MixerPageState extends State<MixerPage> {
                   ? page.width
                   : layout.width;
               final minWidth = SurfaceLayout.minWidth.toDouble();
-              final gesture = _gestures.dragging;
               final maxWidth = (usable / 2).clamp(
                 minWidth,
                 SurfaceLayout.maxWidth.toDouble(),
@@ -679,15 +679,14 @@ class _MixerPageState extends State<MixerPage> {
                   : 0.0;
               // Reserve a scrollable channel and the master before pinning.
               // Extra pins stay in the list when this window is narrow.
-              // A drag keeps the ones there are.
-              final pinCount = gesture && editing
-                  ? _grid.pins.length
-                  : math.max(
-                      0,
-                      ((constraints.maxWidth - sideWidth) / stripWidth)
-                              .floor() -
-                          2,
-                    );
+              // A drag leaves the room as it is.
+              if (!_gestures.dragging) {
+                _pinRoom = math.max(
+                  0,
+                  ((constraints.maxWidth - sideWidth) / stripWidth).floor() - 2,
+                );
+              }
+              final pinCount = _pinRoom;
               final pinned = pinCount == 0 || layout.pins.isEmpty
                   ? const <MixerChannel>[]
                   : widget.personalMix
