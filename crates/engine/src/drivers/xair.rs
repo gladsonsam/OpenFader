@@ -28,6 +28,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     async fn control_health(&self) -> anyhow::Result<()> {
         self.check_control_health().await
     }
+    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> { Self::session_identity(self) }
+    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> { Self::read_identity(self).await }
+    fn hold_writes(&self, hold: bool) { Self::hold_writes(self, hold); }
     fn mixer_name_changes(&self) -> Option<tokio::sync::watch::Receiver<openfader_core::mixer_name::Change>> {
         Some(self.subscribe_mixer_name_changes())
     }

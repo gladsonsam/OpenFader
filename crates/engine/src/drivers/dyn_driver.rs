@@ -40,6 +40,18 @@ pub trait DynDriver: Send + Sync {
     async fn control_health(&self) -> anyhow::Result<()> {
         self.get_main_fader().await.map(|_| ())
     }
+    /// The mixer this session was opened with. `None` when the provider cannot
+    /// tell, or when its transport ends with the mixer.
+    fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        None
+    }
+    /// Ask which mixer answers at the session's address now. Never a cached
+    /// value. Required with `session_identity`.
+    async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        anyhow::bail!("mixer identity unavailable")
+    }
+    /// Refuse every write of this session until the mixer is confirmed.
+    fn hold_writes(&self, _hold: bool) {}
     fn name(&self) -> &'static str;
     /// Unsolicited name invalidations, scoped to the driver's dialled address.
     fn mixer_name_changes(

@@ -93,6 +93,7 @@ impl XAirDriver {
             (self.known_model() && strings.len() == 4 && reply.args.len() == 4)
                 .then(|| models::fader_grid(&strings[3]))
                 .flatten();
+        *self.model.write().unwrap() = model;
         *self.firmware.write().unwrap() = strings.get(3).cloned().unwrap_or_default();
         if self.known_model() {
             self.native.lock().unwrap().observe(&session)?;

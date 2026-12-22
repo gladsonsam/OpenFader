@@ -68,6 +68,9 @@ impl Engine {
         epoch: u64,
         policy_revision: u64,
     ) -> anyhow::Result<DestinationControl> {
+        if value == 0.0 {
+            self.confirm_mixer().await;
+        }
         let driver = self.active_driver();
         let global = row.surface == "solo_clear";
         let check = || {
@@ -103,6 +106,9 @@ impl Engine {
         epoch: u64,
         policy_revision: u64,
     ) -> anyhow::Result<DestinationControl> {
+        if value == 0.0 {
+            self.confirm_mixer().await;
+        }
         let driver_id = self.active_driver();
         let check = || {
             epoch == self.connection_gen.load(Ordering::Acquire)
