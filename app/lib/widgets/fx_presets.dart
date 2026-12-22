@@ -61,8 +61,13 @@ class FxPresetActions extends StatelessWidget {
     String? error;
     switch (action) {
       case 'store':
+        final rows = await store
+            .loadFxPresets(captured)
+            .catchError((Object _) => const <FxPreset>[]);
+        if (!anchor.mounted) return;
         final name = await showConsoleNameDialog(
           anchor,
+          taken: _names(rows),
           title: 'Store FX preset',
           confirmLabel: 'Store',
           maxLength: 64,
@@ -146,6 +151,11 @@ class FxPresetActions extends StatelessWidget {
   );
 }
 
+Iterable<String> _names(List<FxPreset> rows) => [
+  for (final row in rows)
+    if (!row.factory) row.name,
+];
+
 class _FxPresetLibrary extends StatefulWidget {
   final FxPresetStore store;
   final FxPresetTarget target;
@@ -204,6 +214,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
       title: 'Rename preset',
       confirmLabel: 'Rename',
       initialValue: row.name,
+      taken: _names(_rows),
       maxLength: 64,
     );
     if (name != null && mounted) {

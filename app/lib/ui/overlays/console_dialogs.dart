@@ -308,7 +308,8 @@ Future<bool> showConsoleConfirmation(
     ) ??
     false;
 
-/// Returns the entered text without applying domain validation or saving it.
+/// Returns the entered text without saving it. A name in [taken], other than
+/// [initialValue], is refused in place.
 Future<String?> showConsoleNameDialog(
   BuildContext context, {
   required String title,
@@ -316,6 +317,7 @@ Future<String?> showConsoleNameDialog(
   String initialValue = '',
   String? fieldLabel,
   int? maxLength,
+  Iterable<String> taken = const [],
 }) => showConsoleTextInput(
   context,
   title: title,
@@ -323,6 +325,13 @@ Future<String?> showConsoleNameDialog(
   initialValue: initialValue,
   fieldLabel: fieldLabel,
   maxLength: maxLength,
+  validate: (value) {
+    final name = value.trim().toLowerCase();
+    return name != initialValue.trim().toLowerCase() &&
+            taken.any((other) => other.trim().toLowerCase() == name)
+        ? 'This name is taken.'
+        : null;
+  },
 );
 
 /// Returns the raw entered text; callers parse and apply it. A non-null
@@ -394,20 +403,27 @@ class _TextInputDialogState extends State<_TextInputDialog> {
   @override
   Widget build(BuildContext context) => ConsoleDialog(
     title: widget.title,
-    content: TextField(
-      controller: controller,
-      autofocus: true,
-      maxLength: widget.maxLength,
-      keyboardType: widget.keyboardType,
-      decoration: InputDecoration(
-        labelText: widget.fieldLabel,
-        hintText: widget.hintText,
-        errorText: error,
+    // The same width whatever is typed.
+    content: SizedBox(
+      width: AppDesign.dialogMaxWidth,
+      child: TextField(
+        controller: controller,
+        autofocus: true,
+        maxLength: widget.maxLength,
+        keyboardType: widget.keyboardType,
+        decoration: InputDecoration(
+          labelText: widget.fieldLabel,
+          hintText: widget.hintText,
+          // Keeps the room of the error.
+          helperText: ' ',
+          errorText: error,
+        ),
+        onChanged: (_) {
+          if (error != null) setState(() => error = null);
+        },
+        // Unlike onSubmitted, keeps the keyboard when the name is refused.
+        onEditingComplete: submit,
       ),
-      onChanged: (_) {
-        if (error != null) setState(() => error = null);
-      },
-      onSubmitted: (_) => submit(),
     ),
     actions: consoleDialogActions(
       context,
