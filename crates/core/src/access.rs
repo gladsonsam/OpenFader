@@ -3,7 +3,8 @@
 //! [`Role`]s: [`Role::Admin`] and [`Role::Engineer`] have full mix access
 //! (distinct types today for audit/UI gating; same enforcement), while
 //! [`Role::Musician`] is restricted to an allow-list of strips, may not
-//! touch main LR or recall scenes, may not rename, and is capped at
+//! touch main LR or recall scenes, and may not rename. Their sends use the
+//! mixer's full range. Strip faders, which set the main mix, are capped at
 //! [`MUSICIAN_MAX_DB`] on the connected mixer's own scale.
 //!
 //! Enforcement lives in [`CheckedDriver`], which wraps any
@@ -14,7 +15,7 @@ use std::collections::HashSet;
 
 use crate::{MixerDriver, MixerInfo, MixerSnapshot, ParamValue, StripId};
 
-/// Level ceiling for [`Role::Musician`], on strip faders and sends.
+/// Main mix ceiling for [`Role::Musician`], on strip faders. Sends have none.
 pub const MUSICIAN_MAX_DB: f32 = -10.0;
 
 /// Canonical v2 sends and the v1 aux/FX ids in the shared parameter catalogue.
@@ -32,13 +33,9 @@ pub fn send_field(field: &str) -> Option<(&str, u16, &str)> {
     (number != 0 && recognized).then_some((family, number, leaf))
 }
 
-/// A send is in engineering dB. Compare it against the same ceiling as a
-/// normalized strip fader, after the provider's conversion and quantization.
-pub fn parameter_level(
-    field: &str,
-    value: &ParamValue,
-    send_position: impl FnOnce(f32) -> anyhow::Result<f32>,
-) -> anyhow::Result<Option<f32>> {
+/// The strip fader position a write asks for, which the role limit applies to.
+/// A send level only has to be a number: the driver knows its range.
+pub fn fader_level(field: &str, value: &ParamValue) -> anyhow::Result<Option<f32>> {
     let send = matches!(send_field(field), Some((_, _, "level")));
     if !send && field != "fader" {
         return Ok(None);
@@ -47,8 +44,10 @@ pub fn parameter_level(
         anyhow::bail!("level must be numeric");
     };
     anyhow::ensure!(level.is_finite(), "level must be finite");
-    let position = if send { send_position(level)? } else { level };
-    crate::validate_fader(position).map(Some)
+    if send {
+        return Ok(None);
+    }
+    crate::validate_fader(level).map(Some)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +69,9 @@ pub struct Policy {
     /// Desk file upload (scenes/shows to the desk). Reads (download) are
     /// never blocked; only the mutating upload is gated.
     pub allow_files: bool,
-    /// Highest fader position. `None` until a mixer gives the position of
-    /// the role's limit; every level change is refused meanwhile.
+    /// Highest strip fader position; sends are not limited. `None` until a
+    /// mixer gives the position of the role's limit; every fader change is
+    /// refused meanwhile.
     pub max_fader: Option<f32>,
 }
 
@@ -109,7 +109,7 @@ impl Policy {
         }
     }
 
-    /// Place the role's level limit on one mixer's scale. Strip faders and
+    /// Place the role's fader limit on one mixer's scale. Strip faders and
     /// sends share that scale in every driver.
     pub fn with_level_limit(mut self, position: impl FnOnce(f32) -> anyhow::Result<f32>) -> Self {
         if self.role == Role::Musician {
@@ -123,7 +123,7 @@ impl Policy {
     fn check_level(&self, value: f32) -> anyhow::Result<()> {
         let Some(cap) = self.max_fader else {
             anyhow::bail!(
-                "role {:?}: this mixer has no known level scale, so levels cannot be changed",
+                "role {:?}: this mixer has no known level scale, so faders cannot be changed",
                 self.role
             );
         };
@@ -293,7 +293,7 @@ impl<'a, D: MixerDriver> CheckedDriver<'a, D> {
         field: &str,
         value: &ParamValue,
     ) -> anyhow::Result<()> {
-        let level = parameter_level(field, value, |db| self.inner.send_level_position(db))?;
+        let level = fader_level(field, value)?;
         let check = |id| {
             self.policy
                 .allow_direct_edit(id, || self.inner.topology())?;

@@ -640,8 +640,8 @@ pub trait MixerDriver: Send + Sync {
     }
 
     // ---- channel strips ----
-    /// Convert canonical send dB to the provider's normalized access-policy
-    /// scale. An unregistered law must never grant a capped send write.
+    /// Position of a send level on the fader scale, which places the main mix
+    /// limit of a role. Without a known law, limited fader writes are refused.
     fn send_level_position(&self, _db: f32) -> anyhow::Result<f32> {
         anyhow::bail!("send level conversion unavailable")
     }

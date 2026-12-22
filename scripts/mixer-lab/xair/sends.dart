@@ -170,42 +170,43 @@ extension XairSends on XairProbe {
     ]);
   }
 
-  /// The limit is -10 dB on the mixer's own scale, for faders and sends.
+  /// Sends use the mixer's full range. The main mix fader stops at -10 dB on
+  /// the mixer's own scale.
   Future<void> _musicianLimit() async {
-    await check('A musician can go up to -10 dB and no further', () async {
+    await check('A musician owns their sends, not the main mix', () async {
       final ch = strip('ch', 1), key = stripKey('ch', 1);
       final musician = await limitedClient([key, stripKey('bus', 1)]);
       final send = sendPath('ch', 1, 1, 'level'), fader = faderPath('ch', 1);
-      await remember(send);
-      await remember(fader);
-      String level(num db) => Cmds.paramGuarded(
+      final other = sendPath('ch', 1, 2, 'level');
+      for (final path in [send, other, fader]) {
+        await remember(path);
+      }
+      String level(int slot, num db) => Cmds.paramGuarded(
         ch,
-        'send1_level',
+        'send${slot}_level',
         db,
-        _seen(ch, 'ch', 1, 1, 'level'),
+        _seen(ch, 'ch', 1, slot, 'level'),
       );
       try {
         require(
           same(musician.latest['client_policy']!['max_fader'], sendWire(-10)),
           'Limit is ${musician.latest['client_policy']}',
         );
-        await musician.command(level(-20));
-        await settles(send, sendWire(-20));
-        await holds(ch, 'send1_level', -20);
-        await musician.command(level(-10));
-        await settles(send, sendWire(-10));
-        await holds(ch, 'send1_level', -10);
-        await musician.command(level(-9.75), reject: true);
+        for (final db in [-20.0, -9.75, 10.0]) {
+          await musician.command(level(1, db));
+          await settles(send, sendWire(db));
+          await holds(ch, 'send1_level', db);
+        }
+        final before = await native.read(other);
+        await musician.command(level(2, -20), reject: true);
         await musician.command(Cmds.fader(ch, 0.5, key));
         await settles(fader, faderStep(0.5));
         await musician.command(Cmds.fader(ch, 0.51, key), reject: true);
         require(
-          same(await native.read(send), sendWire(-10)) &&
+          same(await native.read(other), before) &&
               same(await native.read(fader), faderStep(0.5)),
           'A refused level reached the mixer',
         );
-        await command(level(-9.75));
-        await settles(send, sendWire(-9.75));
       } finally {
         await musician.close();
       }
