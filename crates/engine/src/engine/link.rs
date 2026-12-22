@@ -348,6 +348,8 @@ impl Engine {
         for (ch, fields) in fields {
             self.broadcast(Event::ParamInvalidated { ch, fields });
         }
+        // The progress of an earlier load says nothing about these values.
+        self.announce_connecting("levels");
     }
 
     /// Read-only control-health round trip through the provider hook. The

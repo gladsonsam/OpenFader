@@ -70,6 +70,9 @@ class MixerChannel {
   /// Legacy simulation processing fixture index; never icon identity.
   final int artwork;
   final ChannelColorChoice? colorChoice;
+
+  /// The color was not read yet, so none is shown.
+  final bool colorPending;
   final ResolvedChannelIcon icon;
   final double fader, pan;
   final bool muted, solo, selected, master;
@@ -90,6 +93,7 @@ class MixerChannel {
     required this.channel,
     required this.artwork,
     this.colorChoice,
+    this.colorPending = false,
     this.icon = const ResolvedChannelIcon(
       ChannelIconSelection.followProvider(),
     ),
@@ -247,8 +251,9 @@ class MixerController extends ChangeNotifier {
   ({String? key, MixerReadoutFocus focus, String bank, String layer})?
   _beforeSpill;
   void _alignPageSelection() {
-    // A lost connection empties the surface. Keep the operator's place.
-    if (store.engine.strips.isEmpty) return;
+    // A lost connection empties the surface, and a new one first has to say
+    // which mixer it is. Keep the operator's place until then.
+    if (!_pagesReady) return;
     final visible = _effectiveStrips;
     bool present(String? key) =>
         key == 'master' ||
@@ -307,6 +312,11 @@ class MixerController extends ChangeNotifier {
     _beforeSpill = null;
     if (previous == null) return;
     _selectedKey = previous.key;
+    if (!_pagesReady) {
+      // The connection was lost. The strips from before come back with it.
+      readoutFocus.value = previous.focus;
+      return;
+    }
     final keys = {'master', for (final s in _effectiveStrips) s.key};
     _selectedKey = keys.contains(previous.key)
         ? previous.key
@@ -761,11 +771,14 @@ class MixerController extends ChangeNotifier {
     key: s.key,
     name:
         nameOverride ??
-        (s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
+        (store.identityPending(s.ch, 'name')
+            ? _stripNumber(s)
+            : s.name.isEmpty ? s.key.replaceAll('/', '').toUpperCase() : s.name),
     number: _stripNumber(s),
     channel: s.ch,
     artwork: demo ? s.ch.clamp(0, 7) : -1,
     colorChoice: store.channelColorChoice(s.ch),
+    colorPending: store.identityPending(s.ch, 'color'),
     icon: _icon(s.ch),
     fader: levelOverride ?? store.mixerFaderOf(s.ch).value,
     pan: store.panOf(s.ch),
@@ -825,6 +838,7 @@ class MixerController extends ChangeNotifier {
           ? const ResolvedChannelIcon(ChannelIconSelection.followProvider())
           : _icon(strip.ch),
       colorChoice: strip != null ? store.channelColorChoice(strip.ch) : null,
+      colorPending: strip != null && store.identityPending(strip.ch, 'color'),
       fader: store.masterFader,
       pan: 0,
       muted: store.masterMuted,
@@ -981,12 +995,27 @@ class MixerController extends ChangeNotifier {
     _notifySelection();
   }
 
-  /// Whether the mixer has reported the pages it comes with.
+  /// Whether the mixer has said which one it is and which pages it has.
   bool get _pagesReady {
     final engine = store.engine;
     return engine.driver == 'sim'
         ? engine.connected && engine.strips.isNotEmpty
-        : engine.connected && engine.capsReady && store.banks.isNotEmpty;
+        : engine.connected &&
+              engine.capsReady &&
+              store.mixerIdentified &&
+              store.banks.isNotEmpty;
+  }
+
+  /// Whether the open page has its names and colors.
+  bool identityRead({required bool personalMix}) {
+    if (!_pagesReady) return false;
+    final master = _masterStrip;
+    return [
+      ...personalMix ? _monitorSources : _effectiveStrips,
+      ?master,
+    ].every((strip) =>
+        !store.identityPending(strip.ch, 'name') &&
+        !store.identityPending(strip.ch, 'color'));
   }
 
   /// Restore the saved layer/view for this exact mixer connection once the
@@ -1087,6 +1116,7 @@ class MixerController extends ChangeNotifier {
       // strip can send a focus command to the desk, and a saved view must not
       // write mixer state or routing when it is restored.
       _selectedKey = channels.firstOrNull?.key;
+      readoutFocus.value = _noFocus;
       notifyListeners();
     } catch (error) {
       // A failed local write must not break the connection; keep the current
@@ -1228,6 +1258,17 @@ class MixerController extends ChangeNotifier {
     // the mixer selection. openChannel is a no-op when already aligned.
     if (channel.channel != null) store.openChannel(channel.channel!);
     if (selectionChanged) _notifySelection();
+  }
+
+  /// Mark the strip that is selected in another view of the same mixer.
+  void selectLike(MixerController other) {
+    _secondMembers
+      ..clear()
+      ..addAll(other._secondMembers);
+    _selectedKey = other._selectedKey;
+    readoutFocus.value = other.readoutFocus.value;
+    _alignPageSelection();
+    notifyListeners();
   }
 
   void selectFader(MixerChannel channel) {

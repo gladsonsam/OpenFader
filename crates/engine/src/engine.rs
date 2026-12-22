@@ -57,6 +57,7 @@ mod master_recovery;
 mod metadata;
 mod models;
 mod offline;
+mod output_levels;
 mod poll_catalogue;
 mod poll_lanes;
 mod poll_reads;

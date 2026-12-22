@@ -15,9 +15,10 @@ import '../mixer_layers.dart' show MixerLayer;
 
 /// Per-channel identity colour shared by the strip's top bar and nameplate:
 /// the provider's native colour when it has one, otherwise a stable tape
-/// colour per channel. It is never derived from the selected output.
+/// colour per channel. It is never derived from the selected output. A colour
+/// that is still being read is not shown as another one.
 Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
-    channel.spacer
+    channel.spacer || channel.colorPending
         ? palette.panel
         : channel.master && channel.colorChoice == null
         ? palette.bus

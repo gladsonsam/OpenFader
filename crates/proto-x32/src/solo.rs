@@ -94,14 +94,18 @@ pub(crate) fn invalidate_all_solos(generation: u64) {
     }
 }
 
+/// Switches to read again. One without a value counts too: its last read
+/// failed, and nothing else would ask for it.
 fn stale_solo_ids(generation: u64, older_than: Duration) -> Vec<u8> {
     SOLO_CACHE
         .lock()
         .map(|cache| {
-            cache
-                .iter()
-                .filter(|((gen, _), entry)| *gen == generation && entry.at.elapsed() > older_than)
-                .map(|((_, index), _)| *index)
+            (1..=80)
+                .filter(|index| {
+                    cache
+                        .get(&(generation, *index))
+                        .is_none_or(|entry| entry.at.elapsed() > older_than)
+                })
                 .collect()
         })
         .unwrap_or_default()

@@ -240,7 +240,7 @@ pub(super) fn rt_slot_key(event: &Event) -> Option<RtSlot> {
         // A client gets either the batch or the per-channel frames.
         Event::GrBatch { .. } => Some(RtSlot::Gr(u16::MAX)),
         Event::AutomixGainBatch { .. } => Some(RtSlot::Automix(u16::MAX)),
-        Event::OutputMeters { .. } => Some(RtSlot::Outputs),
+        Event::OutputMeters { .. } | Event::OutputLevels { .. } => Some(RtSlot::Outputs),
         Event::DynamicsMeters { .. } => Some(RtSlot::Dynamics),
         _ => None,
     }
@@ -382,6 +382,9 @@ pub(super) struct ClientEntry {
     /// One reduction and one automix frame per tick instead of one per
     /// channel. Set by `hello {"meter_batches":true}`; default off.
     pub(super) meter_batches: bool,
+    /// Output meters without their names. Set by
+    /// `hello {"output_levels":true}`; default off.
+    pub(super) output_levels: bool,
     /// No full `state` after a name, fader or mute write. Set by
     /// `hello {"strip_params":true}`; default off.
     pub(super) strip_params: bool,

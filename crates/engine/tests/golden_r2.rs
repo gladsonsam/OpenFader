@@ -154,6 +154,7 @@ fn examples() -> Vec<(String, Value)> {
                 taps: true,
                 meter_batches: false,
                 strip_params: false,
+                output_levels: false,
             },
         ),
     ];

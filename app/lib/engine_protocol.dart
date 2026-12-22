@@ -120,6 +120,7 @@ class Cmds {
     'binary_meters': binaryMeters,
     'meter_batches': true,
     'strip_params': true,
+    'output_levels': true,
     'taps': ?taps,
   });
   static String fader(
