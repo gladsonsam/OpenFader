@@ -287,10 +287,9 @@ impl XAirDriver {
         param: &str,
     ) -> anyhow::Result<bool> {
         let source = self.active_source(strip).await?;
-        if source.mode == 1 || source.index == 18 {
-            return Ok(false);
-        }
-        Ok(param != "phantom" || source.index < 16)
+        Ok(source
+            .preamp(self.model_facts())
+            .is_ok_and(|target| param != "phantom" || target.phantom))
     }
 }
 
