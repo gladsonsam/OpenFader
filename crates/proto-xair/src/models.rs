@@ -203,9 +203,8 @@ pub(crate) struct BusLinkRules {
     pub separate: &'static str,
 }
 
-/// Measured on an XR18 with firmware 1.20 on 2026-12-22. Attack, hold,
-/// release, knee, mix, gain, auto, detector and envelope were not measured and
-/// are taken to follow the threshold. The readback check covers them.
+/// Measured on an XR18 with firmware 1.20 on 2026-12-22. Solo was
+/// not measured.
 static BUS_LINK_120: BusLinkRules = BusLinkRules {
     key_source: LinkCopy::Never,
     key_filter: LinkCopy::Always,
