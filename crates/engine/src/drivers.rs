@@ -1940,6 +1940,7 @@ pub trait DynDriver: Send + Sync {
     fn poll_output_meters(&self) -> Option<openfader_core::OutputMeterSnapshot>;
     fn poll_dynamics_meters(&self) -> Option<Vec<openfader_core::DynamicsMeterFrame>>;
     fn dynamics_meter_channels(&self) -> Option<Vec<u16>>;
+    fn connected_inputs(&self) -> Option<usize>;
     fn dyn_gr(&self) -> bool {
         false
     }
@@ -2229,6 +2230,7 @@ macro_rules! impl_dyn_driver {
             poll_output_meters() -> Option<openfader_core::OutputMeterSnapshot>;
             poll_dynamics_meters() -> Option<Vec<openfader_core::DynamicsMeterFrame>>;
             dynamics_meter_channels() -> Option<Vec<u16>>;
+            connected_inputs() -> Option<usize>;
             poll_spectrum() -> Vec<openfader_core::AudioSpectrum>;
             meter_taps() -> &'static [&'static str];
             native_library() -> Option<serde_json::Value>;
