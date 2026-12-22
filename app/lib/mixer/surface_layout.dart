@@ -4,7 +4,14 @@ import 'strip_layout.dart';
 
 /// Local presentation only. Never persist audio values or access grants here.
 class SurfaceLayout {
-  static const widths = [0, 72, 80, 96, 112, 128, 144];
+  static const minWidth = 52;
+  static const maxWidth = 240;
+
+  /// Strip width in points. 0 is automatic.
+  static int cleanWidth(Object? width) =>
+      width is num && width.isFinite && width > 0
+      ? width.round().clamp(minWidth, maxWidth)
+      : 0;
   final int width;
   final List<String> pins;
   final bool groups;
@@ -52,9 +59,8 @@ class SurfaceLayout {
   };
 
   factory SurfaceLayout.fromJson(Map data) {
-    final width = data['width'];
     return SurfaceLayout(
-      width: width is int && widths.contains(width) ? width : 0,
+      width: cleanWidth(data['width']),
       pins: data['pins'] is List
           ? List.unmodifiable(<String>{
               for (final key in data['pins'] as List)
@@ -69,57 +75,55 @@ class SurfaceLayout {
     );
   }
 
-  static SurfaceLayout decode(String? raw) {
-    try {
-      final data = jsonDecode(raw ?? '{}');
-      if (data is Map) return SurfaceLayout.fromJson(data);
-    } on FormatException {
-      // A malformed local layout leaves the standard mixer available.
-    }
-    return const SurfaceLayout();
-  }
+  @override
+  bool operator ==(Object other) =>
+      other is SurfaceLayout &&
+      jsonEncode(other.toJson()) == jsonEncode(toJson());
+
+  @override
+  int get hashCode => jsonEncode(toJson()).hashCode;
 }
 
 class SavedSurface {
   final String name;
   final SurfaceLayout surface;
-  final StripLayout strip;
-  const SavedSurface(this.name, this.surface, this.strip);
+  final Map<StripKind, StripLayout> strips;
+  const SavedSurface(this.name, this.surface, this.strips);
 
-  static String encode(List<SavedSurface> layouts) => jsonEncode([
-    for (final l in layouts)
-      {
-        'name': l.name,
-        'surface': l.surface.toJson(),
-        'strip': l.strip.encode(),
-      },
-  ]);
+  SavedSurface named(String name) => SavedSurface(name, surface, strips);
 
-  static List<SavedSurface> decode(String? raw) {
+  Map<String, Object?> toJson() => {
+    'name': name,
+    'surface': surface.toJson(),
+    'strips': stripsToJson(strips),
+  };
+
+  static List<SavedSurface> decodeAll(Object? data) {
     final layouts = <SavedSurface>[];
-    try {
-      final data = jsonDecode(raw ?? '[]');
-      if (data is! List) return layouts;
-      for (final item in data.whereType<Map>()) {
-        final name = item['name'];
-        final surface = item['surface'];
-        final strip = item['strip'];
-        if (name is! String ||
-            name.trim().isEmpty ||
-            surface is! Map ||
-            strip is! String) {
-          continue;
-        }
-        final parsed = StripLayout.tryDecode(strip);
-        if (parsed != null) {
-          layouts.add(
-            SavedSurface(name, SurfaceLayout.fromJson(surface), parsed),
-          );
-        }
-      }
-    } on FormatException {
-      return const [];
+    if (data is! List) return layouts;
+    for (final item in data.whereType<Map>()) {
+      final name = item['name'];
+      final surface = item['surface'];
+      if (name is! String || name.trim().isEmpty || surface is! Map) continue;
+      // An earlier version saved one layout for every type of strip.
+      final shared = item['strip'];
+      final strip = shared is String ? StripLayout.tryDecode(shared) : null;
+      layouts.add(
+        SavedSurface(name, SurfaceLayout.fromJson(surface), {
+          if (strip != null)
+            for (final kind in StripKind.values) kind: strip,
+          ...stripsFromJson(item['strips']),
+        }),
+      );
     }
     return layouts;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      other is SavedSurface &&
+      jsonEncode(other.toJson()) == jsonEncode(toJson());
+
+  @override
+  int get hashCode => name.hashCode;
 }

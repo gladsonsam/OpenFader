@@ -22,10 +22,13 @@ import '../u4law.dart';
 import '../core/control_reset.dart';
 import 'design.dart';
 import 'mixer_layers.dart';
-import 'store.dart' show CustomMixerView;
+import 'mixer_setup.dart';
+import 'strip_layout.dart';
+import 'surface_layout.dart';
 import 'musician_layout.dart';
 import 'pan_control.dart';
 
+part 'layout_edit.dart';
 part 'midi_controls.dart';
 part 'musician_controls.dart';
 part 'linked_members.dart';
@@ -103,11 +106,12 @@ class MixerChannel {
 class MixerController extends ChangeNotifier {
   final AppStore store;
   late final MidiControls midi = MidiControls._(this);
+  late final LayoutEdit edit = LayoutEdit._(this);
   String? _selectedKey;
   String? _monitorKey;
 
   bool _isPinned(String key) =>
-      PrefsService.instance.surface(mixerScope).pins.contains(key) &&
+      surface.pins.contains(key) &&
       store.accessTargetAllowed(key) &&
       store.engine.strips.any(
         (s) => s.key == key && store.isMixerStripVisible(s),
@@ -144,7 +148,7 @@ class MixerController extends ChangeNotifier {
   MixerChannel? get readoutChannel {
     final key = readoutFocus.value.key;
     if (key == 'master') return master;
-    for (final strip in _selectionStrips) {
+    for (final strip in _effectiveStrips) {
       if (strip.key == key) return _channel(strip);
     }
     return selected;
@@ -156,9 +160,6 @@ class MixerController extends ChangeNotifier {
 
   static const MixerReadoutFocus _noFocus =
       (key: null, control: MixerReadoutControl.volume);
-
-  int _page = 0;
-  int _pageSize = 8;
 
   /// Restore is idempotent per connection session. The scoped selection is
   /// applied only after the provider advertises its banks/views, so a slow
@@ -193,8 +194,6 @@ class MixerController extends ChangeNotifier {
   String get mixerScope => store.mixerScope;
 
   String get error => store.mixerBanner;
-  int get page => _page;
-  int get pageSize => _pageSize;
   List<int>? _linkedPair(int channel) {
     final members = store.mixerFaderScope(channel)?.members;
     return members != null && members.length > 1 ? members : null;
@@ -206,21 +205,12 @@ class MixerController extends ChangeNotifier {
 
   MonitorSpill? _spill;
   MonitorSpill? get spill => _spill;
-  ({String? key, MixerReadoutFocus focus, int page, String bank, String layer})?
+  ({String? key, MixerReadoutFocus focus, String bank, String layer})?
       _beforeSpill;
-  Iterable<Strip> get _pageStrips => _effectiveStrips
-      .skip(_page * effectivePageSize)
-      .take(effectivePageSize);
-
-  // A custom tile arrangement binds its controls independently of paging.
-  Iterable<Strip> get _selectionStrips =>
-      musicianLayout == null ? _pageStrips : _effectiveStrips;
-
   void _alignPageSelection() {
     // A lost connection empties the surface. Keep the operator's place.
     if (store.engine.strips.isEmpty) return;
-    if (_page >= pageCount) _page = 0;
-    final visible = _selectionStrips;
+    final visible = _effectiveStrips;
     bool present(String? key) =>
         key == 'master' ||
         (key != null && _isPinned(key)) ||
@@ -254,13 +244,11 @@ class MixerController extends ChangeNotifier {
     _beforeSpill ??= (
       key: _selectedKey,
       focus: readoutFocus.value,
-      page: _page,
       bank: store.bank,
       layer: activeLayer.id,
     );
     _spill = entry;
     _spillSeconds.clear();
-    _page = 0;
     _selectedKey = entry.menu.levelScope(entry.group.strips.first).first;
     readoutFocus.value = (key: _selectedKey, control: MixerReadoutControl.volume);
     notifyListeners();
@@ -274,8 +262,7 @@ class MixerController extends ChangeNotifier {
     _beforeSpill = null;
     if (previous == null) return;
     _selectedKey = previous.key;
-    _page = previous.page < pageCount ? previous.page : 0;
-    final keys = {'master', for (final s in _selectionStrips) s.key};
+    final keys = {'master', for (final s in _effectiveStrips) s.key};
     _selectedKey = keys.contains(previous.key)
         ? previous.key : channels.firstOrNull?.key;
     readoutFocus.value = keys.contains(previous.focus.key)
@@ -310,11 +297,7 @@ class MixerController extends ChangeNotifier {
   }
 
   /// Saved keys resolved to visible live strips in saved order. Unknown keys
-  /// (desk reconfigured since the layout was saved) are ignored; duplicates
-  /// collapse to first occurrence.
-  List<Strip> _stripsForKeys(Iterable<String> keys) =>
-      _collapseLinked(_resolveKeys(keys));
-
+  /// (the mixer changed since the page was saved) are ignored.
   List<Strip> _resolveKeys(Iterable<String> keys) {
     final byKey = {
       for (final s in store.engine.strips)
@@ -331,59 +314,68 @@ class MixerController extends ChangeNotifier {
     return picked;
   }
 
-  /// Active custom layer for this mixer connection, or the built-in All
-  /// layer. The selection is scoped to the connection, so changing mixers,
-  /// reconnecting remotely or working offline never inherits another
-  /// mixer's layer.
+  /// Pages, strips and surface as shown now, including an unfinished edit.
+  MixerSetup get setup => edit._draft ?? PrefsService.instance.setup;
+  SurfaceLayout get surface => setup.surface(mixerScope);
+
+  /// The page on the mixer. The choice belongs to this mixer, so another one
+  /// never inherits it.
   MixerLayer get activeLayer {
     final selection = PrefsService.instance.mixerSelection(store.mixerScope);
     if (selection != null && selection.startsWith(_layerSelectionPrefix)) {
-      final id = selection.substring(_layerSelectionPrefix.length);
-      for (final layer in PrefsService.instance.mixerLayers) {
-        if (layer.id == id) return layer;
-      }
+      final page = setup.page(
+          mixerScope, selection.substring(_layerSelectionPrefix.length));
+      if (page != null) return page;
     }
-    return MixerLayer.all();
+    final bank =
+        store.banks.where((bank) => bank.key == store.bank).firstOrNull;
+    return _bankPage(store.bank, bank?.label ?? 'All');
   }
 
-  bool get isCustomLayerActive => _spill == null && !activeLayer.isAll;
+  MixerLayer _bankPage(String key, String label) =>
+      setup.builtIn(mixerScope, key) ?? MixerLayer.bank(key, label, mixerScope);
+
+  /// Every page of this mixer in the order the sidebar shows them.
+  List<({String key, MixerLayer page})> get pages {
+    final banks = [
+      for (final bank in store.banks)
+        (key: bank.key, page: _bankPage(bank.key, bank.label)),
+    ];
+    final own = [
+      for (final page in setup.pagesFor(mixerScope))
+        (key: '$_layerSelectionPrefix${page.id}', page: page),
+    ];
+    return surface.layersFirst ? [...own, ...banks] : [...banks, ...own];
+  }
+
+  bool get isCustomLayerActive => _spill == null && !activeLayer.builtIn;
+
+  StripKind stripKind(MixerChannel ch) {
+    if (ch.master) return StripKind.main;
+    final channel = ch.channel;
+    return channel == null ? StripKind.input : _kindOf(channel);
+  }
+
+  StripKind _kindOf(int channel) {
+    final family = store.engine.topology.where((row) {
+      final first = (row['first'] as num).toInt();
+      return channel >= first && channel < first + (row['count'] as num).toInt();
+    }).firstOrNull;
+    return family == null || family['kind'] == 'in' || family['kind'] == 'ret'
+        ? StripKind.input
+        : StripKind.bus;
+  }
+
+  StripLayout stripLayout(StripKind kind) =>
+      activeLayer.strips[kind] ?? setup.strip(kind);
 
   static const _layerSelectionPrefix = 'layer:';
 
-  /// Current top-level picker selection: an app layer (`layer:<id>`) or the
-  /// live bank/view key (`view:all`, `custom:<id>`, `ch1`, `view:view1_assign`).
-  String get selectionKey => isCustomLayerActive
-      ? '$_layerSelectionPrefix${activeLayer.id}'
-      : store.bank;
-
-  /// Human label for the always-visible layers bar.
-  String get selectionLabel {
-    final layer = activeLayer;
-    if (!layer.isAll) return layer.name;
-    if (store.bank == 'view:all') return 'All';
-    for (final bank in store.banks) {
-      if (bank.key == store.bank) return bank.label;
-    }
-    return 'All';
+  /// Key of the page on the mixer: `layer:<id>` or a bank key.
+  String get selectionKey {
+    final page = activeLayer;
+    return page.builtIn ? store.bank : '$_layerSelectionPrefix${page.id}';
   }
-
-  /// Custom view currently shown as a bank, if any.
-  CustomMixerView? get activeCustomView {
-    if (!activeLayer.isAll || !store.bank.startsWith('custom:')) return null;
-    final id = store.bank.substring('custom:'.length);
-    return store.customMixerViews.where((view) => view.id == id).firstOrNull;
-  }
-
-  /// Layout editing is explicit and only mutates app-owned membership:
-  /// a saved layer or a custom view. Native banks and All stay read-only.
-  bool get canEditLayout => !activeLayer.isAll || activeCustomView != null;
-
-  /// Raw saved key order, including keys the current desk cannot resolve.
-  /// Keeping them means editing a layer on a reconfigured desk does not
-  /// silently delete entries that may return later.
-  List<String> get editableChannelKeys => !activeLayer.isAll
-      ? [...activeLayer.channelKeys]
-      : [...?activeCustomView?.stripKeys];
 
   /// Live channels available to add, filtered by the same surface/access
   /// rules the mixer uses. The master is never part of a layer or view.
@@ -396,17 +388,17 @@ class MixerController extends ChangeNotifier {
         layerChannel(store.engine, strip),
   ];
 
-  LayerChannelOption? channelOptionFor(String key) {
-    for (final option in layerChannels) {
-      if (option.key == key) return option;
-    }
-    for (final strip in store.engine.strips) {
-      if (strip.key == key && !store.engine.hasConnector(strip.ch)) {
-        return layerChannel(store.engine, strip);
-      }
-    }
-    return null;
-  }
+  /// The strips of any page, for its picture. Linked channels show once.
+  List<MixerChannel> channelsOf(MixerLayer page) => _collapseLinked(
+    _resolveKeys(
+      page.followsBank ? store.bankKeys(page.id) : page.channelKeys,
+    ).where((s) => store.accessTargetAllowed(s.key)).toList(),
+  ).map(_channel).toList();
+
+  /// Every channel a page can have.
+  List<MixerChannel> get pageOptions => _collapseLinked(
+    _resolveKeys([for (final row in layerChannels) row.key]),
+  ).map(_channel).toList();
 
   // A saved pin may become the secondary half of a stereo strip.
   // Keep one visible strip and retain the provider's access restrictions.
@@ -427,39 +419,9 @@ class MixerController extends ChangeNotifier {
       }
       resolved.add(primary.key);
     }
-    return channelsForKeys(resolved);
+    return _collapseLinked(_resolveKeys(resolved)).map(_channel).toList();
   }
 
-  /// Resolve saved keys to live mixer strips in saved order. Used by the
-  /// in-place layout editor so a draft can render before anything is saved.
-  List<MixerChannel> channelsForKeys(Iterable<String> keys) =>
-      _stripsForKeys(keys).map(_channel).toList();
-
-  /// Re-merge a visible order with the raw saved order so keys the current
-  /// desk cannot resolve keep their place during reordering.
-  List<String> mergeVisibleOrder(
-    List<String> saved,
-    List<String> visibleOrder,
-  ) {
-    final visible = visibleOrder.toSet();
-    final merged = <String>[];
-    var next = 0;
-    for (final key in saved) {
-      if (!visible.contains(key)) {
-        merged.add(key);
-      } else if (next < visibleOrder.length) {
-        merged.add(visibleOrder[next++]);
-      }
-    }
-    while (next < visibleOrder.length) {
-      merged.add(visibleOrder[next++]);
-    }
-    return merged;
-  }
-
-  /// Custom layers ignore the bank rail: their channel source is the layer's
-  /// own [MixerLayer.channelKeys] order, not the bank-filtered surface
-  /// strips. The All layer keeps today's bank paging behavior unchanged.
   List<Strip> get _viewMembers {
     final entry = _spill;
     if (entry != null) {
@@ -472,20 +434,12 @@ class MixerController extends ChangeNotifier {
       return members.contains(null) ? const [] : members.cast<Strip>();
     }
     final layer = activeLayer;
-    if (layer.isAll) {
+    if (layer.followsBank) {
       return store.strips.where((s) => s.key != 'main').toList(growable: false);
     }
     return _resolveKeys(layer.channelKeys);
   }
 
-  /// Custom layers page by their own density; All keeps the configured size.
-  int get effectivePageSize {
-    final entry = _spill;
-    if (entry != null) return entry.menu.levelKeys(entry.group.strips).length;
-    return isCustomLayerActive ? activeLayer.effectiveStripsPerPage : _pageSize;
-  }
-
-  int get pageCount => (_effectiveStrips.length / effectivePageSize).ceil();
   int get muteGroupCount => store.engine.muteGroupCount;
   String muteGroupLabel(int group) => store.engine.muteGroupLabel(group);
   bool get hasSolo => store.hasSolo;
@@ -501,7 +455,7 @@ class MixerController extends ChangeNotifier {
   ValueListenable<double> panNoteOf(int ch) => store.panNoteOf(ch);
   ValueListenable<bool> soloNoteOf(int ch) => store.soloNoteOf(ch);
   List<MixerChannel> get channels =>
-      _pageStrips.map(_channel).toList(growable: false);
+      _effectiveStrips.map(_channel).toList(growable: false);
 
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.
@@ -530,13 +484,8 @@ class MixerController extends ChangeNotifier {
     ];
   }
 
-  /// Empty-state copy for an app layer or custom view with no resolvable
-  /// channels.
-  String get layerEmptyMessage {
-    final view = activeCustomView;
-    if (view != null) return '“${view.name}” has no channels to show.';
-    return '“${activeLayer.name}” has no channels to show.';
-  }
+  String get layerEmptyMessage =>
+      '“${activeLayer.name}” has no channels to show.';
 
   String _stripNumber(Strip strip) {
     final pair = _linkedPair(strip.ch);
@@ -741,7 +690,6 @@ class MixerController extends ChangeNotifier {
     final index = _memberPageIndex(next);
     if (index < 0) return;
     _rememberMember(next.ch);
-    _page = index ~/ effectivePageSize;
     _selectedKey = next.key;
     readoutFocus.value = (key: next.key, control: MixerReadoutControl.volume);
     _followRevision++;
@@ -756,12 +704,12 @@ class MixerController extends ChangeNotifier {
       _spillSeconds.clear();
     }
     _checkSpill();
+    edit._checkMixer();
     if (_driver != store.engine.driver) {
       _driver = store.engine.driver;
       _selectedKey = null;
       _monitorKey = null;
       readoutFocus.value = _noFocus;
-      _page = 0;
       _restoredSelectionToken = null;
     }
     _maybeRestoreSelection();
@@ -782,10 +730,43 @@ class MixerController extends ChangeNotifier {
         : engine.connected && engine.capsReady && store.banks.isNotEmpty;
     if (!ready) return;
     final scope = store.mixerScope;
+    if (!_keepMixerView(scope)) return;
     final token = '${engine.session}:$scope';
     if (_restoredSelectionToken == token) return;
     _restoredSelectionToken = token;
     unawaited(_restoreSelection(scope));
+  }
+
+  /// A view stored in the mixer that was in use becomes a page with the same
+  /// channels. False while the mixer has not reported them all.
+  bool _keepMixerView(String scope) {
+    final prefs = PrefsService.instance;
+    final leaf = RegExp(r'^view:(view[1-9][0-9]*_assign)$')
+        .firstMatch(prefs.mixerSelection(scope) ?? '')?[1];
+    if (leaf == null) return true;
+    final strips = store.savedMixerView(leaf);
+    if (strips == null) return false;
+    if (strips.isEmpty) return true;
+    _restoringSelection = true;
+    unawaited(() async {
+      try {
+        final page = MixerLayer(
+          id: MixerLayer.newId(),
+          name: store.mixerViewLabel(leaf),
+          channelKeys: [for (final strip in strips) strip.key],
+          scope: scope,
+        );
+        await prefs.saveSetup(prefs.setup.withPage(page));
+        await prefs.setMixerSelection(scope, '$_layerSelectionPrefix${page.id}');
+      } catch (error) {
+        debugPrint('Could not keep the mixer view: $error');
+        _restoredSelectionToken = '${store.engine.session}:$scope';
+      } finally {
+        _restoringSelection = false;
+      }
+      if (!_disposed) _changed();
+    }());
+    return false;
   }
 
   String? _restoredScope;
@@ -801,7 +782,7 @@ class MixerController extends ChangeNotifier {
       String? key = saved;
       if (key != null && key.startsWith(_layerSelectionPrefix)) {
         final id = key.substring(_layerSelectionPrefix.length);
-        if (!prefs.mixerLayers.any((layer) => layer.id == id)) {
+        if (setup.page(scope, id) == null) {
           key = hasBank('view:all') ? 'view:all' : null;
         }
       } else if (key == null || !hasBank(key)) {
@@ -829,7 +810,6 @@ class MixerController extends ChangeNotifier {
         notifyListeners();
         return;
       }
-      _page = 0;
       // Restore selection is UI-only. Do not open/focus a channel: opening a
       // strip can send a focus command to the desk, and a saved view must not
       // write mixer state or routing when it is restored.
@@ -849,14 +829,14 @@ class MixerController extends ChangeNotifier {
   /// mixer's selection or an invalid bank.
   void _sanitizeSelection() {
     if (_disposed || _restoringSelection || _sanitizingSelection) return;
+    // A mixer view that is still being read is not lost yet.
+    if (_restoredSelectionToken == null) return;
     final banks = store.banks;
     if (banks.isEmpty) return;
     final key = PrefsService.instance.mixerSelection(store.mixerScope);
     if (key != null && key.startsWith(_layerSelectionPrefix)) {
       final id = key.substring(_layerSelectionPrefix.length);
-      if (PrefsService.instance.mixerLayers.any((layer) => layer.id == id)) {
-        return;
-      }
+      if (setup.page(store.mixerScope, id) != null) return;
     } else if (key != null && banks.any((bank) => bank.key == key)) {
       return;
     }
@@ -881,21 +861,13 @@ class MixerController extends ChangeNotifier {
   /// clamp the page to the new source and drop a selection the layer cannot
   /// resolve. Prefs notifies on every preference write, so this stays cheap
   /// and never writes prefs back (no notify loop).
+  void _editChanged() => notifyListeners();
+
   void _layersChanged() {
     if (_disposed) return;
     _sanitizeSelection();
     _followSolo(reset: true);
     _checkSpill();
-    _alignPageSelection();
-    notifyListeners();
-  }
-
-  void configurePageSize(int count) {
-    if (_pageSize == count) return;
-    final first = _page * _pageSize;
-    _pageSize = count;
-    if (isCustomLayerActive || _spill != null) return;
-    _page = first ~/ count;
     _alignPageSelection();
     notifyListeners();
   }
@@ -987,7 +959,7 @@ class MixerController extends ChangeNotifier {
 
   // A second pointer can change mixes before Flutter retires the old
   // recognizer. Also reject a switch away and back between frames.
-  Object get stripLayer => (_memberScope, store.mixerLayerRevision, _page);
+  Object get stripLayer => (_memberScope, store.mixerLayerRevision, edit.active);
   bool onStripLayer(Object layer) => !_disposed && stripLayer == layer;
 
   Object? faderScope(MixerChannel ch) {
@@ -1284,97 +1256,26 @@ class MixerController extends ChangeNotifier {
     store.cmdParam('gain', step?.snap(value) ?? value.clamp(range.first, range.last));
   }
 
-  void nextPage(int delta) {
-    final next = (_page + delta).clamp(0, (pageCount - 1).clamp(0, 999));
-    if (next == _page) return;
-    _page = next;
-    _alignPageSelection();
-    notifyListeners();
-  }
-
-  Future<void> setBank(String key) async {
+  /// Show a page. Only the choice is saved; nothing is sent to the mixer.
+  Future<void> openPage(String key) async {
     endSpill();
-    if (!store.banks.any((bank) => bank.key == key)) return;
-    if (store.bank == key && !isCustomLayerActive) {
-      await _rememberSelection(key);
-      return;
+    if (key == selectionKey || !pages.any((page) => page.key == key)) return;
+    // Save first: the bank notifies listeners that read the selection.
+    final saving = _rememberSelection(key);
+    if (!key.startsWith(_layerSelectionPrefix)) store.setBank(key);
+    if (edit.active) {
+      _selectedKey = _effectiveStrips.firstOrNull?.key;
+      notifyListeners();
+    } else {
+      _selectFirst();
     }
-    _page = 0;
-    await _rememberSelection(key);
-    store.setBank(key);
-    _selectFirst();
+    await saving;
   }
 
   void _selectFirst() {
     final first = channels.firstOrNull;
     if (first != null) select(first);
     notifyListeners();
-  }
-
-  /// Switch the active layer. Unknown ids are ignored (the All fallback in
-  /// [activeLayer] would otherwise silently change the view). The selection is
-  /// saved for this mixer connection only. Choosing All opens the All bank.
-  Future<void> setActiveLayer(String id) async {
-    endSpill();
-    final prefs = PrefsService.instance;
-    final known =
-        id == MixerLayer.allLayerId ||
-        prefs.mixerLayers.any((layer) => layer.id == id);
-    if (!known) return;
-    final key = id == MixerLayer.allLayerId
-        ? 'view:all'
-        : '$_layerSelectionPrefix$id';
-    if (selectionKey == key) return;
-    _page = 0;
-    await _rememberSelection(key);
-    if (id == MixerLayer.allLayerId &&
-        store.banks.any((bank) => bank.key == 'view:all')) {
-      store.setBank('view:all');
-    }
-    _selectFirst();
-  }
-
-  /// Replace the ordered membership of the app layer or custom view that is
-  /// currently in Edit layout mode. Never touches mixer state or routing.
-  Future<void> saveEditableChannelKeys(List<String> keys) async {
-    final clean = <String>[];
-    final seen = <String>{};
-    for (final key in keys) {
-      if (key.isNotEmpty && seen.add(key)) clean.add(key);
-    }
-    final view = activeCustomView;
-    if (view != null) {
-      await _saveEditableView(
-        CustomMixerView(
-          id: view.id,
-          name: view.name,
-          stripKeys: List.unmodifiable(clean),
-        ),
-      );
-      return;
-    }
-    final layer = activeLayer;
-    if (layer.isAll) return;
-    await _saveEditableLayer(
-      layer.copyWith(channelKeys: List.unmodifiable(clean)),
-    );
-  }
-
-  Future<void> _saveEditableLayer(MixerLayer layer) async {
-    final prefs = PrefsService.instance;
-    final layers = [...prefs.mixerLayers];
-    final index = layers.indexWhere((candidate) => candidate.id == layer.id);
-    if (index < 0) return;
-    layers[index] = layer;
-    await prefs.setMixerLayers(layers);
-  }
-
-  Future<void> _saveEditableView(CustomMixerView view) async {
-    final views = [
-      for (final existing in store.customMixerViews)
-        existing.id == view.id ? view : existing,
-    ];
-    await store.saveCustomMixerViews(views);
   }
 
   /// Channel-page swipes follow the complete bank/layer, across mixer pages,
@@ -1390,7 +1291,6 @@ class MixerController extends ChangeNotifier {
     final target = siblings[next];
     final index = _memberPageIndex(target);
     if (index < 0) return;
-    _page = index ~/ effectivePageSize;
     select(_channel(target));
   }
 
@@ -1425,6 +1325,7 @@ class MixerController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    edit._clear();
     midi.dispose();
     store.removeListener(_changed);
     PrefsService.instance.removeListener(_layersChanged);

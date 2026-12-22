@@ -130,8 +130,6 @@ class _InputAssignments extends StatelessWidget {
         store.dcaGroupLabel, store.dcaAssigned);
     family('Mute', store.muteGroupCount, (g) => 'mute_group:$g',
         store.muteGroupLabel, store.muteGroupAssigned);
-    family('View', store.viewGroupCount, (g) => 'view${g + 1}_assign',
-        store.viewGroupLabel, store.viewGroupAssigned);
     final assignments = Theme(
         data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
         child: ExpansionTile(

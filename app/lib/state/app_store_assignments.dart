@@ -9,7 +9,7 @@ abstract interface class _AppStoreAssignmentsContract {
 
 mixin _AppStoreAssignments on _AppStoreContext {
   _ChannelAssignmentEdit? _assignmentEdit;
-  static final _membership = RegExp(r'^(dca|view)([1-9][0-9]*)_assign$');
+  static final _membership = RegExp(r'^dca([1-9][0-9]*)_assign$');
   static final _group = RegExp(r'^(subgroup|mute_group):([0-9]+)$');
 
   String _assignmentLabel(String id) {
@@ -20,12 +20,11 @@ mixin _AppStoreAssignments on _AppStoreContext {
         .map((family) => family['name_prefix'])
         .whereType<String>()
         .firstOrNull;
-    if (member[1] == 'dca' && prefix != null && prefix.isNotEmpty) {
-      return '$prefix ${member[2]}';
+    if (prefix != null && prefix.isNotEmpty) {
+      return '$prefix ${member[1]}';
     }
-    final family = member[1] == 'view' ? 'View' : 'Control group';
     final label = engine.parameterMetadata[id]?['label'] as String?;
-    final identity = '$family ${member[2]}';
+    final identity = 'Control group ${member[1]}';
     return label == null || label == id ? identity : '$identity, $label';
   }
 

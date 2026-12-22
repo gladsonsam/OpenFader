@@ -1,14 +1,13 @@
 import 'package:material_ui/material_ui.dart';
 
-import '../../settings/prefs.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../store.dart';
 import 'banks.dart';
 
-/// Right rail of the mixer: Mute groups, Layers and Outputs, so a layer or an
+/// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
 /// output is one tap away. Everything is read from the controller (the
-/// provider's own mute groups, banks, app layers and output rows); nothing
+/// provider's own mute groups, the mixer's pages and output rows); nothing
 /// here assumes a mixer model or a count.
 class MixerRail extends StatefulWidget {
   final MixerController controller;
@@ -34,16 +33,17 @@ class _MixerRailState extends State<MixerRail> {
     return Material(
         color: palette.processingPanel,
         child: LayoutBuilder(builder: (context, box) {
-          final layout = PrefsService.instance.surface(controller.mixerScope);
+          final layout = controller.surface;
           final groups = layout.groups ? controller.muteGroupCount : 0;
-          final layers = _layerEntries();
-          // Short labels (A, B, 1, 2) pair up; real bank and layer names
+          final pages = controller.pages;
+          final selection = controller.selectionKey;
+          // Short labels (A, B, 1, 2) pair up; real page names
           // keep a full-width row so they stay readable.
           final groupCols = _columns(
               [for (var g = 0; g < groups; g++) controller.muteGroupLabel(g)]);
-          final layerCols = _columns([for (final l in layers) l.label]);
+          final pageCols = _columns([for (final l in pages) l.page.name]);
           final groupRows = (groups + groupCols - 1) ~/ groupCols;
-          final layerRows = (layers.length + layerCols - 1) ~/ layerCols;
+          final pageRows = (pages.length + pageCols - 1) ~/ pageCols;
           final outputs = controller.store.busRows;
           final filters = <MixerBusRole>[
             for (final role in MixerBusRole.values)
@@ -52,12 +52,10 @@ class _MixerRailState extends State<MixerRail> {
           String roleLabel(MixerBusRole role) =>
               outputs.firstWhere((o) => o.role == role).roleLabel ??
               _roleLabel(role);
-          final hasPages = controller.pageCount > 1;
           final hasSolo = controller.hasSolo;
-          final footer = (hasSolo ? rowHeight : 0.0) +
-              (hasPages ? rowHeight * 2 : 0.0);
+          final footer = hasSolo ? rowHeight : 0.0;
           // Outputs keep a filter row and at least two list rows. Mute groups
-          // and layers share what remains.
+          // and pages share what remains.
           // Role labels need about 56 points each; a narrow rail stacks them.
           final filterCols = box.maxWidth < 2 * 56 + 3 * AppDesign.spaceXs
               ? 1
@@ -66,7 +64,7 @@ class _MixerRailState extends State<MixerRail> {
               filters.length > 1 ? ((filters.length + filterCols) ~/ filterCols) * rowHeight : 0.0;
           final listMin = headingHeight + rowHeight * 2;
           final sectionsMin = (groups > 0 ? headingHeight + rowHeight : 0) +
-              (layers.isNotEmpty ? headingHeight + rowHeight : 0);
+              (pages.isNotEmpty ? headingHeight + rowHeight : 0);
           // The filter only appears when it leaves the minimum list.
           final showFilter = layout.filters && filterHeight > 0 &&
               box.maxHeight - footer - listMin - sectionsMin >= filterHeight;
@@ -75,24 +73,24 @@ class _MixerRailState extends State<MixerRail> {
               footer -
               outputsMin -
               (groups > 0 ? headingHeight : 0) -
-              (layers.isNotEmpty ? headingHeight : 0);
+              (pages.isNotEmpty ? headingHeight : 0);
           final rowsAvailable = (spare / rowHeight).floor().clamp(1, 999);
           var groupShown = groupRows;
-          var layerShown = layerRows;
-          if (groupRows + layerRows > rowsAvailable) {
+          var pageShown = pageRows;
+          if (groupRows + pageRows > rowsAvailable) {
             groupShown = groups == 0
                 ? 0
                 : groupRows.clamp(1, (rowsAvailable / 2).ceil());
-            layerShown = layerRows == 0
+            pageShown = pageRows == 0
                 ? 0
-                : (rowsAvailable - groupShown).clamp(1, layerRows);
+                : (rowsAvailable - groupShown).clamp(1, pageRows);
           }
           final moreGroups = groupShown < groupRows;
-          final moreLayers = layerShown < layerRows;
+          final morePages = pageShown < pageRows;
           final shownGroups =
               ((groupShown - (moreGroups ? 1 : 0)) * groupCols).clamp(0, groups);
-          final shownLayers = ((layerShown - (moreLayers ? 1 : 0)) * layerCols)
-              .clamp(0, layers.length);
+          final shownPages = ((pageShown - (morePages ? 1 : 0)) * pageCols)
+              .clamp(0, pages.length);
 
           Widget heading(String label) => SizedBox(
               height: headingHeight,
@@ -164,18 +162,19 @@ class _MixerRailState extends State<MixerRail> {
                               () => showMixerMuteGroups(anchor, controller))),
                   ], groupCols),
                 ],
-                if (layers.isNotEmpty) heading('Layers'),
+                if (pages.isNotEmpty) heading('Pages'),
                 grid([
-                  for (var i = 0; i < shownLayers; i++)
-                    key(layers[i].label, () => layers[i].select(),
-                        on: layers[i].active,
+                  for (var i = 0; i < shownPages; i++)
+                    key(pages[i].page.name,
+                        () => controller.openPage(pages[i].key),
+                        on: pages[i].key == selection,
                         toggle: true,
-                        semanticLabel: 'Layer ${layers[i].label}'),
-                  if (moreLayers)
+                        semanticLabel: 'Page ${pages[i].page.name}'),
+                  if (morePages)
                     Builder(
                         builder: (anchor) => key('More',
-                            () => showMixerBanks(anchor, controller))),
-                ], layerCols),
+                            () => showMixerPages(anchor, controller))),
+                ], pageCols),
                 heading('Outputs'),
                 if (showFilter)
                   grid([
@@ -201,26 +200,6 @@ class _MixerRailState extends State<MixerRail> {
                             toggle: true,
                             semanticLabel: 'Output ${output.name}'),
                     ])),
-                if (hasPages) ...[
-                  Center(
-                      child: ConsoleIconButton(
-                          label: 'Previous channels',
-                          onPressed: controller.page > 0
-                              ? () => controller.nextPage(-1)
-                              : null,
-                          child: const Icon(Icons.chevron_left))),
-                  Center(
-                      child: ConsoleText(
-                          '${controller.page + 1}/${controller.pageCount}',
-                          role: ConsoleTextRole.minor)),
-                  Center(
-                      child: ConsoleIconButton(
-                          label: 'Next channels',
-                          onPressed: controller.page + 1 < controller.pageCount
-                              ? () => controller.nextPage(1)
-                              : null,
-                          child: const Icon(Icons.chevron_right))),
-                ],
                 if (hasSolo)
                   Padding(
                       padding: const EdgeInsets.symmetric(
@@ -237,24 +216,6 @@ class _MixerRailState extends State<MixerRail> {
         }));
   }
 
-  /// Native banks first, then the app's own layers. The active entry is the
-  /// controller's current selection, so a layer and a bank never both light.
-  List<_LayerEntry> _layerEntries() {
-    final selection = controller.selectionKey;
-    final banks = [
-      for (final bank in controller.store.banks)
-        _LayerEntry(bank.label, bank.key == selection,
-            () => controller.setBank(bank.key)),
-    ];
-    final layers = [
-      for (final layer in PrefsService.instance.mixerLayers)
-        _LayerEntry(layer.name, selection == 'layer:${layer.id}',
-            () => controller.setActiveLayer(layer.id)),
-    ];
-    return PrefsService.instance.surface(controller.mixerScope).layersFirst
-        ? [...layers, ...banks] : [...banks, ...layers];
-  }
-
   /// Two columns when every label is short enough to fit a half-width key.
   static int _columns(List<String> labels) =>
       labels.every((l) => l.length <= 5) ? 2 : 1;
@@ -264,11 +225,4 @@ class _MixerRailState extends State<MixerRail> {
         MixerBusRole.aux => 'Aux',
         MixerBusRole.other => 'Other',
       };
-}
-
-class _LayerEntry {
-  final String label;
-  final bool active;
-  final VoidCallback select;
-  const _LayerEntry(this.label, this.active, this.select);
 }

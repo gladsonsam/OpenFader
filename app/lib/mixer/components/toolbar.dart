@@ -1,14 +1,16 @@
 import '../design.dart';
-import 'strip_sizing.dart';
+import 'layout_panel.dart';
 import '../../core/selected_control_readout.dart';
 import '../../core/channel_views.dart' show ParameterStepValues;
+
 import 'package:material_ui/material_ui.dart';
+
 import '../../widgets/channel_symbol.dart';
+
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../controller.dart';
 import '../../u4law.dart';
-
 
 import '../../ui/console.dart';
 import 'banks.dart' show mixerSoloAction;
@@ -41,6 +43,9 @@ class MixerToolbar extends StatelessWidget {
   });
   @override
   Widget build(BuildContext context) {
+    if (pageTitle == null && readoutContent == null && controller.edit.active) {
+      return LayoutEditBar(controller: controller, compact: compact);
+    }
     final readout = ValueListenableBuilder<MixerReadoutFocus>(
       valueListenable: controller.readoutFocus,
       builder: (context, focus, _) {
@@ -227,23 +232,9 @@ class MixerToolbar extends StatelessWidget {
           child: const EffectsIcon(),
         ),
         const SizedBox(width: AppDesign.spaceSm),
-        Builder(
-          builder: (anchor) {
-            final settings = MixerSettingsButton(
-              active: pageTitle == 'Settings',
-              onPressed: () => onNavigate(MixerDestination.settings),
-            );
-            if (pageTitle != null || readoutContent != null) return settings;
-            return Tooltip(
-              message: 'Settings · Hold to resize strips',
-              triggerMode: TooltipTriggerMode.manual,
-              child: GestureDetector(
-                onLongPress: () => showStripSizing(anchor),
-                onSecondaryTap: () => showStripSizing(anchor),
-                child: TooltipVisibility(visible: false, child: settings),
-              ),
-            );
-          },
+        MixerSettingsButton(
+          active: pageTitle == 'Settings',
+          onPressed: () => onNavigate(MixerDestination.settings),
         ),
         const SizedBox(width: AppDesign.spaceSm),
         SizedBox(
@@ -502,9 +493,10 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       MixerReadoutControl.volume => faderDb(
         controller.faderNoteOf(ch.channel, ch.master).value,
       ),
-      MixerReadoutControl.pan => controller.store
-          .mixerPanScale(ch.channel!)
-          ?.value(controller.panNoteOf(ch.channel!).value),
+      MixerReadoutControl.pan =>
+        controller.store
+            .mixerPanScale(ch.channel!)
+            ?.value(controller.panNoteOf(ch.channel!).value),
       MixerReadoutControl.gain => (ch.params['gain'] as num?)?.toDouble() ?? 0,
     };
     if (initial == null) return;
@@ -515,8 +507,10 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         : null;
     _entryCurrent = control == MixerReadoutControl.gain
         ? null
-        : controller.store.captureMixerEntry(ch.master ? null : ch.channel,
-            pan: control == MixerReadoutControl.pan);
+        : controller.store.captureMixerEntry(
+            ch.master ? null : ch.channel,
+            pan: control == MixerReadoutControl.pan,
+          );
     _editControl = control;
     // Unmounting the field alone leaves its draft alive if the mix returns.
     // Observe just the selected control for the lifetime of this entry.
@@ -527,8 +521,7 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         controller.store.controlReadyNote(ch.master ? -1 : ch.channel!),
       if (control == MixerReadoutControl.volume)
         controller.faderNoteOf(ch.channel, ch.master),
-      if (control == MixerReadoutControl.pan)
-        controller.panNoteOf(ch.channel!),
+      if (control == MixerReadoutControl.pan) controller.panNoteOf(ch.channel!),
     ])..addListener(_checkEntry);
     _text.text = initial.isFinite ? initial.toStringAsFixed(1) : '-inf';
     _text.selection = TextSelection(
@@ -558,9 +551,12 @@ class _SelectedLevelState extends State<_SelectedLevel> {
     if (control == MixerReadoutControl.gain) {
       return controller.gainRangeOf(ch) != null;
     }
-    final ready =
-        controller.store.controlReadyNote(ch.master ? -1 : ch.channel!).value;
-    return control == MixerReadoutControl.volume ? ready & 1 != 0 : ready & 4 != 0;
+    final ready = controller.store
+        .controlReadyNote(ch.master ? -1 : ch.channel!)
+        .value;
+    return control == MixerReadoutControl.volume
+        ? ready & 1 != 0
+        : ready & 4 != 0;
   }
 
   bool _current(MixerChannel ch) =>
@@ -598,7 +594,9 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       return;
     }
     final range = switch (control) {
-      MixerReadoutControl.volume => controller.store.mixerEntryRange(ch.channel),
+      MixerReadoutControl.volume => controller.store.mixerEntryRange(
+        ch.channel,
+      ),
       MixerReadoutControl.gain => controller.gainRangeOf(ch),
       MixerReadoutControl.pan =>
         controller.store.mixerPanScale(ch.channel!)?.range,
@@ -620,7 +618,9 @@ class _SelectedLevelState extends State<_SelectedLevel> {
       return;
     }
     final rounded = value.isFinite ? (value * 10).roundToDouble() / 10 : value;
-    final level = rounded < range.first || rounded > range.last ? value : rounded;
+    final level = rounded < range.first || rounded > range.last
+        ? value
+        : rounded;
     switch (control) {
       case MixerReadoutControl.volume:
         _cancel();
@@ -640,8 +640,11 @@ class _SelectedLevelState extends State<_SelectedLevel> {
           return;
         }
         _cancel();
-        controller.setGain(ch, step == null ? level : value,
-            expected: _gainContext);
+        controller.setGain(
+          ch,
+          step == null ? level : value,
+          expected: _gainContext,
+        );
     }
   }
 
@@ -673,10 +676,11 @@ class _SelectedLevelState extends State<_SelectedLevel> {
         return _value(context, '-', enabled: false);
       }
       return ValueListenableBuilder<int>(
-          valueListenable: controller.store.controlReadyNote(ch.channel!),
-          builder: (context, ready, _) => ready & 4 == 0
-              ? _value(context, '-', enabled: false)
-              : _liveValue(context, ch));
+        valueListenable: controller.store.controlReadyNote(ch.channel!),
+        builder: (context, ready, _) => ready & 4 == 0
+            ? _value(context, '-', enabled: false)
+            : _liveValue(context, ch),
+      );
     }
     return _liveValue(context, ch);
   }

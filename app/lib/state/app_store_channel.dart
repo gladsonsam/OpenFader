@@ -605,19 +605,13 @@ mixin _AppStoreChannel on _AppStoreContext {
   void setDcaAssigned(int group, bool on) =>
       cmdParam('dca${group + 1}_assign', on);
 
-  @override
-  int get viewGroupCount => _assignmentCount('view');
-  @override
-  bool? viewGroupAssigned(int group) => supports('view${group + 1}_assign')
-      ? paramBool('view${group + 1}_assign')
-      : null;
-  @override
-  String viewGroupLabel(int group) =>
-      paramMetadata('view${group + 1}_assign')?['label'] as String? ??
-      'View ${group + 1}';
-  @override
-  void setViewGroupAssigned(int group, bool on) =>
-      cmdParam('view${group + 1}_assign', on);
+  /// Whether this strip has [field] on the connected mixer, ready or not.
+  bool stripOffers(int channel, String field) =>
+      _stripParamApplies(channel, _providerLeaf(engine, field)) ||
+      field == 'solo' &&
+          (_targetSolo(channel) != null ||
+              _inputSoloDescriptor(channel) != null ||
+              engine.observedSolo(channel) != null);
 
   bool stripHasProcessor(int channel, ChannelTab tab) {
     final leaf = switch (tab) {

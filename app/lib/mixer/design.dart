@@ -16,12 +16,6 @@ abstract final class MixerStripMetrics {
   // Visual tape fits two control-label lines; the surrounding identity region
   // supplies the full minimum pointer and semantics target.
   static const nameBandHeight = AppDesign.space2xl + AppDesign.spaceXs;
-
-  /// Edit items carry a drag affordance, the strip name and the options
-  /// control, so they may be wider than a playing strip. Two targets plus an
-  /// inset hold all three; the list scrolls horizontally.
-  static const editStripMinWidth =
-      AppDesign.touchTarget * 2 + AppDesign.spaceLg;
 }
 
 /// Reference travel is a display coordinate. Engine values continue to use

@@ -7,7 +7,6 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-import '../mixer/store.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
@@ -15,9 +14,7 @@ import '../core/access_policy.dart';
 import '../core/audio_spectrum_peaks.dart';
 import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
-import '../mixer/mixer_layers.dart';
-import '../mixer/strip_layout.dart';
-import '../mixer/surface_layout.dart';
+import '../mixer/mixer_setup.dart';
 import 'channel_icons.dart';
 import 'mixer_scopes.dart';
 
@@ -213,97 +210,28 @@ class PrefsService extends ChangeNotifier {
   bool exclusiveSolo(String scope) =>
       _scopes?.read(MixerScopes.exclusiveSoloKey, scope) == true;
 
-  // --- channel strips -------------------------------------------------------
-  static const stripLayoutKey = 'openfader.stripLayout.v1';
+  // --- mixer layout ----------------------------------------------------------
+  MixerSetup? _setup;
+  (String?, int)? _setupSource;
 
-  // Trailing-edge debounce for per-tick drag writes (e.g. the fader-size
-  // slider): the in-memory layout updates immediately so the UI stays live,
-  // while SharedPreferences persistence waits ~400ms after the last tick.
-  StripLayout? _pendingStripLayout;
-  Timer? _stripLayoutTimer;
-  static const _stripLayoutDebounce = Duration(milliseconds: 400);
-
-  /// Parsed strip layout with defaults fallback on missing/corrupt payloads.
-  /// A pending debounced write (if any) wins over the persisted payload.
-  StripLayout get stripLayout =>
-      _pendingStripLayout ??
-      StripLayout.tryDecode(_prefs?.getString(stripLayoutKey)) ??
-      StripLayout.defaults();
-
-  Future<void> setStripLayout(StripLayout layout) {
-    _stripLayoutTimer?.cancel();
-    _stripLayoutTimer = null;
-    _pendingStripLayout = null;
-    return _set(stripLayoutKey, layout.encode());
+  /// Pages, strips and surfaces. A failed save or a reload brings back what
+  /// is stored, so the snapshot is compared with it.
+  MixerSetup get setup {
+    final prefs = _prefs;
+    final scopes = _scopes;
+    if (prefs == null || scopes == null) return const MixerSetup();
+    final source = (prefs.getString(MixerSetup.key), scopes.unsaved);
+    final current = _setup;
+    if (current != null && source == _setupSource) return current;
+    _setupSource = source;
+    return _setup = scopes.adoptUnsaved(MixerSetup.load(prefs));
   }
 
-  /// Debounced variant for drag/slider ticks: applies [layout] in memory
-  /// now (notifyListeners) and persists the latest value on the trailing
-  /// edge. Follows the same [_set] persistence path, so save failures still
-  /// reload + notify. The singleton lives for the app session, so there is
-  /// no dispose to cancel the timer; an immediate [setStripLayout] cancels
-  /// any pending trailing write.
-  void setStripLayoutDebounced(StripLayout layout) {
-    _pendingStripLayout = layout;
-    notifyListeners();
-    _stripLayoutTimer?.cancel();
-    _stripLayoutTimer = Timer(_stripLayoutDebounce, () async {
-      final pending = _pendingStripLayout;
-      _pendingStripLayout = null;
-      _stripLayoutTimer = null;
-      if (pending != null) {
-        await setStripLayout(pending);
-      }
-    });
-  }
+  /// The saved text. Null until the first save by this version.
+  String? get setupText => _prefs?.getString(MixerSetup.key);
 
-  static const _surfaceKey = MixerScopes.surfaceKey;
-  static const _savedSurfacesKey = MixerScopes.savedSurfacesKey;
-
-  String? _scoped(String key, String scope) {
-    final value = _scopes?.read(key, scope);
-    return value is String ? value : null;
-  }
-
-  SurfaceLayout surface(String scope) =>
-      SurfaceLayout.decode(_scoped(_surfaceKey, scope));
-  Future<void> setSurface(String scope, SurfaceLayout layout) =>
-      _set('$_surfaceKey.$scope', jsonEncode(layout.toJson()));
-  List<SavedSurface> savedSurfaces(String scope) =>
-      SavedSurface.decode(_scoped(_savedSurfacesKey, scope));
-  Future<void> saveSurfaces(String scope, List<SavedSurface> layouts) =>
-      _set('$_savedSurfacesKey.$scope', SavedSurface.encode(layouts));
-
-  // --- mixer layers ---------------------------------------------------------
-  static const layersKey = 'openfader.layers.v1';
-  static const activeLayerIdKey = 'openfader.activeLayerId';
-
-  String? _layerData;
-  List<MixerLayer> _layers = const [];
-
-  /// Keep stable bindings across meter and fader updates. A reload, import
-  /// or failed preferences write invalidates the cached snapshot by value.
-  List<MixerLayer> get mixerLayers {
-    final raw = _prefs?.getString(layersKey);
-    if (raw != _layerData) {
-      _layers = MixerLayer.tryDecodeList(raw) ?? const [];
-      _layerData = raw;
-    }
-    if (_scopes?.unsaved == true) return _scopes!.readArrangements(_layers);
-    return _layers;
-  }
-
-  /// Active layer id; unknown ids fall back to the built-in All layer.
-  String get activeMixerLayerId =>
-      _prefs?.getString(activeLayerIdKey) ?? MixerLayer.allLayerId;
-
-  MixerLayersState get mixerLayersState => MixerLayersState(
-        layers: mixerLayers,
-        activeLayerId: activeMixerLayerId,
-      );
-
-  Future<void> setMixerLayers(List<MixerLayer> layers) =>
-      _set(layersKey, MixerLayer.encodeList(layers));
+  Future<void> saveSetup(MixerSetup setup) =>
+      _set(MixerSetup.key, setup.encode());
 
   // --- selected layer/view (per mixer connection) --------------------------
   static const mixerSelectionPrefix = MixerScopes.selectionKey;
@@ -316,8 +244,12 @@ class PrefsService extends ChangeNotifier {
   /// Last layer or native/custom view chosen for [scope]. Null means the
   /// connection has no saved selection yet and the mixer should start on All.
   String? mixerSelection(String scope) {
-    final value = _scoped(mixerSelectionPrefix, scope);
-    return value == null || value.isEmpty ? null : value;
+    final value = _scopes?.read(mixerSelectionPrefix, scope);
+    if (value is! String || value.isEmpty) return null;
+    // Custom views are pages now.
+    return value.startsWith('custom:')
+        ? value.replaceFirst('custom:', 'layer:')
+        : value;
   }
 
   Future<void> setMixerSelection(String scope, String selection) =>
@@ -400,42 +332,6 @@ class PrefsService extends ChangeNotifier {
   Future<void> saveMonitorGroups(String scope, List<MonitorGroup> groups) =>
       _set('${MixerScopes.groupsKey}.$scope', jsonEncode(groups));
 
-  List<CustomMixerView> mixerViews(String scope) {
-    try {
-      final data =
-          jsonDecode(_scoped(MixerScopes.viewsKey, scope) ?? '[]');
-      if (data is! List) return const [];
-      return [
-        for (final row in data)
-          if (row is Map &&
-              row['id'] is String &&
-              row['name'] is String &&
-              row['strips'] is List)
-            CustomMixerView(
-                id: row['id'] as String,
-                name: row['name'] as String,
-                stripKeys: List.unmodifiable(<String>{
-                  for (final key in (row['strips'] as List))
-                    if (key is String && key.isNotEmpty) key,
-                })),
-      ];
-    } catch (_) {
-      return const [];
-    }
-  }
-
-  Future<void> saveMixerViews(String scope, List<CustomMixerView> views) =>
-      _set(
-          '${MixerScopes.viewsKey}.$scope',
-          jsonEncode([
-            for (final view in views)
-              {
-                'id': view.id,
-                'name': view.name,
-                'strips': view.stripKeys.toList()
-              }
-          ]));
-
   Future<void> setAutoFind(bool v) => _set('openfader.autoFind', v);
   Future<void> setReconnectLast(bool v) => _set('openfader.reconnectLast', v);
   Future<void> setReconnectArmed(bool v) => _set('openfader.reconnectArmed', v);
@@ -515,18 +411,20 @@ class PrefsService extends ChangeNotifier {
   /// Delete every layer, view, saved layout and strip setting on this device.
   Future<void> deleteLayouts() async {
     final p = await _store();
-    _stripLayoutTimer?.cancel();
-    _pendingStripLayout = null;
     for (final key in p.getKeys().where((key) =>
-        key == stripLayoutKey ||
-        key == layersKey ||
-        key == activeLayerIdKey ||
-        key.startsWith('$mixerSelectionPrefix.') ||
-        key.startsWith('$_surfaceKey.') ||
-        key.startsWith('$_savedSurfacesKey.') ||
-        key.startsWith('${MixerScopes.viewsKey}.'))) {
+        key == MixerSetup.key ||
+        key == MixerSetup.layersKey ||
+        key == MixerSetup.stripKey ||
+        key == 'openfader.activeLayerId' ||
+        const [
+          mixerSelectionPrefix,
+          MixerSetup.viewsKey,
+          MixerSetup.surfaceKey,
+          MixerSetup.savedKey,
+        ].any((prefix) => key.startsWith('$prefix.')))) {
       await _remove(p, key);
     }
+    _setup = null;
     notifyListeners();
   }
 
@@ -549,6 +447,7 @@ class PrefsService extends ChangeNotifier {
 
     await icons?.removeManagedImages();
     _scopes = MixerScopes(p);
+    _setup = null;
     channelIcons = ChannelIconRepository(p);
     await channelIcons!.initialize();
     _applyWakeLock();

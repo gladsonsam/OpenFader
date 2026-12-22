@@ -431,8 +431,7 @@ class _InputTab extends StatelessWidget {
         store.paramApplies('lr_assign') ||
         store.subgroupCount > 0 ||
         store.dcaCount > 0 ||
-        store.muteGroupCount > 0 ||
-        store.viewGroupCount > 0;
+        store.muteGroupCount > 0;
 
     Widget onOffRow(String leaf, String label) {
       final on = store.paramBool(leaf) == true;

@@ -973,52 +973,9 @@ mixin _AppStoreStrips on _AppStoreContext {
   List<Strip> get strips {
     final cached = _stripsCache;
     if (cached != null) return cached;
-    final range = _bankRanges[_bank];
-    final leaf = _selectedViewLeaf;
-    final Iterable<Strip> visible;
-    if (leaf != null) {
-      visible = _viewMembershipReady(leaf)
-          ? _viewCandidates(leaf).where((s) => _viewMember(s.ch, leaf) == true)
-          : const <Strip>[];
-    } else if (_bank.startsWith('custom:')) {
-      final id = _bank.substring(7);
-      final view = customMixerViews.where((v) => v.id == id).firstOrNull;
-      // App views keep the user's saved order. A desk reorder or channel
-      // insertion must not silently reshuffle a view the user arranged.
-      final byKey = {for (final s in engine.strips) s.key: s};
-      final ordered = <Strip>[];
-      for (final key in view?.stripKeys ?? const <String>[]) {
-        final strip = byKey[key];
-        if (strip != null && !ordered.any((s) => s.key == key)) {
-          ordered.add(strip);
-        }
-      }
-      visible = ordered;
-    } else if (_bank == 'view:all') {
-      visible = engine.topology.isEmpty
-          ? engine.strips
-          : engine.strips.where(
-              (strip) => engine.topology.any((family) {
-                final first = (family['first'] as num).toInt();
-                final count = (family['count'] as num).toInt();
-                return strip.ch >= first &&
-                    strip.ch < first + count &&
-                    (family['kind'] == 'in' || family['kind'] == 'ret');
-              }),
-            );
-    } else {
-      visible = range == null
-          ? engine.strips
-          : engine.strips.where((s) => s.ch >= range.$1 && s.ch < range.$2);
-    }
     final built = List<Strip>.unmodifiable(
-      visible
-          // A view the user saved keeps a channel this model has no input for.
-          .where(
-            (s) =>
-                isMixerStripVisible(s) ||
-                _bank.startsWith('custom:') && !engine.hasConnector(s.ch),
-          )
+      _bankStrips(_bank)
+          .where(isMixerStripVisible)
           .map(
             (s) => Strip(
               ch: s.ch,
@@ -1033,23 +990,42 @@ mixin _AppStoreStrips on _AppStoreContext {
     return built;
   }
 
-  List<String> get _viewLeaves {
-    final pattern = RegExp(r'^view([1-9][0-9]*)_assign$');
-    final leaves = engine.supportedParams.where(pattern.hasMatch).toList();
-    leaves.sort(
-      (a, b) =>
-          int.parse(pattern.firstMatch(a)![1]!)
-              .compareTo(int.parse(pattern.firstMatch(b)![1]!)),
-    );
-    return leaves;
+  @override
+  List<String> bankKeys(String bank) => [
+    for (final strip in _bankStrips(bank))
+      if (strip.key != 'main' && engine.hasConnector(strip.ch)) strip.key,
+  ];
+
+  Iterable<Strip> _bankStrips(String bank) {
+    if (bank == 'view:all') {
+      return engine.topology.isEmpty
+          ? engine.strips
+          : engine.strips.where(
+              (strip) => engine.topology.any((family) {
+                final first = (family['first'] as num).toInt();
+                final count = (family['count'] as num).toInt();
+                return strip.ch >= first &&
+                    strip.ch < first + count &&
+                    (family['kind'] == 'in' || family['kind'] == 'ret');
+              }),
+            );
+    }
+    final range = _bankRanges[bank];
+    return range == null
+        ? engine.strips
+        : engine.strips.where((s) => s.ch >= range.$1 && s.ch < range.$2);
   }
 
-  String? get _selectedViewLeaf =>
-      _bank.startsWith('view:') && _bank != 'view:all'
-      ? _bank.substring(5)
-      : null;
+  /// Earlier versions could show a view stored in the mixer. Its channels
+  /// become a page. Null while the mixer has not reported all of them.
+  List<Strip>? savedMixerView(String leaf) {
+    if (!engine.supportedParams.contains(leaf)) return const [];
+    final strips = _viewCandidates(leaf).toList();
+    if (!strips.every((s) => _viewMember(s.ch, leaf) != null)) return null;
+    return strips.where((s) => _viewMember(s.ch, leaf) == true).toList();
+  }
 
-  String _viewLabel(String leaf) =>
+  String mixerViewLabel(String leaf) =>
       engine.parameterMetadata[leaf]?['label'] as String? ??
       'View ${RegExp(r'\d+').firstMatch(leaf)?.group(0) ?? ''}';
 
@@ -1079,36 +1055,13 @@ mixin _AppStoreStrips on _AppStoreContext {
     return value is bool ? value : null;
   }
 
-  bool _viewMembershipReady(String leaf) =>
-      engine.connected &&
-      engine.capsReady &&
-      engine.supportedParams.contains(leaf) &&
-      engine.strips.isNotEmpty &&
-      _viewCandidates(leaf).every((s) => _viewMember(s.ch, leaf) != null);
+  @override
+  bool get bankLoading => engine.strips.isEmpty;
 
   @override
-  bool get bankLoading {
-    final leaf = _selectedViewLeaf;
-    return engine.strips.isEmpty ||
-        (leaf != null && !_viewMembershipReady(leaf));
-  }
-
-  @override
-  String get emptyBankMessage {
-    final leaf = _selectedViewLeaf;
-    if (_bank.startsWith('custom:')) return 'No channels in this view.';
-    if (leaf == null) {
-      return sendsOnFaders && engine.strips.isNotEmpty
-          ? 'No sends to $masterName here'
-          : 'Waiting for channels…';
-    }
-    final label = _viewLabel(leaf);
-    if (!_viewMembershipReady(leaf)) return 'Waiting for $label membership…';
-    final scopes = engine.parameterMetadata[leaf]?['scopes'];
-    final inputs =
-        scopes is List && scopes.isNotEmpty && scopes.every((s) => s == 'in');
-    return 'No ${inputs ? 'input channels' : 'channels'} in $label.';
-  }
+  String get emptyBankMessage => sendsOnFaders && engine.strips.isNotEmpty
+      ? 'No sends to $masterName here'
+      : 'Waiting for channels…';
 
   @override
   Map<String, (int, int)> get _bankRanges {
@@ -1545,13 +1498,6 @@ mixin _AppStoreStrips on _AppStoreContext {
         color: const ConsolePalette().accent,
         text: const ConsolePalette().onAccent,
       ),
-      for (final view in customMixerViews)
-        MixerBank(
-          key: 'custom:${view.id}',
-          label: view.name,
-          color: const ConsolePalette().accent,
-          text: const ConsolePalette().onAccent,
-        ),
       for (final entry in _bankRanges.entries)
         MixerBank(
           key: entry.key,
@@ -1568,15 +1514,6 @@ mixin _AppStoreStrips on _AppStoreContext {
           color: const ConsolePalette().accent,
           text: const ConsolePalette().onAccent,
         ),
-      if (_viewLeaves.isNotEmpty) ...[
-        for (final leaf in _viewLeaves)
-          MixerBank(
-            key: 'view:$leaf',
-            label: _viewLabel(leaf),
-            color: const ConsolePalette().accent,
-            text: const ConsolePalette().onAccent,
-          ),
-      ],
     ]);
     _banksCache = built;
     return built;
@@ -1610,23 +1547,6 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   @override
   String get mixerFaderDestination => _busId;
-
-  @override
-  List<CustomMixerView> get customMixerViews =>
-      PrefsService.instance.mixerViews(_mixerViewScope);
-
-  @override
-  Future<void> saveCustomMixerViews(List<CustomMixerView> views) async {
-    final scope = _mixerViewScope;
-    await PrefsService.instance.saveMixerViews(scope, views);
-    if (scope != _mixerViewScope) return;
-    if (_bank.startsWith('custom:') &&
-        !views.any((v) => 'custom:${v.id}' == _bank)) {
-      _bank = 'view:all';
-    }
-    _invalidateDerived();
-    notifyListeners();
-  }
 
   @override
   String get bank => _bank;

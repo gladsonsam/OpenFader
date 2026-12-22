@@ -109,7 +109,6 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   late AppTab _tab;
-  bool _openLayersOnMixer = false;
 
   // Soft-close resume: host stashed while backgrounded, verdict after return.
   Timer? _resumeVerdict;
@@ -778,7 +777,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _fxReadoutSession = null;
   }
 
-  void _go(AppTab t, {bool openLayers = false}) {
+  void _go(AppTab t) {
     if (_personalMix.active) return;
     if (t != _tab) _leaveTab();
     if (t == AppTab.scenes) widget.store.refreshLocalLibrary();
@@ -787,14 +786,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         _prevTab = _tab;
       }
       _tab = t;
-      _openLayersOnMixer = openLayers;
       if (t != AppTab.settings) _showStart = false;
     });
-    if (openLayers) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        _openLayersOnMixer = false;
-      });
-    }
   }
 
   void _openConnectionsHome() {
@@ -804,7 +797,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     setState(() {
 
       _tab = AppTab.mixer;
-      _openLayersOnMixer = false;
       _showStart = true;
     });
   }
@@ -1183,7 +1175,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   Widget _mixerPage() => MixerPage(
     controller: _mixer,
     embedded: true,
-    openLayersOnStart: _openLayersOnMixer,
     onHome: () => _openConnectionsHome(),
     onNavigate: _navigateMixer,
   );
@@ -1252,7 +1243,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         leaveServerLabel: kIsWeb ? 'Sign out' : 'Disconnect server',
         onQuit: widget.desktop?.requestQuit,
         onMixer: () => _go(AppTab.mixer),
-        onLayers: () => _go(AppTab.mixer, openLayers: true),
+        onPages: (anchor) async {
+          final chosen = await showMixerPages(anchor, _mixer);
+          if (mounted && chosen) _go(AppTab.mixer);
+        },
         onConnections: () => _openConnectionsHome(),
         onConsoleControls: () => _go(AppTab.consoleControls),
         onRecorder: (widget.api is HostTransport)
@@ -1347,6 +1341,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           _settingsSection = null;
           _openConnectionsHome();
         },
+        onEditLayout: _showStart || store.engine.strips.isEmpty
+            ? null
+            : () {
+                _settingsSection = null;
+                _go(AppTab.mixer);
+                _mixer.edit.begin();
+              },
         onOpenMixer: () {
           _showStart = false;
           _frontOfHouseRun = null;

@@ -15,7 +15,6 @@ import 'monitor_group.dart';
 import 'monitor_presets.dart';
 import 'send_tap_batch.dart';
 import '../store.dart';
-import '../../settings/prefs.dart';
 import 'toggle.dart';
 
 Future<void> showMixerLayout(BuildContext context, MixerController controller,
@@ -27,13 +26,15 @@ Future<void> showMixerLayout(BuildContext context, MixerController controller,
           height: 48,
           value: onLock,
           child: Text(locked ? 'Unlock channel' : 'Lock channel')),
-    for (final bank in controller.store.banks)
+    for (final (:key, :page) in controller.pages)
       PopupMenuItem(
           height: 48,
-          value: () => controller.setBank(bank.key),
+          value: () => controller.openPage(key),
           child: Row(children: [
-            Expanded(child: Text(bank.label)),
-            if (bank.key == controller.store.bank)
+            Expanded(
+                child: Text(page.name,
+                    maxLines: 1, overflow: TextOverflow.ellipsis)),
+            if (key == controller.selectionKey)
               Icon(Icons.check,
                   color: ConsolePalette.of(context).accent, size: 18),
           ])),
@@ -343,14 +344,14 @@ Future<void> showMixerMuteGroups(
   width: AppDesign.touchTarget * 6 + AppDesign.spaceSm * 3,
 );
 
-Future<void> showMixerBanks(BuildContext anchor, MixerController controller) =>
-    showAnchoredPopover<void>(
+/// True when a page was chosen.
+Future<bool> showMixerPages(
+        BuildContext anchor, MixerController controller) async =>
+    await showAnchoredPopover<bool>(
       anchor,
       (popupContext) => ListenableBuilder(
         listenable: controller,
         builder: (context, _) {
-          final banks = controller.store.banks;
-          final layers = PrefsService.instance.mixerLayers;
           Widget choice(String label, bool active, VoidCallback select) =>
               ListTile(
                 dense: true,
@@ -378,7 +379,7 @@ Future<void> showMixerBanks(BuildContext anchor, MixerController controller) =>
                     : null,
                 onTap: () {
                   select();
-                  Navigator.pop(popupContext);
+                  Navigator.pop(popupContext, true);
                 },
               );
           return ListView(
@@ -386,25 +387,18 @@ Future<void> showMixerBanks(BuildContext anchor, MixerController controller) =>
             shrinkWrap: true,
             padding: const EdgeInsets.all(AppDesign.spaceXs),
             children: [
-              for (var i = 0; i < banks.length; i++)
+              for (final (:key, :page) in controller.pages)
                 choice(
-                  banks[i].label,
-                  !controller.isCustomLayerActive &&
-                      banks[i].key == controller.store.bank,
-                  () => controller.setBank(banks[i].key),
-                ),
-              for (var i = 0; i < layers.length; i++)
-                choice(
-                  layers[i].name,
-                  controller.isCustomLayerActive &&
-                      controller.activeLayer.id == layers[i].id,
-                  () => controller.setActiveLayer(layers[i].id),
+                  page.name,
+                  key == controller.selectionKey,
+                  () => controller.openPage(key),
                 ),
             ],
           );
         },
       ),
-    );
+    ) ??
+    false;
 
 Future<void> showMixerGroupMembership(
         BuildContext context, MixerController controller) =>

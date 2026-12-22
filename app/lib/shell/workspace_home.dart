@@ -11,7 +11,7 @@ class WorkspaceHome extends StatelessWidget {
   final VoidCallback onMixer;
   final VoidCallback onConnections;
   final VoidCallback onConsoleControls;
-  final VoidCallback onLayers;
+  final ValueChanged<BuildContext> onPages;
   final VoidCallback? onRecorder;
   final VoidCallback? onSnapshotSteps;
   final VoidCallback? onQuit;
@@ -26,7 +26,7 @@ class WorkspaceHome extends StatelessWidget {
       required this.onMixer,
       required this.onConnections,
       required this.onConsoleControls,
-      required this.onLayers,
+      required this.onPages,
       this.onRecorder,
       this.onSnapshotSteps,
       this.onQuit,
@@ -106,8 +106,12 @@ class WorkspaceHome extends StatelessWidget {
                                   'Step through saved scenes',
                                   Icons.view_carousel_outlined,
                                   onSnapshotSteps!),
-                            tile('Layers', 'Switch or edit mixer layers',
-                                Icons.layers_outlined, onLayers),
+                            Builder(
+                                builder: (anchor) => tile(
+                                    'Pages',
+                                    'Choose what the mixer shows',
+                                    Icons.layers_outlined,
+                                    () => onPages(anchor))),
                             Builder(
                                 builder: (anchor) => tile(
                                     'Banks & groups',

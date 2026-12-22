@@ -186,10 +186,6 @@ abstract class ChannelStore extends ChangeNotifier
   bool? dcaAssigned(int group);
   String dcaGroupLabel(int group) => 'VCA ${group + 1}';
   void setDcaAssigned(int group, bool on);
-  int get viewGroupCount => 0;
-  bool? viewGroupAssigned(int group) => null;
-  String viewGroupLabel(int group) => 'View ${group + 1}';
-  void setViewGroupAssigned(int group, bool on) {}
 
   List<DestinationControlVm> get rtaSettings => const [];
   List<DestinationControlVm> get inputInserts => const [];

@@ -39,20 +39,6 @@ class MixerBank {
   });
 }
 
-class CustomMixerView {
-  final String id, name;
-
-  /// Ordered membership: the mixer renders this view in the user's order,
-  /// not the desk's channel order. Unknown keys are kept so a view survives
-  /// a desk reconfiguration; the mixer skips keys it cannot resolve.
-  final List<String> stripKeys;
-  const CustomMixerView({
-    required this.id,
-    required this.name,
-    required this.stripKeys,
-  });
-}
-
 enum MixerBusRole { main, aux, other }
 
 class MixerBusRow {
@@ -115,9 +101,10 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   bool get showMasterSolo;
   String get masterName;
   List<MixerBank> get banks;
-  List<CustomMixerView> get customMixerViews;
-  Future<void> saveCustomMixerViews(List<CustomMixerView> views);
   String get bank;
+
+  /// Every channel of a bank, including ones hidden for now.
+  List<String> bankKeys(String bank);
   String get emptyBankMessage;
   bool get bankLoading => strips.isEmpty;
   List<MixerBusRow> get busRows;

@@ -66,6 +66,27 @@ enum StripPreview {
   const StripPreview(this.label);
 }
 
+/// Types of strip that can each have their own layout.
+enum StripKind {
+  input('Inputs'),
+  bus('Buses'),
+  main('Main');
+
+  final String label;
+  const StripKind(this.label);
+}
+
+Map<String, Object?> stripsToJson(Map<StripKind, StripLayout> strips) => {
+  for (final entry in strips.entries) entry.key.name: entry.value.toJson(),
+};
+
+Map<StripKind, StripLayout> stripsFromJson(Object? json) => {
+  if (json is Map)
+    for (final kind in StripKind.values)
+      if (json[kind.name] case final Map data)
+        kind: ?StripLayout.tryFromJson(data),
+};
+
 class StripLayout {
   static const int version = 1;
   static const double defaultFaderWeight = 3.0;
@@ -114,6 +135,8 @@ class StripLayout {
 
   factory StripLayout.defaults() =>
       StripLayout(order: defaultOrder, visible: StripElement.values.toSet());
+
+  static final standard = StripLayout.defaults();
 
   /// Everything on: the full console strip.
   static StripLayout get full => StripLayout.defaults();
@@ -269,14 +292,18 @@ class StripLayout {
     'showScale': showScale,
   };
 
-  String encode() => jsonEncode(toJson());
-
   static StripLayout? tryDecode(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
     try {
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map) return null;
-      return StripLayout.fromJson(decoded);
+      final decoded = jsonDecode(raw ?? 'null');
+      return decoded is Map ? tryFromJson(decoded) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static StripLayout? tryFromJson(Map<dynamic, dynamic> json) {
+    try {
+      return StripLayout.fromJson(json);
     } catch (_) {
       return null;
     }

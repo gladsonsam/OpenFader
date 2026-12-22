@@ -18,9 +18,6 @@ class _AppearanceDetail extends StatelessWidget {
       children: [
         if (desktop != null) _DesktopBehavior(desktop: desktop!),
         _DisplayPreferences(store: store, prefs: prefs, first: desktop == null),
-        _SurfaceSection(store: store, toast: toast),
-        _StripLayoutSection(store: store),
-        _LayersSection(store: store, toast: toast),
       ],
     );
   }

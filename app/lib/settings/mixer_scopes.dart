@@ -2,7 +2,7 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
-import '../mixer/mixer_layers.dart';
+import '../mixer/mixer_setup.dart';
 
 /// Saved layouts belong to a mixer, not to its network address.
 ///
@@ -15,28 +15,23 @@ class MixerScopes {
   MixerScopes(this._prefs);
 
   static const recordKey = 'openfader.mixerScopes.v1';
-  static const viewsKey = 'openfader.mixerViews';
   static const groupsKey = 'openfader.monitorGroups';
-  static const surfaceKey = 'openfader.surface.v1';
-  static const savedSurfacesKey = 'openfader.savedSurfaces.v1';
   static const selectionKey = 'openfader.mixerSelection.v1';
   static const exclusiveSoloKey = 'openfader.exclusiveSolo';
 
-  static const _copied = [
-    surfaceKey,
-    savedSurfacesKey,
-    selectionKey,
-    exclusiveSoloKey,
-    viewsKey,
-  ];
+  static const _copied = [selectionKey, exclusiveSoloKey];
 
-  /// Lists hold separate items, so entries saved under several addresses are
-  /// joined. The field names what makes an item the same one.
-  static const _joined = {savedSurfacesKey: 'name', viewsKey: 'id'};
+  /// Everything an earlier version saved under an address.
+  static const _addressed = [
+    ..._copied,
+    MixerSetup.viewsKey,
+    MixerSetup.surfaceKey,
+    MixerSetup.savedKey,
+  ];
 
   /// Earlier scopes to read from while a copy could not be saved.
   final _unsaved = <String, List<String>>{};
-  bool get unsaved => _unsaved.isNotEmpty;
+  int get unsaved => _unsaved.length;
 
   /// Scopes that can answer for [scope], best first.
   Iterable<String> readable(String scope) => [scope, ...?_unsaved[scope]];
@@ -101,12 +96,8 @@ class MixerScopes {
       for (final key in _copied) {
         final target = '$key.$scope';
         if (_prefs.containsKey(target)) continue;
-        final found = [
-          for (final source in sources) ?_prefs.get('$key.$source'),
-        ];
-        if (found.isEmpty) continue;
-        final identity = _joined[key];
-        final value = identity == null ? found.first : _join(found, identity);
+        final value =
+            sources.map((s) => _prefs.get('$key.$s')).nonNulls.firstOrNull;
         if (value is bool) writes.add(_prefs.setBool(target, value));
         if (value is String) writes.add(_prefs.setString(target, value));
       }
@@ -114,15 +105,8 @@ class MixerScopes {
           .entries) {
         writes.add(_prefs.setString(entry.key, entry.value));
       }
-      final layers = MixerLayer.tryDecodeList(
-          _prefs.getString('openfader.layers.v1'));
-      if (layers != null) {
-        final next = adoptArrangements(layers, scope);
-        if (!identical(next, layers)) {
-          writes.add(_prefs.setString('openfader.layers.v1',
-              MixerLayer.encodeList(next)));
-        }
-      }
+      final setup = MixerSetup.load(_prefs).adopt(scope, sources);
+      writes.add(_prefs.setString(MixerSetup.key, setup.encode()));
       if ((await Future.wait(writes)).contains(false) ||
           !await _save(family, record.seen(scope, address))) {
         throw StateError('Saved layouts could not be copied.');
@@ -137,38 +121,9 @@ class MixerScopes {
     }
   }
 
-  /// Give each arranged page the controls it had for this mixer.
-  List<MixerLayer> adoptArrangements(List<MixerLayer> layers, String scope) {
-    final sources = _unsaved[scope];
-    if (sources == null) return layers;
-    final next = [...layers];
-    var changed = false;
-    for (final (index, layer) in layers.indexed) {
-      if (layer.arrangements.containsKey(scope)) continue;
-      final found = sources
-          .map((source) => layer.arrangements[_endpoint(source)])
-          .nonNulls
-          .firstOrNull;
-      if (found == null) continue;
-      next[index] =
-          layer.copyWith(arrangements: {...layer.arrangements, scope: found});
-      changed = true;
-    }
-    return changed ? List.unmodifiable(next) : layers;
-  }
-
-  List<MixerLayer> readArrangements(List<MixerLayer> layers) =>
-      _unsaved.keys.fold(layers, adoptArrangements);
-
-  /// Arranged controls used to be filed under this list for an address.
-  static String _endpoint(String scope) {
-    final parts = scope.split(':');
-    if (parts.length < 3) return scope;
-    final address = parts.sublist(2).join(':');
-    return address.startsWith(_nameMark)
-        ? scope
-        : jsonEncode([parts[0], parts[1], address]);
-  }
+  /// Earlier layouts for a mixer whose copy could not be saved.
+  MixerSetup adoptUnsaved(MixerSetup setup) => _unsaved.entries.fold(
+      setup, (setup, entry) => setup.adopt(entry.key, entry.value));
 
   /// Saved groups name their mixer inside an encoded key.
   Map<String, String> _groupCopies(String driver, String model, String family,
@@ -202,7 +157,7 @@ class MixerScopes {
   /// Saved groups for [key], or the ones an unfinished copy still points at.
   String? readGroups(String key) {
     final own = _prefs.getString('$groupsKey.$key');
-    final parts = own == null && unsaved ? groupKeyParts(key) : null;
+    final parts = own == null && _unsaved.isNotEmpty ? groupKeyParts(key) : null;
     if (parts == null) return own;
     for (final entry in _unsaved.entries) {
       final at = parts.indexOf(entry.key);
@@ -234,41 +189,13 @@ class MixerScopes {
   /// Everything saved under an address for this model.
   Set<String> _earlierScopes(String family) => {
         for (final stored in _prefs.getKeys())
-          for (final key in _copied)
+          for (final key in _addressed)
             if (stored.startsWith('$key.$family'))
               if (stored.substring(key.length + 1 + family.length)
                   case final rest
                   when rest.isNotEmpty && !rest.startsWith(_nameMark))
                 '$family$rest',
       };
-
-  static String _join(List<Object> lists, String identity) {
-    final items = <Object?>[];
-    final seen = <Object?, String>{};
-    for (final raw in lists) {
-      final Object? list;
-      try {
-        list = raw is String ? jsonDecode(raw) : null;
-      } on FormatException {
-        continue;
-      }
-      if (list is! List) continue;
-      for (final item in list) {
-        if (item is! Map) continue;
-        final content = jsonEncode(item);
-        final same = seen[item[identity]];
-        if (same == content) continue;
-        // Two different items can share a name. Keep both.
-        var id = '${item[identity]}';
-        for (var n = 2; seen.containsKey(id); n++) {
-          id = '${item[identity]} $n';
-        }
-        seen[id] = content;
-        items.add({...item, identity: id});
-      }
-    }
-    return jsonEncode(items);
-  }
 
   _ScopeRecord _record(String family) =>
       _ScopeRecord.decode(_prefs.getString('$recordKey.$family'));

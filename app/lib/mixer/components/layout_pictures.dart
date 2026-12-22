@@ -1,0 +1,323 @@
+import 'package:flutter/foundation.dart' show listEquals;
+import 'package:material_ui/material_ui.dart';
+
+import '../../ui/console.dart';
+import '../musician_layout.dart';
+import '../strip_layout.dart';
+
+/// Parts of a strip that can be shown or hidden, each with its own drawing.
+enum StripPart {
+  gain('Gain'),
+  eq('EQ'),
+  dynamics('Dynamics'),
+  pan('Pan'),
+  mute('Mute'),
+  solo('Solo'),
+  meter('Meter'),
+  scale('Fader scale'),
+  icon('Channel icon'),
+  number('Channel number'),
+  phantom('Phantom indicator'),
+  wrap('Two-line names');
+
+  final String label;
+  const StripPart(this.label);
+}
+
+class StripPartPicture extends StatelessWidget {
+  final StripPart part;
+  const StripPartPicture(this.part, {super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    Widget key(String text, Color fill, Color ink) => Container(
+      width: AppDesign.space2xl,
+      height: AppDesign.spaceXl,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: AppDesign.actionCorners,
+      ),
+      child: Text(
+        text,
+        style: AppDesign.type(
+          AppDesign.controlLabel,
+          color: ink,
+          weight: FontWeight.w700,
+        ),
+      ),
+    );
+    Widget text(String value, Color color) => Text(
+      value,
+      maxLines: 1,
+      style: AppDesign.type(
+        AppDesign.controlLabel,
+        color: color,
+        weight: FontWeight.w700,
+      ),
+    );
+    return switch (part) {
+      StripPart.mute => key('M', p.mute, p.onDanger),
+      StripPart.solo => key('S', p.solo, p.onSolo),
+      StripPart.phantom => text('48V', p.phantom),
+      StripPart.number => text('12', p.text),
+      StripPart.icon => Icon(
+        Icons.mic,
+        size: AppDesign.iconSize,
+        color: p.text,
+      ),
+      StripPart.wrap => Icon(
+        Icons.wrap_text,
+        size: AppDesign.iconSize,
+        color: p.text,
+      ),
+      _ => CustomPaint(
+        size: const Size(AppDesign.touchTarget, AppDesign.spaceXl),
+        painter: _PartPainter(part, p),
+      ),
+    };
+  }
+}
+
+class _PartPainter extends CustomPainter {
+  final StripPart part;
+  final ConsolePalette p;
+  const _PartPainter(this.part, this.p);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width, h = size.height;
+    final fill = Paint();
+    void bar(double x, double y, double width, double height, Color color) =>
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromLTWH(x, y, width, height),
+            const Radius.circular(2),
+          ),
+          fill..color = color,
+        );
+    switch (part) {
+      case StripPart.gain:
+        bar(0, h / 2 - 4, w, 8, p.control);
+        bar(0, h / 2 - 4, w * .45, 8, p.meter);
+        bar(w * .45 - 3, h / 2 - 8, 6, 16, p.knob);
+      case StripPart.eq:
+        final path = Path()
+          ..moveTo(0, h * .55)
+          ..cubicTo(w * .2, h * .55, w * .2, h * .1, w * .35, h * .1)
+          ..cubicTo(w * .5, h * .1, w * .5, h * .9, w * .68, h * .9)
+          ..cubicTo(w * .82, h * .9, w * .8, h * .5, w, h * .5);
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = p.text
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 2,
+        );
+      case StripPart.dynamics:
+        for (final (y, share) in [(h * .25, .7), (h * .75, .4)]) {
+          bar(0, y - 3, w, 6, p.control);
+          bar(w * (1 - share), y - 3, w * share, 6, p.comp);
+        }
+      case StripPart.pan:
+        canvas.drawPath(
+          Path()
+            ..moveTo(0, h * .2)
+            ..lineTo(w / 2, h * .42)
+            ..lineTo(w, h * .2)
+            ..lineTo(w, h * .8)
+            ..lineTo(w / 2, h * .58)
+            ..lineTo(0, h * .8)
+            ..close(),
+          fill..color = p.panShape,
+        );
+        bar(w / 2 - 4, h * .1, 8, h * .8, p.knob);
+      case StripPart.meter:
+        for (final (i, level) in const [.55, .85, .4].indexed) {
+          final x = w * .2 + i * w * .23;
+          bar(x, 0, 6, h, p.control);
+          bar(x, h * (1 - level), 6, h * level, p.meter);
+        }
+      case StripPart.scale:
+        bar(w * .3, 0, 3, h, p.control);
+        for (var i = 0; i < 5; i++) {
+          bar(
+            w * .45,
+            h * i / 4 - (i == 4 ? 2 : 0),
+            i.isEven ? 14 : 8,
+            2,
+            p.text,
+          );
+        }
+      default:
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PartPainter old) => old.part != part || old.p != p;
+}
+
+/// A strip drawn from its layout: the same rows in the same order.
+class StripPicture extends StatelessWidget {
+  final StripLayout layout;
+  final Color color;
+  const StripPicture(this.layout, {super.key, required this.color});
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size.infinite,
+    painter: _StripPainter(layout, color, ConsolePalette.of(context)),
+  );
+}
+
+class _StripPainter extends CustomPainter {
+  final StripLayout layout;
+  final Color color;
+  final ConsolePalette p;
+  const _StripPainter(this.layout, this.color, this.p);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const gap = 2.0;
+    final rows = layout.visibleOrder;
+    final unit = size.height / 14;
+    double height(StripElement row) =>
+        switch (row) {
+          StripElement.processing => layout.previews.length * 1.3,
+          StripElement.nameplate => 1.8,
+          _ => 1.1,
+        } *
+        unit;
+    final fixed = rows
+        .where((row) => row != StripElement.fader)
+        .fold<double>(0, (sum, row) => sum + height(row) + gap);
+    final fill = Paint();
+    void box(Rect rect, Color color) => canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+      fill..color = color,
+    );
+    var y = 0.0;
+    final w = size.width;
+    for (final row in rows) {
+      final h = row == StripElement.fader ? size.height - fixed : height(row);
+      final rect = Rect.fromLTWH(0, y, w, h);
+      switch (row) {
+        case StripElement.processing:
+          box(rect, p.well);
+          final step = h / layout.previews.length;
+          for (final (i, part)
+              in StripPreview.values.where(layout.previews.contains).indexed) {
+            final middle = y + step * (i + .5);
+            box(Rect.fromLTWH(3, middle - 1, w - 6, 2), switch (part) {
+              StripPreview.gain => p.meter,
+              StripPreview.eq => p.text,
+              StripPreview.dynamics => p.comp,
+            });
+          }
+        case StripElement.pan:
+          box(Rect.fromLTWH(3, rect.center.dy - 1, w - 6, 2), p.panShape);
+          box(
+            Rect.fromCenter(center: rect.center, width: 4, height: h),
+            p.knob,
+          );
+        case StripElement.mute:
+          box(rect, p.mute);
+        case StripElement.solo:
+          box(rect, p.solo);
+        case StripElement.nameplate:
+          box(rect, color);
+        case StripElement.fader:
+          box(rect, p.well);
+          if (layout.showMeter) {
+            box(Rect.fromLTWH(4, y + h * .4, 3, h * .55), p.meter);
+          }
+          box(Rect.fromLTWH(w * .6, y + 4, 2, h - 8), p.control);
+          box(
+            Rect.fromCenter(
+              center: Offset(w * .6 + 1, y + h * .35),
+              width: w * .4,
+              height: 6,
+            ),
+            p.knob,
+          );
+        case StripElement.meter:
+      }
+      y += h + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_StripPainter old) =>
+      old.layout != layout || old.color != color || old.p != p;
+}
+
+/// A page in small: one bar for each channel in the colour of its name, or the
+/// arranged controls where they are.
+class PagePicture extends StatelessWidget {
+  final List<Color> channels;
+  final MusicianLayout? arranged;
+  const PagePicture(this.channels, {super.key, this.arranged});
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size.infinite,
+    painter: _PagePainter(channels, arranged, ConsolePalette.of(context)),
+  );
+}
+
+class _PagePainter extends CustomPainter {
+  final List<Color> channels;
+  final MusicianLayout? arranged;
+  final ConsolePalette p;
+  const _PagePainter(this.channels, this.arranged, this.p);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final fill = Paint();
+    void box(Rect rect, Color color) => canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(2)),
+      fill..color = color,
+    );
+    final tiles = arranged?.tiles;
+    if (tiles != null) {
+      final cell = Size(size.width / MusicianLayout.columns, size.height / 6);
+      canvas.clipRect(Offset.zero & size);
+      for (final tile in tiles) {
+        box(
+          Rect.fromLTWH(
+            tile.x * cell.width + 1,
+            tile.y * cell.height + 1,
+            tile.width * cell.width - 2,
+            tile.height * cell.height - 2,
+          ),
+          p.control,
+        );
+      }
+      return;
+    }
+    const most = 12;
+    final shown = channels.take(most).toList();
+    final step = size.width / shown.length.clamp(6, most);
+    for (final (i, color) in shown.indexed) {
+      final x = i * step;
+      final foot = size.height * .18;
+      box(Rect.fromLTWH(x + 1, 0, step - 2, size.height - foot - 2), p.well);
+      box(
+        Rect.fromCenter(
+          center: Offset(x + step / 2, size.height * .45),
+          width: step - 3,
+          height: 4,
+        ),
+        p.knob,
+      );
+      box(Rect.fromLTWH(x + 1, size.height - foot, step - 2, foot), color);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PagePainter old) =>
+      !listEquals(old.channels, channels) ||
+      old.arranged != arranged ||
+      old.p != p;
+}

@@ -1,0 +1,252 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'mixer_layers.dart';
+import 'strip_layout.dart';
+import 'surface_layout.dart';
+
+/// Everything a person can arrange on the mixer, as one immutable document.
+///
+/// [pages] says which channels are shown, [strips] how each type of strip
+/// looks where a page has no layout of its own. [surfaces] and [saved] belong
+/// to one mixer. A change makes a new document, so undo is a list of them.
+class MixerSetup {
+  final Map<StripKind, StripLayout> strips;
+  final List<MixerLayer> pages;
+  final Map<String, SurfaceLayout> surfaces;
+  final Map<String, List<SavedSurface>> saved;
+
+  const MixerSetup({
+    this.strips = const {},
+    this.pages = const [],
+    this.surfaces = const {},
+    this.saved = const {},
+  });
+
+  StripLayout strip(StripKind kind) => strips[kind] ?? StripLayout.standard;
+  SurfaceLayout surface(String scope) =>
+      surfaces[scope] ?? const SurfaceLayout();
+  List<SavedSurface> savedFor(String scope) => saved[scope] ?? const [];
+
+  /// Pages a person made that this mixer shows.
+  Iterable<MixerLayer> pagesFor(String scope) => pages.where(
+    (page) => !page.builtIn && (page.scope == null || page.scope == scope),
+  );
+
+  MixerLayer? page(String scope, String id) =>
+      pagesFor(scope).where((page) => page.id == id).firstOrNull;
+
+  /// What was changed on a page that comes with the mixer.
+  MixerLayer? builtIn(String scope, String id) => pages
+      .where((page) => page.builtIn && page.scope == scope && page.id == id)
+      .firstOrNull;
+
+  MixerSetup copyWith({
+    Map<StripKind, StripLayout>? strips,
+    List<MixerLayer>? pages,
+    Map<String, SurfaceLayout>? surfaces,
+    Map<String, List<SavedSurface>>? saved,
+  }) => MixerSetup(
+    strips: strips ?? this.strips,
+    pages: pages ?? this.pages,
+    surfaces: surfaces ?? this.surfaces,
+    saved: saved ?? this.saved,
+  );
+
+  static bool _same(MixerLayer a, MixerLayer b) =>
+      a.id == b.id && a.scope == b.scope && a.builtIn == b.builtIn;
+
+  /// Replace [page], or add it at the end.
+  MixerSetup withPage(MixerLayer page) {
+    final index = pages.indexWhere((other) => _same(other, page));
+    return copyWith(
+      pages: index < 0 ? [...pages, page] : ([...pages]..[index] = page),
+    );
+  }
+
+  MixerSetup withoutPage(MixerLayer page) => copyWith(
+    pages: [
+      for (final other in pages)
+        if (!_same(other, page)) other,
+    ],
+  );
+
+  MixerSetup withSurface(String scope, SurfaceLayout surface) =>
+      copyWith(surfaces: {...surfaces, scope: surface});
+
+  MixerSetup withSaved(String scope, List<SavedSurface> list) =>
+      copyWith(saved: {...saved, scope: list});
+
+  /// Give [scope] a copy of what [sources] hold, best first. Lists are
+  /// joined. Nothing [scope] already has is replaced.
+  MixerSetup adopt(String scope, List<String> sources) {
+    var next = this;
+    if (!surfaces.containsKey(scope)) {
+      final found = sources.map((s) => surfaces[s]).nonNulls.firstOrNull;
+      if (found != null) next = next.withSurface(scope, found);
+    }
+    if (!saved.containsKey(scope)) {
+      final joined = <SavedSurface>[];
+      for (final item in sources.expand(savedFor)) {
+        if (joined.any((other) => other == item)) continue;
+        joined.add(
+          item.named(
+            _free(item.name, (name) => joined.any((o) => o.name == name)),
+          ),
+        );
+      }
+      if (joined.isNotEmpty) next = next.withSaved(scope, joined);
+    }
+    final adopted = [...next.pages];
+    if (!pages.any((page) => page.scope == scope)) {
+      final joined = <MixerLayer>[];
+      for (final source in sources) {
+        for (final page in pages.where((page) => page.scope == source)) {
+          final copy = page.copyWith(scope: scope);
+          if (joined.contains(copy)) continue;
+          if (page.builtIn) {
+            if (!joined.any((other) => _same(other, copy))) joined.add(copy);
+            continue;
+          }
+          joined.add(
+            copy.copyWith(
+              id: _free(copy.id, (id) => joined.any((o) => o.id == id)),
+            ),
+          );
+        }
+      }
+      adopted.addAll(joined);
+    }
+    for (final (index, page) in adopted.indexed) {
+      if (page.arrangements.containsKey(scope) ||
+          page.scope != null && page.scope != scope) {
+        continue;
+      }
+      final found = sources
+          .map((source) => page.arrangements[_endpoint(source)])
+          .nonNulls
+          .firstOrNull;
+      if (found == null) continue;
+      adopted[index] = page.copyWith(
+        arrangements: {...page.arrangements, scope: found},
+      );
+    }
+    return next.copyWith(pages: adopted);
+  }
+
+  static String _free(String name, bool Function(String) taken) {
+    var free = name;
+    for (var n = 2; taken(free); n++) {
+      free = '$name $n';
+    }
+    return free;
+  }
+
+  /// Arranged controls used to be filed under this list for an address.
+  static String _endpoint(String scope) {
+    final parts = scope.split(':');
+    if (parts.length < 3 || parts[2].startsWith('name=')) return scope;
+    return jsonEncode([parts[0], parts[1], parts.sublist(2).join(':')]);
+  }
+
+  static const key = 'openfader.layout.v2';
+
+  // Written by earlier versions. Read once and never changed.
+  static const layersKey = 'openfader.layers.v1';
+  static const stripKey = 'openfader.stripLayout.v1';
+  static const viewsKey = 'openfader.mixerViews';
+  static const surfaceKey = 'openfader.surface.v1';
+  static const savedKey = 'openfader.savedSurfaces.v1';
+
+  String encode() => jsonEncode({
+    'strips': stripsToJson(strips),
+    'pages': pages,
+    'surfaces': {
+      for (final entry in surfaces.entries) entry.key: entry.value.toJson(),
+    },
+    'saved': {
+      for (final entry in saved.entries)
+        entry.key: [for (final item in entry.value) item.toJson()],
+    },
+  });
+
+  static MixerSetup? decode(String? raw) {
+    try {
+      final data = jsonDecode(raw ?? 'null');
+      if (data is! Map) return null;
+      Iterable<MapEntry<String, Object?>> entries(Object? map) =>
+          map is Map ? map.cast<String, Object?>().entries : const [];
+      return MixerSetup(
+        strips: stripsFromJson(data['strips']),
+        pages: MixerLayer.decodeAll(data['pages']),
+        surfaces: {
+          for (final MapEntry(:key, :value) in entries(data['surfaces']))
+            if (value is Map) key: SurfaceLayout.fromJson(value),
+        },
+        saved: {
+          for (final MapEntry(:key, :value) in entries(data['saved']))
+            key: SavedSurface.decodeAll(value),
+        },
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// The saved document, or one built from what earlier versions saved.
+  static MixerSetup load(SharedPreferences prefs) {
+    final saved = decode(prefs.getString(key));
+    if (saved != null) return saved;
+    Object? json(String key) {
+      try {
+        return jsonDecode(prefs.getString(key) ?? 'null');
+      } catch (_) {
+        return null;
+      }
+    }
+
+    Map<String, Object?> scoped(String prefix) => {
+      for (final key in prefs.getKeys())
+        if (key.startsWith('$prefix.'))
+          key.substring(prefix.length + 1): json(key),
+    };
+
+    final strip = StripLayout.tryDecode(prefs.getString(stripKey));
+    return MixerSetup(
+      strips: {
+        if (strip != null)
+          for (final kind in StripKind.values) kind: strip,
+      },
+      pages: [
+        ...MixerLayer.decodeAll(json(layersKey)),
+        for (final MapEntry(key: scope, value: views) in scoped(
+          viewsKey,
+        ).entries)
+          if (views is List)
+            for (final view in views)
+              if (view is Map &&
+                  view['id'] is String &&
+                  view['name'] is String &&
+                  view['strips'] is List)
+                MixerLayer(
+                  id: view['id'] as String,
+                  name: view['name'] as String,
+                  scope: scope,
+                  channelKeys: (view['strips'] as List)
+                      .whereType<String>()
+                      .toSet()
+                      .toList(growable: false),
+                ),
+      ],
+      surfaces: {
+        for (final MapEntry(:key, :value) in scoped(surfaceKey).entries)
+          if (value is Map) key: SurfaceLayout.fromJson(value),
+      },
+      saved: {
+        for (final MapEntry(:key, :value) in scoped(savedKey).entries)
+          key: SavedSurface.decodeAll(value),
+      },
+    );
+  }
+}

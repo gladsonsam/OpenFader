@@ -1,14 +1,12 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals, mapEquals;
+
 import '../engine.dart' show EngineState, Strip;
 import 'musician_layout.dart';
+import 'strip_layout.dart';
+import 'surface_layout.dart';
 
-/// Custom mixer layers (P3): named channel sets with their own density.
-///
-/// The built-in [MixerLayer.all] layer follows bank paging exactly as before;
-/// user layers carry an explicit [channelKeys] order and their own
-/// [stripsPerPage]. The master strip is never part of a layer - it stays
-/// fixed on the mixer page regardless of the active layer.
 /// [unavailable] says why a saved channel cannot be used on this mixer.
 typedef LayerChannelOption = ({
   String key,
@@ -72,31 +70,41 @@ List<LayerChannelOption> layerChannels(EngineState engine) => [
       layerChannel(engine, strip),
 ];
 
+/// One page of the mixer: which channels it shows, in which order, and what
+/// is different about its strips. The master is not part of a page.
 class MixerLayer {
   static const int version = 1;
-
-  /// Reserved id of the built-in layer. Never persisted in the layers list.
-  static const String allLayerId = 'all';
 
   static const int minStripsPerPage = 4;
   static const int maxStripsPerPage = 12;
   static const int defaultStripsPerPage = 8;
 
-  /// Densities offered by the layer editor stepper.
-  static const List<int> stripsPerPageOptions = [4, 6, 8, 12];
-
   final String id;
   final String name;
   final List<String> channelKeys;
+
+  /// Strips that fit the window when the page has no [width].
   final int stripsPerPage;
-  // Optional free-text device tag (e.g. "X32", "DL32S") shown beside the
-  // layer. It labels the layer; it does not filter layers by mixer. Binding a
-  // layer to a desk model is future work, so the tag stays unstructured and a
-  // later migration can adopt it without a codec break.
+  // A note an earlier version could save. Kept, not shown.
   final String? deviceHint;
   // Arranged controls for each mixer. A shared copy is filed under the
   // driver and model only, so it never carries the name of a console.
   final Map<String, MusicianLayout> arrangements;
+
+  /// The mixer this page belongs to. Null shows it on every mixer.
+  final String? scope;
+
+  /// Changes to a page that comes with the mixer. [id] is the bank key.
+  final bool builtIn;
+
+  /// A built-in page that still shows the channels of its bank.
+  final bool followsBank;
+
+  /// Strip width in points on this page. 0 uses the width of the mixer.
+  final int width;
+
+  /// Strip layouts that are different on this page.
+  final Map<StripKind, StripLayout> strips;
 
   const MixerLayer({
     required this.id,
@@ -105,16 +113,23 @@ class MixerLayer {
     this.stripsPerPage = defaultStripsPerPage,
     this.deviceHint,
     this.arrangements = const {},
+    this.scope,
+    this.builtIn = false,
+    this.followsBank = false,
+    this.width = 0,
+    this.strips = const {},
   });
 
-  /// The built-in layer: follows bank paging as today.
-  factory MixerLayer.all() => const MixerLayer(
-        id: allLayerId,
-        name: 'All',
-        channelKeys: [],
-      );
-
-  bool get isAll => id == allLayerId;
+  /// A page that comes with the mixer, before anyone changes it.
+  const MixerLayer.bank(this.id, this.name, this.scope)
+      : builtIn = true,
+        followsBank = true,
+        channelKeys = const [],
+        stripsPerPage = defaultStripsPerPage,
+        deviceHint = null,
+        arrangements = const {},
+        width = 0,
+        strips = const {};
 
   /// Driver and model, without the part that names one mixer.
   static String? _modelOf(String? endpoint) {
@@ -148,26 +163,12 @@ class MixerLayer {
 
   /// A copy for another device. The controls arranged for [endpoint] win over
   /// those for another mixer of the same model.
-  MixerLayer shared(String? endpoint) => copyWith(arrangements: {
+  MixerLayer shared(String? endpoint) =>
+      copyWith(clearScope: true, arrangements: {
         for (final entry in arrangements.entries)
           _modelOf(entry.key) ?? entry.key: entry.value,
         ?_modelOf(endpoint): ?arrangementFor(endpoint),
       });
-
-  String summaryFor(String? endpoint) {
-    final count = arrangementFor(endpoint)?.tiles.length;
-    final channels = channelKeys.length;
-    final summary = count != null
-        ? '$count ${count == 1 ? 'control' : 'controls'}'
-        : '${channels == 1 ? '1 channel' : '$channels channels'} · '
-            '$effectiveStripsPerPage per page';
-    return deviceHint == null ? summary : '$summary · $deviceHint';
-  }
-
-  /// Effective density, clamped to the supported range so hand-edited or
-  /// older payloads can never break layout.
-  int get effectiveStripsPerPage =>
-      stripsPerPage.clamp(minStripsPerPage, maxStripsPerPage);
 
   static String newId() =>
       'layer_${DateTime.now().microsecondsSinceEpoch}';
@@ -176,21 +177,25 @@ class MixerLayer {
     String? id,
     String? name,
     List<String>? channelKeys,
-    int? stripsPerPage,
-    String? deviceHint,
     Map<String, MusicianLayout>? arrangements,
-    bool clearDeviceHint = false,
+    String? scope,
+    bool? followsBank,
+    int? width,
+    Map<StripKind, StripLayout>? strips,
+    bool clearScope = false,
   }) =>
       MixerLayer(
         id: id ?? this.id,
         name: name ?? this.name,
         channelKeys: channelKeys ?? this.channelKeys,
-        stripsPerPage: stripsPerPage ?? this.stripsPerPage,
-        arrangements: id != null && id != this.id
-            ? const {}
-            : arrangements ?? this.arrangements,
-        deviceHint:
-            clearDeviceHint ? null : (deviceHint ?? this.deviceHint),
+        stripsPerPage: stripsPerPage,
+        arrangements: arrangements ?? this.arrangements,
+        deviceHint: deviceHint,
+        scope: clearScope ? null : scope ?? this.scope,
+        builtIn: builtIn,
+        followsBank: followsBank ?? this.followsBank,
+        width: width ?? this.width,
+        strips: strips ?? this.strips,
       );
 
   Map<String, Object?> toJson() => {
@@ -201,6 +206,11 @@ class MixerLayer {
         'stripsPerPage': stripsPerPage,
         if (deviceHint != null) 'deviceHint': deviceHint,
         if (arrangements.isNotEmpty) 'arrangements': arrangements,
+        if (scope != null) 'scope': scope,
+        if (builtIn) 'builtIn': true,
+        if (followsBank) 'followsBank': true,
+        if (width != 0) 'width': width,
+        if (strips.isNotEmpty) 'strips': stripsToJson(strips),
       };
 
   factory MixerLayer.fromJson(Map<dynamic, dynamic> json) {
@@ -208,13 +218,13 @@ class MixerLayer {
       throw const FormatException('unsupported mixer layer version');
     }
     final id = json['id'];
-    if (id is! String || id.isEmpty || id == allLayerId) {
+    if (id is! String || id.isEmpty) {
       throw const FormatException('invalid mixer layer id');
     }
     final rawName = json['name'];
     final name = rawName is String && rawName.trim().isNotEmpty
         ? rawName.trim()
-        : 'Layer';
+        : 'Page';
     // Unknown channel keys are kept here and ignored at resolve time, so a
     // layer survives desk reconfigurations without losing its order.
     final seen = <String>{};
@@ -252,42 +262,50 @@ class MixerLayer {
       stripsPerPage: density,
       deviceHint: hint,
       arrangements: Map.unmodifiable(arrangements),
+      scope: json['scope'] is String ? json['scope'] as String : null,
+      builtIn: json['builtIn'] == true,
+      followsBank: json['followsBank'] == true,
+      width: SurfaceLayout.cleanWidth(json['width']),
+      strips: stripsFromJson(json['strips']),
     );
   }
 
   static String encodeList(List<MixerLayer> layers) => jsonEncode(layers);
 
-  /// Decodes a persisted layers list. Returns null when the payload is
-  /// missing or corrupt (caller falls back to defaults); skips individual
-  /// invalid entries so one bad layer never nukes the rest.
-  static List<MixerLayer>? tryDecodeList(String? raw) {
-    if (raw == null || raw.isEmpty) return null;
+  /// Reads shared text. Null means it is not a list of pages.
+  static List<MixerLayer>? tryDecodeList(String raw) {
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return null;
-      final layers = <MixerLayer>[];
-      final seenIds = <String>{};
-      for (final entry in decoded) {
-        if (entry is! Map) continue;
-        try {
-          final layer = MixerLayer.fromJson(entry);
-          if (seenIds.add(layer.id)) layers.add(layer);
-        } on FormatException {
-          continue;
-        }
-      }
-      return List.unmodifiable(layers);
+      return decoded is List ? decodeAll(decoded) : null;
     } catch (_) {
       return null;
     }
   }
 
+  /// Skips single entries that cannot be read, so one never loses the rest.
+  static List<MixerLayer> decodeAll(Object? data) {
+    final layers = <MixerLayer>[];
+    final seen = <Object>{};
+    if (data is! List) return layers;
+    for (final entry in data.whereType<Map>()) {
+      try {
+        final layer = MixerLayer.fromJson(entry);
+        if (seen.add((layer.id, layer.scope, layer.builtIn))) layers.add(layer);
+      } catch (_) {
+        continue;
+      }
+    }
+    return List.unmodifiable(layers);
+  }
+
   /// Whether a shared copy would add nothing to this layer.
   bool sameAs(MixerLayer shared) =>
       name == shared.name &&
-      _listEquals(channelKeys, shared.channelKeys) &&
+      listEquals(channelKeys, shared.channelKeys) &&
       stripsPerPage == shared.stripsPerPage &&
       deviceHint == shared.deviceHint &&
+      width == shared.width &&
+      mapEquals(strips, shared.strips) &&
       shared.arrangements.entries.every((entry) =>
           arrangements.entries.any((own) =>
               (own.key == entry.key || _modelOf(own.key) == entry.key) &&
@@ -298,15 +316,19 @@ class MixerLayer {
       other is MixerLayer &&
       id == other.id &&
       name == other.name &&
-      _listEquals(channelKeys, other.channelKeys) &&
+      scope == other.scope &&
+      builtIn == other.builtIn &&
+      followsBank == other.followsBank &&
+      width == other.width &&
+      mapEquals(strips, other.strips) &&
+      listEquals(channelKeys, other.channelKeys) &&
       stripsPerPage == other.stripsPerPage &&
       deviceHint == other.deviceHint &&
       jsonEncode(arrangements) == jsonEncode(other.arrangements);
 
   @override
   int get hashCode => Object.hash(
-      id, name, Object.hashAll(channelKeys), stripsPerPage, deviceHint,
-      jsonEncode(arrangements));
+      id, name, scope, width, stripsPerPage, Object.hashAll(channelKeys));
 }
 
 /// Built-in layer preset templates (P4).
@@ -436,33 +458,4 @@ class MixerLayerTemplate {
     band,
     stream,
   ];
-}
-
-/// Layers list plus the selected layer id, as read from prefs. An unknown
-/// [activeLayerId] falls back to the built-in All layer.
-class MixerLayersState {
-  final List<MixerLayer> layers;
-  final String activeLayerId;
-
-  const MixerLayersState({
-    required this.layers,
-    required this.activeLayerId,
-  });
-
-  MixerLayer get activeLayer {
-    for (final layer in layers) {
-      if (layer.id == activeLayerId) return layer;
-    }
-    return MixerLayer.all();
-  }
-
-  bool get isCustomLayerActive => !activeLayer.isAll;
-}
-
-bool _listEquals(List<String> a, List<String> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }

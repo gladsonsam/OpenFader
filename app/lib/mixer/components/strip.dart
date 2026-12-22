@@ -1,5 +1,4 @@
 import '../../widgets/inline_feedback.dart';
-import '../../settings/prefs.dart';
 import '../../widgets/channel_name_editor.dart';
 
 import 'dart:math' as math;
@@ -83,6 +82,10 @@ class MixerStrip extends StatefulWidget {
   final bool compact;
   final bool Function()? personalMixValid;
 
+  /// Covers the strip during an edit, given where its rows are. The strip
+  /// then takes no input.
+  final Widget Function(Map<StripElement, Rect> rows)? overlay;
+
   const MixerStrip({
     super.key,
     required this.channel,
@@ -90,6 +93,7 @@ class MixerStrip extends StatefulWidget {
     this.onControlFocus,
     this.compact = false,
     this.personalMixValid,
+    this.overlay,
     required this.onOpen,
     this.onOpenProcessing,
     this.onOpenAt,
@@ -137,8 +141,11 @@ class _MixerStripState extends State<MixerStrip> {
         phone: compact,
         height: box.maxHeight,
       );
-      final saved = PrefsService.instance.stripLayout;
       final personal = widget.personalMixValid != null;
+      final kind = controller.stripKind(channel);
+      final saved = personal
+          ? controller.setup.strip(kind)
+          : controller.stripLayout(kind);
       final layout = personal && !channel.master
           ? saved.copyWith(
               visible: {
@@ -574,6 +581,24 @@ class _MixerStripState extends State<MixerStrip> {
           ),
         ),
       );
+      final overlay = widget.overlay;
+      if (overlay != null) {
+        final locked = Stack(
+          children: [
+            Positioned.fill(
+              child: ExcludeFocus(
+                child: ExcludeSemantics(child: IgnorePointer(child: content)),
+              ),
+            ),
+            Positioned.fill(child: overlay(positions)),
+          ],
+        );
+        return contentHeight > box.maxHeight
+            ? SingleChildScrollView(
+                child: SizedBox(height: contentHeight, child: locked),
+              )
+            : locked;
+      }
       // Feedback scrolls after the strip instead of taking fader travel.
       return ValueListenableBuilder<String?>(
         valueListenable: _feedback,

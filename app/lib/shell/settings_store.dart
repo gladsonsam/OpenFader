@@ -14,9 +14,6 @@ import '../core/stored_lan.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
-import '../mixer/musician_layout.dart';
-import '../mixer/mixer_layers.dart';
-import '../state/app_store.dart' show MusicianSurface;
 import '../screens/settings.dart';
 import 'store_adapter.dart';
 
@@ -155,41 +152,6 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
 
   @override
   PrefsService get prefs => PrefsService.instance;
-
-  /// Live channel catalog for the custom-layers editor (master excluded).
-  @override
-  List<LayerChannelOption> get layerChannelOptions {
-    final visible = {
-      for (final s in app.engine.strips)
-        if (app.isMixerStripVisible(s) && app.accessTargetAllowed(s.key)) s.key,
-    };
-    return [
-      for (final option in layerChannels(app.engine))
-        if (visible.contains(option.key)) option,
-    ];
-  }
-
-  @override
-  MusicianCatalog? layoutCatalog(Iterable<String> keys) =>
-      isDisposed ? null : app.musicianCatalog(keys);
-
-  @override
-  String? get layerEndpoint => isDisposed ? null : app.musicianEndpoint;
-
-  @override
-  String get mixerScope => app.mixerScope;
-
-  @override
-  String get mixerSelectionKey =>
-      prefs.mixerSelection(app.mixerScope) ?? 'view:all';
-
-  @override
-  Future<void> activateMixerLayer(String id) async {
-    final key = id == 'all' ? 'view:all' : 'layer:$id';
-    await prefs.setMixerSelection(app.mixerScope, key);
-    if (id == 'all') app.setBank('view:all');
-    notifyListeners();
-  }
 
   final RecentMixers _recents = RecentMixers.instance;
 
