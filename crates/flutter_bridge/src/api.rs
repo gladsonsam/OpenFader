@@ -419,7 +419,8 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
             continue;
         }
         match &*frame.event {
-            openfader_engine::Event::OutputMeters { .. } => {
+            openfader_engine::Event::OutputMeters { .. }
+            | openfader_engine::Event::OutputLevels { .. } => {
                 client.pending_output_json = Some(frame.json.to_string());
             }
             openfader_engine::Event::AutomixGain { ch, .. } => {

@@ -45,6 +45,30 @@ impl Engine {
         self.notify.notify_one();
     }
 
+    /// Send each client the form of the output meters it asked for. Neither
+    /// is made when nobody wants it.
+    pub(super) fn broadcast_outputs(
+        &self,
+        levels: impl FnOnce() -> Event,
+        meters: impl FnOnce() -> Event,
+    ) {
+        let clients = self.clients.read().unwrap();
+        for (wanted, event) in [
+            (true, Box::new(levels) as Box<dyn FnOnce() -> Event>),
+            (false, Box::new(meters)),
+        ] {
+            if !clients.values().any(|e| e.output_levels == wanted) {
+                continue;
+            }
+            let shared = SharedEvent::new(event());
+            for entry in clients.values().filter(|e| e.output_levels == wanted) {
+                Self::push_to(entry, shared.clone());
+            }
+        }
+        drop(clients);
+        self.notify.notify_one();
+    }
+
     /// [`broadcast`] to everyone except one client (join roster updates).
     /// Notifies tick waiters like [`broadcast`](Engine::broadcast) does.
     /// Serialization is shared exactly like [`broadcast`].

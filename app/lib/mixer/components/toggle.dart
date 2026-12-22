@@ -288,7 +288,7 @@ class MixerToggle extends StatelessWidget {
                                 ? RubberKeySkin.filled(
                                     p, activeColor, activeForeground)
                                 : RubberKeySkin.off(p);
-                            return _mark(bounds.maxWidth, TextButton(
+                            return _mark(p, TextButton(
                               onPressed: onPressed,
                               onLongPress: onLock,
                               style: TextButton.styleFrom(
@@ -347,34 +347,39 @@ class MixerToggle extends StatelessWidget {
                                           leastSize: AppDesign.caption))));
                           })))))));
 
-  /// Marks lie over the corners, so the key and its word stay where they are.
-  Widget _mark(double width, Widget button) {
+  /// Marks sit on the upper corners, above the height of the word, so nothing
+  /// moves or is covered when one appears.
+  Widget _mark(ConsolePalette p, Widget button) {
     // On, but not to be changed from here.
     final locked = this.locked || on && onPressed == null;
     if (mutedBy == null && !locked) return button;
-    final color = on ? activeForeground : activeColor;
     // The key can be lower than the room it takes taps in.
     final above = math.max(0.0, (AppDesign.touchTarget - visualHeight) / 2);
-    final narrow = width < AppDesign.controlHeight;
+    const lock = AppDesign.spaceMd, dot = AppDesign.spaceSm;
     return Stack(children: [
-      button,
-      if (locked)
-        Positioned(
-            top: above + (narrow ? 2 : 3),
-            left: narrow ? 1 : 3,
-            child: IgnorePointer(
-                child: Icon(Icons.lock,
-                    size: narrow ? 10 : AppDesign.spaceMd,
-                    color: on ? color : null))),
-      if (mutedBy != null)
-        Positioned(
-            top: above + 4,
-            right: 4,
-            child: IgnorePointer(
-                child: DecoratedBox(
-                    decoration:
-                        BoxDecoration(color: color, shape: BoxShape.circle),
-                    child: const SizedBox.square(dimension: 7)))),
-    ]);
+        button,
+        if (locked)
+          Positioned(
+              top: math.max(0, above - lock / 2),
+              left: 0,
+              child: IgnorePointer(
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: p.text, shape: BoxShape.circle),
+                      child: SizedBox.square(
+                          dimension: lock,
+                          child: Icon(Icons.lock,
+                              size: dot, color: p.background))))),
+        if (mutedBy != null)
+          Positioned(
+              top: math.max(0, above - dot / 2),
+              right: 0,
+              child: IgnorePointer(
+                  child: DecoratedBox(
+                      decoration: BoxDecoration(
+                          color: on ? activeForeground : activeColor,
+                          shape: BoxShape.circle),
+                      child: const SizedBox.square(dimension: dot)))),
+      ]);
   }
 }

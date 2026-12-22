@@ -41,7 +41,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   final _fillWait = Stopwatch();
 
   /// A mixer that sends its faders slower than this opens without them.
-  static const _levelsLimit = Duration(seconds: 6);
+  static const levelsLimit = Duration(seconds: 6);
   bool _viewUnavailable = false;
   bool get viewUnavailable => _viewUnavailable;
   bool get waitingForView => _view != null || _viewUnavailable || _refilling;
@@ -104,18 +104,27 @@ class ShellConnectionStore extends ShellStoreAdapter
     notifyListeners();
   }
 
-  /// The connection was lost, and the mixer has not sent its faders and mutes
-  /// again. Until then there is nothing to show but the view from before.
+  /// The connection was lost or made anew, and the mixer has not sent its
+  /// faders and mutes again. Until then there is nothing to show but the view
+  /// from before.
   bool _refilling = false;
+
+  /// The engine session whose faders and mutes were read last.
+  int? _readSession;
   final _refillWait = Stopwatch();
 
   void _watchRefill() {
-    if (engine.driver == 'sim' ||
-        const {'offline', 'disconnected'}.contains(engine.linkState)) {
+    // A failed attempt says "disconnected" too, so that ends nothing.
+    if (engine.driver == 'sim') {
       _refilling = false;
-    } else if (engine.linkState == 'reconnecting') {
+      _readSession = null;
+    } else if (engine.linkState == 'reconnecting' ||
+        _readSession != null && _readSession != engine.session) {
       _refilling = true;
     }
+    final ready =
+        engine.connected && engine.loadProgress?.levelsReady == true;
+    if (ready) _readSession = engine.session;
     if (!_refilling || !engine.connected || engine.mixerSilent) {
       _refillWait
         ..stop()
@@ -123,9 +132,9 @@ class ShellConnectionStore extends ShellStoreAdapter
       return;
     }
     _refillWait.start();
-    if (engine.loadProgress?.levelsReady == true ||
-        _refillWait.elapsed > _levelsLimit) {
+    if (ready || _refillWait.elapsed > levelsLimit) {
       _refilling = false;
+      _readSession = engine.session;
       notifyListeners();
     }
   }
@@ -773,7 +782,7 @@ class ShellConnectionStore extends ShellStoreAdapter
             final at = engine.loadProgress;
             if (at == null ||
                 at.levelsReady ||
-                linked.elapsed > _levelsLimit) {
+                linked.elapsed > levelsLimit) {
               break;
             }
           }

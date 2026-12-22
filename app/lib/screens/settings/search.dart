@@ -63,6 +63,7 @@ const _settingsRows = <(SettingsSection, List<(String, String)>)>[
     SettingsSection.appearance,
     [
       ('Appearance', 'dark light theme mode night'),
+      ('High contrast', 'black white readable sunlight'),
       ('Accent color', 'theme colour'),
       ('Interface size', 'text zoom scale larger smaller'),
       ('Keep screen awake', 'sleep display'),

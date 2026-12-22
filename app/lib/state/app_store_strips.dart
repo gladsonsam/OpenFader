@@ -312,8 +312,18 @@ mixin _AppStoreStrips on _AppStoreContext {
     return engine.strips.where((strip) => strip.key == key).firstOrNull;
   }
 
+  /// The mixer has this name or color, but has not sent it yet.
+  bool identityPending(int ch, String field) =>
+      !mixerProviderPolicy(engine.driver).offlineValues &&
+      !engine.valueKnown(ch, field) &&
+      _stripParamApplies(ch, field);
+
+  /// Until a name is read, a strip carries one made from its number.
+  String _readName(Strip strip) =>
+      identityPending(strip.ch, 'name') ? '' : strip.name.trim();
+
   String _mixName(_MixSend route, Strip strip) {
-    final name = strip.name.trim();
+    final name = _readName(strip);
     return name.isEmpty ? route.label : name;
   }
 
@@ -1469,12 +1479,9 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   String _busDisplayName(int index) {
     final key = 'bus/${(index + 1).toString().padLeft(2, '0')}';
-    final name = engine.strips
-        .where((s) => s.key == key)
-        .firstOrNull
-        ?.name
-        .trim();
-    if (name != null && name.isNotEmpty) return name;
+    final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    final name = strip == null ? '' : _readName(strip);
+    if (name.isNotEmpty) return name;
     // Providers without bus strips expose the desk name on destination controls.
     for (final control in engine.destinationControls) {
       final reported = control.targetName?.trim();
@@ -1494,12 +1501,9 @@ mixin _AppStoreStrips on _AppStoreContext {
     if (family?['count'] == 1 && label is String && label.trim().isNotEmpty) {
       return label.trim();
     }
-    final name = engine.strips
-        .where((s) => s.key == target)
-        .firstOrNull
-        ?.name
-        .trim();
-    return name != null && name.isNotEmpty ? name : 'Main';
+    final strip = engine.strips.where((s) => s.key == target).firstOrNull;
+    final name = strip == null ? '' : _readName(strip);
+    return name.isNotEmpty ? name : 'Main';
   }
 
   @override
@@ -1566,13 +1570,15 @@ mixin _AppStoreStrips on _AppStoreContext {
       return '${engine.driver}:${engine.model}:';
     }
     _scopeIdentity = identity;
-    return _scope = prefs.mixerScope(
+    _scope = prefs.mixerScope(
       driver: engine.driver,
       model: engine.model,
       name: engine.consoleName,
       address: engine.linkIp,
       offline: mixerProviderPolicy(engine.driver).offlineValues,
     );
+    prefs.keepLastMixerScope(_scope);
+    return _scope;
   }
 
   /// False while a connection is new and has not said which mixer it is.

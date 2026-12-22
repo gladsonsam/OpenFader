@@ -183,6 +183,8 @@ impl Engine {
                 let mut automix_feed = ValueFeed::<1>::default();
                 let mut outputs_live = false;
                 let mut output_source_generation = 0;
+                let mut output_layout = output_levels::OutputLayout::default();
+                let mut output_clients = 0;
                 let mut parameter_labels_last = None;
                 let mut group_mutes_last = None;
                 let mut output_routes_last = None;
@@ -426,35 +428,37 @@ impl Engine {
                             frames: Vec::new(),
                         });
                         output_source_generation = snapshot.generation;
+                        let clients = engine.next_client.load(Ordering::Relaxed);
+                        let joined = std::mem::replace(&mut output_clients, clients) != clients;
                         outputs_live = !snapshot.frames.is_empty();
-                        engine.broadcast(Event::OutputMeters {
-                            epoch: spectrum_generation,
-                            source_generation: snapshot.generation,
-                            age_ms: snapshot.age_ms,
-                            frames: snapshot
-                                .frames
-                                .into_iter()
-                                .map(|m| {
-                                    // Seven decimals reach below the quietest meter step.
-                                    let levels: Vec<f64> = m
-                                        .levels
-                                        .iter()
-                                        .map(|v| (f64::from(*v) * 1e7).round() / 1e7)
-                                        .collect();
-                                    let mut row = json!({"target": m.target, "levels": levels});
-                                    if m.inferred {
-                                        row["inferred"] = json!(true);
-                                    }
-                                    if let Some(gr) = m.compressor_gr {
-                                        row["compressor_gr"] = json!({
-                                            "reduction_db": gr.reduction_db,
-                                            "inferred": gr.inferred,
-                                        });
-                                    }
-                                    row
-                                })
-                                .collect(),
-                        });
+                        let row = |m: &openfader_core::OutputMeterFrame| {
+                            // Seven decimals reach below the quietest meter step.
+                            let levels: Vec<f64> = m
+                                .levels
+                                .iter()
+                                .map(|v| (f64::from(*v) * 1e7).round() / 1e7)
+                                .collect();
+                            let mut row = json!({"target": m.target, "levels": levels});
+                            if m.inferred {
+                                row["inferred"] = json!(true);
+                            }
+                            if let Some(gr) = &m.compressor_gr {
+                                row["compressor_gr"] = json!({
+                                    "reduction_db": gr.reduction_db,
+                                    "inferred": gr.inferred,
+                                });
+                            }
+                            row
+                        };
+                        engine.broadcast_outputs(
+                            || output_layout.event(spectrum_generation, &snapshot, joined),
+                            || Event::OutputMeters {
+                                epoch: spectrum_generation,
+                                source_generation: snapshot.generation,
+                                age_ms: snapshot.age_ms,
+                                frames: snapshot.frames.iter().map(row).collect(),
+                            },
+                        );
                     }
                     let dynamics = if engine.reads_suspended.load(Ordering::Acquire) {
                         Vec::new()

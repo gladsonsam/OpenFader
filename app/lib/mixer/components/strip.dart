@@ -213,6 +213,11 @@ class _MixerStripState extends State<MixerStrip> {
           visible.contains(StripElement.mute) &&
           visible.contains(StripElement.solo);
       if (paired) heights[StripElement.solo] = 0;
+      // Halves of a narrow strip are too small to hit the right one. Mute
+      // takes the row, and Solo is in the channel.
+      final half = box.maxWidth / 2 + AppDesign.spaceXs / 2;
+      final muteOnly =
+          paired && half - 2 * AppDesign.spaceXs < AppDesign.space2xl;
       var minimumFaderHeight = math.max(
         200.0,
         added
@@ -290,7 +295,9 @@ class _MixerStripState extends State<MixerStrip> {
       if (widget.edit != null) {
         controller.edit.report(kind, {
           for (final row in layout.visibleOrder)
-            if (!visible.contains(row)) row,
+            if (!visible.contains(row) ||
+                muteOnly && row == StripElement.solo)
+              row,
           if (sends.length < chosenSends.length) StripElement.sends,
           if (layout.shows(StripElement.processing))
             for (final preview in layout.previews)
@@ -517,19 +524,18 @@ class _MixerStripState extends State<MixerStrip> {
         final row = Rect.fromLTWH(0, y, box.maxWidth, height);
         if (paired && element == StripElement.mute) {
           final alone =
+              muteOnly ||
               ch.channel == null &&
               !(ch.master && controller.store.showMasterSolo);
-          final half = row.width / 2;
           // Each half has an inset of its own; one gap between them is enough.
-          const lap = AppDesign.spaceXs / 2;
           positions[element] = alone
               ? row
-              : Rect.fromLTWH(0, y, half + lap, height);
+              : Rect.fromLTWH(0, y, half, height);
           if (!alone) {
             positions[StripElement.solo] = Rect.fromLTWH(
-              half - lap,
+              row.width - half,
               y,
-              half + lap,
+              half,
               height,
             );
           }

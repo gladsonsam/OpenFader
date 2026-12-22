@@ -92,16 +92,55 @@ class OutputMeterTelemetry {
   final Map<String, OutputMeterSample> samples = {};
   int? _generation;
 
+  /// The outputs that the levels of `output_levels` belong to, for one layout.
+  int? _layout;
+  List<Map<String, dynamic>> _outputs = const [];
+
   void reset() {
     samples.clear();
     _generation = null;
+    _layout = null;
+    _outputs = const [];
+  }
+
+  /// The rows of `output_levels` with their names. Null until those are known,
+  /// which takes a second at most.
+  List<Object?>? _named(Map<String, dynamic> event, int? epoch) {
+    if (epoch == null || event['epoch'] != epoch) return null;
+    final layout = event['layout'];
+    final targets = event['targets'];
+    final levels = event['levels'];
+    if (layout is! int || levels is! List) return null;
+    if (targets is List) {
+      _layout = layout;
+      _outputs = [
+        for (final target in targets)
+          target is Map<String, dynamic> ? target : {'target': target},
+      ];
+    }
+    if (layout != _layout || levels.length != _outputs.length) return null;
+    final reductions = {
+      for (final row in event['reduction_db'] as List? ?? const [])
+        if (row case [final int index, final List db]) index: db,
+    };
+    return [
+      for (final (i, row) in levels.indexed)
+        {
+          ..._outputs[i],
+          'levels': row,
+          if (_outputs[i]['compressor_gr'] case final Map gr)
+            'compressor_gr': {...gr, 'reduction_db': reductions[i]},
+        },
+    ];
   }
 
   void apply(Map<String, dynamic> event,
       {required int? epoch, required List<String> targets}) {
     final generation = event['source_generation'];
     final age = event['age_ms'];
-    final frames = event['frames'];
+    final frames = event['type'] == 'output_levels'
+        ? _named(event, epoch)
+        : event['frames'];
     if (epoch == null ||
         event['epoch'] != epoch ||
         generation is! int ||

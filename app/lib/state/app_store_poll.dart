@@ -277,6 +277,7 @@ mixin _AppStorePoll on _AppStoreContext {
           case 'gr':
           case 'taps':
           case 'output_meters':
+          case 'output_levels':
           case 'dynamics_meters':
           case 'automix_gain':
           case 'gr_batch':

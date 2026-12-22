@@ -43,37 +43,16 @@ class _DisplayPreferences extends StatelessWidget {
         first: first,
         title: 'Display',
         children: [
+          _LookRow(prefs),
           _PrefRow(
-            label: 'Appearance',
-            trailing: _Select(
-              label: 'Appearance',
-              value: prefs.appearance,
-              options: const [
-                ('dark', 'Dark'),
-                ('light', 'Light'),
-                ('system', 'System'),
-              ],
-              onChanged: (v) async {
-                await prefs.setAppearance(v);
-              },
+            label: 'High contrast',
+            trailing: _Toggle(
+              label: 'High contrast',
+              value: prefs.highContrast,
+              onChanged: prefs.setHighContrast,
             ),
           ),
-          _PrefRow(
-            label: 'Accent color',
-            trailing: _Select(
-              label: 'Accent color',
-              value: prefs.accent,
-              options: const [
-                ('lime', 'Lime'),
-                ('ocean', 'Ocean'),
-                ('violet', 'Violet'),
-                ('amber', 'Amber'),
-              ],
-              onChanged: (v) async {
-                await prefs.setAccent(v);
-              },
-            ),
-          ),
+          _AccentRow(prefs),
           _PrefRow(
             label: 'Interface size',
             desc: 'Button spacing',
