@@ -118,15 +118,16 @@ class ConsoleButton extends StatelessWidget {
         variant == ConsoleButtonVariant.destructive;
     final quiet = variant == ConsoleButtonVariant.quiet;
     final active = danger ? p.mute : accent ?? p.accent;
+    // A quiet button paints no fill, so its text color shows the selection.
     final filled =
-        selected ||
+        selected && !quiet ||
         variant == ConsoleButtonVariant.primary ||
         variant == ConsoleButtonVariant.destructive;
     final outlined = variant == ConsoleButtonVariant.danger && !filled;
     final textColor = filled
         ? (foreground ?? (danger ? p.onDanger : p.onAccent))
-        : quiet && accent != null
-        ? accent!
+        : quiet && (selected || accent != null)
+        ? active
         : p.text;
     final animationsOff = MediaQuery.disableAnimationsOf(context);
     final skin = filled
