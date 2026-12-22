@@ -772,7 +772,10 @@ impl MixerDriver for XAirDriver {
         DEFS
     }
     fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
-        presentations::PRESENTATIONS
+        self.model_facts()
+            .map_or(presentations::PRESENTATIONS, |model| {
+                presentations::for_inputs(model.inputs)
+            })
     }
 
     fn param_label_overrides(&self) -> Vec<(&'static str, String)> {

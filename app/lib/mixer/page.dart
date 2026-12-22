@@ -755,8 +755,7 @@ class _MixerPageState extends State<MixerPage> {
                                 layout: arrangement,
                               )
                             : !widget.personalMix &&
-                                pageChannels.isEmpty &&
-                                pinned.isEmpty &&
+                                controller.store.engine.strips.isEmpty &&
                                 !editing
                             ? emptyState()
                             : Row(
