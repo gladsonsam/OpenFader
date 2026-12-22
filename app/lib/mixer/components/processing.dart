@@ -68,6 +68,7 @@ class MixerProcessingCell extends StatelessWidget {
     return previews.length == 1 && previews.contains(StripPreview.eq)
         ? MixerEqPreview(
             channel: channel,
+            controller: controller,
             compact: true,
             phantom: phantom,
             phantomLabelSize: phantomLabelSize,
@@ -295,6 +296,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                 child: available(ChannelTab.eq)
                     ? MixerEqPreview(
                         channel: channel,
+                        controller: widget.controller,
                         compact: !widget.showGain,
                         phantom: widget.phantom,
                         phantomLabelSize: widget.phantomLabelSize,
@@ -317,6 +319,7 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
 /// channel processing without spending fader travel on gain/dynamics previews.
 class MixerEqPreview extends StatelessWidget {
   final MixerChannel channel;
+  final MixerController controller;
   final bool compact;
   final bool? phantom;
   final double phantomLabelSize;
@@ -324,11 +327,29 @@ class MixerEqPreview extends StatelessWidget {
   const MixerEqPreview({
     super.key,
     required this.channel,
+    required this.controller,
     required this.onOpen,
     this.compact = false,
     this.phantom,
     required this.phantomLabelSize,
   });
+
+  Widget _curve() {
+    final ch = channel.eqStrip;
+    Widget paint(BuildContext context) => CustomPaint(
+      painter: _EqPainter(
+        ConsolePalette.of(context),
+        ch == null ? null : controller.store.eqPreviewFor(ch),
+        ch == null ? null : controller.store.eqPreviewBandsFor(ch),
+      ),
+    );
+    return ch == null
+        ? Builder(builder: paint)
+        : ListenableBuilder(
+            listenable: controller.store.eqChangesOf(ch),
+            builder: (context, _) => paint(context),
+          );
+  }
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -340,13 +361,7 @@ class MixerEqPreview extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            CustomPaint(
-              painter: _EqPainter(
-                ConsolePalette.of(context),
-                channel.eqPreview,
-                channel.eqBands,
-              ),
-            ),
+            _curve(),
             if (compact && phantom != null)
               Positioned(
                 top: 3,

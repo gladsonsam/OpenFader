@@ -17,6 +17,7 @@ fn stalled_pair() -> (ClientEntry, ClientMailbox) {
         binary_meters: false,
         taps: false,
         meter_batches: false,
+        strip_params: false,
         caps_full: false,
     };
     (entry, ClientMailbox::new(rx, tx, rt, queued))

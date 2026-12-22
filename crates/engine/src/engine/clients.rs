@@ -20,6 +20,7 @@ impl Engine {
                 strips: Vec::new(),
                 main_fader: None,
                 by: None,
+                repeats_params: false,
             };
             return (state, None, None, Vec::new());
         }
@@ -127,6 +128,7 @@ impl Engine {
                         binary_meters: false,
                         taps: false,
                         meter_batches: false,
+                        strip_params: false,
                         caps_full: false,
                     },
                 );

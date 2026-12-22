@@ -185,9 +185,12 @@ class _PopoverLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     final area = _available(size);
-    final above = math.min(anchor.top, area.bottom) - AppDesign.spaceSm;
-    final top = above - childSize.height >= area.top
-        ? above - childSize.height
+    // The side with more room, as the entrance animates it. A control near the
+    // top opens downwards instead of over the toolbar.
+    final above = anchor.top - insets.top >=
+        size.height - insets.bottom - anchor.bottom;
+    final top = above
+        ? math.min(anchor.top, area.bottom) - AppDesign.spaceSm - childSize.height
         : math.max(anchor.bottom, area.top) + AppDesign.spaceSm;
     return Offset(anchor.left.clamp(area.left, area.right - childSize.width),
         top.clamp(area.top, area.bottom - childSize.height));

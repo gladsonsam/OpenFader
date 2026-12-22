@@ -372,6 +372,7 @@ class AppStore extends _AppStoreContext
       ..._panNotes.values,
       ..._soloNotes.values,
       ..._sendParamNotes.values,
+      ..._eqNotes.values,
       ..._mixerFaderNotes.values,
       _masterFaderNote,
       _masterMutedNote,
