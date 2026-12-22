@@ -561,10 +561,7 @@ class _InputTab extends StatelessWidget {
     );
     final compensate = compensation == null || compensationField == null
         ? null
-        : IconButton(
-            tooltip: 'Gain compensation',
-            icon: const Icon(Icons.balance_outlined, size: 21),
-            onPressed: () {
+        : ConsoleIconButton(label: 'Gain compensation', onPressed: () {
               if (input !=
                       (
                         store.connectionEpoch,
@@ -575,8 +572,7 @@ class _InputTab extends StatelessWidget {
                 return;
               }
               _reviewGain(context, compensation, store.displayName);
-            },
-          );
+            }, child: const Icon(Icons.balance_outlined, size: 21));
 
     final preampControls = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -955,15 +951,11 @@ class _InsertRowState extends State<_InsertRow> {
             enabled: enabled,
             toggled: verified ? active : null,
             onTap: change,
-            child: IconButton(
-                tooltip: label,
-                onPressed: change,
-                color: active ? palette.accent : palette.textSecondary,
-                icon: _pending
+            child: ConsoleIconButton(label: label, onPressed: change, child: IconTheme.merge(data: IconThemeData(color: active ? palette.accent : palette.textSecondary), child: _pending
                     ? const SizedBox.square(
                         dimension: 18,
                         child: CircularProgressIndicator(strokeWidth: 2))
-                    : Icon(verified ? Icons.power_settings_new : Icons.sync))),
+                    : Icon(verified ? Icons.power_settings_new : Icons.sync)))),
       ]),
       if (_error != null)
         Text(_error!, style: AppDesign.type(13, color: palette.meterAmber)),
