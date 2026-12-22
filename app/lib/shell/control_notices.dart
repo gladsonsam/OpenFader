@@ -87,7 +87,7 @@ class _ControlNoticesState extends State<ControlNotices> {
 
   ConsoleNotice _problem(String message) => noAnswer(message)
       ? const ConsoleNotice(
-          'The mixer is not answering. Your last change may be late.',
+          'The mixer is not answering. Check your last change.',
           icon: Icons.link_off,
           problem: true,
         )
