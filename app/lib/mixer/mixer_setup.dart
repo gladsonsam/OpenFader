@@ -162,6 +162,51 @@ class MixerSetup {
     return next.copyWith(pages: adopted);
   }
 
+  /// Stands for the mixer in a layout file.
+  static const _anyMixer = 'mixer';
+
+  /// Only what [scope] shows, without its name or address.
+  MixerSetup share(String scope) => _only(scope, _anyMixer);
+
+  /// This document with what [scope] shows replaced by a shared [layout].
+  /// Other mixers keep their pages.
+  MixerSetup withShared(MixerSetup layout, String scope) {
+    final own = layout._only(_anyMixer, scope);
+    return MixerSetup(
+      strips: own.strips,
+      pages: [
+        for (final page in pages)
+          if (page.scope != scope && !own.pages.any((o) => _same(o, page)))
+            page,
+        ...own.pages,
+      ],
+      surfaces: {...surfaces}
+        ..remove(scope)
+        ..addAll(own.surfaces),
+      saved: {...saved}
+        ..remove(scope)
+        ..addAll(own.saved),
+      looks: {...looks}
+        ..remove(scope)
+        ..addAll(own.looks),
+    );
+  }
+
+  MixerSetup _only(String from, String to) => MixerSetup(
+    strips: strips,
+    pages: [
+      for (final page in pages)
+        if (page.scope == null || page.scope == from)
+          page.copyWith(
+            scope: page.scope == null ? null : to,
+            arrangements: {to: ?page.arrangementFor(from)},
+          ),
+    ],
+    surfaces: {to: ?surfaces[from]},
+    saved: {to: ?saved[from]},
+    looks: {to: ?looks[from]},
+  );
+
   static String _free(String name, bool Function(String) taken) {
     var free = name;
     for (var n = 2; taken(free); n++) {
@@ -178,6 +223,9 @@ class MixerSetup {
   }
 
   static const key = 'openfader.layout.v2';
+
+  /// The layout from before the last edit, opened file or deletion.
+  static const previousKey = 'openfader.layout.previous';
 
   // Written by earlier versions. Read once and never changed.
   static const layersKey = 'openfader.layers.v1';

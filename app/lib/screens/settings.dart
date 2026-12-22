@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../core/layout_file_store.dart';
 import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
@@ -87,6 +88,8 @@ abstract class SettingsStore extends ChangeNotifier {
     DestinationControlVm control,
     double value,
   );
+
+  LayoutFileStore get layouts;
 
   Future<int> appStorageBytes();
 

@@ -14,6 +14,7 @@ import '../core/access_policy.dart';
 import '../core/audio_spectrum_peaks.dart';
 import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
+import '../mixer/layout_file.dart';
 import '../mixer/mixer_setup.dart';
 import 'channel_icons.dart';
 import 'mixer_scopes.dart';
@@ -236,6 +237,47 @@ class PrefsService extends ChangeNotifier {
   Future<void> saveSetup(MixerSetup setup) =>
       _set(MixerSetup.key, setup.encode());
 
+  bool get hasPreviousLayout =>
+      _prefs?.containsKey(MixerSetup.previousKey) ?? false;
+
+  /// Keeps the layout of all mixers as it is now, to go back to.
+  Future<void> keepPreviousLayout({bool colors = false}) => _set(
+    MixerSetup.previousKey,
+    utf8.decode(
+      LayoutFile(
+        setup,
+        appearance: colors ? appearance : null,
+        accent: colors ? accent : null,
+      ).encode(),
+    ),
+  );
+
+  LayoutFile layoutFile(String scope) =>
+      LayoutFile(setup.share(scope), appearance: appearance, accent: accent);
+
+  Future<void> openLayout(LayoutFile file, String scope) async {
+    final next = setup.withShared(file.setup, scope);
+    await keepPreviousLayout(colors: true);
+    await _useLayout(next, file);
+  }
+
+  /// Swaps, so doing it twice changes nothing.
+  Future<void> restorePreviousLayout() async {
+    final file = LayoutFile.parse(
+      utf8.encode(_prefs?.getString(MixerSetup.previousKey) ?? ''),
+    );
+    await keepPreviousLayout(colors: file.accent != null);
+    await _useLayout(file.setup, file);
+  }
+
+  Future<void> _useLayout(MixerSetup next, LayoutFile file) async {
+    await saveSetup(next);
+    if (_appearances.contains(file.appearance)) {
+      await setAppearance(file.appearance!);
+    }
+    if (_accents.contains(file.accent)) await setAccent(file.accent!);
+  }
+
   // --- selected layer/view (per mixer connection) --------------------------
   static const mixerSelectionPrefix = MixerScopes.selectionKey;
 
@@ -443,7 +485,9 @@ class PrefsService extends ChangeNotifier {
   }
 
   /// Delete every layer, view, saved layout and strip setting on this device.
+  /// The previous layout stays, to go back to.
   Future<void> deleteLayouts() async {
+    await keepPreviousLayout();
     final p = await _store();
     for (final key in p.getKeys().where((key) =>
         key == MixerSetup.key ||

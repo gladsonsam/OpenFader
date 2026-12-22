@@ -74,6 +74,7 @@ import 'last_view.dart';
 import 'last_view_screen.dart';
 import 'routing_store.dart';
 import 'scenes_store.dart';
+import 'layout_file_store.dart';
 import 'settings_store.dart';
 import 'button_targets.dart';
 import 'fx_store.dart';
@@ -274,6 +275,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       widget.store,
       buttonTargets: ShellButtonTargets(_fx, _scenes),
     );
+    _settings.layouts = ShellLayoutFileStore(_mixer);
     _debug = ShellDebugStore(widget.store);
     _consoleControls = ShellConsoleControlsStore(widget.store);
     _applyMeterTuning();
