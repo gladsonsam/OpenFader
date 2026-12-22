@@ -22,7 +22,6 @@ mod dyn_driver;
 mod prepared;
 mod registry;
 pub mod routing;
-mod selectors;
 mod send_destinations;
 mod sim;
 mod wing;
@@ -42,20 +41,8 @@ use std::{
 };
 
 use openfader_core::{
+    fx::parse_par_id,
     params::{ParamDef, ParamRegistry},
     MeterFrame, MixerDriver, MixerInfo, MixerSnapshot, ParamUpdate, ParamValue, StripFamily,
     StripId, StripKind,
 };
-
-/// Parse an xair numbered-param id (`par01`..`par64`, 1-based wire) into
-/// the 0-based trait index. Design ids (`mix`, `rate`, …) have no verified
-/// xair mapping and return `None`.
-pub(crate) fn parse_par_id(id: &str) -> Option<u8> {
-    let rest = id.strip_prefix("par")?;
-    let n: u8 = rest.parse().ok()?;
-    if (1..=64).contains(&n) {
-        Some(n - 1)
-    } else {
-        None
-    }
-}

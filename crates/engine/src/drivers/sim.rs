@@ -1,5 +1,6 @@
 //! Simulator projection into the shared engine contracts.
-use super::{selectors::*, *};
+use super::*;
+use openfader_core::soundcheck_selectors;
 
 impl_dyn_driver!(openfader_sim::SimDriver {
     // ---- Identity and connection ----
@@ -73,7 +74,7 @@ impl_dyn_driver!(openfader_sim::SimDriver {
     }
     fn selector_pair_valid(&self, left: u16) -> bool { left < 16 && left.is_multiple_of(2) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
-        Ok(Some(route_json(self.selector_read(strip.0)?)))
+        Ok(Some(soundcheck_selectors::route_json(self.selector_read(strip.0)?)))
     }
     async fn patch_target_guarded(&self, strip: StripId, target: &str, source: Option<(&str, u8)>, guard: Option<&serde_json::Value>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<RoutingPatch> {
         let guard = guard.ok_or_else(|| anyhow::anyhow!("missing route guard"))?;
@@ -249,7 +250,7 @@ impl_dyn_driver!(openfader_sim::SimDriver {
                 changes.push((format!("input/{channel}/usb"), analog));
                 changes.push((format!("input/{channel}/bank"), 1));
                 keys.extend(["analog", "usb", "bank"].map(|key| format!("input/{channel}/{key}")));
-                expected.insert(channel.to_string(), route_json([analog, usb, bank]));
+                expected.insert(channel.to_string(), soundcheck_selectors::route_json([analog, usb, bank]));
             }
         }
         let output_mapping = mask.iter().enumerate().map(|(lane, enabled)| enabled.then_some(lane)).collect();
@@ -258,25 +259,25 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         Ok(Some(profile))
     }
     async fn soundcheck_route_read(&self, key: &str, state: &serde_json::Value, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<i32> {
-        let (channel, index) = soundcheck_key(key, 32)?;
+        let (channel, index) = soundcheck_selectors::parse_key(key, 32)?;
         check(&[StripId(channel)])?;
         let route = self.selector_read(channel)?;
         check(&[StripId(channel)])?;
-        soundcheck_guard(state, channel, route)?;
+        soundcheck_selectors::guard(state, channel, route)?;
         Ok(route[index])
     }
     async fn soundcheck_route_write(&self, key: &str, state: &serde_json::Value, expected: i32, desired: i32, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<serde_json::Value> {
-        let (channel, index) = soundcheck_key(key, 32)?;
+        let (channel, index) = soundcheck_selectors::parse_key(key, 32)?;
         check(&[StripId(channel)])?;
         let route = self.selector_read(channel)?;
-        soundcheck_guard(state, channel, route)?;
+        soundcheck_selectors::guard(state, channel, route)?;
         anyhow::ensure!(route[index] == expected, "routing conflict");
         let mut next = route; next[index] = desired;
         self.selector_write(channel, route, next, check)?;
         check(&[StripId(channel)])?;
         anyhow::ensure!(self.selector_read(channel)? == next, "selector readback mismatch");
         check(&[StripId(channel)])?;
-        Ok(soundcheck_update(state, channel, next))
+        Ok(soundcheck_selectors::update(state, channel, next))
     }
 
     // ---- Meters and spectrum ----
