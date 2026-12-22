@@ -142,7 +142,7 @@ impl XAirDriver {
     /// The ordered observers invalidate a review even after a change and reversal.
     pub fn require_soundcheck_isolation(&self, state: &Value) -> Result<()> {
         ensure!(
-            self.supports_return_routing()
+            self.observes_returns()
                 && self.connected.load(Ordering::Acquire)
                 && state["generation"].as_u64()
                     == Some(self.connection_generation.load(Ordering::Acquire)),

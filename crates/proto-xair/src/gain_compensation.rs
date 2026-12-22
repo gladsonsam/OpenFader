@@ -112,6 +112,7 @@ impl XAirDriver {
             .then(|| Independent::reviewed(&self, strip, &before, generation, owners))
             .transpose()?;
         let path = Path::from_sample(
+            self.model_facts(),
             strip,
             &before,
             all_monitors,

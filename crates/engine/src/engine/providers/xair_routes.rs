@@ -7,15 +7,15 @@ pub(crate) fn outputs(
     use crate::drivers::routing::output_planes;
     use openfader_proto_xair::output_routing;
 
-    if !driver.known_model() {
+    let Some(model) = driver.model_facts() else {
         return Vec::new();
-    }
+    };
     let mut planes = output_planes(vec![openfader_core::routing::OutputPlane {
         key: "physical/stereo",
         label: "Main and phones",
         count: 2,
         clearable: false,
-        sources: output_routing::stereo_sources(),
+        sources: output_routing::stereo_sources(model),
     }]);
     for (destination, (id, label)) in planes[0].destinations.iter_mut().zip([
         ("physical/main", "Main output"),
@@ -25,7 +25,7 @@ pub(crate) fn outputs(
         destination.key = id.into();
         destination.label = label.into();
     }
-    planes.extend(output_planes(output_routing::planes()));
+    planes.extend(output_planes(output_routing::planes(model)));
     for dest in planes.iter_mut().flat_map(|p| &mut p.destinations) {
         for group in &mut dest.source_groups {
             // The guard uses the stable socket index. Only its presentation

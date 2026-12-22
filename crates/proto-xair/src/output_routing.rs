@@ -1,5 +1,8 @@
-//! XR18 physical output source and tap controls. OSC has no atomic compare-and-swap.
+//! Physical output source and tap controls. OSC has no atomic compare-and-swap.
+//! Every model answers the whole output tree, so the model table decides which
+//! outputs and sources are offered.
 use super::*;
+use crate::models::{ModelFacts, UsbPort};
 mod write;
 use openfader_core::destinations::{DestinationChoice, DestinationControl, DestinationValue};
 use openfader_core::routing::{OutputPlane, RouteState};
@@ -50,7 +53,50 @@ const MONO: [(&str, &str, u16, SourceGroups); 3] = [
     ),
 ];
 
-pub fn planes() -> Vec<OutputPlane> {
+/// Outputs of one plane that have a connector on this model.
+fn fitted(model: &ModelFacts, plane: &str, count: u16) -> u16 {
+    match plane {
+        "physical/aux" => model.aux_outputs.min(count),
+        "physical/p16" if !model.ultranet => 0,
+        "physical/usb" if model.usb != UsbPort::Interface => 0,
+        _ => count,
+    }
+}
+
+fn source_fitted(model: &ModelFacts, group: &str) -> bool {
+    !matches!(group, "USB" | "USBPair") || model.usb == UsbPort::Interface
+}
+
+fn fitted_sources(
+    model: &ModelFacts,
+    groups: SourceGroups,
+) -> Vec<(&'static str, &'static str, usize)> {
+    groups
+        .iter()
+        .copied()
+        .filter(|(group, ..)| source_fitted(model, group))
+        .collect()
+}
+
+pub fn planes(model: &ModelFacts) -> Vec<OutputPlane> {
+    MONO.into_iter()
+        .map(|(key, label, count, sources)| OutputPlane {
+            key,
+            label,
+            count: fitted(model, key, count),
+            clearable: false,
+            sources: fitted_sources(model, sources),
+        })
+        .filter(|plane| plane.count > 0)
+        .collect()
+}
+
+pub fn stereo_sources(model: &ModelFacts) -> Vec<(&'static str, &'static str, usize)> {
+    fitted_sources(model, STEREO)
+}
+
+/// Every output and source in the shared address tree, for stored files.
+pub(crate) fn family_planes() -> Vec<OutputPlane> {
     MONO.into_iter()
         .map(|(key, label, count, sources)| OutputPlane {
             key,
@@ -61,11 +107,32 @@ pub fn planes() -> Vec<OutputPlane> {
         })
         .collect()
 }
-pub fn stereo_sources() -> Vec<(&'static str, &'static str, usize)> {
+
+pub(crate) fn family_stereo_sources() -> Vec<(&'static str, &'static str, usize)> {
     STEREO.to_vec()
 }
 
+/// What this model lacks from a saved output row. `None` means it fits.
+pub fn missing_route(model: &ModelFacts, id: &str, group: &str) -> Option<String> {
+    let target = targets().iter().find(|t| t.id == id)?;
+    if !target.fits(model) {
+        return Some(target.label.clone());
+    }
+    (!source_fitted(model, group)).then(|| format!("{} USB source", target.label))
+}
+
+/// A complete capture names every tapped output of one known model.
+pub fn complete_roster<'a>(ids: impl Iterator<Item = &'a str>) -> bool {
+    let saved: std::collections::BTreeSet<_> = ids.collect();
+    crate::models::ALL.iter().any(|model| {
+        let tapped: std::collections::BTreeSet<_> = tapped(model).map(|t| t.id.as_str()).collect();
+        tapped == saved
+    })
+}
+
 struct Target {
+    plane: &'static str,
+    number: u16,
     id: String,
     label: String,
     src: String,
@@ -79,6 +146,8 @@ fn targets() -> &'static [Target] {
 fn build_targets() -> Vec<Target> {
     let mut all = vec![
         Target {
+            plane: "physical/stereo",
+            number: 1,
             id: "physical/main".into(),
             label: "Main output".into(),
             src: "/routing/main/01/src".into(),
@@ -86,6 +155,8 @@ fn build_targets() -> Vec<Target> {
             groups: STEREO,
         },
         Target {
+            plane: "physical/stereo",
+            number: 2,
             id: "physical/phones".into(),
             label: "Phones output".into(),
             src: "/routing/main/02/src".into(),
@@ -98,6 +169,8 @@ fn build_targets() -> Vec<Target> {
         for n in 1..=count {
             let root = format!("/routing/{wire}/{n:02}");
             all.push(Target {
+                plane,
+                number: n,
                 id: format!("{plane}/{n:02}"),
                 label: format!("{label} {n}"),
                 src: format!("{root}/src"),
@@ -108,12 +181,19 @@ fn build_targets() -> Vec<Target> {
     }
     all
 }
-/// Review the complete routable mono inventory. A direct input route
-/// can bypass a compensated monitor contribution at several tap points.
-pub(crate) fn direct_paths() -> impl Iterator<Item = &'static str> {
+fn tapped(model: &ModelFacts) -> impl Iterator<Item = &'static Target> + '_ {
     targets()
         .iter()
-        .filter(|t| t.tap.is_some())
+        .filter(|t| t.tap.is_some() && t.fits(model))
+}
+
+/// Review the complete routable mono inventory. A direct input route
+/// can bypass a compensated monitor contribution at several tap points.
+/// Without a known model, review every output.
+pub(crate) fn direct_paths(model: Option<&ModelFacts>) -> impl Iterator<Item = &'static str> + '_ {
+    targets()
+        .iter()
+        .filter(move |t| t.tap.is_some() && model.is_none_or(|m| t.fits(m)))
         .map(Target::root)
 }
 
@@ -180,6 +260,11 @@ impl Fields {
 }
 
 impl Target {
+    fn fits(&self, model: &ModelFacts) -> bool {
+        // The two stereo outputs exist on every model.
+        self.number <= fitted(model, self.plane, self.number)
+    }
+
     fn contains(&self, address: &str) -> bool {
         self.src == address || self.tap.as_deref() == Some(address) || self.root() == address
     }
@@ -330,7 +415,7 @@ impl XAirDriver {
         let _lane = self.output_route_write.lock().await;
         let generation = self.connection_generation.load(Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
-        let inventory: Vec<_> = targets().iter().filter(|t| t.tap.is_some()).collect();
+        let inventory: Vec<_> = self.model_facts().into_iter().flat_map(tapped).collect();
         let check = || -> anyhow::Result<()> {
             anyhow::ensure!(
                 self.connected.load(Ordering::Acquire)
@@ -429,9 +514,9 @@ impl XAirDriver {
     }
 
     pub(super) fn start_output_routing(&self, session: Arc<OscSession>, generation: u64) {
-        if !self.known_model() {
+        let Some(model) = self.model_facts() else {
             return;
-        }
+        };
         let cache = self.output_routes.clone();
         let refresh = Arc::new(tokio::sync::Notify::new());
         *cache.lock().unwrap() = Cache {
@@ -454,7 +539,10 @@ impl XAirDriver {
                         if !msg.addr.starts_with("/routing/") || at < *since.lock().unwrap() {
                             continue;
                         }
-                        let Some(target) = targets().iter().find(|t| t.contains(&msg.addr)) else {
+                        let Some(target) = targets()
+                            .iter()
+                            .find(|t| t.fits(model) && t.contains(&msg.addr))
+                        else {
                             continue;
                         };
                         let mut cache = writer_cache.lock().unwrap();
@@ -485,7 +573,7 @@ impl XAirDriver {
                         tokio::time::sleep(Duration::from_millis(delay)).await;
                     }
                     let mut missing = false;
-                    for t in targets() {
+                    for t in targets().iter().filter(|t| t.fits(model)) {
                         if active.load(Ordering::Acquire) != generation {
                             return;
                         }
@@ -546,8 +634,16 @@ impl XAirDriver {
         }
     }
 
-    pub fn output_route(&self, id: &str) -> anyhow::Result<RouteState> {
+    fn output_target(&self, id: &str) -> anyhow::Result<&'static Target> {
         let t = target(id)?;
+        if let Some(model) = self.model_facts() {
+            anyhow::ensure!(t.fits(model), "{} has no {}", model.name, t.label);
+        }
+        Ok(t)
+    }
+
+    pub fn output_route(&self, id: &str) -> anyhow::Result<RouteState> {
+        let t = self.output_target(id)?;
         let generation = self.connection_generation.load(Ordering::Acquire);
         anyhow::ensure!(
             self.known_model() && self.connected.load(Ordering::Acquire),
@@ -582,17 +678,18 @@ impl XAirDriver {
     }
     pub(super) fn routing_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
+        let Some(model) = self
+            .model_facts()
+            .filter(|_| self.connected.load(Ordering::Acquire))
+        else {
             return vec![];
-        }
+        };
         let cache = self.output_routes.lock().unwrap();
         if cache.generation != generation {
             return vec![];
         }
         let since = *self.receive_since.lock().unwrap();
-        targets()
-            .iter()
-            .filter(|t| t.tap.is_some())
+        tapped(model)
             .filter_map(|t| {
                 let cell = cache.cells.get(&t.id).filter(|c| {
                     c.available()
@@ -642,8 +739,11 @@ impl XAirDriver {
         expected: &RouteState,
         check: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<()> {
-        let t = target(id)?;
-        let value = encode(t.groups, source)
+        let t = self.output_target(id)?;
+        let value = source
+            .split_once(' ')
+            .filter(|(group, _)| self.model_facts().is_some_and(|m| source_fitted(m, group)))
+            .and_then(|_| encode(t.groups, source))
             .ok_or_else(|| anyhow::anyhow!("Output source is not advertised"))?;
         self.write_output(t, false, value, expected, check)
             .await
@@ -686,7 +786,7 @@ impl XAirDriver {
             source.is_none_or(|s| s == route.source),
             "Output source changed"
         );
-        let t = target(id)?;
+        let t = self.output_target(id)?;
         let revision = self
             .write_output(t, true, value as i32, &route, check)
             .await?;

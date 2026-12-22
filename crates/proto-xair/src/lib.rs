@@ -675,8 +675,18 @@ impl MixerDriver for XAirDriver {
 
     /// Loopback-tested param-plane set (see [`XAIR_CAPABILITIES`]).
     fn capabilities(&self) -> &'static [&'static str] {
-        if self.known_model() {
+        if self.supports_return_routing() {
             return XAIR_CAPABILITIES;
+        }
+        if self.known_model() {
+            static LOCAL_RETURNS: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
+            return LOCAL_RETURNS.get_or_init(|| {
+                XAIR_CAPABILITIES
+                    .iter()
+                    .copied()
+                    .filter(|id| *id != input::RETURN_TRIM_ID)
+                    .collect()
+            });
         }
         // Other profiles have no verified stereo return map or automix controls.
         static ALTERNATE: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
