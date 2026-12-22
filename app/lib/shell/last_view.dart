@@ -84,7 +84,7 @@ class LastViewRecorder {
     }
     if (type == 'link' && e['state'] != 'connected') return;
     if (_once.contains(type)) {
-      _frames[type] = e;
+      _frames[type] = type == 'link' ? (Map.of(e)..remove('silent')) : e;
     } else if (_numbered.contains(type)) {
       final number = e['bus'] ?? e['group'] ?? e['index'] ?? e['id'] ?? e['key'];
       _frames['$type $number'] = e;

@@ -52,6 +52,11 @@ pub trait DynDriver: Send + Sync {
     }
     /// Refuse every write of this session until the mixer is confirmed.
     fn hold_writes(&self, _hold: bool) {}
+    /// How long the mixer has left a request without any answer. Zero while
+    /// packets come in, or when the provider cannot tell.
+    fn silent_for(&self) -> std::time::Duration {
+        std::time::Duration::ZERO
+    }
     fn name(&self) -> &'static str;
     /// Unsolicited name invalidations, scoped to the driver's dialled address.
     fn mixer_name_changes(

@@ -52,6 +52,8 @@ pub struct Dl32sDriver {
     /// Session-tagged trailing input DSP refresh; never carries protocol writes.
     input_refresh: std::sync::Mutex<Option<input_processors::Refresh>>,
     addr: Mutex<Option<String>>,
+    /// Beside the session, whose lock is held while a request waits.
+    silence: std::sync::Mutex<Arc<openfader_transport::edit::Silence>>,
     update_tx: broadcast::Sender<ParamUpdate>,
     generation: Arc<AtomicU64>,
     meters: Arc<std::sync::Mutex<MeterState>>,
@@ -87,6 +89,7 @@ impl Dl32sDriver {
             output_write: Arc::new(Mutex::new(())),
             input_refresh: std::sync::Mutex::new(None),
             addr: Mutex::new(None),
+            silence: std::sync::Mutex::default(),
             update_tx,
             generation: Arc::new(AtomicU64::new(0)),
             meters: Arc::new(std::sync::Mutex::new(MeterState::default())),

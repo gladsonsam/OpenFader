@@ -466,6 +466,11 @@ impl MackieSession {
         fail_pending(&self.pending, reason);
     }
 
+    /// When this mixer leaves requests unanswered.
+    pub fn silence(&self) -> Arc<crate::edit::Silence> {
+        self.caches.silence.clone()
+    }
+
     /// Task-liveness probe: true while BOTH background tasks are still
     /// running. Reports only that the rx and keepalive tasks have not
     /// finished, no ACK, no RTT, no wire probe. Both tasks finish solely on
@@ -556,25 +561,32 @@ impl MackieSession {
                 p.remove(&seq);
             }
         };
-        let answer = tokio::time::timeout(timeout, rx);
-        let answer = async {
-            if writes && crate::edit::current().is_some() {
-                tokio::select! {
-                    biased;
-                    answer = answer => answer,
-                    () = self.caches.silence.lasted() => {
-                        // The system would deliver the edit whenever the
-                        // mixer returns. Only a cut connection drops it.
-                        crate::edit::unanswered();
-                        self.cut().await;
-                        Ok(Ok(Err(RequestFailed("The mixer did not answer.".into()))))
-                    }
-                }
-            } else {
-                answer.await
+        let answer = if writes && crate::edit::current().is_some() {
+            let silence = &self.caches.silence;
+            // Listen until the connection would be cut.
+            let timeout = timeout.max(crate::edit::CUT_LIMIT + Duration::from_millis(500));
+            let answer = tokio::time::timeout(timeout, rx);
+            let answer = tokio::select! {
+                biased;
+                answer = answer => Some(answer),
+                () = silence.lasted(crate::edit::CUT_LIMIT) => None,
+            };
+            let lost = match &answer {
+                Some(Ok(_)) => false,
+                _ => silence.reaches(crate::edit::CUT_LIMIT).await,
+            };
+            if lost {
+                // The system would deliver the edit whenever the mixer
+                // returns. Only a cut connection drops it.
+                crate::edit::unanswered();
+                self.cut().await;
+                anyhow::bail!("The mixer did not answer.");
             }
+            answer.ok_or_else(|| anyhow::anyhow!("The mixer did not answer."))?
+        } else {
+            tokio::time::timeout(timeout, rx).await
         };
-        match answer.await {
+        match answer {
             Ok(Ok(Ok(msg))) => Ok(msg),
             Ok(Ok(Err(e))) => {
                 forget();

@@ -646,6 +646,20 @@ impl Engine {
                 }
             });
         }
+        {
+            let weak: Weak<Self> = Arc::downgrade(self);
+            tokio::spawn(async move {
+                let mut tick = tokio::time::interval(Duration::from_millis(250));
+                tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop {
+                    tick.tick().await;
+                    let Some(engine) = weak.upgrade() else {
+                        break;
+                    };
+                    engine.watch_silence();
+                }
+            });
+        }
         // Type pushes invalidate immediately; refill missing FX values
         // separately from snapshots, yielding to control writes. No timer
         // reads happen unless a type actually changed.

@@ -286,6 +286,12 @@ impl XAirDriver {
         })
     }
 
+    /// How long this mixer has left a request without any answer.
+    pub fn silent_for(&self) -> std::time::Duration {
+        let session = self.health_session.lock().unwrap().1.upgrade();
+        session.map_or(std::time::Duration::ZERO, |session| session.silence().silent_for())
+    }
+
     pub fn hold_writes(&self, hold: bool) {
         if let Some(session) = self.health_session.lock().unwrap().1.upgrade() {
             session.hold_writes(hold);

@@ -487,14 +487,16 @@ async fn handle_socket(
     // Inbound: socket -> engine. Owns no handle: commands go through
     // `Engine::handle_json`; the binary/taps preferences are re-read from
     // the engine after every command (single source of truth).
+    let mut gone;
     let mut inbound = {
         let active = active.clone();
         let engine = Arc::clone(&engine);
         let outbox = Arc::clone(&outbox);
         let notify = Arc::clone(&notify);
         let id = id.clone();
+        let mut rx = monitor_interrupt::Inbox::new(ws_rx);
+        gone = rx.gone();
         tokio::spawn(async move {
-            let mut rx = monitor_interrupt::Inbox::new(ws_rx);
             while let Some(msg) = rx.next().await {
                 match msg {
                     Ok(Message::Text(text)) => {
@@ -566,7 +568,7 @@ async fn handle_socket(
         tokio::spawn(async move {
             let mut tx = ws_tx;
             // Runs until the socket fails or everything is drained.
-            let _ = async {
+            let sent = async {
                 loop {
                     while job_rx.try_recv().is_ok() {
                         let text = stats_json(&outbox.lock().await.snapshot());
@@ -605,6 +607,19 @@ async fn handle_socket(
                 }
             }
             .await;
+            if sent.is_err() {
+                use monitor_interrupt::Gone;
+                // After a normal close the commands that wait still run, and
+                // only for a client that is attached.
+                let known = gone.wait_for(|gone| *gone != Gone::Not);
+                let closed = tokio::time::timeout(Duration::from_secs(1), known)
+                    .await
+                    .is_ok_and(|gone| gone.is_ok_and(|gone| *gone == Gone::Closed));
+                if closed {
+                    // Ends with the inbox.
+                    let _ = gone.changed().await;
+                }
+            }
             engine.detach_client(&id).await;
         })
     };

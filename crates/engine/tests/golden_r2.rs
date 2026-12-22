@@ -59,6 +59,7 @@ fn examples() -> Vec<(String, Value)> {
                 ip: "192.168.1.120".to_string(),
                 fs: 48000,
                 latency_ms: 1.2,
+                silent: false,
             },
         ),
         (

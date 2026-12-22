@@ -1789,12 +1789,17 @@ pub enum Event {
     /// every link change and every ~2 s. `latency_ms` measures the health
     /// operation: a read-only round trip on hardware (a correlated device-name
     /// query for push-cache providers), and deterministic jitter on sim.
+    /// `silent` is only there, and true, while a connected mixer has not
+    /// answered for [`SILENT_AFTER`](crate::engine::SILENT_AFTER). The session
+    /// goes on: it ends with the next packet, or the link is lost.
     Link {
         state: String,
         name: String,
         ip: String,
         fs: u32,
         latency_ms: f32,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        silent: bool,
     },
     /// R2 desk identity: model, firmware, sample rate, console name.
     /// Sent on connect and as the `info` reply.
@@ -2463,7 +2468,6 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
 }
 
 impl Cmd {
-    /// The surface commands which predate epoch-bearing review requests.
     /// Moves of one control share a key. Each sets an absolute value, so the
     /// newest one replaces those that still wait.
     pub fn control_key(&self) -> Option<String> {
@@ -2520,6 +2524,7 @@ impl Cmd {
         (cmd, ch, field)
     }
 
+    /// The surface commands which predate epoch-bearing review requests.
     pub(crate) fn live_edit(&self) -> bool {
         matches!(
             self,

@@ -972,6 +972,10 @@ class EngineState {
   String? serverDiscoveryRequest;
   String? serverDiscoveryError;
   String linkState = '';
+
+  /// The connected mixer has not answered for about two seconds. The connection
+  /// goes on: this ends with the next answer, or the connection is lost.
+  bool mixerSilent = false;
   String linkName = '';
   String error = '';
 
@@ -1102,6 +1106,7 @@ class EngineState {
     fx = [];
     routing = [];
     linkState = '';
+    mixerSilent = false;
     linkName = '';
     linkIp = '';
     model = '';
@@ -1957,9 +1962,10 @@ class EngineState {
           // is lost, before an optional reconnect establishes its new epoch.
           session++;
         }
-        final before = (linkIp, linkState, linkName);
+        final before = (linkIp, linkState, linkName, mixerSilent);
         linkIp = e['ip'] as String? ?? '';
         linkState = (e['state'] as String?) ?? linkState;
+        mixerSilent = linkState == 'connected' && e['silent'] == true;
         if (linkState != 'connected') {
           loadProgress = null;
           _nativeSnapshots = null;
@@ -1967,7 +1973,7 @@ class EngineState {
         }
         linkName = (e['name'] as String?) ?? linkName;
         // The engine repeats this with a fresh round trip every two seconds.
-        return before != (linkIp, linkState, linkName);
+        return before != (linkIp, linkState, linkName, mixerSilent);
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;
