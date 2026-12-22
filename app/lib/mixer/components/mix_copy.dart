@@ -206,10 +206,7 @@ class _CopyState extends State<_CopyDialog> {
                             !copied &&
                             current &&
                             !applying)
-                          IconButton(
-                            icon: const Icon(Icons.arrow_back),
-                            tooltip: 'Choose destination',
-                            onPressed: busy
+                          ConsoleIconButton(label: 'Choose destination', onPressed: busy
                                 ? null
                                 : () => setState(() {
                                     destination = null;
@@ -218,8 +215,7 @@ class _CopyState extends State<_CopyDialog> {
                                     preview = null;
                                     roster = const [];
                                     message = null;
-                                  }),
-                          )
+                                  }), child: const Icon(Icons.arrow_back))
                         else
                           const SizedBox(width: 12),
                         Expanded(
@@ -276,11 +272,7 @@ class _CopyState extends State<_CopyDialog> {
                             ),
                           )
                         else
-                          IconButton(
-                            tooltip: 'Close',
-                            icon: const Icon(Icons.close),
-                            onPressed: () => Navigator.pop(context),
-                          ),
+                          ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
                       ],
                     ),
                   ),
@@ -318,16 +310,12 @@ class _CopyState extends State<_CopyDialog> {
                                     target != null &&
                                     current &&
                                     !busy)
-                                  IconButton(
-                                    tooltip: 'Review again',
-                                    icon: const Icon(Icons.refresh),
-                                    onPressed: () => _read(
+                                  ConsoleIconButton(label: 'Review again', onPressed: () => _read(
                                       target,
                                       strips: saved != null || selected.isEmpty
                                           ? null
                                           : selected,
-                                    ),
-                                  ),
+                                    ), child: const Icon(Icons.refresh)),
                               ],
                             ),
                             if (current && !copied)
@@ -755,16 +743,11 @@ class _ChangeState extends State<_Change> {
                     width: 30,
                     height: 38,
                     child: visible
-                        ? IconButton(
-                            padding: EdgeInsets.zero,
-                            tooltip: 'Strip details',
-                            onPressed: () => setState(() => details = !details),
-                            icon: Icon(
+                        ? ConsoleIconButton(label: 'Strip details', onPressed: () => setState(() => details = !details), child: Icon(
                               details ? Icons.expand_less : Icons.expand_more,
                               size: 17,
                               color: p.mutedText,
-                            ),
-                          )
+                            ))
                         : null,
                   ),
                 ],
