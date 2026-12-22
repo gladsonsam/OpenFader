@@ -117,6 +117,10 @@ abstract class ChannelStore extends ChangeNotifier
       );
 
   void resetAudioSpectrumPeaks() {}
+
+  /// One of [AudioSpectrumPeaks.holdSeconds]. Applies on this device only.
+  int get spectrumPeakHold => AudioSpectrumPeaks.untilReset;
+  Future<void> setSpectrumPeakHold(int seconds) async {}
   bool get canTargetSpectrum => false;
   void setChannelSpectrumActive(bool active, {Object? owner}) {}
   SpectrumSelection? get spectrumSelection => null;
@@ -153,6 +157,10 @@ abstract class ChannelStore extends ChangeNotifier
   /// Null means unknown or not a source-dependent provider.
   bool? get preampGainAvailable => null;
   bool? get preampPhantomAvailable => null;
+
+  /// Provider text for an unavailable gain or 48V on the current source.
+  String? get preampGainReason => null;
+  String? get preampPhantomReason => null;
   List<double>? get preampGainRange => null;
   bool get hasDelay => false;
   ChannelDelayVm? get delay => null;
@@ -187,6 +195,13 @@ abstract class ChannelStore extends ChangeNotifier
   List<DestinationControlVm> get inputInserts => const [];
   List<DestinationControlVm> get automixSettings => const [];
   ChannelEqVm get eq;
+
+  /// Fires when the frequency, gain or Q of a band moves. Everything else
+  /// about the EQ arrives with the store itself.
+  ValueListenable<int> get eqChanges;
+
+  /// Counts those moves for one band; 0 is the high-pass filter.
+  int eqBandRevision(int band);
   ChannelDynVm get gate;
   ChannelDynVm get comp;
   List<ChannelSendVm> get sends;
@@ -588,7 +603,7 @@ class _ChannelPageState extends State<ChannelPage> {
               builder: (context, bounds) {
                 final stripWidth = wide
                     ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
-                          MixerGeometry.railWidth(bounds.maxWidth)
+                          MixerGeometry.mixerRailWidth(bounds.maxWidth)
                     : bounds.maxWidth * 104 / 466;
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1098,7 +1113,11 @@ class _NavPreview extends StatelessWidget {
         );
       case ChannelTab.eq:
         return SizedBox.expand(
-          child: CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+          child: ListenableBuilder(
+            listenable: store.eqChanges,
+            builder: (context, _) =>
+                CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+          ),
         );
     }
   }

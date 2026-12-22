@@ -1,4 +1,4 @@
-//! XR18 contribution copies. Read individual leaves on the original session.
+//! Contribution copies. Read individual leaves on the original session.
 //! A bus pair shares a level write, but only its odd member has a pan leaf.
 //! A stereo return is a single strip, unlike two linked input strips.
 mod dispatch;
@@ -6,10 +6,14 @@ mod monitor_group;
 pub use monitor_group::TargetMixReview;
 mod presets;
 mod protection;
+mod reads;
 use openfader_core::mix_copy::Source as MixSource;
 use presets::Origin;
 mod taps;
+mod watch;
+use reads::*;
 pub(crate) use taps::TapAdmission;
+use watch::MixWatch;
 
 use super::*;
 use dispatch::MonitorDispatch;
@@ -34,336 +38,6 @@ pub(crate) const TAP_LABELS: [&str; 6] = [
     "Post fader",
     "Subgroup",
 ];
-
-fn strip_id(key: &str) -> anyhow::Result<StripId> {
-    let index = strip_index_for_key(&XAIR_TOPOLOGY, key)
-        .filter(|&i| strip_key_for_index(&XAIR_TOPOLOGY, i).as_deref() == Some(key))
-        .ok_or_else(|| anyhow::anyhow!("Unknown mix member {key}"))?;
-    Ok(StripId(u16::try_from(index)?))
-}
-
-fn bus_slot(key: &str) -> anyhow::Result<u8> {
-    let (_, root) = strip_root(strip_id(key)?.0)?;
-    let slot = root
-        .strip_prefix("/bus/")
-        .ok_or_else(|| anyhow::anyhow!("Expected a monitor bus"))?;
-    mix::aux_slot(slot.parse()?)
-}
-
-async fn read(session: &OscSession, address: String) -> anyhow::Result<OscType> {
-    let msg = session
-        .query_timeout(&address, Duration::from_millis(450))
-        .await?;
-    anyhow::ensure!(
-        msg.addr == address && msg.args.len() == 1,
-        "Invalid reply at {address}"
-    );
-    let [arg] = msg
-        .args
-        .try_into()
-        .map_err(|_| anyhow::anyhow!("Invalid reply at {address}"))?;
-    Ok(arg)
-}
-
-async fn unit(session: &OscSession, address: String) -> anyhow::Result<f32> {
-    match read(session, address.clone()).await? {
-        OscType::Float(v) if (0.0..=1.0).contains(&v) => Ok(v),
-        _ => anyhow::bail!("Invalid level or pan at {address}"),
-    }
-}
-
-async fn switch(session: &OscSession, address: String) -> anyhow::Result<bool> {
-    match read(session, address.clone()).await? {
-        OscType::Int(v @ 0..=1) => Ok(v == 1),
-        _ => anyhow::bail!("Invalid switch at {address}"),
-    }
-}
-
-async fn name(session: &OscSession, root: &str) -> anyhow::Result<String> {
-    match read(session, strip_config_name(root)).await? {
-        OscType::String(name) => Ok(name),
-        _ => anyhow::bail!("Invalid strip name at {root}"),
-    }
-}
-
-fn db(v: f32) -> anyhow::Result<Option<f32>> {
-    Ok((v != 0.0).then_some(mix::wire_to_send_db(v)?))
-}
-
-// Also watch previously checked rows while the remaining sends are copied.
-// Query replies are handled by the independent reads, not this receiver.
-struct MixWatch {
-    updates: std::sync::Mutex<broadcast::Receiver<OscMessage>>,
-    guarded: HashSet<String>,
-    bus_links: HashMap<usize, bool>,
-    target_source: Option<monitor_group::TargetSource>,
-    target_fx: Option<fx_routes::MonitorRoute>,
-    echoes: HashMap<String, f32>,
-    expected_ints: HashMap<String, i32>,
-    protection: Option<protection::MuteWatch>,
-}
-
-impl MixWatch {
-    fn new<'a>(
-        session: &OscSession,
-        source: Option<&'a Endpoint>,
-        destination: &'a Endpoint,
-        keys: impl Iterator<Item = &'a String>,
-        guard_fader_policy: bool,
-    ) -> anyhow::Result<Self> {
-        let updates = std::sync::Mutex::new(session.subscribe_updates());
-        let mut guarded = HashSet::new();
-        if guard_fader_policy {
-            guarded.insert("/config/linkcfg".to_owned());
-            guarded.insert("/config/linkcfg/fdrmute".to_owned());
-        }
-        let mut expected_ints = HashMap::new();
-        if destination.muted.is_some() {
-            for (index, key) in destination.members.iter().enumerate() {
-                let (_, root) = strip_root(strip_id(key)?.0)?;
-                // Telemetry renews the raw mute mask for every bus. Accept
-                // only an exact typed repeat of the reviewed membership.
-                let mask = destination.identity[index]["mute_mask"]
-                    .as_i64()
-                    .and_then(|v| i32::try_from(v).ok())
-                    .filter(|v| (0..=groups::GROUP_MASK).contains(v))
-                    .ok_or_else(|| anyhow::anyhow!("Destination membership unavailable"))?;
-                guarded.insert(format!("{root}/grp"));
-                guarded.insert(groups::grp_mute(&root));
-                expected_ints.insert(groups::grp_mute(&root), mask);
-            }
-        }
-        let mut bus_links = HashMap::new();
-        for mix in source.into_iter().chain([destination]) {
-            if mix.key != "main" {
-                let pair = usize::from((bus_slot(&mix.key)? - 1) / 2);
-                bus_links.insert(pair, mix.members.len() > 1);
-            }
-        }
-        let endpoints = source
-            .into_iter()
-            .flat_map(|endpoint| &endpoint.members)
-            .chain(&destination.members);
-        for key in endpoints.clone().chain(keys) {
-            let (_, root) = strip_root(strip_id(key)?.0)?;
-            for leaf in [
-                "config",
-                "config/name",
-                "config/insrc",
-                "config/rtnsrc",
-                "preamp",
-                "preamp/rtnsw",
-                "mix",
-                "mix/on",
-                "mix/fader",
-                "mix/lr",
-                "mix/pan",
-            ] {
-                guarded.insert(format!("{root}/{leaf}"));
-            }
-            for bus in endpoints.clone().filter(|b| b.as_str() != "main") {
-                let send = format!("{root}/mix/{:02}", bus_slot(bus)?);
-                for leaf in ["", "/level", "/tap", "/grpon", "/pan"] {
-                    guarded.insert(format!("{send}{leaf}"));
-                }
-            }
-        }
-        Ok(Self {
-            updates,
-            guarded,
-            bus_links,
-            target_source: None,
-            target_fx: None,
-            echoes: HashMap::new(),
-            expected_ints,
-            protection: None,
-        })
-    }
-
-    fn check(&self) -> anyhow::Result<()> {
-        self.drain(None)
-    }
-
-    // A held target can await the first update. Apply exactly the same
-    // conflict checks to it as to every other frame still in this receiver.
-    fn drain(&self, mut first: Option<OscMessage>) -> anyhow::Result<()> {
-        if let Some(fx) = &self.target_fx {
-            fx.check()?;
-        }
-        if let Some(protection) = &self.protection {
-            protection.check()?;
-        }
-        let mut updates = self.updates.lock().unwrap();
-        loop {
-            let msg = match first.take().map_or_else(|| updates.try_recv(), Ok) {
-                Ok(msg) => msg,
-                Err(broadcast::error::TryRecvError::Empty) => return Ok(()),
-                Err(_) => anyhow::bail!("Mix update stream interrupted"),
-            };
-            if self
-                .protection
-                .as_ref()
-                .is_some_and(|guard| guard.is_mute_echo(&msg))
-            {
-                continue;
-            }
-            if let (Some(expected), [OscType::Int(value)]) =
-                (self.expected_ints.get(&msg.addr), msg.args.as_slice())
-            {
-                if expected == value {
-                    continue;
-                }
-            }
-            if let (Some(expected), [OscType::Float(value)]) =
-                (self.echoes.get(&msg.addr), msg.args.as_slice())
-            {
-                if (expected - value).abs() < 1e-6 {
-                    continue;
-                }
-            }
-            // Keepalive renews every bus link and link policy with raw
-            // queries. Their replies also reach this stream. Only accept
-            // unchanged switches for the mixes covered by this capture.
-            if self.target_refresh(&msg) {
-                continue;
-            }
-            if let Some((pair, linked)) = assignments::parse_bus_link(&msg) {
-                if self.bus_links.get(&pair).is_none_or(|v| *v == linked) {
-                    continue;
-                }
-            }
-            if msg.addr == "/config/linkcfg/fdrmute"
-                && matches!(msg.args.as_slice(), [OscType::Int(1)])
-            {
-                continue;
-            }
-            anyhow::ensure!(
-                !self.guarded.contains(&msg.addr)
-                    && !msg.addr.starts_with("/config/chlink")
-                    && !msg.addr.starts_with("/config/buslink"),
-                "Another mixer edit interrupted the operation"
-            );
-        }
-    }
-}
-
-async fn bus_members(session: &OscSession, key: &str) -> anyhow::Result<Vec<String>> {
-    let slot = bus_slot(key)?;
-    let left = (slot - 1) / 2 * 2 + 1;
-    let address = format!("/config/buslink/{left}-{}", left + 1);
-    if switch(session, address).await? {
-        Ok(vec![
-            format!("bus/{left:02}"),
-            format!("bus/{:02}", left + 1),
-        ])
-    } else {
-        Ok(vec![key.to_owned()])
-    }
-}
-
-async fn endpoint(session: &OscSession, key: &str) -> anyhow::Result<Endpoint> {
-    read_endpoint(session, key, false).await
-}
-
-async fn copy_destination(session: &OscSession, key: &str) -> anyhow::Result<Endpoint> {
-    read_endpoint(session, key, true).await
-}
-
-async fn read_endpoint(session: &OscSession, key: &str, protect: bool) -> anyhow::Result<Endpoint> {
-    let members = if key == "main" {
-        vec![key.to_owned()]
-    } else {
-        bus_members(session, key).await?
-    };
-    let mut identity = Vec::new();
-    let mut muted = None;
-    for member in &members {
-        let (_, root) = strip_root(strip_id(member)?.0)?;
-        let (name, on, fader) = tokio::try_join!(
-            name(session, &root),
-            switch(session, strip_mix_on(&root)),
-            unit(session, strip_mix_fader(&root))
-        )?;
-        if protect {
-            anyhow::ensure!(
-                muted.is_none_or(|previous| previous == !on),
-                "Mute both linked buses before copying"
-            );
-            muted = Some(!on);
-            let (mask, hard) = protection::group_guard(session, &root).await?;
-            identity.push(json!({"name":name,"fader":fader,"mute_mask":mask,"hard":hard}));
-        } else {
-            identity.push(json!([name, on, fader]));
-        }
-    }
-    if protect && members.len() > 1 {
-        let linked = switch(session, "/config/linkcfg/fdrmute".into()).await?;
-        anyhow::ensure!(
-            linked || muted == Some(true),
-            "Mute both linked buses before copying"
-        );
-        identity.push(json!(linked));
-    }
-    Ok(Endpoint {
-        muted,
-        key: key.to_owned(),
-        stereo: key == "main" || members.len() == 2,
-        members,
-        identity: json!(identity),
-    })
-}
-
-async fn monitor(
-    session: &OscSession,
-    root: &str,
-    endpoint: &Endpoint,
-) -> anyhow::Result<(Contribution, u16)> {
-    let mut members = endpoint.members.iter();
-    let first = bus_slot(
-        members
-            .next()
-            .ok_or_else(|| anyhow::anyhow!("Missing monitor bus"))?,
-    )?;
-    let sample = |slot: u8| async move {
-        let (level, subgroup, tap) = tokio::try_join!(
-            unit(session, format!("{root}/mix/{slot:02}/level")),
-            switch(session, mix::send_grpon(root, slot)?),
-            read(session, mix::send_tap(root, slot)?)
-        )?;
-        let OscType::Int(tap @ mix::TAP_MIN..=mix::TAP_MAX) = tap else {
-            anyhow::bail!("Invalid tap on monitor {slot}");
-        };
-        anyhow::ensure!(
-            (level * SEND_INTERVALS - (level * SEND_INTERVALS).round()).abs() < 0.0001,
-            "Unknown send level step on monitor {slot}"
-        );
-        Ok::<_, anyhow::Error>((level, subgroup, tap))
-    };
-    let (level, group, tap) = sample(first).await?;
-    for member in members {
-        anyhow::ensure!(
-            sample(bus_slot(member)?).await? == (level, group, tap),
-            "Coupled monitor levels, taps or assignments disagree at {root}"
-        );
-    }
-    let pan = if endpoint.stereo {
-        Some(mix::wire_to_pan(
-            unit(session, mix::send_pan(root, first)?).await?,
-        )?)
-    } else {
-        None
-    };
-    Ok((
-        Contribution {
-            level_db: db(level)?,
-            normalized: level,
-            pan,
-            tap: Some(TAP_LABELS[tap as usize].to_owned()),
-            subgroup: Some(group),
-        },
-        u16::try_from(tap)?,
-    ))
-}
 
 // Firmware 1.20 couples send levels even with Fader/Mute linking off.
 // LR faders follow that policy. Never choose one side's gain
@@ -505,7 +179,11 @@ impl XAirDriver {
             StripKind::In => {
                 let (r, linked) =
                     tokio::try_join!(self.input_route(strip), self.read_stereo_link(strip))?;
-                (json!([r.analog, r.usb, r.bank]), linked, r.active_label())
+                (
+                    json!([r.analog, r.usb, r.bank]),
+                    linked,
+                    r.active_label(self.model_facts()),
+                )
             }
             StripKind::Ret => {
                 let r = self.return_route(strip).await?;

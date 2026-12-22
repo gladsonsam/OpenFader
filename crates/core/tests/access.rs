@@ -10,7 +10,7 @@ async fn driven() -> SimDriver {
 }
 
 fn musician(d: &SimDriver) -> CheckedDriver<'_, SimDriver> {
-    CheckedDriver::new(d, Policy::musician([0, 1]))
+    CheckedDriver::new(d, Policy::musician([0, 1]).with_main_faders(true))
 }
 
 #[tokio::test]

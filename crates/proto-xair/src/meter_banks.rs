@@ -1,5 +1,9 @@
 //! Bank identity and wire shape are part of the meter measurement.
-use super::{addrs, models, LevelSample, OscMessage, OscType};
+use super::{
+    addrs,
+    models::{self, MeterLayout, ModelFacts, UsbPort},
+    LevelSample, OscMessage, OscType,
+};
 use openfader_core::MeterFrame;
 use openfader_transport::meters::{parse_meter_blob, parse_xair_meter_blob};
 use std::time::{Duration, Instant};
@@ -54,49 +58,57 @@ pub(super) fn primary(msg: &OscMessage) -> Option<MeterFrame> {
 
 // The advertised socket identities and live wire slices come from the same
 // ordered layout. Correlation covers meter lanes, not acoustic or host I/O.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Layout {
-    V120,
-}
-
-impl Layout {
-    pub(super) fn from_info(reply: &OscMessage) -> Option<Self> {
-        match reply.args.as_slice() {
-            [OscType::String(_), OscType::String(_), OscType::String(model), OscType::String(firmware)]
-                if reply.addr == addrs::INFO
-                    && models::facts(model).is_some()
-                    && models::meter_layout_v120(firmware) =>
-            {
-                Some(Self::V120)
-            }
-            _ => None,
+pub(super) fn layout(reply: &OscMessage) -> Option<MeterLayout> {
+    match reply.args.as_slice() {
+        [OscType::String(_), OscType::String(_), OscType::String(model), OscType::String(firmware)]
+            if reply.addr == addrs::INFO && models::facts(model).is_some() =>
+        {
+            models::meter_layout(firmware)
         }
+        _ => None,
     }
 }
+
+const BOTH: &[MeterLayout] = &[MeterLayout::V120, MeterLayout::V126];
+const V126: &[MeterLayout] = &[MeterLayout::V126];
 
 struct Port {
     target: String,
     lanes: std::ops::Range<usize>,
-    mapping: Option<Layout>,
+    /// Firmware on which this lane was checked.
+    checked: &'static [MeterLayout],
+    /// The console has this connector.
+    present: Box<dyn Fn(&ModelFacts) -> bool + Send + Sync>,
 }
 
 fn mono(
     prefix: &'static str,
     lanes: std::ops::Range<usize>,
-    mapping: Option<Layout>,
+    checked: &'static [MeterLayout],
+    count: fn(&ModelFacts) -> usize,
 ) -> impl Iterator<Item = Port> {
     lanes.enumerate().map(move |(i, lane)| Port {
         target: format!("{prefix}/{:02}", i + 1),
         lanes: lane..lane + 1,
-        mapping,
+        checked,
+        present: Box::new(move |facts| i < count(facts)),
     })
 }
 
-fn stereo(target: &str, left: usize, mapping: Option<Layout>) -> Port {
+fn stereo(target: &str, left: usize) -> Port {
     Port {
         target: target.to_owned(),
         lanes: left..left + 2,
-        mapping,
+        checked: BOTH,
+        present: Box::new(|_| true),
+    }
+}
+
+fn usb_channels(facts: &ModelFacts) -> usize {
+    if facts.usb == UsbPort::Interface {
+        18
+    } else {
+        0
     }
 }
 
@@ -108,37 +120,73 @@ pub(super) struct PhysicalBank {
 pub(super) static INPUTS: std::sync::LazyLock<PhysicalBank> =
     std::sync::LazyLock::new(|| PhysicalBank {
         width: 36,
-        ports: mono("input/mic", 0..16, None)
-            .chain(mono("input/aux", 16..18, None))
+        ports: mono("input/mic", 0..16, V126, |m| m.mic_preamps.into())
+            // Inputs past the last preamp are line inputs with the same numbers.
+            .chain((0..16).map(|i| Port {
+                target: format!("input/line/{:02}", i + 1),
+                lanes: i..i + 1,
+                checked: V126,
+                present: Box::new(move |m| {
+                    (usize::from(m.mic_preamps)..usize::from(m.inputs)).contains(&i)
+                }),
+            }))
+            .chain(mono("input/aux", 16..18, V126, |m| {
+                if m.aux_input() {
+                    2
+                } else {
+                    0
+                }
+            }))
+            // The stick player uses the aux lanes on consoles without an aux input.
+            .chain(mono("input/usb", 16..18, V126, |m| {
+                if m.aux_input() {
+                    0
+                } else {
+                    2
+                }
+            }))
             // Each USB input was isolated individually on XR18 firmware 1.20.
-            .chain(mono("input/usb", 18..36, Some(Layout::V120)))
+            .chain(mono("input/usb", 18..36, BOTH, usb_channels))
             .collect(),
     });
 
 pub(super) static OUTPUTS: std::sync::LazyLock<PhysicalBank> = std::sync::LazyLock::new(|| {
     // Independent stereo side pilots and six coded passes over all 40
     // mono outputs, including the independently routed USB sends.
-    let observed = Some(Layout::V120);
     PhysicalBank {
         width: 44,
-        ports: mono("physical/aux", 0..6, observed)
-            .chain([stereo("physical/main", 6, observed)])
-            .chain(mono("physical/p16", 8..24, observed))
-            .chain(mono("physical/usb", 24..42, observed))
-            .chain([stereo("physical/phones", 42, observed)])
+        ports: mono("physical/aux", 0..6, BOTH, |m| m.aux_outputs.into())
+            .chain([stereo("physical/main", 6)])
+            .chain(mono("physical/p16", 8..24, BOTH, |m| {
+                if m.ultranet {
+                    16
+                } else {
+                    0
+                }
+            }))
+            .chain(mono("physical/usb", 24..42, BOTH, usb_channels))
+            .chain([stereo("physical/phones", 42)])
             .collect(),
     }
 });
 
 impl PhysicalBank {
-    pub(super) fn targets(&self) -> impl Iterator<Item = String> + '_ {
-        self.ports.iter().map(|p| p.target.clone())
+    fn ports<'a>(&'a self, facts: &'a ModelFacts) -> impl Iterator<Item = &'a Port> {
+        self.ports.iter().filter(|p| (p.present)(facts))
+    }
+
+    pub(super) fn targets<'a>(
+        &'a self,
+        facts: &'a ModelFacts,
+    ) -> impl Iterator<Item = String> + 'a {
+        self.ports(facts).map(|p| p.target.clone())
     }
 
     pub(super) fn append(
         &self,
+        facts: &ModelFacts,
         sample: &LevelSample,
-        layout: Option<Layout>,
+        layout: Option<MeterLayout>,
         since: Instant,
         snapshot: &mut openfader_core::OutputMeterSnapshot,
     ) {
@@ -150,10 +198,10 @@ impl PhysicalBank {
         snapshot.age_ms = snapshot.age_ms.max(age.as_millis() as u64);
         snapshot
             .frames
-            .extend(self.ports.iter().map(|p| openfader_core::OutputMeterFrame {
+            .extend(self.ports(facts).map(|p| openfader_core::OutputMeterFrame {
                 target: p.target.clone(),
                 levels: values[p.lanes.clone()].to_vec(),
-                inferred: layout.is_none() || p.mapping != layout,
+                inferred: !layout.is_some_and(|l| p.checked.contains(&l)),
                 compressor_gr: None,
             }));
     }
@@ -164,7 +212,7 @@ impl PhysicalBank {
 #[derive(Default)]
 pub(super) struct Banks {
     pub(super) generation: u64,
-    pub(super) layout: Option<Layout>,
+    pub(super) layout: Option<MeterLayout>,
     pub(super) input: LevelSample,
     pub(super) fx: LevelSample,
     pub(super) output: LevelSample,

@@ -16,10 +16,30 @@ impl Engine {
         if matches!(event, Event::Locks { .. }) {
             return self.publish_locks(None);
         }
+        let repeats = matches!(&event, Event::State { repeats_params: true, .. });
         let shared = SharedEvent::new(event);
         let clients = self.clients.read().unwrap();
-        for entry in clients.values() {
+        for entry in clients.values().filter(|e| !(repeats && e.strip_params)) {
             Self::push_to(entry, shared.clone());
+        }
+        drop(clients);
+        self.notify.notify_one();
+    }
+
+    /// Send one batch to the clients that asked for batches and the
+    /// per-channel `rows` to the others.
+    pub(super) fn broadcast_batch(&self, batch: Event, rows: impl Iterator<Item = Event>) {
+        let clients = self.clients.read().unwrap();
+        let batch = SharedEvent::new(batch);
+        for entry in clients.values().filter(|e| e.meter_batches) {
+            Self::push_to(entry, batch.clone());
+        }
+        if clients.values().any(|e| !e.meter_batches) {
+            for row in rows.map(SharedEvent::new) {
+                for entry in clients.values().filter(|e| !e.meter_batches) {
+                    Self::push_to(entry, row.clone());
+                }
+            }
         }
         drop(clients);
         self.notify.notify_one();
@@ -126,6 +146,7 @@ impl Engine {
         self.monitor_groups.lock().unwrap().revoke(id);
         self.gain_reviews.revoke(id);
         self.input_links.revoke(id);
+        self.setup_actions.revoke(id);
         self.feedback_eq.lock().unwrap().revoke(id, true);
         // Drop can run after the runtime is gone; asynchronous cleanup is best effort.
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {

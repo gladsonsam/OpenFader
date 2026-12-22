@@ -23,9 +23,9 @@ class Cmds {
   static String fxReset(String requestId, FxPresetTarget target) => jsonEncode({
     'cmd': 'fx_reset',
     'request_id': requestId,
-    'epoch': target.controls.first.epoch,
+    'epoch': target.epoch,
     'target': target.target,
-    'guard': target.controls.map((r) => r.descriptor).toList(),
+    'guard': target.guard,
   });
 
   static String fxPreset(
@@ -35,10 +35,10 @@ class Cmds {
   ) => jsonEncode({
     'cmd': 'fx_preset',
     'request_id': requestId,
-    'epoch': target.controls.first.epoch,
+    'epoch': target.epoch,
     'target': target.target,
     'values': values.toJson(),
-    'guard': target.controls.map((r) => r.descriptor).toList(),
+    'guard': target.guard,
   });
 
   static String consoleControls(String requestId, String path) => jsonEncode({
@@ -115,9 +115,13 @@ class Cmds {
   static String stats() => '{"cmd":"stats"}';
   static String diagnostics([int offset = 0]) =>
       jsonEncode({'cmd': 'diagnostics', 'offset': offset});
-  static String hello([bool binaryMeters = true, bool? taps]) => taps == null
-      ? '{"cmd":"hello","binary_meters":$binaryMeters}'
-      : '{"cmd":"hello","binary_meters":$binaryMeters,"taps":$taps}';
+  static String hello([bool binaryMeters = true, bool? taps]) => jsonEncode({
+    'cmd': 'hello',
+    'binary_meters': binaryMeters,
+    'meter_batches': true,
+    'strip_params': true,
+    'taps': ?taps,
+  });
   static String fader(
     int ch,
     double value, [
@@ -259,10 +263,10 @@ class Cmds {
 
   static String captureScene(String show, String name) =>
       '{"cmd":"capture_scene","show":${_q(show)},"name":${_q(name)}}';
-  static String recallScene(String show, String name, [double? fadeMs]) =>
+  static String recallScene(String show, String name, [int? fadeMs]) =>
       '{"cmd":"recall_scene","show":${_q(show)},"name":${_q(name)},"fade_ms":${fadeMs ?? 'null'}}';
 
-  static String sceneRecall(int n, [double? fadeMs]) =>
+  static String sceneRecall(int n, [int? fadeMs]) =>
       '{"cmd":"scene_recall","n":$n${fadeMs == null ? '' : ',"fade_ms":$fadeMs'}}';
 
   static String fxSetType(int slot, String type) =>

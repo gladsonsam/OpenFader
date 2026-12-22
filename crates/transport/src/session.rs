@@ -8,6 +8,7 @@ use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::UdpSocket;
@@ -22,6 +23,101 @@ const RECV_BUF: usize = 65535;
 /// Steady-state poller traffic keeps `DEFAULT_QUERY_TIMEOUT` (venue-wifi
 /// safety: a slow gig reply must not drop a poll read).
 pub const CONNECT_BURST_TIMEOUT: Duration = Duration::from_millis(300);
+
+/// Read retries over a lossy network. A read may repeat, a write never does.
+/// This long when the mixer sent something since the read started.
+const RETRY_LIMIT: Duration = Duration::from_millis(3000);
+/// This long when it was last heard that recently before the read. A mixer
+/// that has been silent for longer gets the caller's own timeout.
+const RETRY_RECENT: Duration = Duration::from_millis(1000);
+const RETRY_FIRST: Duration = Duration::from_millis(250);
+const RETRY_MIN: Duration = Duration::from_millis(40);
+const RETRY_MAX: Duration = Duration::from_millis(500);
+/// Repeats slow down to this pace, unless the round trip is longer.
+const RETRY_SLOWEST: Duration = Duration::from_millis(200);
+/// Time for a second reply to land before the address is read again.
+const RETRY_DRAIN: Duration = Duration::from_millis(60);
+/// No reply is slower than this.
+const RETRY_LATE: Duration = Duration::from_millis(2000);
+
+/// Reads in flight at once on a session that repeats them.
+const QUERY_WINDOW: usize = 16;
+
+struct ReadRetry {
+    enabled: AtomicBool,
+    window: tokio::sync::Semaphore,
+    /// Smoothed round trip in microseconds, 0 before the first reply.
+    round_trip: AtomicU64,
+    /// Microseconds since `started` when the last packet arrived.
+    heard: AtomicU64,
+    /// Addresses read more than once, and when their late replies are due.
+    draining: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Addresses read more than once, and how long an unasked packet may
+    /// still be the answer to one of those reads.
+    late: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+}
+
+/// Unconfirmed writes since `log_writes(true)`.
+#[derive(Default)]
+struct WriteLog {
+    sent: Vec<(String, Vec<OscType>)>,
+    /// When each address was last written, and what the mixer reported for
+    /// it afterwards without being asked. That is somebody else's change.
+    after: HashMap<String, (std::time::Instant, Option<Vec<OscType>>)>,
+}
+
+impl WriteLog {
+    fn reported(&mut self, at: std::time::Instant, msg: &OscMessage) {
+        if msg.args.is_empty() {
+            return;
+        }
+        if let Some((sent, value)) = self.after.get_mut(&msg.addr) {
+            if at > *sent {
+                *value = Some(msg.args.clone());
+            }
+        }
+    }
+}
+
+impl Default for ReadRetry {
+    fn default() -> Self {
+        Self {
+            enabled: AtomicBool::default(),
+            window: tokio::sync::Semaphore::new(QUERY_WINDOW),
+            round_trip: AtomicU64::default(),
+            heard: AtomicU64::default(),
+            draining: Default::default(),
+            late: Default::default(),
+        }
+    }
+}
+
+impl ReadRetry {
+    /// The reply after a repeat may answer either packet, so it can only
+    /// raise the estimate slowly.
+    fn observe(&self, sample: Duration, repeated: bool) {
+        let mut sample = sample.as_micros() as u64;
+        let old = self.round_trip.load(Ordering::Relaxed);
+        if repeated && old != 0 {
+            sample = sample.min(old * 2);
+        }
+        let next = if old == 0 { sample } else { (old * 7 + sample) / 8 };
+        self.round_trip.store(next.max(1), Ordering::Relaxed);
+    }
+
+    fn maybe_late(&self, addr: &str) -> bool {
+        let late = self.late.lock().unwrap();
+        late.get(addr)
+            .is_some_and(|until| *until > std::time::Instant::now())
+    }
+
+    fn interval(&self) -> Duration {
+        match self.round_trip.load(Ordering::Relaxed) {
+            0 => RETRY_FIRST,
+            us => Duration::from_micros(us * 3 / 2).clamp(RETRY_MIN, RETRY_MAX),
+        }
+    }
+}
 
 /// One lock per queried address. Same-address queries take turns, because the
 /// pending map holds one reply slot per address. Different addresses never wait
@@ -117,6 +213,18 @@ pub fn resolve_peer(addr: &str, default_port: u16) -> anyhow::Result<SocketAddr>
         .map_err(|e| anyhow::anyhow!("bad mixer address {addr:?}: {e}"))
 }
 
+/// A message without values is a query. These carry values but change nothing
+/// on the mixer.
+fn reads_only(addr: &str, args: &[OscType]) -> bool {
+    args.is_empty()
+        || addr == "/node"
+        || addr == "/subscribe"
+        || addr == "/batchsubscribe"
+        || addr == "/renew"
+        || addr == "/unsubscribe"
+        || addr.starts_with("/meters")
+}
+
 enum ReplyPredicate {
     Shape(fn(&OscMessage) -> bool),
     Matching(Box<dyn Fn(&OscMessage) -> bool + Send + Sync>),
@@ -160,6 +268,9 @@ struct UpdateSubscription {
 /// Shared UDP session. Cloneable via Arc internals through &self methods.
 pub struct OscSession {
     socket: Arc<UdpSocket>,
+    started: std::time::Instant,
+    retry: Arc<ReadRetry>,
+    written: Arc<std::sync::Mutex<Option<WriteLog>>>,
     pending: Arc<Mutex<HashMap<String, PendingQuery>>>,
     query_locks: QueryLocks,
     meter_tx: broadcast::Sender<MeterFrame>,
@@ -175,6 +286,7 @@ pub struct OscSession {
     latest_meter: Arc<std::sync::Mutex<Option<(std::time::Instant, MeterFrame)>>>,
     meter_decoder: Arc<std::sync::OnceLock<MeterDecoder>>,
     received_address_forwarding: Arc<std::sync::OnceLock<HashSet<String>>>,
+    hold_writes: AtomicBool,
     _recv: JoinHandle<()>,
     _keepalive: Option<JoinHandle<()>>,
 }
@@ -206,7 +318,13 @@ impl OscSession {
         let meter_decoder = Arc::new(std::sync::OnceLock::<MeterDecoder>::new());
         let received_address_forwarding = Arc::new(std::sync::OnceLock::<HashSet<String>>::new());
 
+        let started = std::time::Instant::now();
+        let retry = Arc::new(ReadRetry::default());
+        let written = Arc::new(std::sync::Mutex::new(None::<WriteLog>));
+
         let recv = {
+            let retry = retry.clone();
+            let written = written.clone();
             let socket = socket.clone();
             let pending = pending.clone();
             let meter_tx = meter_tx.clone();
@@ -235,6 +353,8 @@ impl OscSession {
                         Err(_) => continue,
                     };
                     let received = std::time::Instant::now();
+                    let at = (received - started).as_micros() as u64;
+                    retry.heard.store(at, Ordering::Relaxed);
                     for msg in osc::flatten(packet) {
                         // Drivers can claim opaque receive addresses before
                         // the shared level parser consumes their payloads.
@@ -298,6 +418,11 @@ impl OscSession {
                             // ingest these into live param caches); drops
                             // when nobody listens, lags slow readers.
                             drop(guard);
+                            if let Some(log) = written.lock().unwrap().as_mut() {
+                                if !retry.maybe_late(&msg.addr) {
+                                    log.reported(received, &msg);
+                                }
+                            }
                             if let Some(observe) = update_observer.get() {
                                 observe(&msg);
                             }
@@ -322,6 +447,9 @@ impl OscSession {
 
         Self {
             socket,
+            started,
+            retry,
+            written,
             pending,
             query_locks: QueryLocks::default(),
             meter_tx,
@@ -332,9 +460,15 @@ impl OscSession {
             latest_meter,
             meter_decoder,
             received_address_forwarding,
+            hold_writes: AtomicBool::new(false),
             _recv: recv,
             _keepalive: keep,
         }
+    }
+
+    /// Repeat unanswered reads for as long as the mixer is still heard.
+    pub fn retry_reads(&self) {
+        self.retry.enabled.store(true, Ordering::Relaxed);
     }
 
     /// Forward these exact addresses to the ordered receive plane, bypassing
@@ -349,10 +483,87 @@ impl OscSession {
             .map_err(|_| anyhow::anyhow!("receive forwarding already configured"))
     }
 
+    /// Refuse values while it is not known which mixer answers at the peer
+    /// address. Queries and stream subscriptions still go out.
+    pub fn hold_writes(&self, hold: bool) {
+        self.hold_writes.store(hold, Ordering::Release);
+    }
+
+    fn check_hold(&self, reads: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            reads || !self.hold_writes.load(Ordering::Acquire),
+            "Mixer not confirmed after an interruption"
+        );
+        Ok(())
+    }
+
+    /// Start a new log of unconfirmed writes, or drop it.
+    pub fn log_writes(&self, on: bool) {
+        *self.written.lock().unwrap() = on.then(WriteLog::default);
+    }
+
+    pub fn logging_writes(&self) -> bool {
+        self.written.lock().unwrap().is_some()
+    }
+
+    /// The last logged write to each address, in the order they were sent.
+    pub fn logged_writes(&self) -> Vec<(String, Vec<OscType>)> {
+        let log = self.written.lock().unwrap();
+        let mut seen = HashSet::new();
+        let mut last: Vec<_> = log
+            .iter()
+            .flat_map(|log| &log.sent)
+            .rev()
+            .filter(|(addr, _)| seen.insert(addr.as_str()))
+            .cloned()
+            .collect();
+        last.reverse();
+        last
+    }
+
+    /// Read several addresses at the same time. Replies keep the order asked.
+    pub async fn query_all<S: AsRef<str>>(
+        &self,
+        addrs: &[S],
+        timeout: Duration,
+    ) -> anyhow::Result<Vec<(std::time::Instant, OscMessage)>> {
+        use futures::stream::{StreamExt, TryStreamExt};
+        // Built first: a closure inside the stream breaks Send inference.
+        let reads: Vec<_> = addrs
+            .iter()
+            .map(|addr| self.query_received_timeout(addr.as_ref(), timeout))
+            .collect();
+        futures::stream::iter(reads)
+            .buffered(QUERY_WINDOW)
+            .try_collect()
+            .await
+    }
+
     pub async fn send(&self, addr: &str, args: Vec<OscType>) -> anyhow::Result<()> {
+        self.check_hold(reads_only(addr, &args))?;
+        self.log_write(addr, &args);
         let bytes = osc::encode_message(addr, args)?;
         self.socket.send(&bytes).await?;
         Ok(())
+    }
+
+    fn log_write(&self, addr: &str, args: &[OscType]) {
+        if args.is_empty() {
+            return;
+        }
+        if let Some(log) = self.written.lock().unwrap().as_mut() {
+            log.sent.push((addr.to_string(), args.to_vec()));
+            log.after
+                .insert(addr.to_string(), (std::time::Instant::now(), None));
+        }
+    }
+
+    /// What the mixer reported for a logged write after it was sent, without
+    /// being asked. It does not echo our own writes, so another client set
+    /// it. The packet can get lost: None is no proof that nobody did.
+    pub fn reported_since_write(&self, addr: &str) -> Option<Vec<OscType>> {
+        let log = self.written.lock().unwrap();
+        log.as_ref()?.after.get(addr)?.1.clone()
     }
 
     pub async fn send_checked(
@@ -361,12 +572,17 @@ impl OscSession {
         args: Vec<OscType>,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let bytes = osc::encode_message(addr, args)?;
+        let reads = reads_only(addr, &args);
+        let bytes = osc::encode_message(addr, args.clone())?;
         loop {
             self.socket.writable().await?;
             check()?;
+            self.check_hold(reads)?;
             match self.socket.try_send(&bytes) {
-                Ok(_) => return Ok(()),
+                Ok(_) => {
+                    self.log_write(addr, &args);
+                    return Ok(());
+                }
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
                 Err(e) => return Err(e.into()),
             }
@@ -459,8 +675,18 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
+        let read = args.is_empty() && self.retry.enabled.load(Ordering::Relaxed);
         let bytes = osc::encode_message(addr, args)?;
         let _guard = self.query_locks.lock(addr).await;
+        // A new read must not take the second reply to an older one.
+        let due = self.retry.draining.lock().unwrap().remove(addr);
+        if let Some(due) = due {
+            tokio::time::sleep_until(due.into()).await;
+        }
+        let _slot = match read {
+            true => Some(self.retry.window.acquire().await?),
+            false => None,
+        };
         let (tx, rx) = oneshot::channel();
         self.pending
             .lock()
@@ -470,12 +696,63 @@ impl OscSession {
             self.pending.lock().await.remove(addr);
             return Err(error.into());
         }
-        match tokio::time::timeout(timeout, rx).await {
+        let reply = if read {
+            self.await_read(addr, &bytes, timeout, rx).await
+        } else {
+            tokio::time::timeout(timeout, rx).await.ok()
+        };
+        match reply.ok_or(()) {
             Ok(Ok(msg)) => Ok(msg),
             Ok(Err(_)) => anyhow::bail!("{addr}: reply channel closed"),
             Err(_) => {
                 self.pending.lock().await.remove(addr);
                 anyhow::bail!("{addr}: timed out after {timeout:?}")
+            }
+        }
+    }
+
+    /// Wait for the reply to a read that was just sent, repeating the read.
+    async fn await_read(
+        &self,
+        addr: &str,
+        bytes: &[u8],
+        timeout: Duration,
+        mut rx: oneshot::Receiver<(std::time::Instant, OscMessage)>,
+    ) -> Option<Result<(std::time::Instant, OscMessage), oneshot::error::RecvError>> {
+        let sent = std::time::Instant::now();
+        let since = (sent - self.started).as_micros() as u64;
+        let mut interval = self.retry.interval();
+        let mut repeated = false;
+        loop {
+            let heard = self.retry.heard.load(Ordering::Relaxed);
+            let limit = if heard > since {
+                timeout.max(RETRY_LIMIT)
+            } else if heard + RETRY_RECENT.as_micros() as u64 > since {
+                timeout.max(RETRY_RECENT)
+            } else {
+                timeout
+            };
+            let left = limit.checked_sub(sent.elapsed()).filter(|d| !d.is_zero())?;
+            if let Ok(reply) = tokio::time::timeout(interval.min(left), &mut rx).await {
+                self.retry.observe(sent.elapsed(), repeated);
+                if repeated {
+                    let due = std::time::Instant::now() + RETRY_DRAIN.max(self.retry.interval());
+                    let mut draining = self.retry.draining.lock().unwrap();
+                    draining.retain(|_, at| at.elapsed().is_zero());
+                    draining.insert(addr.to_string(), due);
+                }
+                return Some(reply);
+            }
+            if sent.elapsed() < limit {
+                {
+                    let now = std::time::Instant::now();
+                    let mut late = self.retry.late.lock().unwrap();
+                    late.retain(|_, until| *until > now);
+                    late.insert(addr.to_string(), now + RETRY_LATE);
+                }
+                let _ = self.socket.send(bytes).await;
+                repeated = true;
+                interval = (interval * 5 / 4).min(RETRY_SLOWEST.max(interval));
             }
         }
     }

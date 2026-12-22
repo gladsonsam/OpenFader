@@ -16,23 +16,13 @@ impl XAirDriver {
             .await
     }
 
-    /// Live solo bank in ONE query (`/-stat/solosw` int args, 1 per
-    /// channel): index `i` set = channel `i + 1` soloed. Backs the engine
-    /// snapshot fan-out so a connect burst costs 1 query, not 16.
-    pub async fn solo_bank(&self) -> anyhow::Result<Vec<bool>> {
-        let n = addrs::INPUT_CHANNELS as usize;
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::SOLO_SW).await?;
-        (0..n).map(|i| solo_value(reply.args.get(i), i)).collect()
-    }
-
     /// One bank query containing only mapped strip identities.
     pub async fn solo_states(&self) -> anyhow::Result<Vec<(StripId, bool)>> {
         let generation = self
             .connection_generation
             .load(std::sync::atomic::Ordering::Acquire);
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::SOLO_SW).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::SOLO_SW).await?;
         anyhow::ensure!(
             self.connected.load(std::sync::atomic::Ordering::Acquire)
                 && self
@@ -57,8 +47,8 @@ impl XAirDriver {
     /// main LR untouched. These are globals, not strip params (out of
     /// strip caps, never polled).
     pub async fn get_solo_dim(&self) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(solo::SOLO_DIM).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(solo::SOLO_DIM).await?;
         osc::is_on(&reply)
     }
 
@@ -70,8 +60,8 @@ impl XAirDriver {
     /// Solo mute switch (`/config/solo/mute`). Same verification as
     /// [`Self::get_solo_dim`].
     pub async fn get_solo_mute(&self) -> anyhow::Result<bool> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(solo::SOLO_MUTE).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(solo::SOLO_MUTE).await?;
         osc::is_on(&reply)
     }
 
@@ -83,8 +73,8 @@ impl XAirDriver {
     /// Solo headphone level (`/config/solo/level`, wire float `0..1`).
     /// Same verification as [`Self::get_solo_dim`].
     pub async fn get_solo_level(&self) -> anyhow::Result<f32> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(solo::SOLO_LEVEL).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(solo::SOLO_LEVEL).await?;
         solo::wire_to_level(osc::fader_value(&reply)?)
     }
 
@@ -97,8 +87,8 @@ impl XAirDriver {
     /// Solo headphone source (`/config/solo/source`, int `0..=14`).
     /// Same verification as [`Self::get_solo_dim`].
     pub async fn get_solo_source(&self) -> anyhow::Result<u8> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(solo::SOLO_SOURCE).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(solo::SOLO_SOURCE).await?;
         solo::source_from_msg(&reply)
     }
 
@@ -176,8 +166,8 @@ impl XAirDriver {
 
     pub(super) async fn driver_get_solo(&self, strip: StripId) -> anyhow::Result<bool> {
         let idx = self.solo_index(strip)?;
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::SOLO_SW).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::SOLO_SW).await?;
         solo_value(reply.args.get(idx), idx)
     }
 

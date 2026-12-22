@@ -100,10 +100,8 @@ impl XAirDriver {
         // the stream id AS A STRING ARG to bare `/meters` — NOT an empty
         // query to `/meters/1` (desk is silent there, baseline T4).
         //
-        // INFERRED, not owner-rig verified: the subscription reportedly
-        // expires after ~10 s (xr-meters re-issues every 9 s) and needs the
-        // `/xremote` keepalive (every ~5 s, already running via `connect`)
-        // alongside. Rig-verified 2026-10-20: every `/meters/N` blob is a
+        // A subscription expires after 5 s on firmware 1.26 (see
+        // `addrs::METER_RENEW_INTERVAL`). Rig-verified 2026-10-20: every `/meters/N` blob is a
         // 4-byte LE i32 sample count + that many LE i16 dBFSx256 samples
         // (`/meters/1` = 84 B = 40 samples); transport's
         // `parse_xair_meter_blob` strips the count word and decodes
@@ -171,8 +169,7 @@ impl XAirDriver {
     }
 
     /// Spawn the meter renewal loop: re-send `/xremote` and all `/meters`
-    /// subscribes every `interval` so the desk (suspected ~10 s expiry,
-    /// INFERRED) keeps streaming. Fire-and-forget detached task over a
+    /// subscribes every `interval` so the desk keeps streaming. Fire-and-forget detached task over a
     /// cloned [`std::sync::Arc`] socket — no driver/session lock held, so
     /// renewals never block queries and tolerate resubscribes.
     pub(super) async fn spawn_meter_renewal(
@@ -320,7 +317,10 @@ impl XAirDriver {
                     let _ = sock.send(query).await;
                 }
                 mask_phase = (mask_phase + 1) % 3;
-                if links_renewed.elapsed() >= std::time::Duration::from_secs(2) {
+                // A recall relies on this evidence throughout. Refresh it on
+                // every tick then, so a few lost replies cannot expire it.
+                let period = std::time::Duration::from_secs(2);
+                if session.logging_writes() || links_renewed.elapsed() >= period {
                     links_renewed = std::time::Instant::now();
                     if known_model {
                         for query in &fx_queries {
@@ -394,7 +394,9 @@ impl XAirDriver {
                     .await
                     .as_ref()
                     .is_none_or(|(at, _)| at.elapsed() > std::time::Duration::from_millis(500));
-                if renewed.elapsed() < interval && !stale_levels && !stale_dyn {
+                // A timer tick can land just before the interval is over.
+                let due = renewed.elapsed() + std::time::Duration::from_millis(200) >= interval;
+                if !due && !stale_levels && !stale_dyn {
                     continue;
                 }
                 renewed = std::time::Instant::now();
@@ -516,7 +518,7 @@ impl XAirDriver {
             // Do not carry an earlier firmware's port proof across suspension.
             let mut banks = self.meter_banks.lock().unwrap();
             if banks.generation == generation {
-                banks.layout = info.as_ref().ok().and_then(meter_banks::Layout::from_info);
+                banks.layout = info.as_ref().ok().and_then(meter_banks::layout);
             }
             drop(banks);
             // A peer's rename may have been missed while suspended.
@@ -632,7 +634,10 @@ impl XAirDriver {
             age_ms: 0,
             frames: Vec::new(),
         };
-        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
+        let Some(facts) = self.model_facts() else {
+            return snapshot;
+        };
+        if !self.connected.load(Ordering::Acquire) {
             return snapshot;
         }
         if let Some((age, returns)) = self.fx_return_sample() {
@@ -675,13 +680,13 @@ impl XAirDriver {
                 snapshot.frames.push(openfader_core::OutputMeterFrame {
                     target,
                     levels: vec![level],
-                    inferred: true,
+                    inferred: banks.layout != Some(models::MeterLayout::V126),
                     compressor_gr: None,
                 });
             }
         }
-        meter_banks::OUTPUTS.append(&banks.output, banks.layout, since, &mut snapshot);
-        meter_banks::INPUTS.append(&banks.input, banks.layout, since, &mut snapshot);
+        meter_banks::OUTPUTS.append(facts, &banks.output, banks.layout, since, &mut snapshot);
+        meter_banks::INPUTS.append(facts, &banks.input, banks.layout, since, &mut snapshot);
         snapshot
     }
 

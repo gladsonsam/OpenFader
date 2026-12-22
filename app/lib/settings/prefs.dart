@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../core/access_policy.dart';
+import '../core/audio_spectrum_peaks.dart';
 import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
 import '../mixer/mixer_layers.dart';
@@ -171,6 +172,14 @@ class PrefsService extends ChangeNotifier {
 
   // --- meters ----------------------------------------------------------------
   int get meterRate => _prefs?.getInt('openfader.meterRate') ?? 30;
+  /// Seconds an analyzer peak stays, or [AudioSpectrumPeaks.untilReset].
+  int get spectrumPeakHold {
+    final stored = _prefs?.getInt('openfader.spectrumPeakHold');
+    return AudioSpectrumPeaks.holdSeconds.contains(stored)
+        ? stored!
+        : AudioSpectrumPeaks.untilReset;
+  }
+
   int get peakHold => _prefs?.getInt('openfader.peakHold') ?? 1;
   bool get holdClips => _prefs?.getBool('openfader.holdClips') ?? true;
   bool get largeTargets => _prefs?.getBool('openfader.largeTargets') ?? true;
@@ -421,6 +430,8 @@ class PrefsService extends ChangeNotifier {
   }
 
   Future<void> setMeterRate(int v) => _set('openfader.meterRate', v);
+  Future<void> setSpectrumPeakHold(int v) =>
+      _set('openfader.spectrumPeakHold', v);
   Future<void> setPeakHold(int v) => _set('openfader.peakHold', v);
   Future<void> setHoldClips(bool v) => _set('openfader.holdClips', v);
   Future<void> setLargeTargets(bool v) => _set('openfader.largeTargets', v);
@@ -460,6 +471,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.keepAwake',
       'openfader.meterRate',
       'openfader.peakHold',
+      'openfader.spectrumPeakHold',
       'openfader.holdClips',
       'openfader.largeTargets',
       'openfader.selectOnFaderTouch',

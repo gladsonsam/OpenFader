@@ -1,4 +1,4 @@
-//! Routed preamp ownership on XR18. Keep physical addresses separate from
+//! Routed preamp ownership. Keep physical addresses separate from
 //! the channels currently listening to them, including a USB-selected pair.
 use super::*;
 use crate::input_routing::InputRoute;
@@ -6,12 +6,17 @@ use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+pub(crate) type Heads =
+    std::sync::Arc<[std::sync::atomic::AtomicI32; addrs::INPUT_CHANNELS as usize]>;
+
 #[derive(Default)]
 pub(crate) struct Cache {
     sample: tokio::sync::Mutex<Option<(Instant, Bank)>>,
     pub(crate) changes: std::sync::Arc<std::sync::atomic::AtomicU64>,
     pub(crate) gain_revisions:
         std::sync::Arc<[std::sync::atomic::AtomicU64; addrs::INPUT_CHANNELS as usize]>,
+    /// Mic input each channel listens to right now, or -1.
+    pub(crate) heads: Heads,
     // A preset can patch several independent rows from a single review.
     // Revoke only the rows whose own selectors changed, even on reversal.
     pub(crate) routes:
@@ -19,6 +24,7 @@ pub(crate) struct Cache {
 }
 
 struct Bank {
+    started: Instant,
     model: Option<&'static ModelFacts>,
     generation: u64,
     revision: u64,
@@ -75,6 +81,7 @@ impl Independent {
             })
             .collect::<anyhow::Result<_>>()?;
         let scope = Bank {
+            started: Instant::now(),
             model: driver.model_facts(),
             generation,
             revision,
@@ -131,7 +138,8 @@ impl Bank {
         loop {
             let size = heads.len();
             for (i, [a, b]) in self.routes.as_chunks::<2>().0.iter().enumerate() {
-                if !self.links[i] || !(heads.contains(&a.analog) || heads.contains(&b.analog)) {
+                let uses = |r: &InputRoute| heads.contains(&gain_source(r.analog));
+                if !self.links[i] || !(uses(a) || uses(b)) {
                     continue;
                 }
                 if !mics.contains(&a.analog) || !mics.contains(&b.analog) {
@@ -155,7 +163,8 @@ impl Bank {
             .ok_or_else(|| anyhow::anyhow!("xair: invalid preamp channel"))?
             .active_source();
         let target = source.preamp(self.model)?;
-        let (heads, gain) = self.gain_component(source.index);
+        let (heads, gain) = self.gain_component(gain_source(source.index));
+        let uses = |route: &InputRoute| heads.contains(&gain_source(route.analog));
         let mut members = Vec::new();
         let mut consumers = Vec::new();
         let mut links = Vec::new();
@@ -164,10 +173,9 @@ impl Bank {
         for (i, route) in self.routes.iter().enumerate() {
             let ch = i as u16;
             let peer = self.routes[i ^ 1];
-            let linked = self.links[i / 2]
-                && (heads.contains(&route.analog) || heads.contains(&peer.analog));
+            let linked = self.links[i / 2] && (uses(route) || uses(&peer));
             linked_head |= linked;
-            let consumes = route.bank == 0 && heads.contains(&route.analog);
+            let consumes = route.bank == 0 && uses(route);
             if consumes {
                 consumers.push(ch);
             }
@@ -179,7 +187,7 @@ impl Bank {
             members.push(StripId(ch));
             routes.push((ch, *route));
             if linked {
-                links.push((ch, peer.active_label()));
+                links.push((ch, peer.active_label(self.model)));
             }
         }
         if !target.phantom {
@@ -190,8 +198,8 @@ impl Bank {
         let phantom = target.phantom && !linked_head;
         let partners: Vec<_> = heads
             .iter()
-            .filter(|&&h| h != source.index)
-            .map(|&h| input::source_label(0, h))
+            .filter(|&&h| h != gain_source(source.index))
+            .map(|&h| input::source_label(self.model, 0, h))
             .collect();
         // A quick gain edit must affect exactly this input. An active-only
         // consumer list misses the stereo Aux return and parked selectors.
@@ -207,10 +215,12 @@ impl Bank {
                 .enumerate()
                 .all(|(i, route)| i == usize::from(strip.0) || route.analog != source.index);
         let state = serde_json::json!({
-            "source": source.label(), "channel": strip.0, "generation": self.generation,
+            "source": source.label(self.model), "channel": strip.0, "generation": self.generation,
             "revision": self.revision,
             "gain_independent": gain_independent,
             "gain_available": gain, "gain_min": headamp::GAIN_MIN_DB, "gain_max": target.max_db,
+            "gain_reason": (!gain).then_some("Linked to an input without a preamp"),
+            "phantom_reason": (!target.phantom).then_some(NO_AUX_PHANTOM),
             "phantom_present": target.phantom, "phantom_available": phantom,
             "members": members.iter().map(|ch| ch.0).collect::<Vec<_>>(),
             "consumers": consumers,
@@ -310,18 +320,21 @@ impl Scope {
             // owner. Cross-check both stored selectors on every input.
             let (pairs, extra) = self.routes.as_chunks::<2>();
             anyhow::ensure!(extra.is_empty(), "xair: incomplete preamp bank");
-            for &[(a, left), (b, right)] in pairs {
-                tokio::try_join!(
-                    left.confirm_config(session, a),
-                    right.confirm_config(session, b)
-                )?;
-            }
+            futures::future::try_join_all(
+                pairs
+                    .iter()
+                    .flatten()
+                    .map(|&(strip, route)| route.confirm_config(session, strip)),
+            )
+            .await?;
         } else {
-            for &(strip, route) in &self.routes {
-                if self.members.contains(&StripId(strip)) {
-                    route.confirm_config(session, strip).await?;
-                }
-            }
+            futures::future::try_join_all(
+                self.routes
+                    .iter()
+                    .filter(|(strip, _)| self.members.contains(&StripId(*strip)))
+                    .map(|&(strip, route)| route.confirm_config(session, strip)),
+            )
+            .await?;
         }
         Ok(())
     }
@@ -360,21 +373,20 @@ impl XAirDriver {
     }
 
     async fn read_preamp_bank(&self) -> anyhow::Result<Bank> {
+        let started = Instant::now();
         let generation = self.connection_generation.load(Ordering::Acquire);
         let revision = self.preamp_scope.changes.load(Ordering::Acquire);
         let session = self.session().await?.as_ref().unwrap().clone();
-        let mut routes = Vec::with_capacity(16);
         let mut links = [false; 8];
-        for (i, linked) in links.iter_mut().enumerate() {
-            let left = 2 * i as u16;
-            let (a, b, pair) = tokio::try_join!(
-                InputRoute::for_preamp(&session, left + 1),
-                InputRoute::for_preamp(&session, left + 2),
-                self.read_stereo_link(StripId(left)),
-            )?;
-            routes.extend([a, b]);
-            *linked = pair;
-        }
+        let (routes, pairs) = tokio::try_join!(
+            futures::future::try_join_all(
+                (1..=addrs::INPUT_CHANNELS).map(|ch| InputRoute::for_preamp(&session, ch)),
+            ),
+            futures::future::try_join_all(
+                (0..links.len() as u16).map(|pair| self.read_stereo_link(StripId(pair * 2))),
+            ),
+        )?;
+        links.copy_from_slice(&pairs);
         let preamp_link = if links.contains(&true) {
             let msg = session.query("/config/linkcfg/preamp").await?;
             input::source_selector(&msg, 1)? == 1
@@ -388,6 +400,7 @@ impl XAirDriver {
             "xair: preamp routes changed while reading"
         );
         Ok(Bank {
+            started,
             model: self.model_facts(),
             generation,
             revision,
@@ -425,6 +438,19 @@ impl XAirDriver {
     }
 
     pub(super) async fn fresh_preamp_scope(&self, strip: StripId) -> anyhow::Result<Scope> {
-        self.read_preamp_bank().await?.scope(strip)
+        // Callers that asked before the last sweep began can share it.
+        let asked = Instant::now();
+        let mut cache = self.preamp_scope.sample.lock().await;
+        if let Some((_, bank)) = cache.as_ref().filter(|(_, bank)| {
+            bank.started >= asked
+                && bank.generation == self.connection_generation.load(Ordering::Acquire)
+                && bank.revision == self.preamp_scope.changes.load(Ordering::Acquire)
+        }) {
+            return bank.scope(strip);
+        }
+        let bank = self.read_preamp_bank().await?;
+        let scope = bank.scope(strip);
+        *cache = Some((Instant::now(), bank));
+        scope
     }
 }

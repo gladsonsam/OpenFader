@@ -2,7 +2,18 @@
 
 use super::*;
 mod inserts;
+mod mute_groups;
+mod output_taps;
+mod retry;
+mod settings;
 mod surface;
+use mute_groups::{selected_mute_members, validate_mute_group_snapshot};
+use output_taps::validate_scene_output_taps;
+pub(super) use settings::snapshot_control_allows;
+use settings::{
+    stored_monitor_from_controls, stored_rta_from_controls, validate_monitor_recall,
+    validate_rta_recall,
+};
 
 // The request enters before either routing or library serialization.
 // Revoking and regranting a role cannot resume an in-flight recall.
@@ -11,6 +22,13 @@ pub(super) struct SceneRecallAccess<'a> {
     pub(super) policy_revision: u64,
     pub(super) generation: u64,
     pub(super) driver: String,
+}
+
+/// Locks overridden and settings left out by a completed recall.
+#[derive(Default)]
+pub(super) struct Recalled {
+    pub(super) locks: Vec<u16>,
+    pub(super) skipped: Vec<String>,
 }
 
 /// Checked by the same guard that protects each stage of the scene plan,
@@ -437,6 +455,7 @@ impl Engine {
         };
         self.recall_authorized(scene, fade_ms, scope, &access, out)
             .await
+            .map(|done| done.locks)
     }
 
     /// Recall a full-plane scene: faders ride the shared fade
@@ -458,20 +477,22 @@ impl Engine {
         scope: Option<&RecallScope>,
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
-    ) -> anyhow::Result<Vec<u16>> {
+    ) -> anyhow::Result<Recalled> {
         self.recall_transaction(scene, fade_ms, scope, access, out, None)
             .await
     }
 
-    pub(super) async fn recall_transaction(
+    /// One attempt at the whole recall.
+    async fn recall_pass(
         &self,
         scene: &StoredScene,
         fade_ms: u64,
         scope: Option<&RecallScope>,
         access: &SceneRecallAccess<'_>,
         out: &mut Vec<Event>,
-        progress: Option<&RecallProgress<'_>>,
-    ) -> anyhow::Result<Vec<u16>> {
+        attempt: &retry::Attempt<'_>,
+    ) -> anyhow::Result<Recalled> {
+        let progress = attempt.progress;
         let writer = access.writer;
         let driver = access.driver.clone();
         let generation = access.generation;
@@ -483,6 +504,21 @@ impl Engine {
         check()?;
         let drv = self.drv(&driver);
         let topo = self.driver_topology(&driver);
+        let fitted = drv.fit_scene(scene, scope, &topo).await?;
+        check()?;
+        let (scene, skipped, fitted) = match &fitted {
+            Some(fit) => (&fit.scene, fit.skipped.clone(), true),
+            None => (scene, Vec::new(), false),
+        };
+        // A fitted scene may name fewer outputs than this model has. The
+        // others keep their routing.
+        let saved_outputs = |mut live: Vec<openfader_core::routing::OutputTapState>,
+                             saved: &[openfader_core::routing::OutputTapState]| {
+            if fitted {
+                live.retain(|row| saved.iter().any(|s| s.target == row.target));
+            }
+            live
+        };
         let native_processors = self
             .prepare_scene_native_processors(scene, scope, &driver, generation, writer, &topo)
             .await?;
@@ -532,6 +568,7 @@ impl Engine {
                 .await?
                 .ok_or_else(|| anyhow::anyhow!("snapshot output taps unavailable"))?;
             check()?;
+            let live = saved_outputs(live, &taps.values);
             validate_scene_output_taps(&taps.values, &live, &scene.routing, drv.as_ref())?;
         }
         let input_routes = drv.scene_input_routes(&scene.routing, &scene.strips, &topo)?;
@@ -723,6 +760,7 @@ impl Engine {
         // Pin the value and physical source before any write. Scoped recalls
         // without routing must retain the current selector, not the saved one.
         let mut route_contexts = BTreeMap::<_, BTreeMap<_, _>>::new();
+        let mut contexts = Vec::new();
         for (saved, strip) in &strips {
             for &id in drv.route_guarded_params() {
                 let Some(desired) = saved.params.get(id) else { continue };
@@ -733,29 +771,37 @@ impl Engine {
                     .filter(|_| scope.is_none_or(|sc| sc.allows_global("routing")))
                     .and_then(|routes| routes.get(strip))
                     .map_or(&[][..], Vec::as_slice);
-                check()?;
-                let context = drv
-                    .scene_route_param_context(StripId(*strip), id, changes, Some(desired))
-                    .await?;
-                check()?;
-                anyhow::ensure!(
-                    !context.is_empty() && route_contexts.entry(*strip).or_default().insert(id, context).is_none(),
-                    "Missing or duplicate source context"
-                );
+                let drv = &drv;
+                contexts.push(async move {
+                    let context = drv
+                        .scene_route_param_context(StripId(*strip), id, changes, Some(desired))
+                        .await?;
+                    Ok::<_, anyhow::Error>((*strip, id, context))
+                });
             }
         }
+        check()?;
+        for (strip, id, context) in futures::future::try_join_all(contexts).await? {
+            anyhow::ensure!(
+                !context.is_empty() && route_contexts.entry(strip).or_default().insert(id, context).is_none(),
+                "Missing or duplicate source context"
+            );
+        }
+        check()?;
         // Confirm route endpoint availability before any coupling mutation.
         // Re-read guards at each write because linking or external edits can
         // invalidate the current source context.
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
             if let Some(routes) = &input_routes {
-                for (strip, changes) in routes {
-                    check()?;
-                    let guard = drv
-                        .input_route_guard(StripId(*strip))
-                        .await?
+                check()?;
+                let guards = futures::future::try_join_all(
+                    routes.keys().map(|strip| drv.input_route_guard(StripId(*strip))),
+                )
+                .await?;
+                check()?;
+                for (changes, guard) in routes.values().zip(guards) {
+                    let guard = guard
                         .ok_or_else(|| anyhow::anyhow!("snapshot input route unavailable"))?;
-                    check()?;
                     for change in changes {
                         let field = change.target;
                         let max = change.max;
@@ -849,18 +895,19 @@ impl Engine {
             }
         }
         if drv.guarded_preamp_writes() {
+            let mut owners = Vec::new();
             for (scene_strip, strip) in &strips {
                 let has_preamp = ["gain", "phantom"].iter().any(|id| {
                     scene_strip.params.contains_key(*id)
                         && scope.is_none_or(|sc| sc.allows_param_for(drv.as_ref(), id))
                 });
                 if has_preamp {
-                    check()?;
-                    for member in drv.control_members(StripId(*strip), "gain").await? {
-                        affected_preamp.insert(member.0);
-                    }
+                    owners.push(drv.control_members(StripId(*strip), "gain"));
                 }
             }
+            check()?;
+            let owners = futures::future::try_join_all(owners).await?;
+            affected_preamp.extend(owners.iter().flatten().map(|member| member.0));
         }
         // Keep the shared ramp. Guarded surfaces close first, then defer
         // opening a source until all other settings have succeeded.
@@ -882,6 +929,7 @@ impl Engine {
                 .map(|index| index as u16)
                 .collect(),
             affected: &late_affected_preamp,
+            released: &attempt.released,
         };
         fade.prepare(&strips, want_fader, want_mute, scope, &topo)
             .await
@@ -982,6 +1030,12 @@ impl Engine {
                 "Snapshot recall incomplete: 1 setting(s) failed: {key} {field}: {error}; mixer may be partly changed"
             )
         };
+        let settled = if attempt.repeatable {
+            self.scene_params_in_place(drv.as_ref(), &strips, scope, &check)
+                .await?
+        } else {
+            Default::default()
+        };
         // Remaining params in safe order (names ride along unless the
         // scope excludes them).
         for (s, r) in &strips {
@@ -1004,7 +1058,7 @@ impl Engine {
                 }
                 // A scene captured on another provider (or before a field
                 // became derived/read-only) may still carry this identifier.
-                if drv.param_read_only(id) {
+                if drv.param_read_only(id) || drv.scene_param_inert(&s.params, id) {
                     continue;
                 }
                 if scope.is_some_and(|sc| !sc.allows_param_for(self.drv(&driver).as_ref(), id)) {
@@ -1046,13 +1100,15 @@ impl Engine {
                 let has_send_master = !send_members.is_empty() || stable_send;
                 let bus_param = strip_is_kind(&topo, StripKind::Bus, usize::from(*r));
                 affected_bus.extend(send_members.into_iter().map(|m| m.0));
-                let rr = if routed || (drv.guarded_preamp_writes()
+                let rr = if settled.contains(&(*r, id.clone())) {
+                    Ok(())
+                } else if routed || (drv.guarded_preamp_writes()
                     && matches!(id.as_str(), "gain" | "phantom")
                     && !expected.is_empty())
                     || (drv.guarded_send_writes() && has_send_master)
                     || (drv.guarded_bus_writes() && bus_param)
                 {
-                    drv.set_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
+                    drv.recall_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
                         check()?;
                         self.check_send_output_scope(&driver, &send_witness, writer)?;
                         for member in members.iter().chain(std::iter::once(&StripId(*r))) {
@@ -1184,6 +1240,7 @@ impl Engine {
                     anyhow::anyhow!("snapshot output taps unavailable after routing recall")
                 })?;
                 check()?;
+                let live = saved_outputs(live, &taps.values);
                 validate_scene_output_taps(&taps.values, &live, &scene.routing, drv.as_ref())?;
                 for saved in &taps.values {
                     let current = live.iter().find(|v| v.target == saved.target).unwrap();
@@ -1236,6 +1293,7 @@ impl Engine {
                     )
                 })?;
                 check()?;
+                let confirmed = saved_outputs(confirmed, &taps.values);
                 validate_scene_output_taps(&taps.values, &confirmed, &scene.routing, drv.as_ref())?;
                 anyhow::ensure!(
                     taps.values.iter().all(|saved| confirmed.contains(saved)),
@@ -1317,6 +1375,7 @@ impl Engine {
             .await?;
         self.verify_scene_link_settings(link_settings.as_ref(), &driver, &check)
             .await?;
+        drv.confirm_scene_writes(&check).await?;
         fade.finish().await.map_err(surface::incomplete)?;
         out.extend(release_echoes);
         self.refresh_fx_cache().await;
@@ -1339,7 +1398,10 @@ impl Engine {
             }
         }
         overrode.sort_unstable();
-        Ok(overrode)
+        Ok(Recalled {
+            locks: overrode,
+            skipped,
+        })
     }
 
     async fn recall_mute_groups(
@@ -1472,300 +1534,6 @@ async fn recall_output_settings(
     Ok(())
 }
 
-fn stored_rta_from_controls(
-    provider: &str,
-    block: &[openfader_core::destinations::DestinationControl],
-) -> anyhow::Result<StoredRta> {
-    anyhow::ensure!(block.len() == 2, "RTA snapshot roster incomplete");
-    let generation = block[0]
-        .generation
-        .ok_or_else(|| anyhow::anyhow!("RTA snapshot generation unavailable"))?;
-    for control in block {
-        anyhow::ensure!(
-            control.target == "rta"
-                && control.surface == "output_rta"
-                && control.generation == Some(generation)
-                && control.revision.is_some()
-                && control
-                    .current
-                    .as_ref()
-                    .is_some_and(|v| v.verified && snapshot_control_allows(control, v.value)),
-            "RTA snapshot metadata or readback invalid"
-        );
-    }
-    let value = |id| -> anyhow::Result<f32> {
-        let rows: Vec<_> = block.iter().filter(|c| c.id == id).collect();
-        anyhow::ensure!(rows.len() == 1, "RTA snapshot ID missing or duplicated");
-        Ok(rows[0].current.as_ref().unwrap().value)
-    };
-    let detector = value("detector")?;
-    anyhow::ensure!(
-        detector.fract() == 0.0 && (0.0..=255.0).contains(&detector),
-        "RTA snapshot detector invalid"
-    );
-    let rta = StoredRta {
-        provider: provider.to_string(),
-        detector: detector as u8,
-        decay: value("decay")?,
-    };
-    crate::local_library::validate_stored_rta(&rta, "RTA snapshot").map_err(anyhow::Error::msg)?;
-    Ok(rta)
-}
-
-fn validate_rta_recall(
-    saved: &StoredRta,
-    block: &[openfader_core::destinations::DestinationControl],
-) -> anyhow::Result<StoredRta> {
-    crate::local_library::validate_stored_rta(saved, "RTA snapshot").map_err(anyhow::Error::msg)?;
-    let live = stored_rta_from_controls(&saved.provider, block)?;
-    for (id, desired) in [
-        ("detector", f32::from(saved.detector)),
-        ("decay", saved.decay),
-    ] {
-        anyhow::ensure!(
-            block
-                .iter()
-                .any(|c| c.id == id && snapshot_control_allows(c, desired)),
-            "RTA snapshot value not advertised: {}",
-            id
-        );
-    }
-    Ok(live)
-}
-
-pub(super) fn snapshot_control_allows(
-    control: &openfader_core::destinations::DestinationControl,
-    value: f32,
-) -> bool {
-    if !value.is_finite() {
-        return false;
-    }
-    if !control.choices.is_empty() {
-        return control.choices.iter().any(|c| c.value == value);
-    }
-    control.range.as_ref().is_some_and(|range| {
-        range.min.is_finite()
-            && range.max.is_finite()
-            && range.min <= range.max
-            && (range.min..=range.max).contains(&value)
-            && range.step.is_none_or(|step| {
-                step.is_finite() && step > 0.0 && {
-                    let n = (value - range.min) / step;
-                    (n - n.round()).abs() <= 0.001
-                }
-            })
-    })
-}
-
-fn stored_monitor_from_controls(
-    provider: &str,
-    block: &[openfader_core::destinations::DestinationControl],
-) -> anyhow::Result<StoredMonitor> {
-    anyhow::ensure!(
-        !block.is_empty() && block.len() <= 128,
-        "monitor snapshot roster incomplete"
-    );
-    let generation = block[0]
-        .generation
-        .ok_or_else(|| anyhow::anyhow!("monitor snapshot generation unavailable"))?;
-    let mut values = Vec::new();
-    for control in block {
-        let current = control
-            .current
-            .as_ref()
-            .ok_or_else(|| anyhow::anyhow!("monitor snapshot readback unavailable"))?;
-        anyhow::ensure!(
-            control.target == "monitor"
-                && control.surface == "output_monitor"
-                && control.generation == Some(generation)
-                && control.revision.is_some()
-                && current.verified
-                && snapshot_control_allows(control, current.value),
-            "monitor snapshot metadata or readback invalid"
-        );
-        values.push(StoredMonitorValue {
-            id: control.id.clone(),
-            value: current.value,
-        });
-    }
-    let monitor = StoredMonitor {
-        provider: provider.to_string(),
-        values,
-    };
-    crate::local_library::validate_stored_monitor(&monitor, "monitor snapshot")
-        .map_err(anyhow::Error::msg)?;
-    Ok(monitor)
-}
-
-fn validate_monitor_recall(
-    saved: &StoredMonitor,
-    block: &[openfader_core::destinations::DestinationControl],
-) -> anyhow::Result<()> {
-    crate::local_library::validate_stored_monitor(saved, "monitor snapshot")
-        .map_err(anyhow::Error::msg)?;
-    let live = stored_monitor_from_controls(&saved.provider, block)?;
-    anyhow::ensure!(
-        saved.values.len() == live.values.len(),
-        "monitor snapshot roster mismatch"
-    );
-    for row in &saved.values {
-        anyhow::ensure!(
-            block
-                .iter()
-                .any(|c| c.id == row.id && snapshot_control_allows(c, row.value)),
-            "monitor snapshot ID or value not advertised: {}",
-            row.id
-        );
-    }
-    Ok(())
-}
-
-fn validate_scene_output_taps(
-    saved: &[openfader_core::routing::OutputTapState],
-    live: &[openfader_core::routing::OutputTapState],
-    routes: &[StoredRoute],
-    drv: &dyn DynDriver,
-) -> anyhow::Result<()> {
-    let mut live_targets = std::collections::HashSet::new();
-    for row in live {
-        anyhow::ensure!(
-            live_targets.insert(&row.target),
-            "duplicate live output tap target"
-        );
-    }
-    anyhow::ensure!(
-        !live.is_empty() && saved.len() == live.len(),
-        "snapshot output tap roster incomplete"
-    );
-    let planes = drv.routing_planes();
-    let controls = drv.destination_controls();
-    let mut seen = std::collections::HashSet::new();
-    for row in saved {
-        anyhow::ensure!(
-            seen.insert(&row.target) && live_targets.contains(&row.target),
-            "invalid snapshot output tap target or value"
-        );
-        let tap_controls: Vec<_> = controls
-            .iter()
-            .filter(|c| c.surface == "routing" && c.id == "tap" && c.target == row.target)
-            .collect();
-        anyhow::ensure!(
-            tap_controls.len() == 1
-                && !tap_controls[0].read_only
-                && tap_controls[0]
-                    .choices
-                    .iter()
-                    .any(|choice| choice.value == f32::from(row.tap)),
-            "snapshot output tap value is not advertised for {}",
-            row.target
-        );
-        let destinations: Vec<_> = planes
-            .iter()
-            .flat_map(|p| &p.destinations)
-            .filter(|d| d.output && d.id == row.target)
-            .collect();
-        let matching: Vec<_> = routes.iter().filter(|r| r.target == row.target).collect();
-        anyhow::ensure!(
-            destinations.len() == 1 && matching.len() == 1,
-            "snapshot output route missing or duplicated for {}",
-            row.target
-        );
-        let route = matching[0];
-        anyhow::ensure!(
-            destinations[0]
-                .source_groups
-                .iter()
-                .any(|g| g.key == route.group
-                    && route.index > 0
-                    && usize::from(route.index) <= g.count)
-                && row.source == format!("{} {}", route.group, route.index),
-            "snapshot output source invalid for {}",
-            row.target
-        );
-    }
-    Ok(())
-}
-
-// The snapshot validator already enforces supported strip families, mask
-// widths and unique targets. Scope the same rows for review and restore.
-fn selected_mute_members<'a>(
-    groups: &'a StoredMuteGroups,
-    scope: Option<&RecallScope>,
-    topo: &[openfader_core::StripFamily],
-) -> anyhow::Result<Vec<(u16, &'a StoredMuteGroupMembership)>> {
-    let mut members = Vec::new();
-    if scope.is_some_and(|sc| !sc.allows_group("config")) {
-        return Ok(members);
-    }
-    for member in &groups.memberships {
-        let index = resolve_mute_group_strip(topo, &member.key).ok_or_else(|| {
-            anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
-        })?;
-        if scope.is_none_or(|sc| {
-            sc.strip_keys.as_ref().is_some_and(|keys| keys.contains(&member.key))
-                || sc.matches_strip(index as u16, topo)
-        }) {
-            members.push((index as u16, member));
-        }
-    }
-    Ok(members)
-}
-
-fn validate_mute_group_snapshot(
-    groups: &StoredMuteGroups,
-    topo: &[openfader_core::StripFamily],
-    drv: &dyn DynDriver,
-) -> anyhow::Result<()> {
-    let count = usize::from(drv.mute_group_count());
-    anyhow::ensure!(
-        drv.mute_group_snapshot_supported()
-            && count > 0
-            && count <= 32
-            && groups.masters.len() == count,
-        "mute-group snapshot is incompatible with this mixer"
-    );
-    let max_mask = if count == 32 {
-        u32::MAX
-    } else {
-        (1u32 << count) - 1
-    };
-    let expected_count: usize = topo
-        .iter()
-        .filter(|f| drv.mute_group_snapshot_applies(f.kind))
-        .map(|f| f.count)
-        .sum();
-    anyhow::ensure!(
-        groups.memberships.len() == expected_count,
-        "mute-group snapshot has incomplete memberships"
-    );
-    let mut seen = std::collections::HashSet::new();
-    for member in &groups.memberships {
-        anyhow::ensure!(member.mask <= max_mask, "invalid mute-group snapshot mask");
-        let index = resolve_mute_group_strip(topo, &member.key).ok_or_else(|| {
-            anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
-        })?;
-        let family = topo
-            .iter()
-            .find(|f| index >= f.first && index < f.first + f.count)
-            .ok_or_else(|| {
-                anyhow::anyhow!("mute-group snapshot strip {} unavailable", member.key)
-            })?;
-        anyhow::ensure!(
-            drv.mute_group_snapshot_applies(family.kind) && seen.insert(index),
-            "mute-group snapshot strip {} is invalid or duplicated",
-            member.key
-        );
-    }
-    Ok(())
-}
-
-fn resolve_mute_group_strip(topo: &[openfader_core::StripFamily], key: &str) -> Option<usize> {
-    topo.iter()
-        .flat_map(|family| family.first..family.first + family.count)
-        .find(|&index| openfader_core::strip_key_for_index(topo, index).as_deref() == Some(key))
-        .or_else(|| openfader_core::strip_index_for_key(topo, key))
-}
-
 /// Write-through [`openfader_core::show::FadeDriver`]: numbered-scene recall
 /// shares the single [`openfader_core::show::fade_strips`] implementation with
 /// named-show recall (which fades through the driver blanket impl).
@@ -1797,6 +1565,7 @@ struct ScopedSceneFade<'a> {
     check: &'a (dyn Fn() -> anyhow::Result<()> + Send + Sync),
     checked_buses: std::collections::BTreeSet<u16>,
     affected: &'a std::sync::Mutex<std::collections::BTreeSet<u16>>,
+    released: &'a AtomicBool,
 }
 impl ScopedSceneFade<'_> {
     async fn write(&self, strip: StripId, field: &str, value: ParamValue) -> anyhow::Result<()> {

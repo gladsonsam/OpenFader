@@ -2,7 +2,11 @@
 //! both the current route and the dormant selectors before offering it.
 use super::*;
 
-pub(super) fn rows(strip: StripId, rows: &mut Vec<(String, &'static str)>) -> Result<()> {
+pub(super) fn rows(
+    model: Option<&models::ModelFacts>,
+    strip: StripId,
+    rows: &mut Vec<(String, &'static str)>,
+) -> Result<()> {
     rows.extend([
         ("/config/linkcfg".to_owned(), "bbbb"),
         ("/config/linkcfg/preamp".to_owned(), "b"),
@@ -25,7 +29,7 @@ pub(super) fn rows(strip: StripId, rows: &mut Vec<(String, &'static str)>) -> Re
             rows.push((format!("{root}/{leaf}"), shape));
         }
     }
-    for port in output_routing::direct_paths() {
+    for port in output_routing::direct_paths(model) {
         rows.extend([(format!("{port}/src"), "i"), (format!("{port}/pos"), "i")]);
     }
     Ok(())
@@ -43,6 +47,10 @@ pub(super) async fn pin(
         sample.int(&format!("{root}/preamp/rtnsw"))? == 0
             && (0..i32::from(addrs::INPUT_CHANNELS)).contains(&source),
         "Independent mic/line input required"
+    );
+    ensure!(
+        model.is_some_and(|m| source < i32::from(m.mic_preamps)),
+        "Line gain not supported"
     );
     preamp::signal::pin(model, session, sample, &[strip]).await?;
     let head = u16::try_from(source)? + 1;

@@ -256,15 +256,19 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       builder: (context, constraints) {
         final compact =
             MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-        final tabStyle = Theme.of(context).textTheme.labelLarge
-            ?.copyWith(fontSize: compact ? 13 : 14);
+        // Measured with the style the tab keys draw, so no label is cut.
+        final tabStyle = AppDesign.type(
+          AppDesign.controlLabel,
+          weight: FontWeight.w600,
+        );
         var minimum = compact ? 80.0 : 96.0;
         for (final target in store.targets) {
           final text = TextPainter(
             text: TextSpan(text: target.label, style: tabStyle),
             textDirection: Directionality.of(context),
+            textScaler: MediaQuery.textScalerOf(context),
           )..layout();
-          final needed = text.width + (compact ? 24 : 32);
+          final needed = text.width.ceilToDouble() + 2 * AppDesign.spaceMd;
           if (needed > minimum) minimum = needed;
         }
         final width =

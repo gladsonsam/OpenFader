@@ -109,6 +109,7 @@ type PollVisibleCache = Option<(String, Vec<u16>, Vec<(u16, &'static str)>)>;
 #[derive(PartialEq, Eq)]
 struct LockScope {
     driver: String,
+    identity: Option<openfader_core::MixerIdentity>,
     endpoint: String,
     topology: Vec<openfader_core::StripFamily>,
 }
@@ -231,6 +232,9 @@ pub struct Engine {
     /// [`Engine::remove_client`]). Stale entries (driver switch) are
     /// skipped on drain.
     focus_queue: RwLock<VecDeque<(String, u16, String, String)>>,
+    /// Controls to read once more after a live write, with the time each is
+    /// due. A delayed datagram can land after the immediate readback.
+    settle_reads: std::sync::Mutex<HashMap<(u16, String), Instant>>,
     lock_ttl: Duration,
     poll_interval: Duration,
     hydrate_on_connect: bool,
@@ -263,6 +267,7 @@ pub struct Engine {
     mix_drafts: commands::MixDrafts,
     gain_reviews: commands::GainReviews,
     input_links: commands::InputLinks,
+    setup_actions: commands::SetupActions,
     mix_copies: Mutex<commands::MixCopies>,
     monitor_groups: std::sync::Mutex<commands::MonitorGroups>,
     layer_actions: std::sync::Mutex<commands::LayerActions>,
@@ -390,7 +395,7 @@ pub struct Engine {
     /// Commands retain their selected provider across awaits; connection intents
     /// take the write side before selecting or disconnecting a provider.
     command_session: tokio::sync::RwLock<()>,
-    /// Nonzero while the XR18 startup pass owns the read lane.
+    /// Nonzero while the startup pass owns the read lane.
     hydrating: AtomicU64,
     reads_suspended: Arc<AtomicBool>,
 }
@@ -481,6 +486,7 @@ impl Engine {
             registries,
             boot: Instant::now(),
             focus_queue: RwLock::new(VecDeque::new()),
+            settle_reads: std::sync::Mutex::new(HashMap::new()),
             lock_ttl: config.lock_ttl,
             poll_interval: config.poll_interval,
             hydrate_on_connect: config.hydrate_on_connect,
@@ -500,6 +506,7 @@ impl Engine {
             mix_drafts: Default::default(),
             gain_reviews: Default::default(),
             input_links: Default::default(),
+            setup_actions: Default::default(),
             mix_copies: Mutex::new(Default::default()),
             monitor_groups: std::sync::Mutex::new(Default::default()),
             layer_actions: std::sync::Mutex::new(Default::default()),

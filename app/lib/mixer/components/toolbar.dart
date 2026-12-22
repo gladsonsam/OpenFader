@@ -373,7 +373,16 @@ class _MixerConnectionStatus extends StatelessWidget {
     return ListenableBuilder(
       listenable: Listenable.merge(notes),
       builder: (context, _) {
-        final ready = notes.where((note) => note.value & 3 == 3).length;
+        // Do not wait for a mute this mix does not have, or for a fader this
+        // client may not move.
+        var ready = 0;
+        for (var i = 0; i < notes.length; i++) {
+          final ch = channels[i].channel!;
+          final wanted =
+              (controller.store.faderLockedReason(ch) == null ? 1 : 0) |
+              (controller.store.surfaceMuteOffered(ch) ? 2 : 0);
+          if (notes[i].value & wanted == wanted) ready++;
+        }
         final syncing =
             notes.isNotEmpty &&
             ready < notes.length &&

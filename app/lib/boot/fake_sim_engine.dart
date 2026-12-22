@@ -409,6 +409,7 @@ class FakeSimEngine implements EngineApi {
           'type': 'hello',
           'binary_meters': c['binary_meters'] == true,
           'taps': c['taps'] == true,
+          if (c['strip_params'] == true) 'strip_params': true,
         }));
         return;
       case 'processor_group':
@@ -494,6 +495,17 @@ class FakeSimEngine implements EngineApi {
           'changes': [],
           'status': 'refused',
           'message': 'Pair review unavailable.',
+        }));
+        return;
+      case 'setup_action':
+        _mailbox.add(jsonEncode({
+          'type': 'setup_action_result',
+          for (final key in const [
+            'request_id', 'driver', 'epoch', 'action', 'operation',
+          ])
+            key: c[key],
+          'status': 'refused',
+          'message': 'Setup action unavailable.',
         }));
         return;
       case 'route_step':
@@ -1115,6 +1127,7 @@ class FakeSimEngine implements EngineApi {
       'role': 'admin',
       'allowed_strips': null,
       'allow_main': true,
+      'allow_main_faders': true,
       'allow_rename': true,
       'allow_recall': true,
       'allow_files': true,

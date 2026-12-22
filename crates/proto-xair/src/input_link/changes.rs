@@ -1,6 +1,7 @@
 //! Direct link behavior measured on XR18 firmware 1.20. The desk owns this
 //! transaction. We never replay the individual changes or write phantom.
 use super::*;
+use crate::models::ModelFacts;
 use sample::{head, root, Sample};
 
 fn copy_on_link(suffix: &str, [preamp, eq, dyn_, fader]: [bool; 4]) -> Result<bool> {
@@ -25,6 +26,7 @@ pub(super) fn predict(
     address: &str,
     linked: bool,
     before: &Sample,
+    model: &ModelFacts,
 ) -> Result<(Sample, Vec<Change>)> {
     ensure!(
         before.int(address)? != i32::from(linked),
@@ -44,15 +46,25 @@ pub(super) fn predict(
         before.int(&format!("{right}/config/insrc"))?,
     ];
     let [a, b] = sources.map(head);
-    ensure!(
-        before.int(&format!("{a}/phantom"))? == before.int(&format!("{b}/phantom"))?,
-        "48 V differs. Check both preamps."
-    );
+    let [left_mic, right_mic] = sources.map(|source| model.has_mic_preamp(source));
+    if left_mic && right_mic {
+        ensure!(
+            before.int(&format!("{a}/phantom"))? == before.int(&format!("{b}/phantom"))?,
+            "48 V differs. Check both preamps."
+        );
+    }
     let mut policy = [false; 4];
     for (i, id) in link_policy::IDS.iter().enumerate() {
         policy[i] = before.int(&format!("/config/linkcfg/{id}"))? == 1;
     }
-    if policy[0] && sources[0] != sources[1] {
+    // The mixer copies the first input's stored gain to the second. A line input
+    // stores one that nobody set, and it must not reach a mic.
+    ensure!(
+        left_mic || !right_mic || !policy[0],
+        "Mic gain could change. Turn off Preamp linking."
+    );
+    let copies_gain = policy[0] && left_mic && right_mic;
+    if copies_gain && sources[0] != sources[1] {
         for ch in 0..addrs::INPUT_CHANNELS {
             if members.contains(&StripId(ch)) {
                 continue;
@@ -75,6 +87,11 @@ pub(super) fn predict(
         let (field, label, from) = describe(driver, before, path, old)?;
         let (_, _, to) = describe(driver, before, path, &next)?;
         ensure!(from != to, "Cannot display change to {label}");
+        // The stored USB trim also copies, but does nothing without USB audio.
+        if field == "trim" && !driver.usb_audio() {
+            after.values.insert(path.to_owned(), next);
+            return Ok(());
+        }
         changes.push(Change {
             key: openfader_core::strip_key("ch", strip.0 + 1),
             field,
@@ -85,7 +102,7 @@ pub(super) fn predict(
         after.values.insert(path.to_owned(), next);
         Ok(())
     };
-    if policy[0] {
+    if copies_gain {
         change(
             members[1],
             &format!("{b}/gain"),
@@ -115,7 +132,16 @@ pub(super) fn predict(
     Ok((after, changes))
 }
 
-fn number(value: f32, unit: &str) -> String {
+/// Faders and sends are silent at the bottom of their travel.
+fn level(db: f32) -> String {
+    if db <= -90. {
+        "−∞ dB".into()
+    } else {
+        number(db, "dB")
+    }
+}
+
+pub(crate) fn number(value: f32, unit: &str) -> String {
     let digits = format!("{value:.3}");
     format!(
         "{} {unit}",
@@ -125,7 +151,7 @@ fn number(value: f32, unit: &str) -> String {
     .to_owned()
 }
 
-fn describe(
+pub(crate) fn describe(
     driver: &XAirDriver,
     sample: &Sample,
     path: &str,
@@ -162,7 +188,7 @@ fn describe(
         return Ok((
             "bank".into(),
             "Input".into(),
-            input::source_label(mode, source),
+            input::source_label(driver.model_facts(), mode, source),
         ));
     }
     if path.ends_with("/grp/dca") || path.ends_with("/grp/mute") {
@@ -232,7 +258,8 @@ fn describe(
     };
     let text = match pv {
         ParamValue::Bool(on) => if on { "On" } else { "Off" }.into(),
-        ParamValue::Float(v) if id == "fader" => number(mix::wire_to_send_db(v)?, "dB"),
+        ParamValue::Float(v) if id == "fader" => level(mix::wire_to_send_db(v)?),
+        ParamValue::Float(v) if id.starts_with("send") && id.ends_with("_level") => level(v),
         ParamValue::Float(v) if id == "automix_weight" => number(24. * v - 12., "dB"),
         ParamValue::Float(v) if id == "pan" || id.ends_with("_pan") => {
             if v == 0. {

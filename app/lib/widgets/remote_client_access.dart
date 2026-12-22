@@ -128,6 +128,8 @@ class _RoleEditor extends StatefulWidget {
 class _RoleEditorState extends State<_RoleEditor> {
   late RemoteRole role = widget.client.role;
   late final selected = {...widget.client.stripKeys};
+  late bool mainFaders =
+      widget.client.role == RemoteRole.musician && widget.client.mainFaders;
 
   @override
   Widget build(BuildContext context) {
@@ -139,7 +141,8 @@ class _RoleEditorState extends State<_RoleEditor> {
         role != client.role ||
         client.stale ||
         musician &&
-            (selected.length != client.stripKeys.length ||
+            (mainFaders != client.mainFaders ||
+                selected.length != client.stripKeys.length ||
                 !selected.containsAll(client.stripKeys));
     final valid =
         !musician ||
@@ -167,9 +170,34 @@ class _RoleEditorState extends State<_RoleEditor> {
               const SizedBox(height: 12),
               Text(
                 view.targets.any((t) => t.source)
-                    ? 'Allows edits to input levels, processing and selected sends. Masters stay locked.'
+                    ? 'Allows mutes, processing and selected sends. Masters stay locked.'
                     : 'No inputs available for this mixer.',
                 style: TextStyle(color: p.mutedText),
+              ),
+              const SizedBox(height: AppDesign.spaceSm),
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Move main-mix faders',
+                          style: TextStyle(color: p.text),
+                        ),
+                        Text(
+                          'Selected inputs, up to -10 dB',
+                          style: TextStyle(color: p.mutedText),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ConsoleSwitch(
+                    label: 'Move main-mix faders',
+                    value: mainFaders,
+                    onChanged: (value) => setState(() => mainFaders = value),
+                  ),
+                ],
               ),
               for (final source in [true, false])
                 if (view.targets.any((t) => t.source == source)) ...[
@@ -216,6 +244,7 @@ class _RoleEditorState extends State<_RoleEditor> {
                     role,
                     client: client,
                     strips: musician ? Set.unmodifiable(selected) : const {},
+                    mainFaders: musician && mainFaders,
                   ),
                 ),
         ),

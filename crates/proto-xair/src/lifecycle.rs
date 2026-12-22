@@ -19,19 +19,6 @@ impl XAirDriver {
         resolve_peer(host, addrs::PORT)
     }
 
-    /// True for X Air and M Air `/info` models. X32 and M32 desks answer the
-    /// same `/info` shape on the fallback port, so check the model before
-    /// applying any X Air map.
-    pub(super) fn is_xair_model(model: &str) -> bool {
-        models::facts(model).is_some()
-            || model
-                .chars()
-                .filter(char::is_ascii_alphanumeric)
-                .collect::<String>()
-                .to_lowercase()
-                .contains("xair")
-    }
-
     /// Map a raw `/info` reply to [`MixerInfo`]. Hardware order (baseline
     /// §1, XR18 FW 1.20 `/info` → `[V0.04, Studio, XR18, 1.20]`):
     /// index 1 = name, 2 = model, 3 = firmware (index 0 is the protocol
@@ -57,6 +44,7 @@ impl XAirDriver {
         };
         let session =
             std::sync::Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        session.retry_reads();
         // Authoritative discovery ping: a UDP "connect" always succeeds, so
         // without this a silent desk would link as connected and then time
         // out every query (phantom link, tap-to-connect looks dead with no
@@ -82,13 +70,13 @@ impl XAirDriver {
                 "no reply from {peer} - check the desk is powered, on this network, and the IP is correct"
             );
         };
-        // Provider-owned identity: the 10023 fallback can reach an
-        // X32/M32 desk whose `/info` shape matches ours. Never apply
-        // X-Air maps to a foreign model.
+        // The 10023 fallback can reach an X32 or M32, which answers `/info` the
+        // same way. A model missing from the table has unknown connectors and
+        // ranges, so it gets no controls, even when its name looks related.
         let strings = openfader_transport::osc::string_args(&reply);
         let model = strings.get(2).cloned().unwrap_or_default();
         anyhow::ensure!(
-            Self::is_xair_model(&model),
+            models::facts(&model).is_some(),
             "not an X-Air mixer (model {model:?} at {peer}) - refusing to apply X-Air maps"
         );
         session.set_meter_decoder(meter_banks::primary)?;
@@ -102,20 +90,19 @@ impl XAirDriver {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             + 1;
         *self.facts.write().unwrap() = models::facts(&model);
-        self.truncating_faders.store(
-            self.known_model()
-                && strings.len() == 4
-                && reply.args.len() == 4
-                && models::truncating_faders(&strings[3]),
-            std::sync::atomic::Ordering::Release,
-        );
+        *self.fader_grid.write().unwrap() =
+            (self.known_model() && strings.len() == 4 && reply.args.len() == 4)
+                .then(|| models::fader_grid(&strings[3]))
+                .flatten();
+        *self.model.write().unwrap() = model;
+        *self.firmware.write().unwrap() = strings.get(3).cloned().unwrap_or_default();
         if self.known_model() {
             self.native.lock().unwrap().observe(&session)?;
         }
         *self.receive_since.lock().unwrap() = std::time::Instant::now();
         *self.meter_banks.lock().unwrap() = meter_banks::Banks {
             generation: connection,
-            layout: meter_banks::Layout::from_info(&reply),
+            layout: meter_banks::layout(&reply),
             ..Default::default()
         };
         *self.meter_latest.lock().unwrap() = None;
@@ -131,11 +118,13 @@ impl XAirDriver {
         *self.link_policy_cache.lock().unwrap() = [(0, None); 4];
         *self.usb_interface.lock().unwrap() = Default::default();
         *self.safe_levels.lock().unwrap() = Default::default();
+        *self.autosave.lock().unwrap() = Default::default();
         *self.clock_rate.lock().unwrap() = Default::default();
         *self.midi_setup.lock().unwrap() = Default::default();
         *self.mute_behavior.lock().unwrap() = Default::default();
         self.usb_interface.lock().unwrap().generation = connection;
         self.safe_levels.lock().unwrap().generation = connection;
+        self.autosave.lock().unwrap().generation = connection;
         {
             let mut cache = self.fx_insert.lock().unwrap();
             *cache = Default::default();
@@ -171,6 +160,7 @@ impl XAirDriver {
         let link_cache = self.link_cache.clone();
         let usb_interface = self.usb_interface.clone();
         let safe_levels = self.safe_levels.clone();
+        let autosave = self.autosave.clone();
         let fx_insert = self.fx_insert.clone();
         let exclusive_solo = self.exclusive_solo.clone();
         let mute_group = self.mute_group.clone();
@@ -183,7 +173,7 @@ impl XAirDriver {
         let bus_link_cache = self.bus_link_cache.clone();
         let bus_link_observations = self.bus_link_observations.clone();
         let bus_link_pending = self.bus_link_pending.clone();
-        let return_routes = self.supports_return_routing();
+        let return_routes = self.observes_returns();
         let return_reviews = self.return_reviews.clone();
         return_reviews.lock().unwrap().reset(connection);
         let known_model = self.known_model();
@@ -191,6 +181,10 @@ impl XAirDriver {
         let preamp_revision = self.preamp_scope.changes.clone();
         let gain_revisions = self.preamp_scope.gain_revisions.clone();
         let route_revisions = self.preamp_scope.routes.clone();
+        for head in self.preamp_scope.heads.iter() {
+            head.store(-1, std::sync::atomic::Ordering::Release);
+        }
+        let heads = self.preamp_scope.heads.clone();
         let capture_revision = self.capture_revision.clone();
         let task = tokio::spawn(async move {
             let mut preamp = super::preamp::observations::Observations::default();
@@ -257,6 +251,9 @@ impl XAirDriver {
                                 .and_then(|(ch, _)| ch.parse::<usize>().ok());
                             invalidate_routes(received_at, channel);
                         }
+                        if let Some((ch, head)) = preamp.listening(&msg.addr) {
+                            heads[ch].store(head, std::sync::atomic::Ordering::Release);
+                        }
                         // Keep the processor guard's own ordered cursor within the
                         // session ring. A command still drains it at dispatch.
                         received = received.wrapping_add(1);
@@ -288,6 +285,7 @@ impl XAirDriver {
                         for (cache, spec) in [
                             (&usb_interface, &super::prefs::USB_INTERFACE),
                             (&safe_levels, &super::prefs::SAFE_LEVELS),
+                            (&autosave, &super::prefs::AUTOSAVE),
                             (&clock_rate, &super::prefs::CLOCK_RATE),
                         ] {
                             super::prefs::record(
@@ -596,7 +594,13 @@ impl XAirDriver {
                                 value: ParamValue::Bool(true),
                             });
                         }
-                        for cache in [&usb_interface, &safe_levels, &clock_rate, &midi_setup] {
+                        for cache in [
+                            &usb_interface,
+                            &safe_levels,
+                            &autosave,
+                            &clock_rate,
+                            &midi_setup,
+                        ] {
                             super::prefs::invalidate(cache, connection);
                         }
                         super::prefs::invalidate_rows(&mute_behavior, connection);
@@ -621,6 +625,7 @@ impl XAirDriver {
         let receive_since = self.receive_since.clone();
         let preamp_tx = self.update_tx.clone();
         let preamp_changes = self.preamp_scope.changes.clone();
+        let listening = self.preamp_scope.heads.clone();
         let generation = self.connection_generation.clone();
         let names = self.mixer_name_changes.clone();
         let endpoint = addr.to_owned();
@@ -722,13 +727,32 @@ impl XAirDriver {
                 } else {
                     None
                 };
-                if let Some(strip) = strip {
+                let dirty = |strip, param: &str| {
                     let _ = preamp_tx.send(openfader_core::ParamUpdate {
                         received_at: update.received_at,
                         strip: StripId(strip),
-                        param: "_preamp_dirty".into(),
+                        param: param.into(),
                         value: ParamValue::Bool(true),
                     });
+                };
+                match strip {
+                    Some(u16::MAX) => {
+                        dirty(u16::MAX, "_preamp_dirty");
+                        // The last request is read first. The channels on this
+                        // input must not wait behind all the others.
+                        let head = msg
+                            .addr
+                            .strip_prefix("/headamp/")
+                            .and_then(|rest| rest.get(..2)?.parse::<i32>().ok());
+                        for (ch, on) in listening.iter().enumerate().rev() {
+                            let on = on.load(std::sync::atomic::Ordering::Acquire);
+                            if head == Some(on + 1) {
+                                dirty(ch as u16, "_preamp_dirty");
+                            }
+                        }
+                    }
+                    Some(ch) => dirty(ch, "_preamp_routes_dirty"),
+                    None => {}
                 }
             }
         });
@@ -744,6 +768,9 @@ impl XAirDriver {
                 session.clone(),
                 connection,
                 self.connection_generation.clone(),
+                strings
+                    .get(3)
+                    .is_some_and(|f| models::combined_rta_write(f)),
             ));
             *self.rta.lock().unwrap() = Some(stream);
             self.start_settings(&super::desk_settings::RTA, session.clone(), connection);
@@ -752,6 +779,7 @@ impl XAirDriver {
         self.refresh_link_policies(session.clone(), connection);
         self.refresh_pref(session.clone(), super::prefs::USB_INTERFACE.address);
         self.refresh_pref(session.clone(), super::prefs::SAFE_LEVELS.address);
+        self.refresh_pref(session.clone(), super::prefs::AUTOSAVE.address);
         self.refresh_target_solo(session.clone());
         if self.known_model() {
             let _ = session.send(super::key_listen::ADDRESS, vec![]).await;
@@ -791,6 +819,7 @@ impl XAirDriver {
         *self.fx_insert.lock().unwrap() = Default::default();
         *self.usb_interface.lock().unwrap() = Default::default();
         *self.safe_levels.lock().unwrap() = Default::default();
+        *self.autosave.lock().unwrap() = Default::default();
         *self.clock_rate.lock().unwrap() = Default::default();
         *self.midi_setup.lock().unwrap() = Default::default();
         *self.mute_behavior.lock().unwrap() = Default::default();
@@ -826,8 +855,8 @@ impl XAirDriver {
         self.session.lock().await.take();
         self.peer.lock().await.clear();
         *self.meter_banks.lock().unwrap() = Default::default();
-        self.truncating_faders
-            .store(false, std::sync::atomic::Ordering::Release);
+        *self.fader_grid.write().unwrap() = None;
+        self.firmware.write().unwrap().clear();
         *self.facts.write().unwrap() = Some(models::offline());
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;
@@ -836,8 +865,8 @@ impl XAirDriver {
     }
 
     pub(super) async fn driver_query_info(&self) -> anyhow::Result<MixerInfo> {
-        let guard = self.session().await?;
-        let reply = guard.as_ref().unwrap().query(addrs::INFO).await?;
+        let session = self.live_session().await?;
+        let reply = session.query(addrs::INFO).await?;
         let peer = self.peer.lock().await.clone();
         Ok(Self::info_from_strings(osc::string_args(&reply), peer))
     }

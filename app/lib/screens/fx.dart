@@ -76,6 +76,7 @@ class FxSlotVm {
   final Map<FxMeterTap, ValueListenable<OutputMeterVm>> processorMeters;
   final DestinationControlVm? mode;
   final Object? revision;
+  final String? presetTarget; // null when the slot takes no presets
 
   const FxSlotVm({
     required this.slot,
@@ -88,6 +89,7 @@ class FxSlotVm {
     this.processorMeters = const {},
     this.mode,
     this.revision,
+    this.presetTarget,
   });
 }
 
@@ -1007,6 +1009,10 @@ class _LegacyFxDetail extends StatelessWidget {
                     }
                   },
                 ),
+              ],
+              if (slot.presetTarget case final target?) ...[
+                const SizedBox(width: AppDesign.spaceSm),
+                FxPresetActions(store: store, target: target),
               ],
               if (slot.mode case final mode?) ...[
                 const SizedBox(width: AppDesign.spaceSm),

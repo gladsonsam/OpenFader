@@ -12,6 +12,7 @@ import 'core/provider_diagnostics.dart';
 import 'core/output_meters.dart';
 import 'core/local_library.dart';
 import 'core/destination_controls.dart';
+import 'core/setup_action.dart';
 import 'core/output_relationships.dart';
 import 'core/fx_presets.dart';
 import 'core/fx_edit.dart';
@@ -331,39 +332,31 @@ const int binVersion = 1;
 const int binHeaderLen = 12;
 
 /// Decoded WS BINARY frame. `levels` for meters is linear 0..1; GR tap
-/// levels are dB (24 dB full-scale); gate/comp are dB reduction.
+/// levels are dB (24 dB full-scale); reduction rows are dB.
 class BinaryFrame {
   final String kind; // 'meters' | 'gr' | 'taps'
   final int seq;
   final int tMs;
-  final int ch;
   final String tap;
   final List<double> levels;
-  final double gate;
-  final double comp;
+  final List<(int ch, double gate, double comp)> reductions;
 
   const BinaryFrame._({
     required this.kind,
     required this.seq,
     required this.tMs,
-    this.ch = -1,
     this.tap = '',
     this.levels = const [],
-    this.gate = double.nan,
-    this.comp = double.nan,
+    this.reductions = const [],
   });
 
   factory BinaryFrame.meters(int seq, int tMs, List<double> levels) =>
       BinaryFrame._(kind: 'meters', seq: seq, tMs: tMs, levels: levels);
-  factory BinaryFrame.gr(int seq, int tMs, int ch, double gate, double comp) =>
-      BinaryFrame._(
-        kind: 'gr',
-        seq: seq,
-        tMs: tMs,
-        ch: ch,
-        gate: gate,
-        comp: comp,
-      );
+  factory BinaryFrame.gr(
+    int seq,
+    int tMs,
+    List<(int, double, double)> reductions,
+  ) => BinaryFrame._(kind: 'gr', seq: seq, tMs: tMs, reductions: reductions);
   factory BinaryFrame.taps(int seq, int tMs, String tap, List<double> levels) =>
       BinaryFrame._(kind: 'taps', seq: seq, tMs: tMs, tap: tap, levels: levels);
 }
@@ -387,14 +380,11 @@ BinaryFrame? parseBinary(Uint8List bytes) {
     ]);
   }
   if (type == binTypeGr) {
-    if (n != 1 || bytes.length < binHeaderLen + 3) return null;
-    return BinaryFrame.gr(
-      seq,
-      tMs,
-      bytes[binHeaderLen],
-      bytes[binHeaderLen + 1] / 4,
-      bytes[binHeaderLen + 2] / 4,
-    );
+    if (n < 1 || bytes.length < binHeaderLen + n * 3) return null;
+    return BinaryFrame.gr(seq, tMs, [
+      for (var at = binHeaderLen; at < binHeaderLen + n * 3; at += 3)
+        (bytes[at], bytes[at + 1] / 4, bytes[at + 2] / 4),
+    ]);
   }
   if (type == binTypeTaps) {
     if (bytes.length < binHeaderLen + 1 + n * 2) return null;
@@ -733,8 +723,27 @@ class EngineState {
   }
 
   List<Map<String, dynamic>> topology = [];
+
+  /// Strips of [family] this model has a connector for, counted from the
+  /// first. Every strip when the provider reports no limit.
+  static int connectedCount(Map<String, dynamic> family) =>
+      ((family['connected'] ?? family['count']) as num?)?.toInt() ?? 0;
+
+  /// False for a channel the mixer keeps in its memory but has no input for.
+  bool hasConnector(int ch) {
+    for (final family in topology) {
+      final first = (family['first'] as num?)?.toInt() ?? 0;
+      final count = (family['count'] as num?)?.toInt() ?? 0;
+      if (ch >= first && ch < first + count) {
+        return ch < first + connectedCount(family);
+      }
+    }
+    return true;
+  }
+
   List<List<int>> stereoPairs = const [];
   bool inputLinkPreview = false;
+  List<SetupAction> setupActions = const [];
   Map<String, dynamic> routingCaps = {};
   List<Map<String, dynamic>> fxTypes = [];
   bool fxStateControls = false;
@@ -985,6 +994,7 @@ class EngineState {
     topology = [];
     stereoPairs = const [];
     inputLinkPreview = false;
+    setupActions = const [];
     routingCaps = {};
     fxTypes = [];
     fxStateControls = false;
@@ -1246,6 +1256,8 @@ class EngineState {
         return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
+        final before = (session, driver, _hostStateSeen);
+        final targets = outputMeterTargets;
         _acceptDriver(nextDriver);
         outputMeterTargets = List.unmodifiable([
           for (final target in (e['output_meter_targets'] as List? ?? const []))
@@ -1257,11 +1269,18 @@ class EngineState {
         final raw = (e['strips'] as List?) ?? const [];
         // Hardware drivers publish geometry in caps and live values in
         // params. An empty legacy snapshot must not erase that surface.
+        var same = before.$1 == session && before.$2 == driver;
         if (raw.isNotEmpty || topology.isEmpty) {
-          strips = [
+          final next = [
             for (final row in raw)
               if (row is Map<String, dynamic>) Strip.fromJson(row),
           ];
+          same = same && next.length == strips.length;
+          for (var i = 0; same && i < next.length; i++) {
+            final a = strips[i], b = next[i];
+            same = a.ch == b.ch && a.key == b.key && a.name == b.name;
+          }
+          if (!same) strips = next;
           // Snapshot values supersede older cached echoes. Keep unrelated
           // param-plane fields while hydrating the values actually present.
           for (final row in raw) {
@@ -1284,7 +1303,12 @@ class EngineState {
             e['driver'] is String && e['strips'] is List) {
           _hostStateSeen = true;
         }
-        return true;
+        // The engine sends a snapshot after every write. Levels and mutes ride
+        // the strip notifiers; only another surface needs a rebuild.
+        return !same ||
+            before.$3 != _hostStateSeen ||
+            targets.length != outputMeterTargets.length ||
+            !targets.every(outputMeterTargets.contains);
       case 'param':
         final ch = (e['ch'] as num?)?.toInt();
         final field = e['field'] as String?;
@@ -1461,6 +1485,11 @@ class EngineState {
         }
         stereoPairs = validPairs ? List.unmodifiable(parsedPairs) : const [];
         inputLinkPreview = validPairs && e['input_link_preview'] == true;
+        final setup = e['setup_actions'];
+        setupActions = List.unmodifiable([
+          if (setup is List)
+            for (final action in setup) ?SetupAction.parse(action),
+        ]);
         final ps = e['params'];
         if (ps is List) {
           parameterMetadata = Map.unmodifiable({
@@ -1569,6 +1598,26 @@ class EngineState {
         } else {
           automixGain.remove(ch);
           _automixGainAt.remove(ch);
+        }
+        return false;
+      case 'automix_gain_batch':
+        if (e['epoch'] is! int || e['epoch'] != _syncEpoch) return false;
+        automixGain.clear();
+        _automixGainAt.clear();
+        final now = DateTime.now();
+        for (final row in e['rows'] as List? ?? const []) {
+          if (row case [final int ch, final num db]
+              when ch >= 0 && db.isFinite) {
+            automixGain[ch] = db.toDouble();
+            _automixGainAt[ch] = now;
+          }
+        }
+        return false;
+      case 'gr_batch':
+        for (final row in e['rows'] as List? ?? const []) {
+          if (row case [final int ch, final num gate, final num comp]) {
+            _acceptReduction(ch, gate.toDouble(), comp.toDouble());
+          }
         }
         return false;
       case 'gr':
@@ -1821,6 +1870,7 @@ class EngineState {
           // is lost, before an optional reconnect establishes its new epoch.
           session++;
         }
+        final before = (linkIp, linkState, linkName);
         linkIp = e['ip'] as String? ?? '';
         linkState = (e['state'] as String?) ?? linkState;
         if (linkState != 'connected') {
@@ -1828,7 +1878,8 @@ class EngineState {
           if (!connected) _clearMeterSamples();
         }
         linkName = (e['name'] as String?) ?? linkName;
-        return true;
+        // The engine repeats this with a fresh round trip every two seconds.
+        return before != (linkIp, linkState, linkName);
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;
@@ -1857,7 +1908,9 @@ class EngineState {
         _levelsAt = _meterClock.elapsedMilliseconds;
         break;
       case 'gr':
-        _acceptReduction(f.ch, f.gate, f.comp);
+        for (final (ch, gate, comp) in f.reductions) {
+          _acceptReduction(ch, gate, comp);
+        }
         break;
       case 'taps':
         taps[f.tap] = List.of(f.levels);

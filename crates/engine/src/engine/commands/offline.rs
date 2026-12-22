@@ -36,7 +36,7 @@ impl Engine {
                 self.policy_of(writer).allow_shared_change()?;
                 self.invalidate_connection();
                 self.reads_suspended.store(false, Ordering::Release);
-                *self.active.write().unwrap() = editor.name().to_owned();
+                self.activate_driver(editor.name());
                 self.start_offline_draft(&editor);
                 *self.link.write().unwrap() = LinkState {
                     state: "offline".into(),

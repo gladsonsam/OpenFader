@@ -292,6 +292,7 @@ mod tests {
             main_fader: None,
             output_meter_targets: Vec::new(),
             by: None,
+            repeats_params: false,
         };
         assert!(state.to_binary(0, 0).is_none());
         let spectrum = Event::Spectrum {
@@ -425,6 +426,11 @@ pub async fn poll_binary(client_id: String, cap: u32) -> Vec<u8> {
                 client
                     .pending_automix_json
                     .insert(*ch, frame.json.to_string());
+            }
+            openfader_engine::Event::AutomixGainBatch { .. } => {
+                client
+                    .pending_automix_json
+                    .insert(u16::MAX, frame.json.to_string());
             }
             _ => client.pending_json.push_back(frame.json.to_string()),
         }

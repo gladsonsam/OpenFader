@@ -90,6 +90,7 @@ impl MixerDriver for WingDriver {
         &self,
     ) -> openfader_core::console_controls::ConsoleControlsCapability {
         openfader_core::console_controls::ConsoleControlsCapability {
+            self_contained: false,
             available: true,
             unavailable_reason: None,
         }

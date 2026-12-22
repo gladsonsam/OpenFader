@@ -39,14 +39,21 @@ class AudioSpectrumHistory {
 /// Immutable measured-dB peak hold. Demo magnitudes never enter this snapshot.
 /// The source frame supplies provenance and exact band geometry, not timing.
 class AudioSpectrumPeaks {
+  /// Hold times on offer: off, 1 to 8 seconds, or until a reset.
+  static const untilReset = -1;
+  static const holdSeconds = [0, 1, 2, 3, 4, 5, 6, 7, 8, untilReset];
+
   final AudioSpectrumFrame? _geometry;
   final List<double> binsDb;
+  final List<DateTime> _reached;
 
   const AudioSpectrumPeaks.empty()
       : _geometry = null,
-        binsDb = const [];
+        binsDb = const [],
+        _reached = const [];
 
-  AudioSpectrumPeaks._(AudioSpectrumFrame frame, List<double> peaks)
+  AudioSpectrumPeaks._(
+      AudioSpectrumFrame frame, List<double> peaks, this._reached)
       : _geometry = frame,
         binsDb = List.unmodifiable(peaks);
 
@@ -55,17 +62,31 @@ class AudioSpectrumPeaks {
     return geometry != null && _sameAnalyzer(geometry, frame);
   }
 
-  /// Hold each band indefinitely until a higher measurement or a store reset.
-  AudioSpectrumPeaks include(AudioSpectrumFrame frame) {
-    if (!matches(frame)) return AudioSpectrumPeaks._(frame, frame.binsDb);
+  /// Keep the highest level of each band for [seconds], then follow the
+  /// measurement again.
+  AudioSpectrumPeaks include(AudioSpectrumFrame frame,
+      {int seconds = untilReset}) {
+    if (seconds == 0) return const AudioSpectrumPeaks.empty();
+    if (!matches(frame)) {
+      return AudioSpectrumPeaks._(frame, frame.binsDb,
+          List.filled(frame.binsDb.length, frame.receivedAt));
+    }
     var changed = false;
     final peaks = List<double>.of(binsDb);
+    final reached = List<DateTime>.of(_reached);
     for (var i = 0; i < peaks.length; i++) {
-      if (frame.binsDb[i] > peaks[i]) {
-        peaks[i] = frame.binsDb[i];
+      final level = frame.binsDb[i];
+      final expired = seconds != untilReset &&
+          frame.receivedAt.difference(reached[i]).inMilliseconds >=
+              seconds * 1000;
+      if (level > peaks[i] ||
+          seconds != untilReset && level == peaks[i] ||
+          expired) {
+        peaks[i] = level;
+        reached[i] = frame.receivedAt;
         changed = true;
       }
     }
-    return changed ? AudioSpectrumPeaks._(frame, peaks) : this;
+    return changed ? AudioSpectrumPeaks._(frame, peaks, reached) : this;
   }
 }

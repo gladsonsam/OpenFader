@@ -25,6 +25,7 @@ mod gain_compensation;
 pub(crate) use gain_compensation::GainReviews;
 mod input_link;
 pub(crate) use input_link::InputLinks;
+pub(crate) use setup_action::SetupActions;
 mod mix_copy;
 pub(crate) use mix_copy::MixCopies;
 mod monitor_group;
@@ -39,6 +40,7 @@ mod processing;
 pub(crate) use processing::FxPresetStops;
 mod route_map;
 mod scene_file;
+mod setup_action;
 
 fn is_routing_mutation(cmd: &Cmd) -> bool {
     let routing_field = |field: &str| {
@@ -55,6 +57,7 @@ fn is_routing_mutation(cmd: &Cmd) -> bool {
     };
     match cmd {
         Cmd::InputLink(request) => request.operation == "apply",
+        Cmd::SetupAction(request) => request.operation == "apply",
         Cmd::RouteStep(_)
         | Cmd::RoutePatch { .. }
         | Cmd::PatchSet { .. }
@@ -212,6 +215,10 @@ impl Engine {
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
             if let Some((index, field)) = group_write {
                 self.retire_group_observation(index, &field, started);
+                // Subgroup membership is push-only; the rest can be read.
+                if !field.starts_with("_sg") {
+                    self.settle_read(index, &field);
+                }
             }
         }
         match result {
@@ -405,6 +412,9 @@ impl Engine {
             )),
             Cmd::InputLink(request) => Ok(Some(
                 self.apply_input_link(request, writer, policy_revision, out).await,
+            )),
+            Cmd::SetupAction(request) => Ok(Some(
+                self.apply_setup_action(request, writer, policy_revision).await,
             )),
             Cmd::MixCopy(request) => Ok(Some(self.apply_mix_copy(request, writer, out).await)),
             Cmd::SendTapBatch(request) => {

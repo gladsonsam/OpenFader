@@ -5,6 +5,7 @@ class ClientPolicy {
     this.role,
     this.allowedStrips,
     this.allowMain,
+    this.allowMainFaders,
     this.allowRename,
     this.allowRecall,
     this.allowFiles,
@@ -18,12 +19,15 @@ class ClientPolicy {
     false,
     false,
     false,
+    false,
     0,
   );
 
   final String role;
   final Set<int>? allowedStrips;
-  final bool allowMain, allowRename, allowRecall, allowFiles;
+  final bool allowMain, allowMainFaders, allowRename, allowRecall, allowFiles;
+
+  /// Highest strip fader position, in the main mix. Sends are not limited.
   final double maxFader;
 
   /// Only an explicit null allow-list means all strips. An incomplete or
@@ -32,6 +36,9 @@ class ClientPolicy {
     final role = frame['role'];
     final strips = frame['allowed_strips'];
     final cap = frame['max_fader'];
+    // An older host sends no right of its own. Do not assume it for a
+    // musician.
+    final mainFaders = frame['allow_main_faders'] ?? role != 'musician';
     if (!const {'admin', 'engineer', 'musician'}.contains(role) ||
         !frame.containsKey('allowed_strips') ||
         strips != null &&
@@ -39,6 +46,7 @@ class ClientPolicy {
                 strips.length > 65536 ||
                 strips.any((ch) => ch is! int || ch < 0 || ch > 65535)) ||
         frame['allow_main'] is! bool ||
+        mainFaders is! bool ||
         frame['allow_rename'] is! bool ||
         frame['allow_recall'] is! bool ||
         frame['allow_files'] is! bool ||
@@ -52,6 +60,7 @@ class ClientPolicy {
       role as String,
       strips == null ? null : Set<int>.unmodifiable(strips.cast<int>()),
       frame['allow_main'] as bool,
+      mainFaders,
       frame['allow_rename'] as bool,
       frame['allow_recall'] as bool,
       frame['allow_files'] as bool,
@@ -61,6 +70,7 @@ class ClientPolicy {
     return policy.role == 'admin' &&
             policy.allowedStrips == null &&
             policy.allowMain &&
+            policy.allowMainFaders &&
             policy.allowRename &&
             policy.allowRecall &&
             policy.allowFiles &&
@@ -73,6 +83,7 @@ class ClientPolicy {
       other != null &&
       role == other.role &&
       allowMain == other.allowMain &&
+      allowMainFaders == other.allowMainFaders &&
       allowRename == other.allowRename &&
       allowRecall == other.allowRecall &&
       allowFiles == other.allowFiles &&
@@ -90,7 +101,11 @@ class ClientPolicy {
 
   bool allowsStrip(int ch) => allowedStrips?.contains(ch) ?? true;
 
-  bool allowsFader(Object? value) =>
+  bool allowsFader(Object? value) => allowMainFaders && allowsUnmuteAt(value);
+
+  /// Unmuting exposes a level the strip already has. It needs no right to
+  /// move the fader, only a level within the limit.
+  bool allowsUnmuteAt(Object? value) =>
       value is num && value.isFinite && value >= 0 && value <= maxFader;
 
   String get summary {
@@ -102,7 +117,10 @@ class ClientPolicy {
       'Server · ${role[0].toUpperCase()}${role.substring(1)}',
       if (allowedStrips case final strips?)
         '${strips.length} ${strips.length == 1 ? 'strip' : 'strips'}',
-      if (maxFader < 1) 'Fader cap ${(maxFader * 100).toStringAsFixed(1)}%',
+      if (!allowMainFaders)
+        'Main faders locked'
+      else if (maxFader < 1)
+        'Main mix limit ${(maxFader * 100).toStringAsFixed(1)}%',
     ].join(' · ');
   }
 }

@@ -1,4 +1,4 @@
-//! XR18 stored LAN preferences. Readback does not establish the active IP address.
+//! Stored LAN preferences. Readback does not establish the active IP address.
 use super::*;
 use std::{sync::atomic::Ordering, time::Duration};
 

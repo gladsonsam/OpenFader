@@ -203,7 +203,7 @@ impl XAirDriver {
     pub(crate) fn require_return_review(&self, strip: StripId, review: ReturnReview) -> Result<()> {
         let mut cache = self.return_reviews.lock().unwrap();
         ensure!(
-            self.supports_return_routing()
+            self.observes_returns()
                 && self.connected.load(Ordering::Acquire)
                 && self.connection_generation.load(Ordering::Acquire) == review.generation
                 && cache.current(strip) == Some(review),

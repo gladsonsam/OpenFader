@@ -286,4 +286,27 @@ impl X32Driver {
         self.ensure_current(&session)?;
         Ok(())
     }
+
+    pub fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        let link = self.link.read().unwrap();
+        link.as_ref().map(|link| openfader_core::MixerIdentity {
+            model: link.info.model.clone(),
+            firmware: link.info.firmware.clone(),
+        })
+    }
+
+    pub fn hold_writes(&self, hold: bool) {
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.session.hold_writes(hold);
+        }
+    }
+
+    pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        let reply = self
+            .session()?
+            .query_timeout(addrs::INFO, Duration::from_secs(1))
+            .await?;
+        let (model, firmware) = addrs::info_model_firmware(&osc::string_args(&reply));
+        Ok(openfader_core::MixerIdentity { model, firmware })
+    }
 }

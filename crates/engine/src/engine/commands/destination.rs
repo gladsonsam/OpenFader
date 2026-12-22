@@ -2,6 +2,7 @@
 
 use super::*;
 use openfader_core::destinations::DestinationControl;
+use serde::Deserialize;
 
 /// Browser JSON encoders serialize whole-valued floats as integers. Preserve
 /// exact descriptor comparison while accepting that representation change.
@@ -68,6 +69,9 @@ impl Engine {
         epoch: u64,
         policy_revision: u64,
     ) -> anyhow::Result<DestinationControl> {
+        if value == 0.0 {
+            self.confirm_mixer().await;
+        }
         let driver = self.active_driver();
         let global = row.surface == "solo_clear";
         let check = || {
@@ -103,6 +107,9 @@ impl Engine {
         epoch: u64,
         policy_revision: u64,
     ) -> anyhow::Result<DestinationControl> {
+        if value == 0.0 {
+            self.confirm_mixer().await;
+        }
         let driver_id = self.active_driver();
         let check = || {
             epoch == self.connection_gen.load(Ordering::Acquire)
@@ -390,7 +397,16 @@ impl Engine {
                     } => (request_id, epoch, target, guard, Some(values)),
                     _ => unreachable!(),
                 };
+                let slot = match guard.as_slice() {
+                    [only] => openfader_core::fx::edit::Slot::deserialize(only).ok(),
+                    _ => None,
+                };
                 let result: anyhow::Result<()> = async {
+                    if let Some(seen) = &slot {
+                        return self
+                            .load_fx_slot(writer, &request_id, epoch, &target, seen, values.as_ref())
+                            .await;
+                    }
                     anyhow::ensure!(
                         !request_id.is_empty() && request_id.len() <= 128,
                         "Invalid FX request ID"
@@ -442,6 +458,9 @@ impl Engine {
                     Ok(())
                 }
                 .await;
+                if slot.is_some() {
+                    out.push(self.fx_message_cached());
+                }
                 self.request_destination_refresh();
                 Ok(Some(Event::FxPresetResult {
                     request_id,
@@ -694,6 +713,13 @@ impl Engine {
                                 | "mute_behavior"
                                 | "clock_rate"
                         ) {
+                            anyhow::ensure!(
+                                row.surface != "bus_link"
+                                    || !driver.setup_actions().iter().any(|action| {
+                                        action.id == "bus_link" && action.unavailable.is_none()
+                                    }),
+                                "Review the bus link first"
+                            );
                             let topology = driver.topology();
                             let members = row
                                 .members

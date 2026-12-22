@@ -1,6 +1,7 @@
 //! Capabilities operations.
 
 use super::*;
+use openfader_core::FaderRounding;
 
 impl Engine {
     /// catalogue filtered by the driver's capabilities, `unsupported` the
@@ -122,13 +123,16 @@ impl Engine {
                     frame.presentations.insert(0, json!({ "detents": runs }));
                 }
                 if def.id == "fader" {
-                    if let Some((intervals, scale)) = self.drv(&driver).fader_quantization() {
-                        let steps = f32::from(intervals);
-                        if intervals > 0 && (steps..steps + 1.).contains(&scale) {
-                            frame.presentations.insert(0, json!({
-                                "fader_quantization": { "intervals": intervals, "truncate_scale": scale }
-                            }));
-                        }
+                    if let Some(grid) = self.drv(&driver).fader_grid().filter(|g| g.valid()) {
+                        let rule = match grid.rounding {
+                            FaderRounding::Truncate(scale) => json!({
+                                "intervals": grid.intervals, "truncate_scale": scale
+                            }),
+                            FaderRounding::Nearest => json!({
+                                "intervals": grid.intervals, "nearest": true
+                            }),
+                        };
+                        frame.presentations.insert(0, json!({ "fader_quantization": rule }));
                     }
                 }
                 if let Some((intervals, logarithmic)) = self.drv(&driver).param_grid(def.id) {
@@ -187,6 +191,7 @@ impl Engine {
             .collect();
         unsupported.sort();
         let topo_fams = self.driver_topology(&driver);
+        let connected = self.drv(&driver).connected_inputs();
         let topology = topo_fams
             .iter()
             .map(|f| crate::protocol::TopologyFamily {
@@ -201,12 +206,15 @@ impl Engine {
                 strip_keys: (f.first..f.first + f.count)
                     .filter_map(|i| openfader_core::strip_key_for_index(&topo_fams, i))
                     .collect(),
+                connected: connected
+                    .filter(|n| f.kind == openfader_core::StripKind::In && *n < f.count),
             })
             .collect();
         Event::Caps {
             factory_processor_presets: self.drv(&driver).factory_processor_presets(),
             guarded_processor_targets: self.drv(&driver).guarded_processor_targets(),
             input_link_preview: self.drv(&driver).input_link_preview(),
+            setup_actions: self.drv(&driver).setup_actions(),
             input_processor_guard: self.drv(&driver).input_processor_guard(),
             channel_processing_guard: self.drv(&driver).channel_processing_guard(),
             driver: driver.clone(),

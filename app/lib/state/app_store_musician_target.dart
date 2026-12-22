@@ -148,6 +148,10 @@ final class _MusicianTargets {
   }
 
   String? unavailable(MusicianTile tile) {
+    if (tile.mix == 'main' &&
+        store.engine.clientPolicy?.allowMainFaders == false) {
+      return 'Main faders locked';
+    }
     if (!supports(tile)) {
       return tile.mix == 'main' ? 'Check Main' : 'Read send again';
     }
@@ -564,10 +568,14 @@ final class _MusicianTargets {
 
   // Wire limits and native positions use float32, including policy values
   // decoded from a short decimal representation.
-  double get ceiling {
+  // The role limit is for the main mix. Sends use the full range.
+  double ceiling({required bool main}) {
     final policy = store.engine.clientPolicy;
     if (policy == null) return 1;
-    return policy.waiting ? -1 : SendReceipt.number(policy.maxFader) ?? -1;
+    if (policy.waiting) return -1;
+    if (!main) return 1;
+    if (!policy.allowMainFaders) return -1;
+    return SendReceipt.number(policy.maxFader) ?? -1;
   }
 
   MusicianTargetLevel? _level(MusicianTile tile) {
@@ -579,7 +587,7 @@ final class _MusicianTargets {
     if (proof == null || profile == null || !supports(tile)) return null;
     final level = profile.at(proof.db);
     if (level == null) return null;
-    final limit = ceiling;
+    final limit = ceiling(main: profile.isMain);
     return (
       position: level.position,
       db: proof.db,
@@ -846,7 +854,7 @@ final class _TargetGesture implements MusicianTargetGesture {
     return live?.binding == proof.binding && live?.db == proof.db;
   }
 
-  bool _allowed(double pos) => pos >= 0 && pos <= targets.ceiling;
+  bool _allowed(double pos) => pos >= 0 && pos <= targets.ceiling(main: _profile.isMain);
 
   (bool, bool, Object?) _witness(int ch, String id) => (
     store.engine.valueKnown(ch, id),
@@ -1035,7 +1043,7 @@ final class _TargetGesture implements MusicianTargetGesture {
           profile: _profile,
           strips: proof.strips,
           db: proof.db,
-          ceiling: targets.ceiling,
+          ceiling: targets.ceiling(main: true),
         );
         if (main != null && main.members.every(_matchesMain)) {
           return (send: null, main: main);

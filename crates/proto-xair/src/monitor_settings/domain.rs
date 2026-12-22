@@ -27,6 +27,10 @@ pub(super) const IDS: [&str; 10] = [
     "dim_pfl",
     "dim_gain",
 ];
+pub const SOURCE: &str = IDS[SOURCE_INDEX];
+pub(super) const SOURCE_INDEX: usize = 1;
+pub(super) const AUX: f32 = 4.;
+pub(super) const USB: f32 = 5.;
 pub(super) const LABELS: [&str; 10] = [
     "Monitor level",
     "Monitor source",

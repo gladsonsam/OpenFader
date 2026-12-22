@@ -91,14 +91,12 @@ pub fn mute_group(group: u8) -> anyhow::Result<String> {
     Ok(format!("/config/mute/{}", group + 1))
 }
 
-/// Meter renewal interval: the desk stops streaming ~10 s after a
-/// subscribe (INFERRED timing — owner rig saw only ~5 blobs/12 s without
-/// renewals; 10 s expiry suspected, unconfirmed until rig confirms).
-/// The driver re-sends `/xremote` + both `/meters` subscribes on this
-/// schedule to keep levels (and GR) flowing. Overrides (e.g. tests) pass
-/// an explicit [`std::time::Duration`] to
+/// Meter renewal interval. A subscription ends 5 s after the last request on
+/// firmware 1.26, and the maker's editor renews every 2 s. Firmware 1.20 seemed
+/// to allow about 10 s. The driver re-sends `/xremote` and every `/meters`
+/// subscribe on this schedule. Tests pass their own [`std::time::Duration`] to
 /// [`crate::XAirDriver::subscribe_meters_with_interval`].
-pub const METER_RENEW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(8);
+pub const METER_RENEW_INTERVAL: std::time::Duration = std::time::Duration::from_secs(2);
 
 pub fn ch_fader(ch: u16) -> String {
     format!("/ch/{ch:02}/mix/fader")

@@ -1,6 +1,7 @@
-//! XR18 channel containers are the source of the reviewed values. Flatten
+//! Channel containers are the source of the reviewed values. Flatten
 //! them in wire order to also catch individual leaf edits during review.
 use super::*;
+use crate::models::ModelFacts;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Default, PartialEq)]
@@ -57,7 +58,12 @@ impl Sample {
                 .map(|i| format!("{addr}/{i:02}"))
                 .collect(),
             _ if addr.starts_with("/routing/") => suffixes(&["src", "pos"]),
+            _ if addr.starts_with("/bus/") && addr.ends_with("/config") => {
+                suffixes(&["name", "color"])
+            }
             _ if addr.ends_with("/config") => suffixes(&["name", "color", "insrc", "rtnsrc"]),
+            _ if addr.starts_with("/bus/") && addr.ends_with("/eq") => suffixes(&["on", "mode"]),
+            _ if addr.ends_with("/geq") => suffixes(&fx::GEQ_BANDS),
             _ if addr.ends_with("/automix") => suffixes(&["group", "weight"]),
             _ => sync_decode::expand(&msg)
                 .into_iter()
@@ -179,11 +185,31 @@ pub(crate) fn input_rows(member: StripId, rows: &mut Vec<(String, &'static str)>
     }
 }
 
+/// Everything a stereo link can copy between two buses.
+pub(crate) fn bus_rows(bus: usize, rows: &mut Vec<(String, &'static str)>) {
+    for (suffix, shape) in [
+        ("config", "si"),
+        ("dyn", "biiififfffffib"),
+        ("dyn/filter", "bif"),
+        ("eq", "bi"),
+        ("geq", "fffffffffffffffffffffffffffffff"),
+        ("insert", "bi"),
+        ("mix", "bfbf"),
+        ("grp", "ii"),
+    ] {
+        rows.push((format!("/bus/{bus}/{suffix}"), shape));
+    }
+    for band in 1..=6 {
+        rows.push((format!("/bus/{bus}/eq/{band}"), "ifff"));
+    }
+}
+
 pub(super) async fn capture(
     session: &Arc<OscSession>,
     members: [StripId; 2],
     address: &str,
     linking: bool,
+    model: &ModelFacts,
 ) -> Result<Sample> {
     let mut sample = Sample::default();
     let mut rows = vec![
@@ -209,10 +235,12 @@ pub(super) async fn capture(
             "Unknown input patch"
         );
         if source >= 16 {
-            ensure!(!linking, "Select two mic inputs before linking");
+            ensure!(!linking, "Select two mic or line inputs before linking");
             continue;
         }
-        if !heads.contains(&source) {
+        // The mixer also stores a gain and 48 V for sources without a preamp.
+        // They change nothing there and are not part of the review.
+        if model.has_mic_preamp(source) && !heads.contains(&source) {
             heads.push(source);
         }
     }

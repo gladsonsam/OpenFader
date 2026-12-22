@@ -2,6 +2,7 @@
 //! Leaf shapes follow the XR18 firmware OSC map and xair-api-python (MIT).
 //! Firmware behavior varies: source-select reads are not exposed as writes.
 
+use crate::models::ModelFacts;
 use openfader_core::params::{ParamDef, ParamDefault, ParamKind, ParamScope};
 use openfader_core::StripKind;
 use openfader_transport::osc;
@@ -191,15 +192,44 @@ pub(super) fn source_selector(msg: &OscMessage, max: i32) -> anyhow::Result<i32>
     }
 }
 
-/// The physical and USB source banks are zero-based on the mixer.
-pub(super) fn source_label(mode: i32, source: i32) -> String {
+/// The physical and USB source banks are zero-based on the mixer. The label
+/// names the connector on this model: line inputs and the stick player are not
+/// mic or aux inputs. An input without a known connector is only "Input".
+pub fn source_label(model: Option<&ModelFacts>, mode: i32, source: i32) -> String {
     match (mode, source) {
-        (0, n @ 0..=15) => format!("Mic {}", n + 1),
-        (0, 16) => "Aux L".into(),
-        (0, 17) => "Aux R".into(),
+        (0, n @ 0..=15) => {
+            let kind = match model {
+                Some(m) if n < i32::from(m.mic_preamps) => "Mic",
+                Some(m) if n < i32::from(m.inputs) => "Line",
+                _ => "Input",
+            };
+            format!("{kind} {}", n + 1)
+        }
+        (0, n @ 16..=17) => {
+            let player = model.is_some_and(|m| !m.aux_input());
+            let side = if n == 16 { 'L' } else { 'R' };
+            format!("{} {side}", if player { "USB" } else { "Aux" })
+        }
         (0, 18) => "Off".into(),
         (1, n @ 0..=17) => format!("USB {}", n + 1),
         _ => unreachable!("validated source selector"),
+    }
+}
+
+/// Bank and source of a stored label. Scenes saved before the labels followed
+/// the model call every analog input "Mic" and the stereo source "Aux".
+pub fn parse_source_label(label: &str) -> Option<(i32, i32)> {
+    let (kind, socket) = match label {
+        "Off" => return Some((0, 18)),
+        "Aux L" | "USB L" => return Some((0, 16)),
+        "Aux R" | "USB R" => return Some((0, 17)),
+        _ => label.split_once(' ')?,
+    };
+    let source = socket.parse::<i32>().ok()? - 1;
+    match (kind, source) {
+        ("Mic" | "Line" | "Input", 0..=15) => Some((0, source)),
+        ("USB", 0..=17) => Some((1, source)),
+        _ => None,
     }
 }
 

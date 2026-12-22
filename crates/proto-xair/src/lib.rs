@@ -50,11 +50,14 @@ pub mod soundcheck_readback;
 mod sync_decode;
 
 pub mod addrs;
+mod analog_inputs;
 mod assignments;
+mod bus_link;
 mod clock_rate;
 mod discovery;
 mod exclusive_solo;
 mod fx_driver;
+pub use fx_driver::scene_parameters;
 mod fx_insert;
 mod fx_routes;
 pub mod gain_compensation;
@@ -75,15 +78,21 @@ mod meter_banks;
 mod midi_setup;
 mod mixer_name;
 mod monitor;
-mod monitor_settings;
+pub mod monitor_settings;
 mod mute_behavior;
 mod mute_group;
-pub use mute_group::ReviewedMemberships;
+pub use mute_group::{ReviewedMemberships, MEMBER_KINDS};
+mod param_guarded;
 mod param_read;
+mod param_rules;
 mod param_write;
+mod scene_writes;
+mod setup;
 mod surface;
 mod target_solo;
 mod telemetry;
+mod usb_recorder;
+mod wifi;
 
 use discovery::*;
 pub use inbound::parse_inbound;
@@ -98,7 +107,7 @@ type LinkWrites = std::sync::Arc<std::sync::Mutex<[Option<std::time::Instant>; 8
 type BusLinkCache =
     std::sync::Arc<std::sync::Mutex<[(u64, Option<(std::time::Instant, bool)>); 3]>>;
 
-/// Live XR18-class mixer on UDP 10024.
+/// Live X Air mixer on UDP 10024.
 pub struct XAirDriver {
     receive_since: std::sync::Arc<std::sync::Mutex<std::time::Instant>>,
     tasks: std::sync::Mutex<Vec<tokio::task::JoinHandle<()>>>,
@@ -109,7 +118,9 @@ pub struct XAirDriver {
     mixer_name_changes: tokio::sync::watch::Sender<openfader_core::mixer_name::Change>,
     link_cache: LinkCache,
     safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
+    usb_recorder: usb_recorder::Recorder,
     safe_levels_write: tokio::sync::Mutex<()>,
+    autosave: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     usb_interface: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate_write: tokio::sync::Mutex<()>,
@@ -165,7 +176,11 @@ pub struct XAirDriver {
     // several timeouts during an outage. Health must not wait behind them.
     health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
-    truncating_faders: std::sync::atomic::AtomicBool,
+    fader_grid: std::sync::RwLock<Option<openfader_core::FaderGrid>>,
+    /// Model in the `/info` reply, as written there.
+    model: std::sync::RwLock<String>,
+    /// Version in the `/info` reply. Empty when unknown or disconnected.
+    firmware: std::sync::RwLock<String>,
     facts: std::sync::RwLock<Option<&'static models::ModelFacts>>,
     /// Last decoded `/meters/6` ALL DYN frame (`None` until the first blob
     /// is ingested). Serves the `gate_gr` / `comp_gr` param reads — the
@@ -209,7 +224,9 @@ impl XAirDriver {
             link_cache: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             link_writes: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             safe_levels: Default::default(),
+            usb_recorder: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
+            autosave: Default::default(),
             usb_interface: Default::default(),
             exclusive_solo: Default::default(),
             target_solo_write: Default::default(),
@@ -268,7 +285,9 @@ impl XAirDriver {
             session: Mutex::new(None),
             health_session: Default::default(),
             peer: Mutex::new(String::new()),
-            truncating_faders: std::sync::atomic::AtomicBool::new(false),
+            fader_grid: Default::default(),
+            model: Default::default(),
+            firmware: Default::default(),
             facts: std::sync::RwLock::new(Some(models::offline())),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
@@ -289,6 +308,22 @@ impl XAirDriver {
     /// did not name a known X Air or M Air model.
     pub fn model_facts(&self) -> Option<&'static models::ModelFacts> {
         *self.facts.read().unwrap()
+    }
+
+    /// The console is a multichannel USB sound card. Only then do USB return
+    /// sources, USB trim and the USB interface mode exist.
+    pub fn usb_audio(&self) -> bool {
+        self.model_facts().is_some_and(|m| m.usb_audio())
+    }
+
+    /// Ask a rule in [`models`] about the connected firmware.
+    /// An unknown model gets the default: no, or nothing.
+    fn firmware_rule<T: Default>(&self, rule: fn(&str) -> T) -> T {
+        if self.known_model() {
+            rule(&self.firmware.read().unwrap())
+        } else {
+            T::default()
+        }
     }
 
     /// The actual peer includes the selected port after discovery or sweep.
@@ -340,6 +375,13 @@ impl XAirDriver {
         Ok(guard)
     }
 
+    /// The live session without its lock, for reads. Holding the lock over
+    /// a query makes every other read wait a full round trip.
+    async fn live_session(&self) -> anyhow::Result<std::sync::Arc<OscSession>> {
+        let guard = self.session().await?;
+        Ok(guard.as_ref().unwrap().clone())
+    }
+
     /// One-argument write on the live session.
     async fn send_one(&self, addr: &str, arg: OscType) -> anyhow::Result<()> {
         let guard = self.session().await?;
@@ -348,6 +390,24 @@ impl XAirDriver {
 }
 
 impl MixerDriver for XAirDriver {
+    fn console_controls_capability(
+        &self,
+    ) -> openfader_core::console_controls::ConsoleControlsCapability {
+        self.usb_recorder_capability()
+    }
+    async fn console_controls_node(
+        &self,
+        path: &str,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlNode> {
+        self.usb_recorder_node(path).await
+    }
+    async fn console_control_write(
+        &self,
+        request: &openfader_core::console_controls::ConsoleControlWrite,
+        check: openfader_core::native_library::Check<'_>,
+    ) -> anyhow::Result<openfader_core::console_controls::ConsoleControlResult> {
+        self.write_usb_recorder(request, check).await
+    }
     fn send_level_position(&self, db: f32) -> anyhow::Result<f32> {
         // A requested value and its nearest physical step must both fit.
         let level = mix::send_db_to_wire(db)?;
@@ -394,8 +454,11 @@ impl MixerDriver for XAirDriver {
         controls.extend(self.fx_insert_controls());
         controls.extend(self.bus_link_controls());
         controls.extend(self.link_policy_controls());
-        controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
+        if self.usb_audio() {
+            controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
+        }
         controls.extend(self.toggle_controls(&prefs::SAFE_LEVELS, &self.safe_levels));
+        controls.extend(self.toggle_controls(&prefs::AUTOSAVE, &self.autosave));
         controls.extend(self.clock_rate_controls());
         controls.extend(self.midi_setup_controls());
         controls.extend(self.mute_behavior_controls());
@@ -675,8 +738,18 @@ impl MixerDriver for XAirDriver {
 
     /// Loopback-tested param-plane set (see [`XAIR_CAPABILITIES`]).
     fn capabilities(&self) -> &'static [&'static str] {
-        if self.known_model() {
+        if self.usb_audio() {
             return XAIR_CAPABILITIES;
+        }
+        if self.known_model() {
+            static NO_USB_AUDIO: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
+            return NO_USB_AUDIO.get_or_init(|| {
+                XAIR_CAPABILITIES
+                    .iter()
+                    .copied()
+                    .filter(|id| !matches!(*id, "trim" | input::RETURN_TRIM_ID))
+                    .collect()
+            });
         }
         // Other profiles have no verified stereo return map or automix controls.
         static ALTERNATE: std::sync::OnceLock<Vec<&str>> = std::sync::OnceLock::new();
@@ -751,11 +824,14 @@ impl MixerDriver for XAirDriver {
         DEFS
     }
     fn param_presentations(&self) -> &'static [openfader_core::params::ParamPresentation] {
-        presentations::PRESENTATIONS
+        self.model_facts()
+            .map_or(presentations::PRESENTATIONS, |model| {
+                presentations::for_inputs(model.inputs)
+            })
     }
 
     fn param_label_overrides(&self) -> Vec<(&'static str, String)> {
-        if self.known_model() {
+        if self.usb_audio() {
             vec![("trim", "USB trim".into())]
         } else {
             Vec::new()
@@ -776,12 +852,12 @@ impl MixerDriver for XAirDriver {
         }
     }
 
-    /// XR18 strip map (16 in + 4 FX ret + 6 bus + 4 FX send + LR + 4 DCA).
+    /// Strip map (16 in + 4 FX ret + 6 bus + 4 FX send + LR + 4 DCA).
     fn topology(&self) -> Vec<openfader_core::StripFamily> {
         XAIR_TOPOLOGY.to_vec()
     }
 
-    /// Total addressable strips (36 on the XR18 map).
+    /// Total addressable strips (36 on the map).
     fn strip_count(&self) -> usize {
         XAIR_STRIPS
     }
@@ -792,6 +868,10 @@ impl MixerDriver for XAirDriver {
     /// answers (T3).
     fn channel_count(&self) -> usize {
         addrs::INPUT_CHANNELS as usize
+    }
+
+    fn connected_inputs(&self) -> Option<usize> {
+        self.model_facts().map(|m| m.inputs.into())
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
@@ -915,12 +995,12 @@ impl MixerDriver for XAirDriver {
         self.driver_poll_meters()
     }
     fn output_meter_targets(&self) -> Vec<String> {
-        if !self.known_model() {
+        let Some(facts) = self.model_facts() else {
             return Vec::new();
-        }
-        let mut targets: Vec<_> = meter_banks::OUTPUTS.targets().collect();
+        };
+        let mut targets: Vec<_> = meter_banks::OUTPUTS.targets(facts).collect();
         targets.extend(Self::dca_meter_targets());
-        targets.extend(meter_banks::INPUTS.targets());
+        targets.extend(meter_banks::INPUTS.targets(facts));
         targets.extend(self.fx_return_targets().map(|(_, key)| key));
         targets.extend(self.fx_processor_taps().map(|(target, _)| target));
         targets

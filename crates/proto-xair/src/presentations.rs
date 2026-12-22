@@ -1,5 +1,6 @@
-//! XR18 labels for parameter values that are numeric on the wire.
+//! Labels for parameter values that are numeric on the wire.
 use openfader_core::params::{ParamChoice, ParamCondition, ParamPresentation};
+use std::sync::LazyLock;
 
 use crate::comp::COMP_RATIO_TABLE;
 
@@ -224,3 +225,39 @@ pub(super) const PRESENTATIONS: &[ParamPresentation] = &[
     presentation("comp_key_src", KEYS),
     presentation("comp_filter_type", FILTERS),
 ];
+
+/// Key sources keep their wire values on every model. A model offers only the
+/// channels it has.
+pub(super) fn for_inputs(inputs: u16) -> &'static [ParamPresentation] {
+    static FITTED: LazyLock<Vec<(u16, Vec<ParamPresentation>)>> = LazyLock::new(|| {
+        crate::models::ALL
+            .iter()
+            .map(|model| (model.inputs, fitted(model.inputs)))
+            .collect()
+    });
+    FITTED
+        .iter()
+        .find(|(count, _)| *count == inputs)
+        .map_or(PRESENTATIONS, |(_, fitted)| fitted)
+}
+
+fn fitted(inputs: u16) -> Vec<ParamPresentation> {
+    let missing = f32::from(inputs) + 1.0..=f32::from(crate::addrs::INPUT_CHANNELS);
+    let keys: &'static [ParamChoice] = KEYS
+        .iter()
+        .filter(|key| !missing.contains(&key.value))
+        .copied()
+        .collect::<Vec<_>>()
+        .leak();
+    PRESENTATIONS
+        .iter()
+        .map(|p| ParamPresentation {
+            choices: if matches!(p.id, "gate_key_src" | "comp_key_src") {
+                keys
+            } else {
+                p.choices
+            },
+            ..*p
+        })
+        .collect()
+}

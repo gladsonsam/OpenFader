@@ -4,6 +4,7 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   String _processingTargetForAccessBus(String id);
   bool accessFamilyAllowed(AccessFamily family);
   bool accessTargetAllowed(String target);
+  bool _mixViewAllowed(String id);
   bool? reviewedInputAllowed(Map? route);
   (String, String?)? _sendDestination(int slot);
   bool _accessParamAllowed(int ch, String field, {Map? command});
@@ -128,6 +129,24 @@ mixin _AppStoreAccess on _AppStoreContext {
       }
     }
     return true;
+  }
+
+  /// Whether a mix can be shown on the faders. A client limited to some strips
+  /// can view Main to move or mute them there. Its master stays locked.
+  @override
+  bool _mixViewAllowed(String id) {
+    final target = _processingTargetForAccessBus(id);
+    if (accessTargetAllowed(target)) return true;
+    final policy = engine.clientPolicy;
+    return id == 'main' &&
+        policy != null &&
+        !_targetMembers(target).any(_targetBlocked) &&
+        engine.strips.any(
+          (s) =>
+              engine.hasConnector(s.ch) &&
+              _directEditAllowed(s.ch) &&
+              (policy.allowMainFaders || _accessParamAllowed(s.ch, 'mute')),
+        );
   }
 
   @override
@@ -663,7 +682,8 @@ mixin _AppStoreAccess on _AppStoreContext {
         'subgroup/${(group + 1).toString().padLeft(2, '0')}':
             'Subgroup ${group + 1}',
       for (final strip in engine.strips)
-        if (_channelTarget(strip.ch) != null)
+        if (_channelTarget(strip.ch) != null &&
+            (engine.hasConnector(strip.ch) || !accessTargetAllowed(strip.key)))
           _targetKey(strip.key): strip.name.isEmpty ? strip.key : strip.name,
       for (final field in fields)
         if (RegExp(r'^(aux|fx)([1-9]\d*)_level$').firstMatch(field)
@@ -863,6 +883,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     _interruptSendTaps();
     closeMixerName();
     closeStoredLan();
+    closeSetup();
     _stopNativeLibrary();
     // Queued writes and captured preset editors must not outlive permission.
     _coalescer.clear();
@@ -931,7 +952,7 @@ mixin _AppStoreAccess on _AppStoreContext {
                           command['resume'] == true))) {
         return false;
       }
-      if (const {'mixer_name', 'lan_read', 'lan_write'}.contains(cmd) &&
+      if (const {'mixer_name', 'lan_read', 'lan_write', 'setup_action'}.contains(cmd) &&
           !engine.serverSetupAllowed) {
         return false;
       }
@@ -963,6 +984,7 @@ mixin _AppStoreAccess on _AppStoreContext {
     if (cmd == 'monitor_group') return _monitorCommandAllowed(command);
     if (cmd == 'send_tap_batch') return _sendTapCommandAllowed(command);
     if (cmd == 'input_link') return _ownsInputLink(command);
+    if (cmd == 'setup_action') return _ownsSetup(command);
     if (cmd == 'route_step') {
       if (!_ownsRouteStep(command)) return false;
       return (command['rows'] as List).every((row) =>
@@ -1207,6 +1229,7 @@ mixin _AppStoreAccess on _AppStoreContext {
         !json.contains('"field"') &&
         !json.contains('"route_step"') &&
         !json.contains('"input_link"') &&
+        !json.contains('"setup_action"') &&
         !json.contains('"layer_action"') &&
         !json.contains('"fx_param_guarded"') &&
         !json.contains('"fx_set_type_guarded"') &&

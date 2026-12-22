@@ -383,7 +383,7 @@ impl Client<'_> {
         for (member, &strip) in group.members.iter().zip(&scope.strips) {
             // Mute restoration can expose this level. Do not exceed the
             // operator's cap in either direction.
-            self.policy.allow_fader(strip, member.fader.value)?;
+            self.policy.allow_unmute_at(strip, member.fader.value)?;
             group.can_mute &= self.policy.allow_mute(strip).is_ok();
         }
         group.can_mute &= group.members.iter().any(|m| !m.muted);

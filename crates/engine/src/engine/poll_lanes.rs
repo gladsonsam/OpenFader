@@ -2,15 +2,73 @@
 
 use super::*;
 
+/// Longer than the delay and jitter of a usable network.
+const SETTLE_DELAY: Duration = Duration::from_millis(600);
+
 impl Engine {
     pub(super) fn queue_strip_repair(&self, ch: u16) {
         let driver = self.active_driver();
         let list = self.static_poll_list(&driver);
         let mut queue = self.focus_queue.write().unwrap();
-        for (strip, id) in list.into_iter().filter(|(strip, _)| *strip == ch) {
-            if !queue.iter().any(|(_, s, p, _)| *s == strip && p == id) {
-                queue.push_back((driver.clone(), strip, id.to_string(), String::new()));
+        Self::queue_missing(
+            &mut queue,
+            &driver,
+            list.iter().filter(|(strip, _)| *strip == ch),
+        );
+    }
+
+    /// Append the reads that are not already waiting.
+    pub(super) fn queue_missing<'a>(
+        queue: &mut VecDeque<(String, u16, String, String)>,
+        driver: &str,
+        reads: impl Iterator<Item = &'a (u16, &'static str)>,
+    ) {
+        let missing: Vec<_> = {
+            let mut waiting: HashSet<(u16, &str)> = queue
+                .iter()
+                .filter(|(d, ..)| d == driver)
+                .map(|(_, ch, id, _)| (*ch, id.as_str()))
+                .collect();
+            reads.filter(|(ch, id)| waiting.insert((*ch, *id))).collect()
+        };
+        queue.extend(
+            missing
+                .into_iter()
+                .map(|(ch, id)| (driver.to_string(), *ch, id.to_string(), String::new())),
+        );
+    }
+
+    /// Read a control again shortly after its last live write. Each further
+    /// write moves the read back, so a drag costs one extra query.
+    pub(super) fn settle_read(&self, ch: u16, param: &str) {
+        if self.active_drv().readback_confirms_writes() {
+            self.settle_reads
+                .lock()
+                .unwrap()
+                .insert((ch, param.to_string()), Instant::now() + SETTLE_DELAY);
+        }
+    }
+
+    /// Move the settle reads that are due to the front of the focus lane.
+    pub(super) fn queue_settled(&self, driver: &str) {
+        let now = Instant::now();
+        let mut due = Vec::new();
+        self.settle_reads.lock().unwrap().retain(|key, at| {
+            let waiting = *at > now;
+            if !waiting {
+                due.push(key.clone());
             }
+            waiting
+        });
+        if due.is_empty() {
+            return;
+        }
+        let mut queue = self.focus_queue.write().unwrap();
+        queue.retain(|(d, ch, id, _)| {
+            d != driver || !due.iter().any(|(c, param)| c == ch && param == id)
+        });
+        for (ch, param) in due {
+            queue.push_front((driver.to_string(), ch, param, String::new()));
         }
     }
 
@@ -245,6 +303,8 @@ pub(super) fn safe_order_key(id: &str) -> (u8, u8, &str) {
     let priority = match id {
         "gate_mode" | "comp_mode" | "eq_mode" | "wing:delay_unit" | "wing:filter_model" => 0,
         "delay_on" | "hpf_on" | "wing:hcf_on" | "wing:filter_on" | "wing:source_mode" => 2,
+        // A subgroup switch needs its send tap set first.
+        _ if id.ends_with("_grpon") => 2,
         _ => 1,
     };
     (lane, priority, id)

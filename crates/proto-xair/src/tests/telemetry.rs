@@ -119,8 +119,7 @@ async fn driver_meter_dyn_subscribe_shape() {
 }
 
 /// Renewal loop: `/xremote` + both `/meters` resubscribes go out on
-/// schedule (INFERRED ~8 s production interval;
-/// [`addrs::METER_RENEW_INTERVAL`]). Short 50 ms interval here keeps the
+/// schedule ([`addrs::METER_RENEW_INTERVAL`]). Short 50 ms interval here keeps the
 /// test fast; the fake tolerates resubscribes by restarting its blob
 /// burst and counting every hit.
 #[tokio::test]
@@ -128,8 +127,8 @@ async fn meter_renewal_resubscribes_on_schedule() {
     use std::time::Duration;
     assert_eq!(
         addrs::METER_RENEW_INTERVAL,
-        Duration::from_secs(8),
-        "production renewal stays ~8s (INFERRED until rig confirms)"
+        Duration::from_secs(2),
+        "a subscription ends after 5 s on firmware 1.26"
     );
     let (driver, fake) = connected_driver().await;
     // Session keepalive (`/xremote` every 5 s) fires immediately too —

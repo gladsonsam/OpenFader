@@ -37,6 +37,11 @@ impl HostGrant {
         &self.selection
     }
 
+    /// Whether this grant may move the main mix faders of its strips.
+    pub fn main_faders(&self) -> bool {
+        self.policy.allow_main_faders
+    }
+
     pub fn stale(&self, engine: &Engine) -> bool {
         self.scope.as_ref().is_some_and(|(driver, epoch)| {
             *epoch != engine.connection_generation() || *driver != engine.active_driver()
@@ -68,6 +73,7 @@ impl Engine {
         let epoch = self.connection_generation();
         let driver = self.active_driver();
         let topology = self.driver_topology(&driver);
+        let connected = self.drv(&driver).connected_inputs();
         let mut targets = Vec::new();
         if !self.reads_suspended.load(Ordering::Acquire) {
             for i in 0..self.driver_strips(&driver) {
@@ -78,6 +84,12 @@ impl Engine {
                     family.kind,
                     StripKind::In | StripKind::Ret | StripKind::Bus | StripKind::FxSnd
                 ) {
+                    continue;
+                }
+                // Channels this model answers but has no connector for.
+                if family.kind == StripKind::In
+                    && connected.is_some_and(|inputs| i - family.first >= inputs)
+                {
                     continue;
                 }
                 let Some(key) = strip_key_for_index(&topology, i) else {
@@ -108,11 +120,14 @@ impl Engine {
         }
     }
 
+    /// `main_faders` also lets the client move the selected strips' faders in
+    /// the main mix, up to the role's limit.
     pub fn personal_grant(
         &self,
         driver: &str,
         epoch: u64,
         keys: Vec<String>,
+        main_faders: bool,
     ) -> anyhow::Result<HostGrant> {
         let catalogue = self.control_catalogue();
         anyhow::ensure!(
@@ -136,7 +151,7 @@ impl Engine {
         }
         anyhow::ensure!(source, "Select an input or return.");
         Ok(HostGrant {
-            policy: Policy::musician(indices),
+            policy: Policy::musician(indices).with_main_faders(main_faders),
             selection: keys,
             scope: Some((driver.to_owned(), epoch)),
         })
@@ -152,6 +167,24 @@ impl Engine {
             grant.policy.clone()
         };
         self.set_client_policy(id, policy)
+    }
+
+    /// The role's fader limit, on the active mixer's scale.
+    pub(super) fn with_level_limit(&self, policy: Policy) -> Policy {
+        let driver = self.active_drv();
+        policy.with_level_limit(|db| driver.send_level_position(db))
+    }
+
+    /// Switch the active driver and move every client's fader limit to it.
+    pub(super) fn activate_driver(&self, name: &str) {
+        *self.active.write().unwrap() = name.to_owned();
+        for (id, client) in self.clients.write().unwrap().iter_mut() {
+            let policy = self.with_level_limit(client.policy.clone());
+            if policy.max_fader != client.policy.max_fader {
+                client.policy = policy;
+                self.queue_client_policy(id, client);
+            }
+        }
     }
 
     /// The connection barrier is held here. A fresh mixer session must

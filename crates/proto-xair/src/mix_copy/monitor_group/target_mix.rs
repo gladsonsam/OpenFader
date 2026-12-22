@@ -112,7 +112,9 @@ impl TargetMixReview {
                     params.insert(format!("send{slot}_pan"), TargetParam::Number(pan));
                 }
             }
-            let (source, route) = self.source.identity(member, &mut params)?;
+            let (source, route) =
+                self.source
+                    .identity(self.driver.model_facts(), member, &mut params)?;
             inputs.push(TargetInput {
                 key: member.key.clone(),
                 source,
@@ -156,7 +158,7 @@ impl XAirDriver {
                 strip_root(s.0).is_ok_and(|(kind, _)| {
                     kind == StripKind::In
                         || kind == StripKind::Ret
-                            && self.supports_return_routing()
+                            && self.observes_returns()
                             && (key == "aux" || self.known_model() && fx_return_slot(s.0).is_some())
                 })
             })
@@ -376,11 +378,12 @@ impl TargetSource {
 
     fn identity(
         self,
+        model: Option<&models::ModelFacts>,
         member: &Member,
         params: &mut BTreeMap<String, TargetParam>,
     ) -> Result<(String, Option<TargetRoute>)> {
         match self {
-            Self::Channel { .. } => Ok((input_route(member)?.active_label(), None)),
+            Self::Channel { .. } => Ok((input_route(member)?.active_label(model), None)),
             Self::Return {
                 review, processor, ..
             } => {

@@ -10,7 +10,7 @@ import '../../ui/console.dart';
 import '../controller.dart';
 import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
-import '../design.dart' show MixerStripMetrics;
+import '../design.dart' show MixerStripMetrics, mixerType;
 import '../strip_layout.dart';
 import 'banks.dart';
 import 'fader.dart';
@@ -18,6 +18,51 @@ import 'nameplate.dart';
 import 'pan.dart';
 import 'processing.dart';
 import 'toggle.dart';
+
+/// Stands in for a saved channel this mixer has no input for. It keeps the
+/// channel's place in the layout and has no controls.
+class UnavailableStrip extends StatelessWidget {
+  final MixerChannel channel;
+  const UnavailableStrip({super.key, required this.channel});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = ConsolePalette.of(context);
+    return Semantics(
+      container: true,
+      label: '${channel.name}, ${channel.unavailable}',
+      excludeSemantics: true,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: palette.background,
+          border: Border(right: BorderSide(color: palette.stripDivider)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(AppDesign.spaceXs),
+          child: Column(
+            children: [
+              Expanded(
+                child: Center(
+                  child: Text(
+                    channel.unavailable ?? '',
+                    textAlign: TextAlign.center,
+                    style: mixerType(context, 12, color: palette.mutedText),
+                  ),
+                ),
+              ),
+              Text(
+                channel.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: mixerType(context, 12, color: palette.mutedText),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// The same strip composition serves every layout. Only density and available
 /// space change; controls and callbacks never have a mobile/desktop fork.
