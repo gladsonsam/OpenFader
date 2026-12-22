@@ -914,7 +914,11 @@ class ChannelDynVm {
     this.auto,
   });
 
-  double get lo => kind == DynKind.gate ? -80 : -60;
+  /// Low end of the graph: the lowest threshold the mixer offers.
+  double get lo => switch (ranges['thr']) {
+        [final low, ...] when low < 0 => low,
+        _ => kind == DynKind.gate ? -80 : -60,
+      };
 
   // Only a provider's transfer model can give a mode these semantics.
   // The numeric mode itself has different meanings on different mixers.
