@@ -97,6 +97,7 @@
         "bus_count",
         "capabilities",
         "channel_count",
+        "connected_inputs",
         "diagnostics",
         "essentials_extra_ids",
         "extra_param_families",

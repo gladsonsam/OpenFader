@@ -815,6 +815,10 @@ impl MixerDriver for XAirDriver {
         addrs::INPUT_CHANNELS as usize
     }
 
+    fn connected_inputs(&self) -> Option<usize> {
+        self.model_facts().map(|m| m.inputs.into())
+    }
+
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
         self.driver_connect(addr).await
     }
