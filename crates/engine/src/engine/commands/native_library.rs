@@ -242,7 +242,7 @@ impl Engine {
             let drv = self.drv(&driver);
             let inventory = drv.native_library().ok_or_else(|| anyhow::anyhow!("Native library unsupported by this provider"))?;
             if operation == "inspect" {
-                return Ok(openfader_core::native_library::receipt("confirmed", "Provider inventory inspected; completeness and authority are shown separately.", inventory));
+                return Ok(openfader_core::native_library::receipt("confirmed", "The list was read from the mixer.", inventory));
             }
             anyhow::ensure!(inventory["connected"] == true, "Native provider disconnected");
             anyhow::ensure!(inventory["operations"].as_array().is_some_and(|ops| ops.iter().any(|v| v == &operation)), "Native operation unsupported");

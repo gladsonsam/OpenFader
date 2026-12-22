@@ -425,11 +425,11 @@ class _GroupThresholdsState extends State<_GroupThresholds> {
             ),
           ),
           Expanded(
-            child: ListView.builder(
+            child: ConsoleMoreBelow(child: ListView.builder(
               padding: const EdgeInsets.symmetric(vertical: 5),
               itemCount: widget.inputs.length,
               itemBuilder: (context, i) => _member(i, colors),
-            ),
+            )),
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),

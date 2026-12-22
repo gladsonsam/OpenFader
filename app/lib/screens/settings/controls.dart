@@ -122,7 +122,7 @@ Future<void> _runSettingsAction(
     return;
   } catch (error) {
     if (!context.mounted) return;
-    InlineFeedbackScope.show(context, 'Could not complete the action. ${plainError(error)}');
+    InlineFeedbackScope.show(context, plainError(error));
   }
 }
 

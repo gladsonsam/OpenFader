@@ -480,9 +480,11 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                                   ConstrainedBox(
                                       constraints: BoxConstraints(
                                           maxHeight: box.maxHeight * .4),
-                                      child: SingleChildScrollView(
-                                          primary: false,
-                                          child: _mixer(context))),
+                                      child: ConsoleMoreBelow(
+                                          surface: ConsolePalette.of(context).page,
+                                          child: SingleChildScrollView(
+                                              primary: false,
+                                              child: _mixer(context)))),
                                   if (box.maxHeight >= 150)
                                     const SizedBox(height: AppDesign.spaceMd),
                                   Expanded(child: _libraries(context)),

@@ -102,7 +102,7 @@ class _DataDetail extends StatelessWidget {
                 danger: true,
                 title: 'Delete all layouts?',
                 body: () =>
-                    'Every page, arranged control, saved layout and channel strip setting will be removed for every mixer. This cannot be undone.',
+                    'Every page, arranged control, saved layout and channel strip setting will be removed for every mixer. You can go back to it in Mixes & backups.',
                 confirmLabel: 'Delete layouts',
                 run: store.deleteLayouts,
                 done: 'Layouts deleted'),

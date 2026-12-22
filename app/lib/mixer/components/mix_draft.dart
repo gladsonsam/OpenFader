@@ -41,7 +41,10 @@ class _DraftViewState extends State<_DraftView> {
   @override
   void initState() {
     super.initState();
-    if (!current.busy) unawaited(store.inspectMixDraft());
+    // Reading reports its progress at once, which must not happen in a build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !current.busy) unawaited(store.inspectMixDraft());
+    });
   }
 
   Future<void> _action(_DraftAction action) async {
@@ -261,7 +264,8 @@ class _DraftViewState extends State<_DraftView> {
                     ),
                   ),
                   Expanded(
-                    child: switch ((draft, comparing)) {
+                    child: ConsoleMoreBelow(
+                      child: switch ((draft, comparing)) {
                       (final MixDraft draft, _) when preview != null => _resume(
                         draft,
                         preview,
@@ -292,6 +296,7 @@ class _DraftViewState extends State<_DraftView> {
                       (final MixDraft draft, false) => _editor(state, draft),
                       (final MixDraft draft, true) => _comparison(state, draft),
                     },
+                    ),
                   ),
                   Padding(
                     padding: const EdgeInsets.all(12),

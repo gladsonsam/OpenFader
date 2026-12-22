@@ -376,7 +376,7 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                   const SizedBox(height: AppDesign.spaceLg),
                   ExpansionTile(
                     title: const Text('Technical details'),
-                    subtitle: const Text('Link, simulator, and client status'),
+                    subtitle: const Text('Link, mixer and clients'),
                     tilePadding: EdgeInsets.zero,
                     childrenPadding: EdgeInsets.zero,
                     expansionAnimationStyle: AnimationStyle.noAnimation,
@@ -432,9 +432,7 @@ class _StatusCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  store.isOffline
-                      ? 'No hardware mixer connected. Mixer controls remain available.'
-                      : store.sub,
+                  store.sub,
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -544,16 +542,10 @@ class _InfoCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
-    Widget action(String label, VoidCallback? onTap) => GestureDetector(
-      onTap: onTap,
-      child: Text(
-        label,
-        style: TextStyle(
-          fontSize: AppDesign.minorText,
-          fontWeight: FontWeight.w700,
-          color: palette.accent,
-        ),
-      ),
+    Widget action(String label, VoidCallback onTap) => ConsoleButton(
+      label: label,
+      variant: ConsoleButtonVariant.secondary,
+      onPressed: onTap,
     );
     return Container(
       padding: const EdgeInsets.all(10),
@@ -565,19 +557,22 @@ class _InfoCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _line(context, 'link', store.linkInfo),
-          _line(context, 'desk', store.deskInfo),
+          _line(context, 'Link', store.linkInfo),
+          _line(context, 'Mixer', store.deskInfo),
           _line(
             context,
-            'clients',
+            'Clients',
             '${store.clientCount}${store.writers.isEmpty ? '' : ', ${store.writers.join(',')}'}',
           ),
           const SizedBox(height: 6),
-          action('REFRESH DESK INFO', store.requestInfo),
-          if (onOpenDebug != null) ...[
-            const SizedBox(height: AppDesign.spaceXs),
-            action('OPEN DEBUG LOG', onOpenDebug),
-          ],
+          Wrap(
+            spacing: AppDesign.spaceSm,
+            runSpacing: AppDesign.spaceSm,
+            children: [
+              action('Refresh', store.requestInfo),
+              if (onOpenDebug case final open?) action('Open log', open),
+            ],
+          ),
         ],
       ),
     );

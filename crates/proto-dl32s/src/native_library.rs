@@ -49,7 +49,7 @@ impl Dl32sDriver {
             "operations":operations,
             "slots":slots,
             "current":if connected {cache.latest_snapshot()} else {None},
-            "limitations":"Stored index is complete only after a validated ZIP read. Store captures native current state; readback verifies stored files, not every current edit or safes. Default 0 is protected; delete compacts positions. Firmware restore remains unproved. Export preserves the original stored-show archive; importing inspects a file without writing the mixer. Names use a conservative 63-byte UTF-8 envelope, not an asserted native UI character limit."
+            "limitations":"Saving stores the current settings of the mixer. The stored file is checked, but not every edit or safe. Snapshot 0 is protected. After a delete, later snapshots move up. Export keeps the original show file. Import only opens a file and does not change the mixer. Names can be up to 63 bytes. Restoring is not confirmed on real hardware."
         }))
     }
 

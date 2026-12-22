@@ -130,10 +130,22 @@ mixin _AppStorePoll on _AppStoreContext {
     _pollPresetRecalls(now);
     final expired = ps.sweepPending(_maps.pending, now, ps.confirmTimeoutMs);
     if (expired.isNotEmpty) {
-      for (final key in expired) {
+      var refused = false;
+      for (final MapEntry(:key, value: edit) in expired.entries) {
         _finishNameEdit(key, 'The backend did not confirm the name change.');
         final split = ps.splitKey(key);
         if (split == null) continue;
+        final Object? actual = switch (split.id) {
+          'fader' => _confirmedFader[split.ch],
+          'mute' => _confirmedMute[split.ch],
+          _ => _maps.confirmed[split.ch]?[split.id],
+        };
+        // Names and sends report their own result.
+        if (split.id != 'name' &&
+            !edit.held &&
+            ps.jumpsBack(edit.value, actual)) {
+          refused = true;
+        }
         if (split.id == 'fader') {
           final confirmed = _confirmedFader[split.ch];
           if (confirmed != null) {
@@ -149,6 +161,13 @@ mixin _AppStorePoll on _AppStoreContext {
             }
           }
         }
+      }
+      if (refused && engine.connected) {
+        _reportControlNotice(
+          engine.mixerSilent
+              ? 'There was no answer in time.'
+              : 'The mixer did not accept that change.',
+        );
       }
       // Confirm-timeout revert: caches + strip notifiers stay in sync,
       // then one structural notify (rare path, not the drag hot path).

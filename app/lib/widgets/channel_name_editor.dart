@@ -22,7 +22,7 @@ String _pairLabel(Iterable<ChannelNameTarget> pair) =>
 
 Future<void> showChannelNameEditor(
     BuildContext context, ChannelNameStore store, ChannelNameTarget target,
-    {Rect? anchorBounds, bool icons = false}) {
+    {Rect? anchorBounds, bool icons = false, VoidCallback? onOpen}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
       : null;
@@ -45,7 +45,8 @@ Future<void> showChannelNameEditor(
   return showAnchoredPopover<void>(
     context,
     (_) => _NameEditor(
-        store: store, target: target, presets: presets, processing: processing, icons: icons),
+        store: store, target: target, presets: presets, processing: processing, icons: icons,
+        onOpen: onOpen),
     anchorBounds: anchorBounds,
   );
 }
@@ -68,11 +69,15 @@ enum _ChannelPage {
 class _NameEditor extends StatefulWidget {
   final ChannelNameStore store;
   final bool icons;
+
+  /// Opens the EQ and dynamics of this channel, where they are not shown yet.
+  final VoidCallback? onOpen;
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
   const _NameEditor({
     required this.store,
+    this.onOpen,
     required this.icons,
     required this.target,
     required this.presets,
@@ -1343,6 +1348,21 @@ class _NameEditorState extends State<_NameEditor> {
                                       setState(() => _allIcons = !_allIcons);
                                     },
                                   ),
+                                ],
+                                if (widget.onOpen case final open?
+                                    when _page == _ChannelPage.overview) ...[
+                                  const SizedBox(width: AppDesign.spaceSm),
+                                  SizedBox.square(
+                                      dimension: AppDesign.touchTarget,
+                                      child: ConsoleIconButton(
+                                          label: 'Open EQ and dynamics',
+                                          onPressed: _pending || _clipboardActive
+                                              ? null
+                                              : () {
+                                                  Navigator.pop(context);
+                                                  open();
+                                                },
+                                          child: const Icon(Icons.tune))),
                                 ],
                                 const SizedBox(width: AppDesign.spaceSm),
                                 SizedBox.square(

@@ -14,12 +14,20 @@ class _MixesDetail extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      _LayoutFileSection(store: store, toast: toast),
+      _mixes(context),
+    ],
+  );
+
+  Widget _mixes(BuildContext context) {
     final wide =
         MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
     final unavailable = store.mixes.unavailableReason;
     if (unavailable != null) {
-      return _Section(first: true, title: 'Local mixes', children: [
+      return _Section(title: 'Local mixes', children: [
         Padding(padding: const EdgeInsets.all(16), child: Text(unavailable)),
       ]);
     }
@@ -36,7 +44,6 @@ class _MixesDetail extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Section(
-          first: true,
           title: 'Local mixes',
           children: [
             if (mixes.isEmpty)
@@ -224,6 +231,61 @@ class _MixRow extends StatelessWidget {
           _IconBtnInline(tooltip: 'Delete ${mix.name}', onTap: onDelete),
         ],
       ),
+    );
+  }
+}
+
+/// The layout of the mixer page, to keep or to use elsewhere.
+class _LayoutFileSection extends StatelessWidget {
+  final SettingsStore store;
+  final void Function(String) toast;
+  const _LayoutFileSection({required this.store, required this.toast});
+
+  @override
+  Widget build(BuildContext context) {
+    final layouts = store.layouts;
+    final blocked = layouts.unavailable;
+    Widget layout(String label, String? reason, Future<void> Function() run) =>
+        reason == null
+        ? _ActionRow(label: label, onTap: run)
+        : _PrefRow(
+            label: label,
+            desc: reason,
+            trailing: const _ValueText('Unavailable'),
+          );
+    return _Section(
+      first: true,
+      title: 'Mixer layout',
+      children: [
+        layout('Save to a file', blocked, () async {
+          if (await layouts.save()) toast('Layout saved');
+        }),
+        if (layouts.canShare)
+          layout('Share', blocked, () async {
+            if (await layouts.share()) toast('Layout shared');
+          }),
+        layout('Open a file', blocked, () async {
+          final picked = await layouts.pick();
+          if (picked == null) return;
+          if (!context.mounted) return;
+          final open = await showConsoleConfirmation(
+            context,
+            title: 'Open this layout?',
+            message:
+                '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
+            confirmLabel: 'Open layout',
+          );
+          if (open == true) toast(await layouts.open(picked.file));
+        }),
+        layout(
+          'Go back to previous layout',
+          layouts.hasPrevious ? null : 'No earlier layout yet',
+          () async {
+            await layouts.goBack();
+            toast('Previous layout is back');
+          },
+        ),
+      ],
     );
   }
 }

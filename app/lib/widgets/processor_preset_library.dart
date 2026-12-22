@@ -190,7 +190,8 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                     width: 520,
                     height: (MediaQuery.sizeOf(context).height * .52)
                         .clamp(160.0, 520.0),
-                    child: Column(
+                    child: SingleChildScrollView(
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           const ConsoleText('On this device',
@@ -224,23 +225,18 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                             ]),
                           ],
                           const SizedBox(height: 8),
-                          Expanded(
-                              child: _presets.isEmpty
-                                  ? Center(
+                          if (_presets.isEmpty)
+                                  Center(
                                       child: ConsoleText(
                                           _busy
                                               ? 'Loading presets…'
                                               : 'No presets available.',
-                                          tone: ConsoleTextTone.muted))
-                                  : ListView.separated(
-                                      itemCount: _presets.length,
-                                      separatorBuilder: (context, index) =>
-                                          Divider(
-                                              color: ConsolePalette.of(context)
-                                                  .line),
-                                      itemBuilder: (context, index) {
-                                        final preset = _presets[index];
-                                        return Column(
+                                          tone: ConsoleTextTone.muted)),
+                          for (final (index, preset) in _presets.indexed) ...[
+                                  if (index > 0)
+                                    Divider(
+                                        color: ConsolePalette.of(context).line),
+                                  Column(
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.start,
                                             children: [
@@ -281,10 +277,13 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
                                                         ? () => _delete(preset)
                                                         : null),
                                               ]),
-                                            ]);
-                                      })),
-                          ConsoleFeedback(message: issue ?? _result),
-                        ])),
+                                            ]),
+                          ],
+                          ConsoleFeedback(
+                            message: issue ?? _result,
+                            problem: _error != null,
+                          ),
+                        ]))),
                 actions: [
                   ConsoleButton(
                         label: 'Reload',

@@ -22,7 +22,6 @@ VoidCallback? snapshotStepShortcut(
       return;
     }
     showConsoleDialog<void>(context,
-      barrierDismissible: false,
       builder: (_) => _SnapshotSteps(store, endpoint, disarm),
     );
   };
@@ -179,7 +178,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
         (next.guard['revision'] as int) <= (first.guard['revision'] as int) ||
         !nativeLibraryPolicy(next.guard['provider'])
             .acceptsStepInventory(next)) {
-      _finish('Read again', store.nativeStatus);
+      _finish('Not all read. Refresh to try again.', store.nativeStatus);
       return;
     }
     // The last *saved or loaded* position is an anchor, not proof of the
@@ -282,6 +281,14 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
     );
   }
 
+  void _close() {
+    _revision++;
+    if (_request != null && store.nativeBusy && _sameEndpoint) {
+      store.cancelNativeAction();
+    }
+    Navigator.pop(context);
+  }
+
   Map<String, dynamic>? get _selected =>
       _named.where((row) => row['slot'] == _position).firstOrNull;
 
@@ -296,6 +303,9 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
       final row = available ? _selected : null;
       return PopScope(
         canPop: !_reviewing && !_reading,
+        onPopInvokedWithResult: (popped, _) {
+          if (!popped && !_reviewing) _close();
+        },
         child: ConsoleDialog(
           title: 'Snapshots',
           insetPadding: const EdgeInsets.all(16),
@@ -335,15 +345,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
               size: ConsoleButtonSize.regular,
               onPressed: _reviewing
                   ? null
-                  : () {
-                      _revision++;
-                      if (_request != null &&
-                          store.nativeBusy &&
-                          _sameEndpoint) {
-                        store.cancelNativeAction();
-                      }
-                      Navigator.pop(context);
-                    },
+                  : _close,
             ),
             if (row != null)
               ConsoleButton(

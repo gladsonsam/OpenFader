@@ -75,11 +75,12 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   Future<T?> _showRoutePopover<T>(
     WidgetBuilder builder, {
     double width = AppDesign.dialogMaxWidth,
+    double room = 0,
   }) {
     final box = context.findRenderObject() as RenderBox?;
     final focused = FocusManager.instance.primaryFocus?.context;
     if (_popupPoint == null && focused != null && focused.mounted) {
-      return showAnchoredPopover<T>(focused, builder, width: width);
+      return showAnchoredPopover<T>(focused, builder, width: width, room: room);
     }
     final point = box != null && _popupPoint != null
         ? box.globalToLocal(_popupPoint!)
@@ -89,6 +90,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
       builder,
       anchorBounds: Rect.fromLTWH(point.dx, point.dy, 0, 0),
       width: width,
+      room: room,
     );
   }
 
@@ -556,38 +558,57 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     final target = store.target;
     final count = changes.length;
     var approved = false;
+    const room = AppDesign.touchTarget * 10;
     await _showRoutePopover<void>(
-      (sheetContext) => SizedBox(
-        height: AppDesign.touchTarget * 10,
+      room: room,
+      (sheetContext) => ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: room),
         child: SafeArea(
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            padding: AppDesign.panelPadding,
             child: ListenableBuilder(
               listenable: store,
               builder: (context, _) {
                 final valid =
                     store.target == target && store.planIsCurrent(plan);
                 return Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
                       count == 1 ? '1 change' : '$count changes',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    const SizedBox(height: AppDesign.spaceMd),
-                    Expanded(
-                      child: ListView.builder(
-                        itemCount: count,
-                        itemBuilder: (context, i) {
-                          final change = changes[i];
-                          return ListTile(
-                            contentPadding: EdgeInsets.zero,
-                            title: Text(change.destination.name),
-                            subtitle: Text(
-                              '${change.destination.sourceDetail} → ${change.source.label}',
-                            ),
-                          );
-                        },
+                    const SizedBox(height: AppDesign.spaceXs),
+                    Flexible(
+                      child: ConsoleMoreBelow(
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          padding: EdgeInsets.zero,
+                          itemCount: count,
+                          itemBuilder: (context, i) {
+                            final change = changes[i];
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: AppDesign.spaceXs,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  ConsoleText(
+                                    change.destination.name,
+                                    role: ConsoleTextRole.controlLabel,
+                                  ),
+                                  ConsoleText(
+                                    '${change.destination.sourceDetail} → ${change.source.label}',
+                                    role: ConsoleTextRole.caption,
+                                    tone: ConsoleTextTone.muted,
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                       ),
                     ),
                     if (!valid) const Text('Routing changed. Select again.'),
@@ -747,6 +768,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     // changes the operation key and must retire this picker's old selection.
     final epoch = store.controlAccessEpoch;
     final source = await _showRoutePopover<Object>(
+      room: AppDesign.touchTarget * 8,
       (sheetContext) => SizedBox(
         height: AppDesign.touchTarget * 12,
         child: SafeArea(
@@ -790,7 +812,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 12, 12),
+                        padding: const EdgeInsets.fromLTRB(20, 12, 12, 12),
                         child: Row(
                           children: [
                             Expanded(

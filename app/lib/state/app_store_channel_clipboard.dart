@@ -403,7 +403,7 @@ extension _ChannelClipboard on _AppStorePresets {
       return ProcessorPresetResult(
         error: attempted == 0
             ? reason
-            : '$reason $confirmed/$total changes verified. Check the mixer.',
+            : partlyConfirmed(confirmed, total),
         confirmed: confirmed,
         total: total,
       );

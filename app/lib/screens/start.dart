@@ -298,89 +298,104 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     return Scaffold(
       backgroundColor: ConsolePalette.of(context).background,
       body: SafeArea(
-        child: ListenableBuilder(
-          listenable: Listenable.merge([
-            widget.store,
-            RecentMixers.instance,
-            PrefsService.instance,
-          ]),
-          builder: (context, _) {
-            final rows = _rows();
-            final connecting =
-                _store.probing || _store.connectError != null || _entering;
-            return StartFrame(
-              footer: _WorkOffline(
-                active: _store.isOffline && !connecting,
-                onTap: _store.isOffline && !connecting
-                    ? widget.onEnterMixer
-                    : widget.onWorkOffline,
-              ),
-              corner: [
-                if (widget.onOpenSceneFile case final open?)
+        child: LayoutBuilder(
+          builder: (context, area) => ListenableBuilder(
+            listenable: Listenable.merge([
+              widget.store,
+              RecentMixers.instance,
+              PrefsService.instance,
+            ]),
+            builder: (context, _) {
+              final rows = _rows();
+              final connecting =
+                  _store.probing || _store.connectError != null || _entering;
+              return StartFrame(
+                footer: _WorkOffline(
+                  active: _store.isOffline && !connecting,
+                  onTap: _store.isOffline && !connecting
+                      ? widget.onEnterMixer
+                      : widget.onWorkOffline,
+                ),
+                corner: [
+                  if (widget.onOpenSceneFile case final open?)
+                    _CornerIcon(
+                      tooltip: 'Open scene or preset',
+                      onTap: open,
+                      child: Icon(
+                        Icons.folder_open_outlined,
+                        size: 28,
+                        color: ConsolePalette.of(context).mutedText,
+                      ),
+                    ),
                   _CornerIcon(
-                    tooltip: 'Open scene or preset',
-                    onTap: open,
-                    child: Icon(
-                      Icons.folder_open_outlined,
-                      size: 28,
-                      color: ConsolePalette.of(context).mutedText,
-                    ),
+                    tooltip: 'Connection help',
+                    onTap: widget.onHelp,
+                    child: const DesignIcon(DesignSymbol.help, size: 28),
                   ),
-                _CornerIcon(
-                  tooltip: 'Connection help',
-                  onTap: widget.onHelp,
-                  child: const DesignIcon(DesignSymbol.help, size: 28),
-                ),
-                _CornerIcon(
-                  tooltip: 'Settings',
-                  onTap: widget.onSettings,
-                  child: const DesignIcon(DesignSymbol.settings, size: 28),
-                ),
-              ],
-              children: [
-                if (connecting)
-                  _ConnectCard(
-                    store: _store,
-                    onRetry: _retryConnection,
-                    onCancel: _cancelConnection,
-                  )
-                else ...[
-                  _Box(
-                    wide: wide,
-                    title: rows.any((r) => r.discovered)
-                        ? 'Connections'
-                        : 'Recent connections',
-                    scanned: _store.lastScan != 'never',
-                    refreshing: _store.scanning,
-                    error: (_store.scanError?.isEmpty ?? true)
-                        ? null
-                        : _store.scanError,
-                    rows: rows,
-                    pending: _pending,
-                    onRetry: _store.lastProbe?.isNotEmpty ?? false
-                        ? _retryConnection
-                        : null,
-                    onConnect: _connectRow,
-                    onDiscover: _store.scanning ? null : () => _store.scan(),
-                    onAdd: _showManualAdd,
+                  _CornerIcon(
+                    tooltip: 'Settings',
+                    onTap: widget.onSettings,
+                    child: const DesignIcon(DesignSymbol.settings, size: 28),
                   ),
-                  DiscoveryPermissionAction(store: _store),
-                  if (widget.drafts case final drafts?)
-                    _DraftAction(drafts: drafts, busy: false),
-                  if (_store.isConnected &&
-                      !_store.isOffline &&
-                      !rows.any((row) => row.connected)) ...[
-                    const SizedBox(height: AppDesign.spaceMd),
-                    ConsoleButton(
-                      label: 'Open mixer',
-                      variant: ConsoleButtonVariant.primary,
-                      onPressed: widget.onEnterMixer,
+                ],
+                children: [
+                  if (connecting)
+                    _ConnectCard(
+                      store: _store,
+                      onRetry: _retryConnection,
+                      onCancel: _cancelConnection,
+                    )
+                  else ...[
+                    _Box(
+                      wide: wide,
+                      // On a phone on its side the whole card stays in view.
+                      listHeight:
+                          AppDesign.landscapePhone(MediaQuery.sizeOf(context))
+                          ? math.max(
+                              AppDesign.touchTarget * 2,
+                              area.maxHeight -
+                                  AppDesign.touchTarget -
+                                  2 * AppDesign.spaceSm -
+                                  _Box.frameHeight,
+                            )
+                          : wide
+                          ? 460
+                          : 370,
+                      title: rows.any((r) => r.discovered)
+                          ? 'Connections'
+                          : 'Recent connections',
+                      scanned: _store.lastScan != 'never',
+                      refreshing: _store.scanning,
+                      error: (_store.scanError?.isEmpty ?? true)
+                          ? null
+                          : _store.scanError,
+                      rows: rows,
+                      pending: _pending,
+                      onRetry: _store.lastProbe?.isNotEmpty ?? false
+                          ? _retryConnection
+                          : null,
+                      onConnect: _connectRow,
+                      onDiscover: _store.scanning ? null : () => _store.scan(),
+                      onAdd: _showManualAdd,
                     ),
+                    DiscoveryPermissionAction(store: _store),
+                    if (widget.drafts case final drafts?)
+                      _DraftAction(drafts: drafts, busy: false),
+                    if (_store.isConnected &&
+                        !_store.isOffline &&
+                        !rows.any((row) => row.connected)) ...[
+                      const SizedBox(height: AppDesign.spaceMd),
+                      ConsoleButton(
+                        label: 'Open mixer',
+                        variant: ConsoleButtonVariant.primary,
+                        onPressed: widget.onEnterMixer,
+                      ),
+                    ],
                   ],
                 ],
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     );
@@ -512,9 +527,12 @@ class StartFrame extends StatelessWidget {
                   );
                   if (short) {
                     return Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(AppDesign.spaceSm),
-                        child: content,
+                      child: ConsoleMoreBelow(
+                        surface: ConsolePalette.of(context).background,
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.all(AppDesign.spaceSm),
+                          child: content,
+                        ),
                       ),
                     );
                   }
@@ -591,7 +609,10 @@ class _Brand extends StatelessWidget {
 }
 
 class _Box extends StatelessWidget {
+  /// Title and buttons of the narrow card.
+  static const frameHeight = 152.0;
   final bool wide;
+  final double listHeight;
   final String title;
   final bool scanned;
   final bool refreshing;
@@ -605,6 +626,7 @@ class _Box extends StatelessWidget {
 
   const _Box({
     required this.wide,
+    required this.listHeight,
     required this.title,
     required this.scanned,
     required this.refreshing,
@@ -686,27 +708,30 @@ class _Box extends StatelessWidget {
               )
             else
               ConstrainedBox(
-                constraints: BoxConstraints(maxHeight: wide ? 460 : 370),
-                child: SingleChildScrollView(
-                  child: Column(
-                    children: [
-                      for (var i = 0; i < rows.length; i++) ...[
-                        _DeviceRow(
-                          key: ValueKey(rows[i].key),
-                          row: rows[i],
-                          index: i,
-                          wide: wide,
-                          busy: pending != null,
-                          connecting:
-                              pending != null &&
-                              (pending == rows[i].addr ||
-                                  pending == rows[i].name),
-                          onConnect: () => onConnect(rows[i]),
-                        ),
-                        if (i < rows.length - 1)
-                          Divider(color: palette.line, height: 1),
+                constraints: BoxConstraints(maxHeight: listHeight),
+                child: ConsoleMoreBelow(
+                  surface: palette.chip,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        for (var i = 0; i < rows.length; i++) ...[
+                          _DeviceRow(
+                            key: ValueKey(rows[i].key),
+                            row: rows[i],
+                            index: i,
+                            wide: wide,
+                            busy: pending != null,
+                            connecting:
+                                pending != null &&
+                                (pending == rows[i].addr ||
+                                    pending == rows[i].name),
+                            onConnect: () => onConnect(rows[i]),
+                          ),
+                          if (i < rows.length - 1)
+                            Divider(color: palette.line, height: 1),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ),
@@ -857,7 +882,9 @@ class _BoxActions extends StatelessWidget {
       ),
       child: Row(
         children: [
+          // The longer label gets more of a narrow row.
           Expanded(
+            flex: wide ? 1 : 3,
             child: ConsoleButton(
               label: 'Discover',
               variant: ConsoleButtonVariant.secondary,
@@ -869,6 +896,7 @@ class _BoxActions extends StatelessWidget {
           ),
           const SizedBox(width: 12),
           Expanded(
+            flex: wide ? 1 : 4,
             child: ConsoleButton(
               label: 'Add manually',
               variant: ConsoleButtonVariant.secondary,
