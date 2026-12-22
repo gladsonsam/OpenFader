@@ -1264,6 +1264,8 @@ class EngineState {
         return true;
       case 'state':
         final nextDriver = e['driver'] as String? ?? driver;
+        final before = (session, driver, _hostStateSeen);
+        final targets = outputMeterTargets;
         _acceptDriver(nextDriver);
         outputMeterTargets = List.unmodifiable([
           for (final target in (e['output_meter_targets'] as List? ?? const []))
@@ -1275,11 +1277,18 @@ class EngineState {
         final raw = (e['strips'] as List?) ?? const [];
         // Hardware drivers publish geometry in caps and live values in
         // params. An empty legacy snapshot must not erase that surface.
+        var same = before.$1 == session && before.$2 == driver;
         if (raw.isNotEmpty || topology.isEmpty) {
-          strips = [
+          final next = [
             for (final row in raw)
               if (row is Map<String, dynamic>) Strip.fromJson(row),
           ];
+          same = same && next.length == strips.length;
+          for (var i = 0; same && i < next.length; i++) {
+            final a = strips[i], b = next[i];
+            same = a.ch == b.ch && a.key == b.key && a.name == b.name;
+          }
+          if (!same) strips = next;
           // Snapshot values supersede older cached echoes. Keep unrelated
           // param-plane fields while hydrating the values actually present.
           for (final row in raw) {
@@ -1302,7 +1311,12 @@ class EngineState {
             e['driver'] is String && e['strips'] is List) {
           _hostStateSeen = true;
         }
-        return true;
+        // The engine sends a snapshot after every write. Levels and mutes ride
+        // the strip notifiers; only another surface needs a rebuild.
+        return !same ||
+            before.$3 != _hostStateSeen ||
+            targets.length != outputMeterTargets.length ||
+            !targets.every(outputMeterTargets.contains);
       case 'param':
         final ch = (e['ch'] as num?)?.toInt();
         final field = e['field'] as String?;
@@ -1839,6 +1853,7 @@ class EngineState {
           // is lost, before an optional reconnect establishes its new epoch.
           session++;
         }
+        final before = (linkIp, linkState, linkName);
         linkIp = e['ip'] as String? ?? '';
         linkState = (e['state'] as String?) ?? linkState;
         if (linkState != 'connected') {
@@ -1846,7 +1861,8 @@ class EngineState {
           if (!connected) _clearMeterSamples();
         }
         linkName = (e['name'] as String?) ?? linkName;
-        return true;
+        // The engine repeats this with a fresh round trip every two seconds.
+        return before != (linkIp, linkState, linkName);
       case 'locks':
         final holds = e['holds'];
         if (holds is! Map) return false;
