@@ -4,7 +4,7 @@
 use super::*;
 use crate::protocol::{LayerScene, LocalRecallCommand, LocalRecallStatus};
 use anyhow::{anyhow, ensure, Context, Result};
-use scene_recall::{RecallProgress, SceneRecallAccess};
+use scene_recall::{RecallProgress, Recalled, SceneRecallAccess};
 
 impl Engine {
     /// The caller retains lib_lock through publication of the current slot.
@@ -179,7 +179,7 @@ impl Engine {
             dispatch: AtomicBool::new(false),
         };
         let mut revision = self.lib_revision.load(Ordering::Acquire);
-        let result: Result<Vec<u16>> = async {
+        let result: Result<Recalled> = async {
             self.policy_of(writer).allow_recall()?;
             self.check_scene_recall(&access)
                 .context("Mixer or access changed. Review again.")?;
@@ -204,7 +204,7 @@ impl Engine {
                 .map_err(|_| anyhow!("Scene library busy"))?;
             revision = self.lib_revision.load(Ordering::Acquire);
             let (scene, strips) = self.reviewed_scene(&req.scene, &req.driver)?;
-            let applied: Result<Vec<u16>> = async {
+            let applied: Result<Recalled> = async {
                 let locks = self
                     .recall_transaction(
                         &scene,
@@ -253,15 +253,15 @@ impl Engine {
             Ok(locks)
         }
         .await;
-        let (status, overrode_locks, message) = match result {
-            Ok(locks) => (LocalRecallStatus::Success, locks, None),
+        let (status, done, message) = match result {
+            Ok(done) => (LocalRecallStatus::Success, done, None),
             Err(error) => {
                 let status = if progress.dispatch.load(Ordering::Acquire) {
                     LocalRecallStatus::Partial
                 } else {
                     LocalRecallStatus::Refused
                 };
-                (status, Vec::new(), Some(error.to_string()))
+                (status, Recalled::default(), Some(error.to_string()))
             }
         };
         Event::LocalLibraryRecallResult {
@@ -271,7 +271,8 @@ impl Engine {
             scene: req.scene,
             revision,
             status,
-            overrode_locks,
+            overrode_locks: done.locks,
+            skipped: done.skipped,
             message,
         }
     }
