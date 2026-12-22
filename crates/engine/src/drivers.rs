@@ -229,6 +229,13 @@ pub struct SceneInsertReview {
     pub rack: BTreeMap<u8, openfader_core::destinations::DestinationControl>,
 }
 
+/// A scene without the settings the connected model has no hardware for.
+pub struct FittedScene {
+    pub scene: crate::engine::StoredScene,
+    /// What was left out, in words for the user.
+    pub skipped: Vec<String>,
+}
+
 /// A provider binds scene assignment changes to its live physical scopes.
 /// Restore DCA fields with the strip controls and mute groups before their masters.
 #[async_trait::async_trait]
@@ -1330,6 +1337,16 @@ pub trait DynDriver: Send + Sync {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+    /// Fit a scene saved on another model of this family. None means every
+    /// saved setting must match the connected mixer.
+    async fn fit_scene(
+        &self,
+        _scene: &crate::engine::StoredScene,
+        _scope: Option<&crate::engine::RecallScope>,
+        _topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        Ok(None)
+    }
     async fn read_link_settings(
         &self,
     ) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>>;
@@ -3461,6 +3478,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         }
         let (strips, rack) = self.review_scene_insert_block(requested, settings, inputs, &slots).await?;
         Ok(SceneInsertReview { strips, rack })
+    }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::xair_scene_fit::fit(self, DynDriver::name(self), scene, scope, topo).await
     }
     fn guarded_scene_fx(&self) -> bool {
         self.known_model()
