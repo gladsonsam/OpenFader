@@ -184,6 +184,7 @@ pub(crate) const RANGES: &[(&str, f32, f32)] = &[
     ("comp_rel", 4.0, 4000.0),
     ("comp_makeup", -6.0, 12.0),
     ("comp_knee", 0.0, 5.0),
+    ("eq1_type", 0.0, 15.0),
     ("eq1_freq", 20.0, 2000.0),
     ("eq6_freq", 20.0, 20000.0),
     ("eq1_q", 0.442, 10.0),
