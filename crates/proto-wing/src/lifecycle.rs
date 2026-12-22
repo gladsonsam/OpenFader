@@ -107,6 +107,35 @@ impl WingDriver {
         *self.last_control.lock().unwrap() = Some(Instant::now());
         Ok(value)
     }
+    pub fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        let link = self.link.read().unwrap();
+        link.as_ref().map(|link| openfader_core::MixerIdentity {
+            model: link.info.model.clone(),
+            firmware: link.info.firmware.clone(),
+        })
+    }
+
+    pub fn hold_writes(&self, hold: bool) {
+        if let Some(link) = self.link.read().unwrap().as_ref() {
+            link.session.hold_writes(hold);
+        }
+    }
+
+    pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        let reply = self
+            .session()?
+            .query_timeout("/?", Duration::from_secs(1))
+            .await?;
+        let [OscType::String(raw)] = reply.args.as_slice() else {
+            anyhow::bail!("WING: invalid identity response")
+        };
+        let (model, _) = parse_info_reply(raw.as_bytes(), "WING").context("WING: invalid identity")?;
+        Ok(openfader_core::MixerIdentity {
+            model,
+            firmware: raw.split(',').nth(5).unwrap_or_default().into(),
+        })
+    }
+
     /// Retire the current link and its generation-scoped state.
     fn drop_link(&self) {
         self.generation

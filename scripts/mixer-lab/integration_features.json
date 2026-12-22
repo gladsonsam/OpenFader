@@ -42,6 +42,7 @@
         "discover",
         "discovered_name",
         "display_name",
+        "hold_writes",
         "identify",
         "initial_read_timeout",
         "is_hardware",
@@ -54,8 +55,10 @@
         "prepare_setup",
         "probe_table",
         "query_info",
+        "read_identity",
         "read_lan",
         "read_setup",
+        "session_identity",
         "setup_actions",
         "write_lan"
       ],

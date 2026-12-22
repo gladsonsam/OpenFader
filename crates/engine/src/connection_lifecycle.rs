@@ -26,6 +26,11 @@ impl<F: FnOnce()> Drop for Cancel<F> {
 }
 
 impl ConnectionLifecycle {
+    /// No connection work runs or waits.
+    pub(crate) fn idle(&self) -> bool {
+        self.lane.try_lock().is_ok()
+    }
+
     /// Cancel older connection work before waiting for its lane. Dropping the
     /// old future retires its temporary provider session; the winning intent
     /// owns normal engine generation/cache cleanup and status publication.
