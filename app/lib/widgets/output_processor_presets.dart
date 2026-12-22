@@ -1,5 +1,6 @@
 import 'inline_feedback.dart';
 import 'key_listen.dart';
+import '../core/plain_error.dart';
 import '../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -102,7 +103,7 @@ class _OutputPresetLibraryState extends State<_OutputPresetLibrary> {
     try {
       await work();
     } catch (error) {
-      if (mounted) setState(() => _message = '$error');
+      if (mounted) setState(() => _message = plainError(error));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

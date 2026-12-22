@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/plain_error.dart';
 import '../core/fx_preset_store.dart';
 import '../core/fx_presets.dart';
 import '../ui/console.dart';
@@ -168,7 +169,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
       final rows = await widget.store.loadFxPresets(widget.target);
       if (mounted) setState(() => _rows = rows);
     } catch (e) {
-      if (mounted) setState(() => _message = e.toString());
+      if (mounted) setState(() => _message = plainError(e));
     }
   }
 
@@ -191,7 +192,7 @@ class _FxPresetLibraryState extends State<_FxPresetLibrary> {
       setState(() => _message = error ?? 'Preset library updated.');
       if (error == null) await _load();
     } catch (e) {
-      if (mounted) setState(() => _message = e.toString());
+      if (mounted) setState(() => _message = plainError(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }

@@ -25,59 +25,6 @@ Future<void> showMonitorGroups(
   }
 }
 
-class MonitorSpillBar extends StatelessWidget {
-  final MixerController controller;
-  final MonitorSpill spill;
-  const MonitorSpillBar(this.controller, this.spill, {super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
-    return Material(
-      color: palette.selected,
-      child: Row(
-        children: [
-          Expanded(
-            child: InkWell(
-              onTap: () => showMonitorGroups(context, controller, spill.menu),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
-                ),
-                child: Row(
-                  children: [
-                    Icon(Icons.groups_outlined, size: 20, color: palette.accent),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '${spill.group.name} · ${spill.menu.levelKeys(spill.group.strips).length}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: mixerType(
-                          context,
-                          15,
-                          color: palette.text,
-                          weight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                    Text(
-                      spill.menu.title,
-                      style: mixerType(context, 12, color: palette.accent),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-          ConsoleIconButton(label: 'Exit spill', onPressed: controller.endSpill, child: const Icon(Icons.close, size: 20)),
-        ],
-      ),
-    );
-  }
-}
-
 class _Groups extends StatefulWidget {
   final MonitorGroupStore store;
   final MonitorGroupMenu menu;

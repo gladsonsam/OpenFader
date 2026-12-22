@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/plain_error.dart';
 import '../core/access_limits.dart';
 import '../ui/console.dart';
 import 'settings_access_passcode.dart';
@@ -27,7 +28,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
       await action();
     } catch (error) {
       if (mounted) {
-        setState(() => _error = 'Could not save access policy: $error');
+        setState(() => _error = 'Could not save access policy. ${plainError(error)}');
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -129,10 +130,7 @@ class _AccessLimitsDetailState extends State<AccessLimitsDetail> {
                             _run(() => widget.store.setAllAccessBlocked(false))),
               ]),
             ]),
-        if (_error != null)
-          Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(_error!, style: TextStyle(color: palette.mute))),
+        ConsoleFeedback(message: _error),
         const SizedBox(height: 12),
         for (final option in options) ...[
           Tooltip(

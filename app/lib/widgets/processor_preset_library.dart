@@ -1,3 +1,4 @@
+import '../core/plain_error.dart';
 import '../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,7 +49,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
       final presets = await widget.store.loadProcessorPresets(target);
       if (mounted) setState(() => _presets = presets);
     } catch (error) {
-      if (mounted) setState(() => _error = 'Could not load presets: $error');
+      if (mounted) setState(() => _error = 'Could not load presets. ${plainError(error)}');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -66,7 +67,7 @@ class _ProcessorPresetLibraryState extends State<_ProcessorPresetLibrary> {
     } catch (error) {
       if (mounted) {
         setState(() =>
-            _error = error is StateError ? error.message : error.toString());
+            _error = plainError(error));
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -345,7 +346,7 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
     try {
       error = await widget.apply(_text.text);
     } catch (failure) {
-      error = '$failure';
+      error = plainError(failure);
     }
     if (!mounted) return;
     if (error == null) {

@@ -268,13 +268,15 @@ class _EqTabState extends State<_EqTab> {
                     value: _RtaView.settings, child: Text('Settings')),
               ],
             ],
+        // One width for every state, so its neighbours stay in place.
         child: Container(
-            constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
+            width: AppDesign.touchTarget * 2.5,
+            height: AppDesign.touchTarget,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             decoration: BoxDecoration(
                 color: active ? palette.processingSelected : palette.chip,
                 borderRadius: AppDesign.radius),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
+            child: Row(children: [
               Icon(
                   _view == _RtaView.spectrograph
                       ? Icons.gradient
@@ -282,7 +284,12 @@ class _EqTabState extends State<_EqTab> {
                   color: active ? palette.accent : palette.mutedText,
                   size: 19),
               const SizedBox(width: 5),
-              Text(label, style: consoleTextStyle(context, ConsoleTextRole.body)),
+              Expanded(
+                  child: Text(label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: consoleTextStyle(
+                          context, ConsoleTextRole.smallLabel))),
               Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
             ])));
   }
@@ -692,89 +699,32 @@ class _EqTabState extends State<_EqTab> {
 
   // --- plot card -----------------------------------------------------------
 
-  Widget _footer(ChannelStore store, bool large) {
+  Widget _power(ChannelStore store, bool large) {
     final bypass = store.linkedEditContext('eq_on');
-    final size = large ? ConsoleKeySize.regular : ConsoleKeySize.compact;
-    return Container(
-        padding: const EdgeInsets.symmetric(
-            horizontal: AppDesign.spaceMd, vertical: AppDesign.spaceXs),
-        decoration: BoxDecoration(
-            border: Border(
-                top: BorderSide(color: ConsolePalette.of(context).linePanel))),
-        child: LayoutBuilder(builder: (context, bounds) {
-          final unit = (bounds.maxWidth - AppDesign.spaceSm) / 8;
-          // The word needs its full width beside the analyzer choice.
-          final short = unit * 3 < AppDesign.touchTarget * 3;
-          return Row(children: [
-          SizedBox(
-              width: math.min(AppDesign.touchTarget * 2, unit * 2),
-              child: ConsoleKey(
-          expand: true,
-                  label: 'EQ',
-                  semanticLabel: 'EQ',
-                  toggle: true,
-                  on: _eq.on,
-                  tone: ConsoleKeyTone.accent,
-                  size: size,
-                  onPressed: store.supports('eq_on') &&
-                          store.paramBool('eq_on') != null
-                      ? () {
-                          if (bypass == store.linkedEditContext('eq_on') &&
-                              store.eq.on == store.paramBool('eq_on')) {
-                            store.setEqOn(!store.eq.on);
-                          }
-                        }
-                      : null)),
-          const SizedBox(width: AppDesign.spaceSm),
-          SizedBox(
-              width: short ? AppDesign.touchTarget : AppDesign.touchTarget * 3,
-              child: ConsoleKey(
-          expand: true,
-                  label: 'Presets',
-                  size: size,
-                  glyph: short
-                      ? const Icon(Icons.folder_outlined,
-                          size: AppDesign.iconSize)
-                      : const Row(mainAxisSize: MainAxisSize.min, children: [
-                    Flexible(
-                        child: Text('Presets',
-                            maxLines: 1, overflow: TextOverflow.ellipsis)),
-                    Icon(Icons.arrow_drop_down,
-                        size: AppDesign.iconSize),
-                  ]),
-                  onPressed: () {
-                    final target =
-                        store.capturePresetTarget(ProcessorPresetKind.eq);
-                    showProcessorPresetLibrary(
-                        context, store, ProcessorPresetKind.eq, target);
-                  })),
-          const Spacer(),
-          ListenableBuilder(
-              listenable:
-                  Listenable.merge([store.spectrum, store.audioSpectrum]),
-              builder: (context, _) => _analyzerMenu(context)),
-        ]);
-        }));
+    return ConsoleKey(
+        expand: true,
+        label: 'EQ',
+        semanticLabel: 'EQ',
+        toggle: true,
+        on: _eq.on,
+        tone: ConsoleKeyTone.accent,
+        size: large ? ConsoleKeySize.regular : ConsoleKeySize.compact,
+        onPressed: store.supports('eq_on') && store.paramBool('eq_on') != null
+            ? () {
+                if (bypass == store.linkedEditContext('eq_on') &&
+                    store.eq.on == store.paramBool('eq_on')) {
+                  store.setEqOn(!store.eq.on);
+                }
+              }
+            : null);
   }
 
-  Widget _plot(ChannelStore store, ChannelEqVm eq, bool large) {
-    final p = ConsolePalette.of(context);
+  Widget _plot(ChannelStore store, ChannelEqVm eq) {
     final hpf = store.inputStageContext('hpf_freq');
     final target =
         (store.connectionEpoch, store.controlAccessEpoch, store.stripKey);
     final bypass = store.linkedEditContext('eq_on');
-    return Opacity(
-        opacity: eq.on || p.isLight ? 1 : .55,
-        child: DecoratedBox(
-            decoration: BoxDecoration(
-                color: p.panel,
-                borderRadius: AppDesign.radius,
-                border: Border.all(color: p.linePanel)),
-            child: ClipRRect(
-                borderRadius: AppDesign.radius,
-                child: Column(children: [
-                  Expanded(
-                      child: ListenableBuilder(
+    return ListenableBuilder(
                           listenable: Listenable.merge([
                             store.spectrum,
                             store.audioSpectrum,
@@ -854,9 +804,7 @@ class _EqTabState extends State<_EqTab> {
                                 widget.onFocus(_eqQFocus(store, band));
                               },
                             );
-                          })),
-                  _footer(store, large),
-                ]))));
+                          });
   }
 
   @override
@@ -903,36 +851,24 @@ class _EqTabState extends State<_EqTab> {
             ? () => store.cmdParam(leaf, store.paramBool(leaf) != true)
             : null);
     return LayoutBuilder(builder: (context, bounds) {
-      final scale = bounds.maxWidth / 1443;
       final panels = eq.bands.length + (hasHpf ? 1 : 0);
       final gaps = AppDesign.spaceSm * (panels - 1);
       final row = wide &&
           panels > 0 &&
           (bounds.maxWidth - gaps) / panels >= minPanelWidth;
-      const footerHeight = AppDesign.touchTarget + AppDesign.spaceSm + 1;
-      return ProcessingLayout(
-          preferredGraphHeight: (wide ? 665 * scale : bounds.maxWidth) +
-              footerHeight,
-          header: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (_showRta && store.rtaSettings.isNotEmpty) ...[
-                  _RtaSettings(store: store),
-                  const SizedBox(height: AppDesign.spaceSm),
-                ],
-                if (eq.responseNote != null)
-                  Padding(
-                      padding:
-                          const EdgeInsets.only(bottom: AppDesign.spaceSm),
-                      child: Text(eq.responseNote!,
-                          style: consoleTextStyle(
-                              context, ConsoleTextRole.body,
-                              tone: ConsoleTextTone.muted))),
-              ]),
-          graph: _plot(store, eq, large),
+      return _ProcessorFrame(
+          store: store,
+          power: _power(store, large),
+          presets: ProcessorPresetKind.eq,
+          end: ListenableBuilder(
+              listenable:
+                  Listenable.merge([store.spectrum, store.audioSpectrum]),
+              builder: (context, _) => _analyzerMenu(context)),
+          note: eq.responseNote,
+          dimmed: !eq.on,
+          graph: _plot(store, eq),
           controls:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const SizedBox(height: AppDesign.spaceSm),
             if (row)
               IntrinsicHeight(
                   child: Row(
@@ -971,7 +907,7 @@ class _EqTabState extends State<_EqTab> {
                       store: store,
                       leaf: 'hpf_slope',
                       label: 'Low cut slope',
-                      fallback: 'Loading…',
+                      fallback: '–',
                       compact: true,
                       onChanged: (value) =>
                           store.cmdParam('hpf_slope', value))),
@@ -989,7 +925,7 @@ class _EqTabState extends State<_EqTab> {
                   store: store,
                   leaf: 'provider:hcf_slope',
                   label: 'High cut slope',
-                  fallback: 'Loading…',
+                  fallback: '–',
                   compact: true,
                   onChanged: (value) =>
                       store.cmdParam('provider:hcf_slope', value)),
@@ -1002,7 +938,7 @@ class _EqTabState extends State<_EqTab> {
                         store: store,
                         leaf: 'provider:filter_model',
                         label: 'Tool filter',
-                        fallback: 'Loading…',
+                        fallback: '–',
                         compact: true,
                         onChanged: (value) =>
                             store.cmdParam('provider:filter_model', value))),

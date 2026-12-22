@@ -417,10 +417,10 @@ Future<bool> showMixerPages(
     false;
 
 /// What stays around the strips on this mixer.
-class _SidebarTab extends StatelessWidget {
+class _BarsTab extends StatelessWidget {
   final MixerController controller;
   final LayoutGestures gestures;
-  const _SidebarTab(this.controller, this.gestures);
+  const _BarsTab(this.controller, this.gestures);
 
   Future<void> _pin(BuildContext anchor) async {
     final pins = controller.surface.pins;
@@ -492,8 +492,10 @@ class _SidebarTab extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: AppDesign.spaceXs),
+        _BarZones(controller, gestures),
+        const SizedBox(height: AppDesign.spaceMd),
         _SurfacePicture(controller, gestures),
-        const _Heading('Sidebar'),
+        const _Heading('Sidebar parts'),
         _SortTiles(
           gestures: gestures,
           least: double.maxFinite,

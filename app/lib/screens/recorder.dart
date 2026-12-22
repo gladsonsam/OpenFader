@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
+import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'dart:convert';
@@ -988,7 +989,7 @@ class _RecorderPageState extends State<RecorderPage> {
         FileSystemException(:final path?, :final osError?) =>
           '${osError.message} ($path).',
         FileSystemException(:final message) => message,
-        _ => '$e',
+        _ => plainError(e),
       };
       _fail('${importing ? 'Import' : 'Export'} failed. $reason');
     } finally {
@@ -1330,7 +1331,7 @@ class _RecorderPageState extends State<RecorderPage> {
         _fail('Playback could not start: ${store.error}');
       }
     } catch (error) {
-      _fail('Playback could not start: $error');
+      _fail('Playback could not start. ${plainError(error)}');
     } finally {
       if (mounted) setState(() => _startingPlay = false);
     }
@@ -1571,7 +1572,7 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       );
     } catch (e) {
-      _fail('Could not read take details: $e');
+      _fail('Could not read take details. ${plainError(e)}');
     }
   }
 
@@ -2075,41 +2076,51 @@ class _RecorderPageState extends State<RecorderPage> {
         onPressed: widget.onMixer,
         child: const Icon(Icons.home_outlined),
       );
+      // On a phone the two keys share what the others leave.
+      final tight =
+          MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+      Widget modeKey(Widget key) => tight
+          ? Expanded(child: key)
+          : SizedBox(width: _modeKeyWidth, child: key);
       final modeKeys = Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: tight ? MainAxisSize.max : MainAxisSize.min,
         children: [
-          ConsoleKey(
-            label: 'Record',
-            toggle: true,
-            on: !playbackView,
-            foreground: playbackView ? p.mute : p.onAccent,
-            width: _modeKeyWidth,
-            onPressed: !playbackView
-                ? () {}
-                : soundcheck || recovery
-                ? null
-                : () => setState(() => _playbackView = false),
-            unavailableReason: 'Return to live inputs to record.',
+          modeKey(
+            ConsoleKey(
+              label: 'Record',
+              toggle: true,
+              on: !playbackView,
+              foreground: playbackView ? p.mute : p.onAccent,
+              expand: true,
+              onPressed: !playbackView
+                  ? () {}
+                  : soundcheck || recovery
+                  ? null
+                  : () => setState(() => _playbackView = false),
+              unavailableReason: 'Return to live inputs to record.',
+            ),
           ),
           const SizedBox(width: AppDesign.spaceSm),
-          ConsoleKey(
-            label: 'Playback',
-            toggle: true,
-            on: playbackView,
-            width: _modeKeyWidth,
-            onPressed: playbackView
-                ? () {}
-                : recording
-                ? null
-                : () => setState(() => _playbackView = true),
-            unavailableReason: 'Stop recording to open playback.',
+          modeKey(
+            ConsoleKey(
+              label: 'Playback',
+              toggle: true,
+              on: playbackView,
+              expand: true,
+              onPressed: playbackView
+                  ? () {}
+                  : recording
+                  ? null
+                  : () => setState(() => _playbackView = true),
+              unavailableReason: 'Stop recording to open playback.',
+            ),
           ),
         ],
       );
       final tools = Builder(
         builder: (anchor) => ConsoleKey(
           label: 'Tools',
-          width: _toolsKeyWidth,
+          width: tight ? null : _toolsKeyWidth,
           onPressed: () => _openTools(
             anchor,
             take: take,
@@ -2128,11 +2139,11 @@ class _RecorderPageState extends State<RecorderPage> {
       );
 
       final lead = Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisSize: tight ? MainAxisSize.max : MainAxisSize.min,
         children: [
           home,
           const SizedBox(width: AppDesign.spaceSm),
-          modeKeys,
+          if (tight) Expanded(child: modeKeys) else modeKeys,
         ],
       );
       final Widget header;
@@ -2240,17 +2251,19 @@ class _RecorderPageState extends State<RecorderPage> {
                 onPressed: canPlay ? () => _playSelected(previewId) : null,
                 unavailableReason: playReason,
               ),
-              if (soundcheck) ...[
-                const SizedBox(width: AppDesign.spaceSm),
-                ConsoleKey(
-                  label: '',
-                  semanticLabel: 'Stop playback',
-                  icon: Icons.stop,
-                  width: AppDesign.touchTarget + AppDesign.spaceSm,
-                  onPressed: enabled ? () => store.command('stop') : null,
-                  unavailableReason: 'Waiting for the recorder…',
-                ),
-              ],
+              const SizedBox(width: AppDesign.spaceSm),
+              ConsoleKey(
+                label: '',
+                semanticLabel: 'Stop playback',
+                icon: Icons.stop,
+                width: AppDesign.touchTarget + AppDesign.spaceSm,
+                onPressed: soundcheck && enabled
+                    ? () => store.command('stop')
+                    : null,
+                unavailableReason: soundcheck
+                    ? 'Waiting for the recorder…'
+                    : 'Nothing is playing',
+              ),
               const SizedBox(width: AppDesign.spaceSm),
               Flexible(
                 child: ConstrainedBox(
@@ -2275,34 +2288,38 @@ class _RecorderPageState extends State<RecorderPage> {
           actions: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              ConsoleKey(
-                label: take != null ? _takeName(take) : 'Takes',
-                semanticLabel: 'Choose take',
-                icon: Icons.format_list_bulleted,
-                trailing: const Icon(
-                  Icons.expand_more,
-                  size: AppDesign.iconSize,
+              Flexible(
+                child: ConsoleKey(
+                  label: take != null ? _takeName(take) : 'Takes',
+                  semanticLabel: 'Choose take',
+                  icon: Icons.format_list_bulleted,
+                  trailing: const Icon(
+                    Icons.expand_more,
+                    size: AppDesign.iconSize,
+                  ),
+                  width: _pickerKeyWidth,
+                  onPressed: store.pending ? null : () => _openTakes(previewId),
+                  unavailableReason: 'Waiting for the recorder…',
                 ),
-                width: _pickerKeyWidth,
-                onPressed: store.pending ? null : () => _openTakes(previewId),
-                unavailableReason: 'Waiting for the recorder…',
               ),
               const SizedBox(width: AppDesign.spaceSm),
-              ConsoleKey(
-                label: 'Soundcheck',
-                icon: Icons.tune,
-                toggle: true,
-                on: soundcheck,
-                tone: ConsoleKeyTone.accent,
-                width: _soundcheckKeyWidth,
-                onPressed: soundcheck
-                    ? (enabled && !manualRestore ? _returnLive : null)
-                    : canPlay
-                    ? () => _playSelected(previewId)
-                    : null,
-                unavailableReason: soundcheck
-                    ? 'Waiting for the recorder…'
-                    : playReason,
+              Flexible(
+                child: ConsoleKey(
+                  label: 'Soundcheck',
+                  icon: Icons.tune,
+                  toggle: true,
+                  on: soundcheck,
+                  tone: ConsoleKeyTone.accent,
+                  width: _soundcheckKeyWidth,
+                  onPressed: soundcheck
+                      ? (enabled && !manualRestore ? _returnLive : null)
+                      : canPlay
+                      ? () => _playSelected(previewId)
+                      : null,
+                  unavailableReason: soundcheck
+                      ? 'Waiting for the recorder…'
+                      : playReason,
+                ),
               ),
             ],
           ),
@@ -2383,182 +2400,199 @@ class _RecorderPageState extends State<RecorderPage> {
         );
       }
 
+      // What comes and goes lies over the tracks and moves nothing.
+      final notes = <Widget>[
+        if (_transferBusy)
+          Padding(
+            padding: const EdgeInsets.all(AppDesign.spaceMd),
+            child: Row(
+              children: [
+                const SizedBox(
+                  width: AppDesign.iconSize,
+                  height: AppDesign.iconSize,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                const SizedBox(width: AppDesign.spaceMd),
+                Expanded(
+                  child: ConsoleText(_transferLabel ?? 'Transferring take…'),
+                ),
+              ],
+            ),
+          ),
+        if (playbackView &&
+            prepared &&
+            (caps['seek'] != true || caps['loop'] != true))
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+            child: ConsoleText(
+              caps['seek'] != true && caps['loop'] != true
+                  ? 'Seeking and looping are unavailable for this playback session.'
+                  : caps['seek'] != true
+                  ? 'Seeking is unavailable for this playback session.'
+                  : 'Looping is unavailable for this playback session.',
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.muted,
+            ),
+          ),
+        if (playbackView && (s['xruns'] as num? ?? 0) > 0)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceLg),
+            child: ConsoleText(
+              'Audio dropouts: ${s['xruns']}',
+              role: ConsoleTextRole.caption,
+              tone: ConsoleTextTone.warning,
+            ),
+          ),
+        ConsoleFeedback(
+          message: !store.connected
+              ? 'Recorder host unavailable. Check the recorder computer.'
+              : store.error ??
+                    (s['control_error'] != null
+                        ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
+                        : s['capture_error'] != null
+                        ? 'Recording problem: ${s['capture_error']}'
+                        : s['playback_error'] != null
+                        ? 'Playback problem: ${s['playback_error']}'
+                        : s['error'] != null
+                        ? 'Recorder host error: ${s['error']}'
+                        : null),
+        ),
+        if (manualRestore)
+          panel(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const ConsoleText(
+                  'Restore live inputs on the mixer',
+                  tone: ConsoleTextTone.warning,
+                  weight: FontWeight.w600,
+                ),
+                const SizedBox(height: AppDesign.spaceXs),
+                const ConsoleText(
+                  'Playback and recording stay blocked until you confirm.',
+                  role: ConsoleTextRole.caption,
+                  tone: ConsoleTextTone.muted,
+                ),
+                const SizedBox(height: AppDesign.spaceSm),
+                ConsoleButton(
+                  variant: ConsoleButtonVariant.primary,
+                  onPressed: enabled ? _returnManualLive : null,
+                  label: 'Confirm live inputs',
+                ),
+              ],
+            ),
+          ),
+        if (recovery && s['manual_routing'] != true)
+          SizedBox(
+            height: 220,
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  panel(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        ConsoleText(
+                          'Routing recovery required',
+                          role: ConsoleTextRole.sectionTitle,
+                          tone: ConsoleTextTone.warning,
+                          weight: FontWeight.bold,
+                        ),
+                        const SizedBox(height: 8),
+                        const ConsoleText(
+                          'Mixer routing changed for playback was not confirmed '
+                          'as restored. Recording is blocked until recovery completes.',
+                        ),
+                        const SizedBox(height: 12),
+                        ConsoleButton(
+                          variant: ConsoleButtonVariant.primary,
+                          onPressed: enabled && transport == 'stopped'
+                              ? () async {
+                                  final confirmed =
+                                      await showConsoleConfirmation(
+                                        context,
+                                        title: 'Rebind recovery?',
+                                        message:
+                                            'Confirm this is the same physical mixer. Its current '
+                                            'routing is checked against the journal; nothing is changed.',
+                                        confirmLabel:
+                                            'Confirm mixer and rebind',
+                                      );
+                                  if (confirmed) {
+                                    await store.command('rebind_recovery');
+                                    if (mounted && store.error != null) {
+                                      _fail('Rebind failed: ${store.error}');
+                                    }
+                                  }
+                                }
+                              : null,
+                          label: 'Rebind recovery',
+                        ),
+                        const SizedBox(height: 8),
+                        ConsoleButton(
+                          onPressed: enabled && transport == 'stopped'
+                              ? () async {
+                                  final confirmed =
+                                      await showConsoleConfirmation(
+                                        context,
+                                        title: 'Keep current routing?',
+                                        message:
+                                            'Use after restoring the mixer yourself. The host checks '
+                                            'routing matches the original, then archives the journal. '
+                                            'Nothing is changed.',
+                                        confirmLabel:
+                                            'Keep routing and archive',
+                                      );
+                                  if (confirmed) {
+                                    await store.command(
+                                      'accept_current_routing',
+                                      {'accept_current': true},
+                                    );
+                                    if (mounted && store.error != null) {
+                                      _fail(
+                                        'Routing does not match yet: ${store.error}',
+                                      );
+                                    }
+                                  }
+                                }
+                              : null,
+                          label: 'Accept current routing and archive',
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            ),
+          ),
+      ];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          header,
-          // Operation results appear above the workspace without moving transport.
+          ConsoleNoticeSlot(child: header),
           InlineFeedbackView(controller: _problem),
           InlineFeedbackView(controller: _feedback),
-          if (_transferBusy)
-            Padding(
-              padding: const EdgeInsets.all(AppDesign.spaceMd),
-              child: Row(
-                children: [
-                  const SizedBox(
-                    width: AppDesign.iconSize,
-                    height: AppDesign.iconSize,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  ),
-                  const SizedBox(width: AppDesign.spaceMd),
-                  Expanded(
-                    child: ConsoleText(_transferLabel ?? 'Transferring take…'),
-                  ),
-                ],
-              ),
-            ),
-          if (playbackView &&
-              prepared &&
-              (caps['seek'] != true || caps['loop'] != true))
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceLg,
-              ),
-              child: ConsoleText(
-                caps['seek'] != true && caps['loop'] != true
-                    ? 'Seeking and looping are unavailable for this playback session.'
-                    : caps['seek'] != true
-                    ? 'Seeking is unavailable for this playback session.'
-                    : 'Looping is unavailable for this playback session.',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.muted,
-              ),
-            ),
-          if (playbackView && (s['xruns'] as num? ?? 0) > 0)
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppDesign.spaceLg,
-              ),
-              child: ConsoleText(
-                'Audio dropouts: ${s['xruns']}',
-                role: ConsoleTextRole.caption,
-                tone: ConsoleTextTone.warning,
-              ),
-            ),
-          ConsoleFeedback(
-            message: !store.connected
-                ? 'Recorder host unavailable. Check the recorder computer.'
-                : store.error ??
-                      (s['control_error'] != null
-                          ? 'Recorder control unavailable. Audio may still be running: ${s['control_error']}'
-                          : s['capture_error'] != null
-                          ? 'Recording problem: ${s['capture_error']}'
-                          : s['playback_error'] != null
-                          ? 'Playback problem: ${s['playback_error']}'
-                          : s['error'] != null
-                          ? 'Recorder host error: ${s['error']}'
-                          : null),
-          ),
-          if (manualRestore)
-            panel(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const ConsoleText(
-                    'Restore live inputs on the mixer',
-                    tone: ConsoleTextTone.warning,
-                    weight: FontWeight.w600,
-                  ),
-                  const SizedBox(height: AppDesign.spaceXs),
-                  const ConsoleText(
-                    'Playback and recording stay blocked until you confirm.',
-                    role: ConsoleTextRole.caption,
-                    tone: ConsoleTextTone.muted,
-                  ),
-                  const SizedBox(height: AppDesign.spaceSm),
-                  ConsoleButton(
-                    variant: ConsoleButtonVariant.primary,
-                    onPressed: enabled ? _returnManualLive : null,
-                    label: 'Confirm live inputs',
-                  ),
-                ],
-              ),
-            ),
-          if (recovery && s['manual_routing'] != true)
-            SizedBox(
-              height: 220,
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    panel(
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                body,
+                Align(
+                  alignment: Alignment.topCenter,
+                  child: SingleChildScrollView(
+                    child: ColoredBox(
+                      color: p.recorderSurface,
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          ConsoleText(
-                            'Routing recovery required',
-                            role: ConsoleTextRole.sectionTitle,
-                            tone: ConsoleTextTone.warning,
-                            weight: FontWeight.bold,
-                          ),
-                          const SizedBox(height: 8),
-                          const ConsoleText(
-                            'Mixer routing changed for playback was not confirmed '
-                            'as restored. Recording is blocked until recovery completes.',
-                          ),
-                          const SizedBox(height: 12),
-                          ConsoleButton(
-                            variant: ConsoleButtonVariant.primary,
-                            onPressed: enabled && transport == 'stopped'
-                                ? () async {
-                                    final confirmed =
-                                        await showConsoleConfirmation(
-                                          context,
-                                          title: 'Rebind recovery?',
-                                          message:
-                                              'Confirm this is the same physical mixer. Its current '
-                                              'routing is checked against the journal; nothing is changed.',
-                                          confirmLabel:
-                                              'Confirm mixer and rebind',
-                                        );
-                                    if (confirmed) {
-                                      await store.command('rebind_recovery');
-                                      if (mounted && store.error != null) {
-                                        _fail('Rebind failed: ${store.error}');
-                                      }
-                                    }
-                                  }
-                                : null,
-                            label: 'Rebind recovery',
-                          ),
-                          const SizedBox(height: 8),
-                          ConsoleButton(
-                            onPressed: enabled && transport == 'stopped'
-                                ? () async {
-                                    final confirmed =
-                                        await showConsoleConfirmation(
-                                          context,
-                                          title: 'Keep current routing?',
-                                          message:
-                                              'Use after restoring the mixer yourself. The host checks '
-                                              'routing matches the original, then archives the journal. '
-                                              'Nothing is changed.',
-                                          confirmLabel:
-                                              'Keep routing and archive',
-                                        );
-                                    if (confirmed) {
-                                      await store.command(
-                                        'accept_current_routing',
-                                        {'accept_current': true},
-                                      );
-                                      if (mounted && store.error != null) {
-                                        _fail(
-                                          'Routing does not match yet: ${store.error}',
-                                        );
-                                      }
-                                    }
-                                  }
-                                : null,
-                            label: 'Accept current routing and archive',
-                          ),
-                        ],
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: notes,
                       ),
                     ),
-                    const SizedBox(height: 16),
-                  ],
+                  ),
                 ),
-              ),
+              ],
             ),
-          Expanded(child: body),
+          ),
         ],
       );
     },
@@ -2989,7 +3023,10 @@ class _RemoteAccessOptionsState extends State<_RemoteAccessOptions> {
             Row(
               children: [
                 Expanded(
-                  child: SelectableText(client, style: TextStyle(color: p.text)),
+                  child: SelectableText(
+                    client,
+                    style: TextStyle(color: p.text),
+                  ),
                 ),
                 ConsoleButton(
                   variant: ConsoleButtonVariant.quiet,

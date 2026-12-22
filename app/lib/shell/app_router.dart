@@ -5,6 +5,7 @@
 // Stats frames are not yet parsed into EngineState.
 library;
 
+import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../boot/browser_session.dart';
@@ -25,7 +26,9 @@ import '../mixer/geometry.dart';
 import '../engine.dart';
 import '../ffi_engine.dart';
 import '../mixer/components/meter.dart';
+import '../mixer/components/bar_keys.dart';
 import '../mixer/components/toolbar.dart';
+import '../mixer/surface_layout.dart' show BarItem;
 import '../widgets/feedback_eq.dart';
 import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
@@ -34,6 +37,7 @@ import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../state/app_store.dart';
 import '../u4law.dart' show fmtDb, panText;
+import 'control_notices.dart';
 import 'shell.dart';
 import 'marketing_fixture.dart';
 import 'workspace_home.dart';
@@ -132,8 +136,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _syncChannelFocus() {
     final store = widget.store;
     final target = (
-      store.connectionEpoch, store.stripKey, store.bank, store.engine.driver,
-      store.tab, store.outputProcessingTarget,
+      store.connectionEpoch,
+      store.stripKey,
+      store.bank,
+      store.engine.driver,
+      store.tab,
+      store.outputProcessingTarget,
       store.outputEqSelector?.control.revision,
     );
     if (_channelFocusTarget == target &&
@@ -165,12 +173,15 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     final lifecycle = WidgetsBinding.instance.lifecycleState;
-    widget.store.monitorVisibilityChanged(lifecycle == AppLifecycleState.resumed);
+    widget.store.monitorVisibilityChanged(
+      lifecycle == AppLifecycleState.resumed,
+    );
     widget.store.gainVisibilityChanged(lifecycle == AppLifecycleState.resumed);
     final host = widget.api;
     _recorder = ShellRecorderStore(
       host: host is HostTransport ? host : null,
-      controlAllowed: () => host is! RemoteHost ||
+      controlAllowed: () =>
+          host is! RemoteHost ||
           widget.store.engine.clientPolicy?.allowsSharedChanges != false,
       automaticContext: () {
         final app = widget.store;
@@ -183,8 +194,13 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             engine.locks.isNotEmpty) {
           return null;
         }
-        return (engine.session, engine.syncEpoch, engine.driver,
-            engine.clientId, app.controlAccessEpoch);
+        return (
+          engine.session,
+          engine.syncEpoch,
+          engine.driver,
+          engine.clientId,
+          app.controlAccessEpoch,
+        );
       },
       names: () => {
         for (final family in widget.store.engine.topology)
@@ -369,7 +385,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           context,
           builder: (context) => ConsoleDialog(
             title: 'OpenFader is still running',
-            message: '$error',
+            message: plainError(error),
             actions: [
               ConsoleButton(
                 label: 'OK',
@@ -401,9 +417,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // A manual connection or a settings change supersedes startup.
       scheduleMicrotask(() {
         final prefs = PrefsService.instance;
-        if (mounted && _coldReconnectAddr == addr &&
+        if (mounted &&
+            _coldReconnectAddr == addr &&
             probe.run == _conn.connectionRun &&
-            prefs.reconnectLast && prefs.reconnectArmed &&
+            prefs.reconnectLast &&
+            prefs.reconnectArmed &&
             prefs.lastMixerAddr == addr &&
             engine.clientPolicy?.waiting != true) {
           _conn.probe(addr, mixerType: probe.type);
@@ -701,7 +719,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _serverConnectionError = 'Could not connect to server: $error',
+          () => _serverConnectionError =
+              'Could not connect to server. ${plainError(error)}',
         );
       }
     } finally {
@@ -831,7 +850,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     _scenes.suspendRecall();
     _leaveTab();
     setState(() {
-
       _tab = AppTab.mixer;
       _showStart = true;
     });
@@ -917,11 +935,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } else if (_tab != AppTab.mixer) {
       _go(AppTab.mixer);
     } else if (_mixer.edit.active) {
-      final size = MediaQuery.sizeOf(context);
-      final panelOver =
-          size.width < AppDesign.compactToolbarBreakpoint &&
-          !AppDesign.landscapePhone(size);
-      if (panelOver && _mixer.edit.tab != null) {
+      if (_mixer.edit.tab != null) {
         _mixer.edit.open(null);
       } else {
         unawaited(cancelLayoutEdit(context, _mixer));
@@ -981,80 +995,79 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // Structural listener only: hot-path writes update per-strip notifiers in place
     // so a fader drag rebuilds one strip instead of the whole shell.
 
-    return ListenableBuilder(
-      // The connection adapter forwards store changes and also releases the
-      // waiting screen once the previous mix has been independently resolved.
-      listenable: _conn,
-      builder: (context, _) {
-        // Choose a role once per opening, not on every return from a
-        // processor or tool. A personal mix never mounts the FOH toolbar.
-        if (_personalMix.active || _choosingRole) {
-          Timings.markFrame('role-shown');
-          return U4Shell(
-            header: const SizedBox.shrink(),
-            bottomSafeArea: !_personalMix.active,
-            child: _personalMix.active
-                ? PersonalMixPage(
-                    store: _personalMix,
-                    onSettings: _openDisplaySettings,
-                    onLeave: () {
-                      _rememberRole('');
-                      setState(_personalMix.leave);
-                    },
-                    readout: _monitorReadout(),
-                    child: MixerPage(
-                      controller: _mixer,
-                      embedded: true,
-                      personalMix: true,
-                      personalMixValid: () => _personalMix.valid,
-                      onNavigate: (_) {},
+    return ControlNotices(
+      store: store,
+      mixerName: _mixer.connectionDisplayName,
+      onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
+      child: ListenableBuilder(
+        // The connection adapter forwards store changes and also releases the
+        // waiting screen once the previous mix has been independently resolved.
+        listenable: _conn,
+        builder: (context, _) {
+          // Choose a role once per opening, not on every return from a
+          // processor or tool. A personal mix never mounts the FOH toolbar.
+          if (_personalMix.active || _choosingRole) {
+            Timings.markFrame('role-shown');
+            return U4Shell(
+              header: const SizedBox.shrink(),
+              bottomSafeArea: !_personalMix.active,
+              child: _personalMix.active
+                  ? PersonalMixPage(
+                      store: _personalMix,
+                      onSettings: _openDisplaySettings,
+                      onLeave: () {
+                        _rememberRole('');
+                        setState(_personalMix.leave);
+                      },
+                      readout: _monitorReadout(),
+                      child: MixerPage(
+                        controller: _mixer,
+                        embedded: true,
+                        personalMix: true,
+                        personalMixValid: () => _personalMix.valid,
+                        onNavigate: (_) {},
+                      ),
+                    )
+                  : MixerEntry(
+                      store: _personalMix,
+                      onSettings: _openDisplaySettings,
+                      onEngineer: () {
+                        _rememberRole('front');
+                        setState(() => _frontOfHouseRun = _conn.connectionRun);
+                      },
+                      onMonitor: (choice) {
+                        if (!_personalMix.enter(choice)) return false;
+                        _rememberRole(choice.id);
+                        setState(() {});
+                        return true;
+                      },
+                      onBack: _leaveRoleChoice,
                     ),
-                  )
-                : MixerEntry(
-                    store: _personalMix,
-                    onSettings: _openDisplaySettings,
-                    onEngineer: () {
-                      _rememberRole('front');
-                      setState(() => _frontOfHouseRun = _conn.connectionRun);
-                    },
-                    onMonitor: (choice) {
-                      if (!_personalMix.enter(choice)) return false;
-                      _rememberRole(choice.id);
-                      setState(() {});
-                      return true;
-                    },
-                    onBack: _leaveRoleChoice,
-                  ),
+            );
+          }
+          final narrow =
+              MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+          if (store.engine.strips.isNotEmpty) Timings.markFrame('mixer-shown');
+          final shell = U4Shell(
+            header: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_tab == AppTab.recorder)
+                  _recallBar()
+                else if (!_sideToolbar)
+                  _workspaceToolbar(),
+              ],
+            ),
+            bottomSafeArea:
+                _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
+            child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
           );
-        }
-        final narrow =
-            MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-        if (store.engine.strips.isNotEmpty) Timings.markFrame('mixer-shown');
-        return U4Shell(
-          header: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_tab != AppTab.recorder && !_sideToolbar)
-                _workspaceToolbar(),
-              if (widget.api is HostTransport && _tab != AppTab.recorder)
-                _recorderBanner(),
-              SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes),
-            ],
-          ),
-          bottomSafeArea:
-              _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
-          overlayOpen: _tab == AppTab.mixer || _tab == AppTab.channel,
-          overlay: Stack(
+          return Stack(
             fit: StackFit.expand,
-            children: [
-              _LoadBar(_conn),
-              _SendNotice(store.sendNotice,
-                  banner: _tab == AppTab.mixer ? store.mixerBanner : null),
-            ],
-          ),
-          child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
-        );
-      },
+            children: [shell, SafeArea(child: _LoadBar(_conn))],
+          );
+        },
+      ),
     );
   }
 
@@ -1094,55 +1107,37 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
   );
 
-  Widget _recorderBanner() => ListenableBuilder(
-    listenable: _recorder,
-    builder: (context, _) {
-      final state = _recorder.state;
-      final mode = '${state['input_mode']}';
-      final recording = state['transport'] == 'recording';
-      final recovery = mode.contains('recovery');
-      if (!recording && mode != 'soundcheck' && !recovery) {
-        return const SizedBox.shrink();
-      }
-      return Row(
-        children: [
-          const SizedBox(width: 12),
-          Icon(
-            recording ? Icons.fiber_manual_record : Icons.play_arrow,
-            size: 16,
-            color: recording
-                ? ConsolePalette.of(context).meterRed
-                : ConsolePalette.of(context).accent,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              recording
-                  ? 'Recording'
-                  : recovery
-                  ? 'Routing recovery'
-                  : 'Playback',
-            ),
-          ),
-          if (!recording)
-            ConsoleIconButton(
-              label: 'Return to live inputs',
-              onPressed: _recorder.pending
-                  ? null
-                  : state['manual_routing'] == true || recovery
-                  ? () => _go(AppTab.recorder)
-                  : () => _recorder.command('return_live'),
-              child: const Icon(Icons.input),
-            ),
-          ConsoleIconButton(
-            label: 'Open recorder',
-            onPressed: () => _go(AppTab.recorder),
-            child: const Icon(Icons.audio_file_outlined),
-          ),
-        ],
+  /// A recording or playback in the background, named in the toolbar.
+  BarActivity? _activity(BuildContext context) {
+    if (widget.api is! HostTransport) return null;
+    final palette = ConsolePalette.of(context);
+    final state = _recorder.state;
+    final mode = '${state['input_mode']}';
+    void open() => _go(AppTab.recorder);
+    if (state['transport'] == 'recording') {
+      return (
+        label: 'Recording',
+        icon: Icons.fiber_manual_record,
+        color: palette.meterRed,
+        onOpen: open,
       );
-    },
-  );
+    }
+    if (mode.contains('recovery')) {
+      return (
+        label: 'Routing recovery',
+        icon: Icons.warning_amber_outlined,
+        color: palette.amber,
+        onOpen: open,
+      );
+    }
+    if (mode != 'soundcheck') return null;
+    return (
+      label: 'Playback',
+      icon: Icons.play_arrow,
+      color: palette.accent,
+      onOpen: open,
+    );
+  }
 
   void _channelTool(ChannelTool t) {
     switch (t) {
@@ -1189,8 +1184,12 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     return (!engine.connected || _conn.waitingForView) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
-        const {AppTab.mixer, AppTab.channel, AppTab.fx, AppTab.routing}
-            .contains(tab);
+        const {
+          AppTab.mixer,
+          AppTab.channel,
+          AppTab.fx,
+          AppTab.routing,
+        }.contains(tab);
   }
 
   /// A phone on its side has the toolbar in the sidebar of the mixer.
@@ -1199,8 +1198,25 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       !_needsMixer(_tab) &&
       AppDesign.landscapePhone(MediaQuery.sizeOf(context));
 
-  Widget _workspaceToolbar({bool side = false}) => ListenableBuilder(
-    listenable: Listenable.merge([_mixer, _fx, _fxReadout, _channelFocus]),
+  Widget _recallBar() =>
+      SceneRecallBar(store: _scenes, showSuccess: _tab == AppTab.scenes);
+
+  /// A recall in progress takes the place of the toolbar, with its Stop.
+  Widget _workspaceToolbar({bool side = false}) => Stack(
+    children: [
+      _toolbarKeys(side: side),
+      Positioned.fill(child: _recallBar()),
+    ],
+  );
+
+  Widget _toolbarKeys({required bool side}) => ListenableBuilder(
+    listenable: Listenable.merge([
+      _mixer,
+      _fx,
+      _fxReadout,
+      _channelFocus,
+      _recorder,
+    ]),
     builder: (context, _) {
       final compact =
           MediaQuery.sizeOf(context).width < AppDesign.compactToolbarBreakpoint;
@@ -1257,27 +1273,57 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         side: side,
         pendingAction: PendingFeedbackEqButton(store: store.feedbackEq),
         compact: compact,
-        pageTitle: waiting
-            ? _tab.label
-            : _tab == AppTab.mixer
-            ? null
-            : _tab == AppTab.channel && store.outputProcessingTarget != null
-            ? 'Output processing'
-            : _tab.label,
-        onNavigate: _navigateMixer,
+        actions: _barActions(context),
         onHome: () =>
             _tab == AppTab.mixer ? _openConnectionsHome() : _go(AppTab.mixer),
         homeLabel: _tab == AppTab.mixer
             ? 'Back to Connections'
             : 'Back to Mixer',
-        onOpenTools: () => _go(AppTab.home),
-        onSnapshotSteps: _tab == AppTab.mixer && !waiting
-            ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
-            : null,
         readoutContent: readout,
       );
     },
   );
+
+  void _editLayout() {
+    _settingsSection = null;
+    _go(AppTab.mixer);
+    _mixer.edit.begin();
+  }
+
+  BarActions _barActions(BuildContext context) {
+    final engine = widget.store.engine;
+    final waiting = _needsMixer(_tab);
+    final known = engine.connected && engine.capsReady;
+    return BarActions(
+      onNavigate: _navigateMixer,
+      onHome: () => _go(AppTab.mixer),
+      pageTitle: waiting
+          ? _tab.label
+          : _tab == AppTab.mixer
+          ? null
+          : _tab == AppTab.channel &&
+                widget.store.outputProcessingTarget != null
+          ? 'Output processing'
+          : _tab.label,
+      onOpenTools: () => _go(AppTab.home),
+      onSnapshotSteps: _tab == AppTab.mixer && !waiting
+          ? snapshotStepShortcut(context, _scenes, _mixer.midi.disarm)
+          : null,
+      onRecorder: () => _go(AppTab.recorder),
+      onEditLayout: _editLayout,
+      activity: _activity(context),
+      unavailable: {
+        if (known && engine.fx.isEmpty)
+          BarItem.effects: 'This mixer has no effects.',
+        if (known && engine.routingCaps['supported'] == false)
+          BarItem.routing: 'This mixer has no routing to change.',
+        if (widget.api is! HostTransport)
+          BarItem.recorder: 'Recording is not possible on this device.',
+        if (engine.strips.isEmpty)
+          BarItem.layout: 'Connect a mixer to change its layout.',
+      },
+    );
+  }
 
   Widget _mixerPage() => MixerPage(
     controller: _mixer,
@@ -1285,6 +1331,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     sideToolbar: _sideToolbar ? _workspaceToolbar(side: true) : null,
     onHome: () => _openConnectionsHome(),
     onNavigate: _navigateMixer,
+    bar: _barActions(context),
   );
 
   Widget _pageFor(AppTab t, AppStore store) =>
@@ -1308,7 +1355,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     if (_needsMixer(t)) {
       final recovering = _conn.recovering;
       final unavailable = _conn.viewUnavailable && store.engine.connected;
-      final loading = !unavailable &&
+      final loading =
+          !unavailable &&
           (recovering ||
               store.engine.linkState.isEmpty && !store.engine.capsReady);
       return ConsoleStatus(
@@ -1356,10 +1404,19 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           if (mounted && chosen) _go(AppTab.mixer);
         },
         onConnections: () => _openConnectionsHome(),
-        onConsoleControls: () => _go(AppTab.consoleControls),
+        onConsoleControls: store.engine.consoleControls
+            ? () => _go(AppTab.consoleControls)
+            : null,
         onRecorder: (widget.api is HostTransport)
             ? () => _go(AppTab.recorder)
             : null,
+        onEditLayout: store.engine.strips.isEmpty ? null : _editLayout,
+        clearSolos: BarKey(
+          BarItem.solo,
+          controller: _mixer,
+          actions: _barActions(context),
+          tile: true,
+        ),
         onNavigate: _navigateMixer,
         onLayout: (anchor) => showMixerLayout(
           anchor,
@@ -1451,11 +1508,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         },
         onEditLayout: _showStart || store.engine.strips.isEmpty
             ? null
-            : () {
-                _settingsSection = null;
-                _go(AppTab.mixer);
-                _mixer.edit.begin();
-              },
+            : _editLayout,
         onOpenMixer: () {
           _showStart = false;
           _frontOfHouseRun = null;
@@ -1549,7 +1602,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
               ),
               SizedBox(
                 width: railWidth,
-                child: MixerRail(controller: _mixer),
+                child: MixerRail(
+                  controller: _mixer,
+                  actions: _barActions(context),
+                ),
               ),
             ],
           );
@@ -1582,41 +1638,6 @@ class _LoadBar extends StatelessWidget {
       );
     },
   );
-}
-
-class _SendNotice extends StatelessWidget {
-  final ValueListenable<String?> message;
-  final String? banner;
-  const _SendNotice(this.message, {this.banner});
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String?>(
-      valueListenable: message,
-      builder: (context, text, _) {
-        if (text == null || text == banner) return const SizedBox.shrink();
-        final palette = ConsolePalette.of(context);
-        return IgnorePointer(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: Semantics(
-              liveRegion: true,
-              child: Container(
-                constraints: const BoxConstraints(maxWidth: AppDesign.dialogMaxWidth),
-                margin: AppDesign.panelPadding,
-                padding: AppDesign.controlPadding,
-                decoration: BoxDecoration(
-                    color: palette.errorContainer, borderRadius: AppDesign.radius),
-                child: Text(text,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: AppDesign.type(AppDesign.body,
-                        weight: FontWeight.w600, color: palette.onErrorContainer)),
-              ),
-            ),
-          ),
-        );
-      });
 }
 
 // Backend banner: the boot-time verdict stays loud on the Link tab.

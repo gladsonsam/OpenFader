@@ -35,7 +35,7 @@ extension _InputProcessorGuard on _AppStorePresets {
         }))).catchError((Object error) {
       if (identical(recall.waiting, waiting)) {
         recall.stop(
-            'Could not send processor command: $error. Result uncertain.');
+            'Could not send processor command. ${plainError(error)} Result uncertain.');
       }
     }));
     final error = await waiting.done.future;

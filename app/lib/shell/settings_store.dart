@@ -212,7 +212,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
       await prefs.setBackupCreatedAt(DateTime.now().toIso8601String());
     } catch (error) {
       throw StateError(
-          "The mix change was saved, but its automatic backup failed: $error");
+          "The mix change was saved, but its automatic backup was not saved.");
     }
   }
 

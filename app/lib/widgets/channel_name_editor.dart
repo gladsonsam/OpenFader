@@ -6,6 +6,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/semantics.dart';
 
+import '../core/plain_error.dart';
 import '../core/channel_clipboard.dart';
 import '../core/channel_name.dart';
 import '../core/channel_preset_store.dart' show ChannelPresetStore;
@@ -176,7 +177,7 @@ class _NameEditorState extends State<_NameEditor> {
     try {
       await action();
     } catch (error) {
-      _message(error is StateError ? error.message : error.toString(), error: true);
+      _message(plainError(error), error: true);
     } finally {
       if (mounted) setState(() => _pending = false);
     }
@@ -462,7 +463,7 @@ class _NameEditorState extends State<_NameEditor> {
         _message(result.error ?? proposal.status, error: !result.ok);
       });
     } catch (error) {
-      _message('$error', error: true);
+      _message(plainError(error), error: true);
     } finally {
       if (mounted) {
         setState(() {

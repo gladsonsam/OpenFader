@@ -1925,7 +1925,9 @@ mod remote_router_tests {
         roots
             .add(CertificateDer::from(identity.certificate_der.clone()))
             .unwrap();
-        let config = ClientConfig::builder()
+        let config = ClientConfig::builder_with_provider(remote_listener::crypto_provider())
+            .with_safe_default_protocol_versions()
+            .unwrap()
             .with_root_certificates(roots)
             .with_no_client_auth();
         tokio_rustls::TlsConnector::from(Arc::new(config))

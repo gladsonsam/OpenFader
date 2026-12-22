@@ -259,7 +259,7 @@ extension _InputProcessorRecall on _AppStorePresets {
         total: review.changes,
       );
     } catch (error) {
-      final reason = error is StateError ? error.message : error.toString();
+      final reason = plainError(error);
       final count = review.changes;
       return ProcessorPresetResult(
         error: attempted == 0

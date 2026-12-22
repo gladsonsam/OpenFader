@@ -87,9 +87,8 @@ class _MixerFaderState extends State<MixerFader> {
   double get _level => widget.level?.value ?? widget.channel.fader;
   bool get _canUnity =>
       widget.onUnity != null && (widget.canUnity?.call() ?? true);
-  double _positionOf(double level) => widget.nativeTrack == null
-      ? MixerFaderScale.fromEngine(level)
-      : level;
+  double _positionOf(double level) =>
+      widget.nativeTrack == null ? MixerFaderScale.fromEngine(level) : level;
 
   void _levelChanged() {
     // While held, the finger owns the cap. The toolbar still follows the
@@ -177,8 +176,7 @@ class _MixerFaderState extends State<MixerFader> {
       return;
     }
     if (_held) return;
-    _positionWriter =
-        widget.beginPositionEdit?.call() ?? widget.onPosition;
+    _positionWriter = widget.beginPositionEdit?.call() ?? widget.onPosition;
     final sinceTap = _lastTapUp == null ? null : event.timeStamp - _lastTapUp!;
     _secondTap =
         sinceTap != null &&
@@ -232,9 +230,7 @@ class _MixerFaderState extends State<MixerFader> {
       return;
     }
     // Before a hold is recognised, small drift neither moves nor cancels it.
-    if (_fineTimer != null &&
-        displacement.distance <= kTouchSlop &&
-        !_moved) {
+    if (_fineTimer != null && displacement.distance <= kTouchSlop && !_moved) {
       return;
     }
     _lastPosition = event.position;
@@ -666,7 +662,8 @@ class MixerFaderCell extends StatelessWidget {
                         compact: compact,
                         showMeter: showMeter,
                         showScale: showScale,
-                        beginFine: faderScope == null || personalMixValid != null
+                        beginFine:
+                            faderScope == null || personalMixValid != null
                             ? null
                             : (initial) {
                                 if (!current()) return null;
@@ -722,14 +719,26 @@ class MixerFaderCell extends StatelessWidget {
               ),
             ),
             if (!enabled)
-              Center(
-                child: Text(
-                  locked ?? '-',
-                  textAlign: TextAlign.center,
-                  semanticsLabel: locked == null ? null : '${ch.name} $locked',
-                  style: AppDesign.type(
-                    AppDesign.body,
-                    color: ConsolePalette.of(context).mutedText,
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                excludeFromSemantics: true,
+                onTap: locked == null
+                    ? null
+                    : () => showConsoleNotice(
+                        context,
+                        ConsoleNotice.noAccess('The level of ${ch.name}'),
+                      ),
+                child: Center(
+                  child: Text(
+                    locked ?? '-',
+                    textAlign: TextAlign.center,
+                    semanticsLabel: locked == null
+                        ? null
+                        : '${ch.name} $locked',
+                    style: AppDesign.type(
+                      AppDesign.body,
+                      color: ConsolePalette.of(context).mutedText,
+                    ),
                   ),
                 ),
               ),

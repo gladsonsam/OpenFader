@@ -225,7 +225,7 @@ mixin _AppStoreDestinations on _AppStoreContext {
           if (guard != null) {
             _finishDestinationEdit(
               id,
-              'Could not send output setting: $error. Its result is uncertain.',
+              'Could not send output setting. ${plainError(error)} Its result is uncertain.',
             );
           }
           if (!_presetDisposed) _noteTransportError(error);

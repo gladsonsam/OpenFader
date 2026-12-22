@@ -273,7 +273,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       final changed = _outputIdentityError(target);
       return changed == null ? null : 'Preset saved on this device. $changed';
     } catch (error) {
-      return 'Could not save preset: $error';
+      return 'Could not save preset. ${plainError(error)}';
     }
   }
 
@@ -303,7 +303,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       await _processorPresets.rename(id, name);
       return null;
     } catch (error) {
-      return 'Could not rename preset: $error';
+      return 'Could not rename preset. ${plainError(error)}';
     }
   }
 
@@ -319,7 +319,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       await _processorPresets.delete(id);
       return null;
     } catch (error) {
-      return 'Could not delete preset: $error';
+      return 'Could not delete preset. ${plainError(error)}';
     }
   }
 
@@ -330,7 +330,7 @@ mixin _AppStoreOutputPresets on _AppStoreContext {
       notifyListeners();
       return null;
     } catch (error) {
-      return 'Could not copy processor: $error';
+      return 'Could not copy processor. ${plainError(error)}';
     }
   }
 

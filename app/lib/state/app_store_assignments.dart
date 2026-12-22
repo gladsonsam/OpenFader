@@ -268,7 +268,7 @@ mixin _AppStoreAssignments on _AppStoreContext {
         onError: (Object error) {
           if (identical(_assignmentEdit, edit)) {
             _interruptAssignmentEdit(
-              'Could not send assignment: $error. The result is uncertain.',
+              'Could not send assignment. ${plainError(error)} The result is uncertain.',
             );
           }
         },

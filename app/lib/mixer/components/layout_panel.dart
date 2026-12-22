@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -13,11 +15,13 @@ import '../mixer_layers.dart';
 import '../strip_layout.dart';
 import '../surface_layout.dart';
 import 'arrange_musician.dart';
+import 'bar_keys.dart';
 import 'layout_gestures.dart';
 import 'layout_pictures.dart';
 import 'nameplate.dart';
 
 part 'layout_panel_strips.dart';
+part 'layout_panel_bars.dart';
 part 'layout_panel_pages.dart';
 
 /// Leaves the edit without saving, and asks first if that loses something.
@@ -53,14 +57,25 @@ abstract final class LayoutPanelMetrics {
   static const coverage = .48;
 }
 
-/// Takes the place of the mixer toolbar during an edit, at the same height.
+IconData _tabIcon(EditTab tab) => switch (tab) {
+  EditTab.strips => Icons.tune,
+  EditTab.channels => Icons.apps,
+  EditTab.pages => Icons.layers_outlined,
+  EditTab.bars => Icons.view_sidebar_outlined,
+};
+
+/// Takes the place of the mixer toolbar during an edit, at the same size.
 class LayoutEditBar extends StatefulWidget {
   final MixerController controller;
   final bool compact;
+
+  /// Stacked, in the sidebar of a phone on its side.
+  final bool side;
   const LayoutEditBar({
     super.key,
     required this.controller,
     required this.compact,
+    this.side = false,
   });
 
   @override
@@ -69,7 +84,6 @@ class LayoutEditBar extends StatefulWidget {
 
 class _LayoutEditBarState extends State<LayoutEditBar> {
   bool _saving = false;
-  bool _failed = false;
 
   Future<void> _done() async {
     setState(() => _saving = true);
@@ -80,17 +94,84 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       failed = true;
     }
     if (!mounted) return;
-    setState(() {
-      _saving = false;
-      _failed = failed;
-    });
+    setState(() => _saving = false);
+    if (failed) {
+      showConsoleNotice(
+        context,
+        ConsoleNotice(
+          'The layout could not be saved.',
+          problem: true,
+          action: 'Try again',
+          onAction: () {
+            if (mounted) unawaited(_done());
+          },
+        ),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final edit = widget.controller.edit;
-    final name = widget.controller.activeLayer.name;
+    final cancel = ConsoleIconButton(
+      label: 'Cancel',
+      onPressed: _saving
+          ? null
+          : () => cancelLayoutEdit(context, widget.controller),
+      child: const Icon(Icons.close),
+    );
+    Widget step(String label, IconData icon, bool can, VoidCallback action) =>
+        ConsoleIconButton(
+          label: label,
+          onPressed: can && !_saving ? action : null,
+          child: Icon(
+            icon,
+            color: can ? null : palette.mutedText.withValues(alpha: .4),
+          ),
+        );
+    final undo = step('Undo', Icons.undo, edit.canUndo, edit.undo);
+    final redo = step('Redo', Icons.redo, edit.canRedo, edit.redo);
+    final done = ConsoleButton(
+      label: 'Done',
+      variant: ConsoleButtonVariant.primary,
+      size: ConsoleButtonSize.regular,
+      padding: ConsoleButtonPadding.tight,
+      onPressed: _saving ? null : _done,
+    );
+    final open = edit.tab != null;
+    // Opens the panel where it was.
+    final layout = ConsoleKey(
+      label: 'Layout',
+      semanticLabel: open ? 'Close the layout panel' : 'Open the layout panel',
+      icon: widget.side && open
+          ? null
+          : open
+          ? Icons.expand_more
+          : Icons.dashboard_customize_outlined,
+      toggle: true,
+      on: open,
+      expand: true,
+      onPressed: () => edit.open(open ? null : edit.lastTab),
+    );
+    if (widget.side && !open) {
+      Widget pair(Widget a, Widget b) => Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [a, b],
+      );
+      return ConsoleNoticeSlot(
+        child: Container(
+          color: palette.panel,
+          padding: const EdgeInsets.all(AppDesign.spaceXs),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: AppDesign.spaceXs,
+            children: [pair(cancel, done), pair(undo, redo), layout],
+          ),
+        ),
+      );
+    }
     return ConsoleNoticeSlot(
       child: ConsoleControlBar(
         verticalPadding: AppDesign.toolbarVerticalPadding,
@@ -103,65 +184,27 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
           border: Border(bottom: BorderSide(color: palette.accent)),
         ),
         child: Row(
+          spacing: AppDesign.spaceXs,
           children: [
-            ConsoleIconButton(
-              label: 'Cancel',
-              onPressed: _saving
-                  ? null
-                  : () => cancelLayoutEdit(context, widget.controller),
-              child: const Icon(Icons.close),
-            ),
-            const SizedBox(width: AppDesign.spaceXs),
-            Semantics(
-              label: 'Controls locked',
-              child: Icon(
-                Icons.lock_outline,
-                size: AppDesign.iconSize,
-                color: palette.amber,
-              ),
-            ),
-            const SizedBox(width: AppDesign.spaceSm),
-            Expanded(
-              child: Semantics(
-                liveRegion: true,
-                child: ConsoleText(
-                  _failed ? 'Could not save' : name,
-                  role: ConsoleTextRole.controlLabel,
-                  tone: _failed
-                      ? ConsoleTextTone.danger
-                      : ConsoleTextTone.normal,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+            cancel,
+            if (widget.compact || widget.side)
+              Expanded(child: layout)
+            else
+              for (final tab in EditTab.values)
+                Expanded(
+                  child: ConsoleKey(
+                    label: tab.label,
+                    icon: _tabIcon(tab),
+                    toggle: true,
+                    on: tab == edit.tab,
+                    tone: ConsoleKeyTone.accent,
+                    expand: true,
+                    onPressed: () => edit.open(tab == edit.tab ? null : tab),
+                  ),
                 ),
-              ),
-            ),
-            ConsoleIconButton(
-              label: 'Undo',
-              onPressed: edit.canUndo && !_saving ? edit.undo : null,
-              child: Icon(
-                Icons.undo,
-                color: edit.canUndo
-                    ? null
-                    : palette.mutedText.withValues(alpha: .4),
-              ),
-            ),
-            ConsoleIconButton(
-              label: 'Redo',
-              onPressed: edit.canRedo && !_saving ? edit.redo : null,
-              child: Icon(
-                Icons.redo,
-                color: edit.canRedo
-                    ? null
-                    : palette.mutedText.withValues(alpha: .4),
-              ),
-            ),
-            const SizedBox(width: AppDesign.spaceSm),
-            ConsoleButton(
-              label: 'Done',
-              variant: ConsoleButtonVariant.primary,
-              size: ConsoleButtonSize.regular,
-              onPressed: _saving ? null : _done,
-            ),
+            undo,
+            redo,
+            done,
           ],
         ),
       ),
@@ -169,8 +212,8 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
   }
 }
 
-/// Tools for the edit. Beside the strips it is always open; [overlay] is the
-/// form for a narrow window, where a tab opens and closes it.
+/// Tools for the edit, beside the strips or, as an [overlay], over the lower
+/// part of a narrow window.
 class LayoutPanel extends StatelessWidget {
   final MixerController controller;
   final LayoutGestures gestures;
@@ -182,6 +225,9 @@ class LayoutPanel extends StatelessWidget {
 
   /// The edit bar, where the panel holds it.
   final Widget? toolbar;
+
+  /// Without the tabs in the edit bar, the panel has them.
+  bool get _tabs => overlay || toolbar != null;
   const LayoutPanel({
     super.key,
     required this.controller,
@@ -196,7 +242,7 @@ class LayoutPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final edit = controller.edit;
-    final tab = overlay ? edit.tab : edit.tab ?? EditTab.strips;
+    final tab = edit.tab ?? edit.lastTab;
     final tabs = Container(
       height: LayoutPanelMetrics.tabsHeight,
       padding: const EdgeInsets.all(AppDesign.spaceXs),
@@ -210,52 +256,43 @@ class LayoutPanel extends StatelessWidget {
                 height: AppDesign.controlHeight,
                 caption: option.label,
                 selected: option == tab,
-                onTap: () =>
-                    edit.open(overlay && option == tab ? null : option),
-                child: Icon(switch (option) {
-                  EditTab.strips => Icons.tune,
-                  EditTab.channels => Icons.apps,
-                  EditTab.pages => Icons.layers_outlined,
-                  EditTab.sidebar => Icons.view_sidebar_outlined,
-                }, size: AppDesign.iconSize),
+                onTap: () => edit.open(option),
+                child: Icon(_tabIcon(option), size: AppDesign.iconSize),
               ),
             ),
         ],
       ),
     );
-    final body = tab == null
-        ? null
-        : InlineFeedbackScope(
-            expand: true,
-            builder: (context) => SingleChildScrollView(
-              key: PageStorageKey(('layout-panel', tab)),
-              primary: false,
-              padding: const EdgeInsets.fromLTRB(
-                AppDesign.spaceMd,
-                AppDesign.spaceXs,
-                AppDesign.spaceMd,
-                AppDesign.spaceLg,
-              ),
-              child: switch (tab) {
-                EditTab.strips => _StripsTab(controller),
-                EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
-                EditTab.pages => _PagesTab(controller, gestures),
-                EditTab.sidebar => _SidebarTab(controller, gestures),
-              },
-            ),
-          );
+    final body = InlineFeedbackScope(
+      expand: true,
+      builder: (context) => SingleChildScrollView(
+        key: PageStorageKey(('layout-panel', tab)),
+        primary: false,
+        padding: const EdgeInsets.fromLTRB(
+          AppDesign.spaceMd,
+          AppDesign.spaceXs,
+          AppDesign.spaceMd,
+          AppDesign.spaceLg,
+        ),
+        child: switch (tab) {
+          EditTab.strips => _StripsTab(controller),
+          EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
+          EditTab.pages => _PagesTab(controller, gestures),
+          EditTab.bars => _BarsTab(controller, gestures),
+        },
+      ),
+    );
     return Material(
       color: palette.processingPanel,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           ?toolbar,
-          if (!overlay) tabs,
-          if (body != null)
-            overlay
-                ? SizedBox(height: height, child: body)
-                : Expanded(child: body),
-          if (overlay) tabs,
+          if (_tabs) tabs,
+          if (overlay)
+            SizedBox(height: height, child: body)
+          else
+            Expanded(child: body),
         ],
       ),
     );
@@ -273,7 +310,7 @@ class _Tile extends StatelessWidget {
   final String? caption;
   final String? reason;
 
-  /// Something to know about a part that is on, in place of its picture.
+  /// Something to know about a part that is on. Marks the picture.
   final String? note;
   final double height;
   final Color? foot;
@@ -336,14 +373,14 @@ class _Tile extends StatelessWidget {
                       child: _face(p, color),
                     ),
                   ),
-                  if (off && enabled)
+                  if (enabled && (off || note != null))
                     Positioned(
                       top: AppDesign.spaceXs / 2,
                       right: AppDesign.spaceXs / 2,
                       child: Icon(
-                        Icons.visibility_off,
+                        off ? Icons.visibility_off : Icons.warning_amber,
                         size: AppDesign.caption,
-                        color: p.mutedText,
+                        color: off ? p.mutedText : p.amber,
                       ),
                     ),
                 ],
@@ -362,20 +399,7 @@ class _Tile extends StatelessWidget {
           padding: padding,
           child: IconTheme.merge(
             data: IconThemeData(color: color),
-            child: Center(
-              child: note == null
-                  ? child
-                  : Text(
-                      note!,
-                      maxLines: 2,
-                      textAlign: TextAlign.center,
-                      style: AppDesign.type(
-                        AppDesign.caption,
-                        color: p.amber,
-                        weight: FontWeight.w700,
-                      ),
-                    ),
-            ),
+            child: Center(child: child),
           ),
         ),
       ),

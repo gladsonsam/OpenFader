@@ -157,6 +157,20 @@ struct Store {
     last_error: Option<String>,
     fatal: Option<String>,
 }
+/// A child process that is just starting holds a copy of the previous owner's
+/// lock until it runs, so a restart must allow for a short overlap.
+fn lock_soon(file: &File) -> io::Result<()> {
+    let deadline = std::time::Instant::now() + Duration::from_millis(500);
+    loop {
+        match file.try_lock() {
+            Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            result => return result.map_err(io::Error::other),
+        }
+    }
+}
+
 impl Store {
     fn empty(root: PathBuf) -> Self {
         Self {
@@ -197,7 +211,7 @@ impl Store {
             .create(true)
             .truncate(false)
             .open(lock)?;
-        owner.try_lock().map_err(io::Error::other)?;
+        lock_soon(&owner)?;
         self._owner = Some(owner);
         let path = self.root.join("annotations-service.jsonl");
         reject_link(&path)?;

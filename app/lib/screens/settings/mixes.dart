@@ -95,7 +95,7 @@ class _MixesDetail extends StatelessWidget {
                   toast(err);
                 }
               } catch (error) {
-                toast('$error');
+                toast(plainError(error));
               }
             },
           ),

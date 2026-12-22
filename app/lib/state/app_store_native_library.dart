@@ -71,7 +71,7 @@ mixin _AppStoreNativeLibrary on _AppStoreContext {
         _finishNative(id, {
           'status': 'uncertain',
           'message':
-              'Transport/access interrupted: $error. No replay; inspect again.',
+              'Transport/access interrupted. ${plainError(error)} No replay; inspect again.',
         });
       }),
     );

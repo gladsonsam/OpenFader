@@ -204,6 +204,7 @@ class FakeSimEngine implements EngineApi {
   void _snapshot() {
     _emit({
       'type': 'caps',
+      'console_controls': false,
       'input_processor_guard': true,
       'channel_processing_guard': true,
       'driver': 'sim',

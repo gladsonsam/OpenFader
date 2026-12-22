@@ -67,7 +67,7 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
     try {
       await widget.store.setTalkbackMode(mode);
     } catch (error) {
-      if (mounted) setState(() => _preferenceError = '$error');
+      if (mounted) setState(() => _preferenceError = plainError(error));
     } finally {
       if (mounted) setState(() => _savingMode = false);
     }
@@ -212,8 +212,7 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
             ConsoleText(unavailable, role: ConsoleTextRole.body),
           if (_gesture.error != null)
             ConsoleText(_gesture.error!, role: ConsoleTextRole.body),
-          if (_preferenceError != null)
-            ConsoleText(_preferenceError!, role: ConsoleTextRole.body),
+          ConsoleFeedback(message: _preferenceError),
         ],
       ),
     );

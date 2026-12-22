@@ -1,10 +1,11 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/plain_error.dart';
 import 'console_notice.dart';
 
 /// The result of an action as text, shown like every other notice.
 VoidCallback showConsoleFeedback(BuildContext context, String message) =>
-    showConsoleNotice(context, ConsoleNotice(message));
+    showConsoleNotice(context, ConsoleNotice(plainMessage(message)));
 
 /// Observes an operation result without allocating a status row.
 class ConsoleFeedback extends StatefulWidget {

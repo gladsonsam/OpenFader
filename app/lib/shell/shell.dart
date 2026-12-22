@@ -20,10 +20,6 @@ class U4Shell extends StatelessWidget {
   final String activeBank;
   final ValueChanged<String>? onBank;
 
-  /// Meter-bridge overlay (opened from the header meters tile).
-  final Widget? overlay;
-  final bool overlayOpen;
-
   /// Width below which the rail bottoms instead of docking right.
   final double narrowBelow;
 
@@ -35,8 +31,6 @@ class U4Shell extends StatelessWidget {
     this.banks = const [],
     this.activeBank = '',
     this.onBank,
-    this.overlay,
-    this.overlayOpen = false,
     this.narrowBelow = 600,
   });
 
@@ -77,16 +71,11 @@ class U4Shell extends StatelessWidget {
                       rail,
                     ],
                   );
-            return Stack(
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    header,
-                    Expanded(child: body),
-                  ],
-                ),
-                if (overlayOpen && overlay != null) overlay!,
+                header,
+                Expanded(child: body),
               ],
             );
           },

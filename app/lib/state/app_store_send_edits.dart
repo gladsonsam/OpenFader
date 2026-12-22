@@ -39,12 +39,16 @@ mixin _AppStoreSendEdits on _AppStoreContext {
   double _noticeUntil = 0;
   int? _sendErrorRevision;
 
-  // The transient notice already announces a rejected send. Keep the frame
-  // in connection diagnostics without moving faders mid-gesture or carrying
-  // a stale warning onto another layer. Transport errors still take priority.
-  String get mixerBanner => _transportError.isNotEmpty
-      ? _transportError
-      : _sendErrorRevision == _errorRevision
+  /// A lost connection. Stays until the mixer answers again.
+  String get mixerBanner =>
+      _transportError.isEmpty ? '' : plainError(_transportError);
+
+  int get errorRevision => _errorRevision;
+
+  /// What the mixer said about the last edit it refused. Empty while it is
+  /// disconnected, and for a send, which has its own notice.
+  String get controlError =>
+      !engine.connected || _sendErrorRevision == _errorRevision
           ? ''
           : engine.error;
 
@@ -84,7 +88,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     if (scope == null || guard?.call() == false ||
         current != null && (current.route != scope.route || current.guard?.call() == false)) {
       _finishSend(key);
-      _reportControlNotice('Send changed. Edit again.');
+      _reportControlNotice('That send was changed elsewhere. This is its value now.');
       return true;
     }
     final pending = ps.PendingEdit(value: value, atMs: _nowMs(), held: true);
@@ -120,7 +124,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
         },
         onError: (Object error) {
           if (!identical(_sendEdits[key], edit)) return;
-          _finishSend(key, 'Send unavailable. Check access and connection.');
+          _finishSend(key, 'That send did not change. Check your access and the connection.');
         },
       ),
     );
@@ -212,7 +216,7 @@ mixin _AppStoreSendEdits on _AppStoreContext {
         _finishSend(key, 'Send unavailable');
       } else if (edit.guard?.call() == false ||
           edit.route != _inputScope(edit.ch, edit.field)?.route) {
-        _finishSend(key, 'Send changed. Edit again.');
+        _finishSend(key, 'That send was changed elsewhere. This is its value now.');
       } else if (edit.delivered && edit.verified != null) {
         if (edit.sent.value == pending.value ||
             pending.value == engine.params[edit.ch]?[edit.field]) {

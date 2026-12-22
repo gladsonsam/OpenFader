@@ -61,3 +61,23 @@ bool _readable(String text) =>
     !RegExp(
       r'[{}<>]|::|\w+(Exception|Error)\b|\berrno\b|\bnull\b|\b\w+_\w+\b|\n',
     ).hasMatch(text);
+
+/// Whether [error] means that nothing answers on the network.
+bool noAnswer(Object? error) => const {
+  'Nothing answered at that address.',
+  'There was no answer in time.',
+  'The connection was lost.',
+}.contains(plainError(error));
+
+/// Keeps what the app wrote about a failure and replaces raw error text
+/// after it.
+String plainMessage(String message) {
+  final raw = RegExp(r'\w+Exception\b|\berrno\b|::|^Bad state')
+      .firstMatch(message);
+  if (raw == null) return message;
+  final cut = message.lastIndexOf(RegExp('[:.] '), raw.start);
+  final said = cut > 0 ? message.substring(0, cut) : '';
+  return _readable(said)
+      ? '$said. ${plainError(message)}'
+      : plainError(message);
+}

@@ -162,7 +162,7 @@ extension _MuteGroupControls on _AppStoreContext {
               : row == null ||
                     !destinationControlIsCurrent(row) ||
                     detail() != scope)) {
-        _reportControlNotice('Group changed. Review again.');
+        _reportControlNotice('That group was changed elsewhere. Nothing was sent.');
         return;
       }
       if (direct) {
@@ -190,7 +190,7 @@ extension _MuteGroupControls on _AppStoreContext {
           }
           if (error != null || receipt == null) {
             _reportControlNotice(
-              error ?? 'Group unconfirmed. Check the mixer.',
+              error ?? 'The mixer did not confirm that group.',
             );
           }
         }),
