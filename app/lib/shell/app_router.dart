@@ -1429,7 +1429,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           final screen =
               MediaQuery.sizeOf(context).width -
               MediaQuery.paddingOf(context).horizontal;
-          final railWidth = MixerGeometry.railWidth(screen);
+          final railWidth = MixerGeometry.mixerRailWidth(screen);
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
