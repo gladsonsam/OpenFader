@@ -1,5 +1,7 @@
 // Patch matrix: previews stay local; confirmed edits use the injected store.
 // The store retains provider identity, access and stale-operation guards.
+import 'dart:math' show max;
+
 import 'package:material_ui/material_ui.dart';
 
 import '../ui/console.dart';
@@ -25,7 +27,23 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
 
   static const double _labelWidth = 168, _cell = 56, _row = 56;
   final _matrixKey = GlobalKey();
-  final _matrixScroll = ScrollController();
+  late final _matrixScroll = ScrollController()..addListener(_moveColumns);
+  final _matrixRows = ScrollController();
+
+  // Only the visible part of the matrix is built: a large mixer has several
+  // thousand cells. Columns are added a few at a time while scrolling.
+  static const _columnStep = 4;
+  final _columnsMoved = ValueNotifier(0);
+  int _firstColumn = 0;
+
+  int _columnAt(double offset) =>
+      (offset / _cell).floor() ~/ _columnStep * _columnStep;
+
+  void _moveColumns() {
+    if (_columnAt(max(0, _matrixOffset)) != _firstColumn) {
+      _columnsMoved.value++;
+    }
+  }
 
   double get _matrixOffset =>
       _matrixScroll.hasClients ? _matrixScroll.offset : 0;
@@ -33,6 +51,8 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
   @override
   void dispose() {
     _matrixScroll.dispose();
+    _matrixRows.dispose();
+    _columnsMoved.dispose();
     super.dispose();
   }
 
@@ -87,7 +107,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     if (box == null) return;
     final point = box.globalToLocal(global);
     final column = ((point.dx - _labelWidth) / _cell).floor();
-    final row = (point.dy / _row).floor();
+    final row = ((point.dy + _matrixRows.offset) / _row).floor();
     final sources = store.allSrcTiles;
     final strips = store.strips;
     if (point.dx < _labelWidth + _matrixOffset ||
@@ -1054,125 +1074,137 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         Expanded(
           child: sources.isEmpty || strips.isEmpty
               ? const ConsoleStatus(label: 'Loading routing', loading: true)
-              : Scrollbar(
-                  controller: _matrixScroll,
-                  child: SingleChildScrollView(
+              : LayoutBuilder(
+                  builder: (context, box) => Scrollbar(
                     controller: _matrixScroll,
-                    scrollDirection: Axis.horizontal,
-                    child: SizedBox(
-                      width: _labelWidth + sources.length * _cell,
-                      child: Column(
-                        children: [
-                          _matrixRow(
-                            SizedBox(
-                              width: _labelWidth,
-                              height: 64,
-                              child: Center(
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      'DESTINATION',
-                                      style: TextStyle(
-                                        color: p.mutedText,
-                                        fontSize: AppDesign.minorText,
-                                      ),
-                                    ),
-                                    Icon(
-                                      Icons.arrow_downward,
-                                      color: p.mutedText,
-                                      size: 12,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            [
-                              for (final source in sources)
-                                Tooltip(
-                                  message: source.label,
-                                  child: Container(
-                                    width: _cell,
-                                    height: 64,
-                                    alignment: Alignment.center,
-                                    padding: const EdgeInsets.all(4),
-                                    decoration: BoxDecoration(
-                                      color:
-                                          preview &&
-                                              _sameSource(activeSource, source)
-                                          ? p.selected
-                                          : p.well,
-                                      border: Border.all(color: p.tileBorder),
-                                    ),
-                                    child: Text(
-                                      source.label,
-                                      textAlign: TextAlign.center,
-                                      maxLines: 3,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: AppDesign.minorText,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                            ],
+                    child: SingleChildScrollView(
+                      controller: _matrixScroll,
+                      scrollDirection: Axis.horizontal,
+                      child: SizedBox(
+                        width: _labelWidth + sources.length * _cell,
+                        child: ValueListenableBuilder(
+                          valueListenable: _columnsMoved,
+                          builder: (context, _, _) => _matrixWindow(
+                            p,
+                            strips,
+                            sources,
+                            box.maxWidth,
+                            preview ? activeStrip : null,
+                            preview ? activeSource : null,
                           ),
-                          Expanded(
-                            child: SingleChildScrollView(
-                              child: GestureDetector(
-                                onLongPressStart: (d) {
-                                  _dragStart = null;
-                                  _dragPending = [];
-                                  _drag(d.globalPosition);
-                                },
-                                onLongPressMoveUpdate: (d) =>
-                                    _drag(d.globalPosition),
-                                onLongPressCancel: () => setState(() {
-                                  _previewStrip = null;
-                                  _previewSource = null;
-                                  _dragStart = null;
-                                  _dragPending = [];
-                                }),
-                                onLongPressEnd: (_) => _finishDrag(),
-                                child: Column(
-                                  key: _matrixKey,
-                                  children: [
-                                    for (final strip in strips)
-                                      _matrixRow(
-                                        _destinationLabel(
-                                          strip,
-                                          preview &&
-                                              activeStrip?.id == strip.id,
-                                        ),
-                                        [
-                                          for (final source in sources)
-                                            _matrixCell(
-                                              p,
-                                              strip,
-                                              source,
-                                              rowActive:
-                                                  preview &&
-                                                  activeStrip?.id == strip.id,
-                                              columnActive:
-                                                  preview &&
-                                                  _sameSource(
-                                                    activeSource,
-                                                    source,
-                                                  ),
-                                            ),
-                                        ],
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
+                        ),
                       ),
                     ),
                   ),
                 ),
+        ),
+      ],
+    );
+  }
+
+  Widget _matrixWindow(
+    ConsolePalette p,
+    List<RouteStrip> strips,
+    List<RouteSrcTile> sources,
+    double width,
+    RouteStrip? activeStrip,
+    RouteSrcTile? activeSource,
+  ) {
+    final furthest = _labelWidth + sources.length * _cell - width;
+    _firstColumn = _columnAt(_matrixOffset.clamp(0, max(0, furthest)));
+    final count = (width - _labelWidth) / _cell;
+    final columns = sources
+        .skip(_firstColumn)
+        .take(max(0, count).ceil() + _columnStep + 1)
+        .toList();
+    return Column(
+      children: [
+        _matrixRow(
+          SizedBox(
+            width: _labelWidth,
+            height: 64,
+            child: Center(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    'DESTINATION',
+                    style: TextStyle(
+                      color: p.mutedText,
+                      fontSize: AppDesign.minorText,
+                    ),
+                  ),
+                  Icon(Icons.arrow_downward, color: p.mutedText, size: 12),
+                ],
+              ),
+            ),
+          ),
+          [
+            for (final source in columns)
+              Tooltip(
+                message: source.label,
+                child: Container(
+                  width: _cell,
+                  height: 64,
+                  alignment: Alignment.center,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: _sameSource(activeSource, source)
+                        ? p.selected
+                        : p.well,
+                    border: Border.all(color: p.tileBorder),
+                  ),
+                  child: Text(
+                    source.label,
+                    textAlign: TextAlign.center,
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: AppDesign.minorText,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        Expanded(
+          child: GestureDetector(
+            onLongPressStart: (d) {
+              _dragStart = null;
+              _dragPending = [];
+              _drag(d.globalPosition);
+            },
+            onLongPressMoveUpdate: (d) => _drag(d.globalPosition),
+            onLongPressCancel: () => setState(() {
+              _previewStrip = null;
+              _previewSource = null;
+              _dragStart = null;
+              _dragPending = [];
+            }),
+            onLongPressEnd: (_) => _finishDrag(),
+            child: ListView.builder(
+              key: _matrixKey,
+              controller: _matrixRows,
+              padding: EdgeInsets.zero,
+              itemExtent: _row,
+              itemCount: strips.length,
+              itemBuilder: (context, index) {
+                final strip = strips[index];
+                final rowActive = activeStrip?.id == strip.id;
+                return _matrixRow(_destinationLabel(strip, rowActive), [
+                  for (final source in columns)
+                    _matrixCell(
+                      p,
+                      strip,
+                      source,
+                      rowActive: rowActive,
+                      columnActive: _sameSource(activeSource, source),
+                    ),
+                ]);
+              },
+            ),
+          ),
         ),
       ],
     );
@@ -1254,7 +1286,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     children: [
       Row(
         children: [
-          const SizedBox(width: _labelWidth),
+          SizedBox(width: _labelWidth + _firstColumn * _cell),
           ...cells,
         ],
       ),
