@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/native_library.dart';
 import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
+import '../core/plain_error.dart';
 import '../core/scenes_store.dart';
 import '../ui/console.dart';
 import 'inline_feedback.dart';
@@ -557,7 +558,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                       ],
                       if (status != null) ...[
                         const SizedBox(height: AppDesign.spaceSm),
-                        Text(status),
+                        Text(store.nativeLastConfirmed
+                            ? status
+                            : '${plainError(status, fallback: 'The list was not read.')} Refresh to read the list again.'),
                       ],
                     ]),
           actions: [
@@ -870,7 +873,11 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
       builder: (dialog, _) {
         final view = store.nativeLibrary;
         final issue = !store.nativeBusy && !store.nativeLastConfirmed
-            ? store.nativeNotice ?? store.nativeStatus
+            ? store.nativeNotice ??
+                  switch (store.nativeStatus) {
+                    final status? => plainError(status),
+                    null => null,
+                  }
             : null;
         return ConsoleDialog(
           title: view?.label ?? 'Mixer snapshots',
