@@ -509,16 +509,11 @@ class _GroupsState extends State<_Groups> {
                       : null, child: const Icon(Icons.delete_outline, size: 20)),
             const Spacer(),
             if (deleting)
-              TextButton(
-                onPressed: () => setState(() => deleting = false),
-                child: const Text('Keep'),
-              )
+              ConsoleButton(label: 'Keep', variant: ConsoleButtonVariant.quiet, onPressed: () => setState(() => deleting = false))
             else
               ValueListenableBuilder<TextEditingValue>(
                 valueListenable: name,
-                builder: (context, value, _) => FilledButton(
-                  onPressed:
-                      enabled &&
+                builder: (context, value, _) => ConsoleButton(label: 'Save · ${menu.levelKeys(selected).length}', variant: ConsoleButtonVariant.primary, onPressed: enabled &&
                           value.text.trim().isNotEmpty &&
                           selected.isNotEmpty &&
                           menu.complete(selected) &&
@@ -528,9 +523,7 @@ class _GroupsState extends State<_Groups> {
                                 !blocked.contains(k),
                           )
                       ? () => _save()
-                      : null,
-                  child: Text('Save · ${menu.levelKeys(selected).length}'),
-                ),
+                      : null),
               ),
           ],
         ),
@@ -610,13 +603,9 @@ class _GroupsState extends State<_Groups> {
         padding: const EdgeInsets.fromLTRB(12, 6, 12, 10),
         child: SizedBox(
           width: double.infinity,
-          child: TextButton.icon(
-            onPressed: enabled && fresh != null
+          child: ConsoleButton(label: 'Spill', variant: ConsoleButtonVariant.quiet, onPressed: enabled && fresh != null
                 ? () => Navigator.pop(context, target)
-                : null,
-            icon: const Icon(Icons.groups_outlined, size: 20),
-            label: const Text('Spill'),
-          ),
+                : null, leading: const Icon(Icons.groups_outlined, size: 20)),
         ),
       ),
     ];
