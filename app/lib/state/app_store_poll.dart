@@ -229,7 +229,7 @@ mixin _AppStorePoll on _AppStoreContext {
       }
       dirty = true;
     }
-    var controlsTouched = false, allTouched = false;
+    var controlsTouched = false, allTouched = false, channelRead = false;
     if (frames.isNotEmpty) _lastTrafficMs = _nowMs();
     for (final f in frames) {
       try {
@@ -335,6 +335,7 @@ mixin _AppStorePoll on _AppStoreContext {
         if (notSent != null) dirty = true;
         if (_observeScopedSend(e)) continue;
         final controlOnly = _controlOnlyFrame(e);
+        if (controlOnly && _isFirstReading(e)) channelRead = true;
         final previousMixerName = engine.linkName;
         final previousPolicy = engine.clientPolicy;
         var frameDirty = engine.applyFrame(e);
@@ -503,6 +504,7 @@ mixin _AppStorePoll on _AppStoreContext {
     if (dirty) {
       notifyListeners();
     } else {
+      if (channelRead) _notifyOpenChannel();
       for (final (ch, field) in touchedEq) {
         _noteEq(ch, field);
       }
@@ -539,10 +541,18 @@ mixin _AppStorePoll on _AppStoreContext {
 
   /// A reading that arrives as a parameter each time a channel is opened. Its
   /// meter follows the measurements, so only the first one changes a screen.
-  bool _isKnownMeter(Object? ch, String field) =>
-      ch is num &&
-      field == _providerLeaf(engine, 'provider:automix_gain') &&
-      engine.valueKnown(ch.toInt(), field);
+  /// No strip shows it, so the strips stay as they are.
+  bool _isMeterField(String field) =>
+      field == _providerLeaf(engine, 'provider:automix_gain');
+
+  bool _isFirstReading(Map<String, dynamic> e) {
+    final ch = e['ch'], values = e['values'], field = e['field'];
+    if (ch is! num) return false;
+    return [
+      if (values is Map) ...values.keys else field,
+    ].any((f) =>
+        f is String && _isMeterField(f) && !engine.valueKnown(ch.toInt(), f));
+  }
 
   bool _controlOnlyFrame(Map<String, dynamic> e) {
     switch (e['type']) {
@@ -552,7 +562,7 @@ mixin _AppStorePoll on _AppStoreContext {
         final field = e['field'] as String?;
         if (field == 'mute' || field == 'muted') _busRowsCache = null;
         return field != null &&
-            (_isHotControlField(field) || _isKnownMeter(e['ch'], field));
+            (_isHotControlField(field) || _isMeterField(field));
       case 'params':
         final values = e['values'];
         if (values is! Map || values.isEmpty) return false;
@@ -560,7 +570,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _busRowsCache = null;
         }
         return values.keys.every((k) =>
-            k is String && (_isHotControlField(k) || _isKnownMeter(e['ch'], k)));
+            k is String && (_isHotControlField(k) || _isMeterField(k)));
       case 'master':
       case 'main':
       case 'bus':
