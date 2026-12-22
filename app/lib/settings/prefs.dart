@@ -196,18 +196,27 @@ class PrefsService extends ChangeNotifier {
 
   // --- appearance -----------------------------------------------------------
   static const _appearances = ['dark', 'light', 'system'];
-  static const _accents = ['lime', 'ocean', 'violet', 'amber'];
+  static const _accents = ['lime', 'ocean', 'violet'];
+
+  /// Too close to the solo color. Whoever had it gets the first one.
+  static const _formerAccent = 'amber';
   String get appearance =>
       _choice('openfader.appearance', _appearances, 'dark');
   static bool _isAccent(String? value) =>
-      _accents.contains(value) || ConsolePalette.isAccentCode(value);
+      value == _formerAccent ||
+      _accents.contains(value) ||
+      ConsolePalette.isAccentCode(value);
   String get accent {
     final value = _prefs?.getString('openfader.accent');
     return _isAccent(value) ? _allowedAccent(value!) : 'lime';
   }
 
   static String _allowedAccent(String value) =>
-      _accents.contains(value) ? value : ConsolePalette.allowedAccent(value);
+      value == _formerAccent
+      ? _accents.first
+      : _accents.contains(value)
+      ? value
+      : ConsolePalette.allowedAccent(value);
 
   bool get highContrast => _prefs?.getBool('openfader.highContrast') ?? false;
   Future<void> setHighContrast(bool v) => _set('openfader.highContrast', v);

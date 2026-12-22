@@ -112,7 +112,6 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
     _ when isAccentCode(accentName) => _ownAccent(),
     'ocean' => pair(0xff6bc9ff, 0xff00669a),
     'violet' => pair(0xffc5a4ff, 0xff7040b5),
-    'amber' => pair(0xffffce66, 0xff855800),
     _ => pair(0xffd6f13f, 0xff536400),
   };
   Color get onAccent => isAccentCode(accentName)
