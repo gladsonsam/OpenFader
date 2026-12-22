@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// Longer than the delay and jitter of a usable network.
+const SETTLE_DELAY: Duration = Duration::from_millis(600);
+
 impl Engine {
     pub(super) fn queue_strip_repair(&self, ch: u16) {
         let driver = self.active_driver();
@@ -33,6 +36,40 @@ impl Engine {
                 .into_iter()
                 .map(|(ch, id)| (driver.to_string(), *ch, id.to_string(), String::new())),
         );
+    }
+
+    /// Read a control again shortly after its last live write. Each further
+    /// write moves the read back, so a drag costs one extra query.
+    pub(super) fn settle_read(&self, ch: u16, param: &str) {
+        if self.active_drv().readback_confirms_writes() {
+            self.settle_reads
+                .lock()
+                .unwrap()
+                .insert((ch, param.to_string()), Instant::now() + SETTLE_DELAY);
+        }
+    }
+
+    /// Move the settle reads that are due to the front of the focus lane.
+    pub(super) fn queue_settled(&self, driver: &str) {
+        let now = Instant::now();
+        let mut due = Vec::new();
+        self.settle_reads.lock().unwrap().retain(|key, at| {
+            let waiting = *at > now;
+            if !waiting {
+                due.push(key.clone());
+            }
+            waiting
+        });
+        if due.is_empty() {
+            return;
+        }
+        let mut queue = self.focus_queue.write().unwrap();
+        queue.retain(|(d, ch, id, _)| {
+            d != driver || !due.iter().any(|(c, param)| c == ch && param == id)
+        });
+        for (ch, param) in due {
+            queue.push_front((driver.to_string(), ch, param, String::new()));
+        }
     }
 
     // ================= R2: pipelined poller =================
