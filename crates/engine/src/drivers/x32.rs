@@ -51,6 +51,8 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
 
     // ---- Strips and parameter catalogue ----
+    /// The mixer has each color twice, the second time in the text.
+    fn swatch_inverted(&self, param: &str, value: f32) -> bool { param == "color" && value >= 8.0 }
     fn param_read_only(&self, param: &str) -> bool {
         // The source label derives from the routed input selector and is
         // not a patch write; the band count derives from the strip family;

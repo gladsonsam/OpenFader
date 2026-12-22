@@ -867,6 +867,13 @@ class _MixerStripState extends State<MixerStrip> {
           anchorBounds: bounds,
           icons: icons,
           onOpen: onOpen,
+          muteLock: (
+            locked: () => controller.muteLocked(channel),
+            toggle: () => controller.setMuteLocked(
+              channel,
+              !controller.muteLocked(channel),
+            ),
+          ),
         );
       } else {
         showConsoleFeedback(

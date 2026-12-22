@@ -20,9 +20,51 @@ String _identityLabel(ChannelNameTarget target) => target.label ?? target.key;
 String _pairLabel(Iterable<ChannelNameTarget> pair) =>
     pair.map((t) => t.compactLabel ?? _identityLabel(t)).join(' + ');
 
+Color _hue(ChannelColorChoice c, ConsolePalette p) =>
+    c.rgb == null ? p.well : Color(0xff000000 | c.rgb!);
+
+Color _colorFill(ChannelColorChoice c, ConsolePalette p) =>
+    c.inverted ? p.inkOn(_hue(c, p)) : _hue(c, p);
+
+Widget? _colorGlyph(ChannelColorChoice c, ConsolePalette p, double size) =>
+    c.inverted
+        ? Icon(Icons.text_fields, color: _hue(c, p), size: size * .65)
+        : c.rgb == null
+            ? Icon(Icons.palette_outlined,
+                size: AppDesign.iconSize, color: p.mutedText)
+            : null;
+
+/// A color of the mixer as a small square.
+class ChannelColorChip extends StatelessWidget {
+  final ChannelColorChoice color;
+  final double size;
+  const ChannelColorChip(this.color,
+      {super.key, this.size = AppDesign.iconSize});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    return Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+            color: _colorFill(color, p),
+            borderRadius: BorderRadius.circular(AppDesign.spaceXs),
+            border: Border.all(color: p.line)),
+        child: _colorGlyph(color, p, size));
+  }
+}
+
+/// Whether taps on the mute of the strip are kept off.
+typedef MuteLock = ({bool Function() locked, Future<void> Function() toggle});
+
 Future<void> showChannelNameEditor(
     BuildContext context, ChannelNameStore store, ChannelNameTarget target,
-    {Rect? anchorBounds, bool icons = false, VoidCallback? onOpen}) {
+    {Rect? anchorBounds,
+    bool icons = false,
+    bool colors = false,
+    VoidCallback? onOpen,
+    MuteLock? muteLock}) {
   final processing = store is ChannelClipboardStore
       ? (store as ChannelClipboardStore).captureChannelProcessingTarget(target)
       : null;
@@ -46,7 +88,8 @@ Future<void> showChannelNameEditor(
     context,
     (_) => _NameEditor(
         store: store, target: target, presets: presets, processing: processing, icons: icons,
-        onOpen: onOpen),
+        colors: colors,
+        onOpen: onOpen, muteLock: muteLock),
     anchorBounds: anchorBounds,
   );
 }
@@ -68,17 +111,22 @@ enum _ChannelPage {
 
 class _NameEditor extends StatefulWidget {
   final ChannelNameStore store;
-  final bool icons;
+
+  /// Opened for this alone. One tap then changes it and closes.
+  final bool icons, colors;
 
   /// Opens the EQ and dynamics of this channel, where they are not shown yet.
   final VoidCallback? onOpen;
   final ChannelNameTarget target;
   final List<ProcessorPresetTarget> presets;
   final ChannelProcessingTarget? processing;
+  final MuteLock? muteLock;
   const _NameEditor({
     required this.store,
     this.onOpen,
+    this.muteLock,
     required this.icons,
+    required this.colors,
     required this.target,
     required this.presets,
     required this.processing,
@@ -93,8 +141,24 @@ class _NameEditorState extends State<_NameEditor> {
   late final _text = TextEditingController(text: widget.target.name);
   final _presetName = TextEditingController();
   late final _history = <_ChannelPage>[
-    widget.icons ? _ChannelPage.icon : _ChannelPage.overview,
+    widget.icons
+        ? _ChannelPage.icon
+        : widget.colors
+        ? _ChannelPage.color
+        : _ChannelPage.overview,
   ];
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.colors) _readColor();
+  }
+
+  void _readColor() {
+    _appearanceValue = widget.store.colorForChannel(widget.target);
+    _colorContext = widget.store.channelEditContext(widget.target, 'color');
+  }
+
   int _pageVersion = 0;
   bool _backward = false;
   String? _assignmentPendingId, _assignmentErrorId, _assignmentFailure;
@@ -270,8 +334,7 @@ class _NameEditorState extends State<_NameEditor> {
       _iconSearch.clear();
       _allIcons = false;
     } else {
-      _appearanceValue = widget.store.colorForChannel(widget.target);
-      _colorContext = widget.store.channelEditContext(widget.target, 'color');
+      _readColor();
     }
     _go(icons ? _ChannelPage.icon : _ChannelPage.color);
   }
@@ -288,6 +351,8 @@ class _NameEditorState extends State<_NameEditor> {
         if (!mounted) return;
         if (error != null) {
           _message(error, error: true);
+        } else if (widget.colors) {
+          Navigator.pop(context);
         } else {
           setState(() {
             _colorSent = true;
@@ -663,7 +728,7 @@ class _NameEditorState extends State<_NameEditor> {
           reason: colorError,
           leading: color == null || color.rgb == null && !color.inverted
               ? null
-              : _colorChip(color)),
+              : ChannelColorChip(color)),
       _option('Icon', Icons.image_outlined, () => _appearance(true),
           reason: iconError,
           leading: artwork.selection.kind == ChannelIconKind.none
@@ -675,6 +740,11 @@ class _NameEditorState extends State<_NameEditor> {
           reason: assignments.isEmpty
               ? 'This channel has no available assignments.'
               : null),
+      if (widget.muteLock case final lock?)
+        _option(lock.locked() ? 'Unlock mute' : 'Lock mute',
+            lock.locked() ? Icons.lock : Icons.lock_open,
+            () => _run(lock.toggle),
+            navigates: false),
       _option('More', Icons.more_horiz, () => _go(_ChannelPage.more)),
     ]);
   }
@@ -688,32 +758,6 @@ class _NameEditorState extends State<_NameEditor> {
       return 'Strip changed. Reopen Color.';
     }
     return widget.store.colorEditError(widget.target);
-  }
-
-  Color _hue(ChannelColorChoice c, ConsolePalette p) =>
-      c.rgb == null ? p.well : Color(0xff000000 | c.rgb!);
-
-  Color _colorFill(ChannelColorChoice c, ConsolePalette p) =>
-      c.inverted ? p.inkOn(_hue(c, p)) : _hue(c, p);
-
-  Widget? _colorGlyph(ChannelColorChoice c, ConsolePalette p, double size) =>
-      c.inverted
-          ? Icon(Icons.text_fields, color: _hue(c, p), size: size * .65)
-          : c.rgb == null
-              ? Icon(Icons.palette_outlined,
-                  size: AppDesign.iconSize, color: p.mutedText)
-              : null;
-
-  Widget _colorChip(ChannelColorChoice c) {
-    final p = ConsolePalette.of(context);
-    return Container(
-        width: AppDesign.iconSize,
-        height: AppDesign.iconSize,
-        decoration: BoxDecoration(
-            color: _colorFill(c, p),
-            borderRadius: BorderRadius.circular(AppDesign.spaceXs),
-            border: Border.all(color: p.line)),
-        child: _colorGlyph(c, p, AppDesign.iconSize));
   }
 
   Widget _appearancePage() {
@@ -731,7 +775,10 @@ class _NameEditorState extends State<_NameEditor> {
                   selected: _appearanceValue == c.value,
                   onTap: _pending || error != null
                       ? null
-                      : () => setState(() => _appearanceValue = c.value),
+                      : () {
+                          setState(() => _appearanceValue = c.value);
+                          if (widget.colors) _applyAppearance();
+                        },
                   color: _colorFill(c, p),
                   child: _colorGlyph(c, p, AppDesign.controlHeight)),
           ]),
@@ -1247,6 +1294,7 @@ class _NameEditorState extends State<_NameEditor> {
             size: ConsoleButtonSize.regular,
             onPressed: _canRename ? _rename : null);
       case _ChannelPage.color:
+        if (widget.colors) return null;
         final current = widget.store.colorForChannel(widget.target);
         final paired = _colorContext?.paired == true;
         return ConsoleButton(
@@ -1309,7 +1357,7 @@ class _NameEditorState extends State<_NameEditor> {
         return PopScope(
             canPop: !_pending && !_clipboardActive,
             child: SizedBox(
-                height: _page == _ChannelPage.icon
+                height: _page == _ChannelPage.icon || widget.colors
                     ? AppDesign.controlHeight * 7 + AppDesign.space2xl
                     : 450,
                 child: Padding(

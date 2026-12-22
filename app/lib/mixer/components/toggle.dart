@@ -1,5 +1,6 @@
 import '../../palette.dart';
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -8,12 +9,36 @@ import '../controller.dart';
 import '../design.dart';
 import '../../ui/motion.dart';
 import '../../ui/controls/console_key.dart';
+import '../../ui/overlays/console_notice.dart';
+import '../../core/haptics.dart';
 import '../../design.dart';
 import 'banks.dart' show mixerSoloAction;
 
 /// Which live state a [MixerToggleCell] binds to. Both kinds share the same
 /// readiness gate, touch target and semantic toggle contract.
 enum MixerToggleKind { mute, solo }
+
+void showMuteLocked(BuildContext context) => showConsoleNotice(
+  context,
+  const ConsoleNotice(MixerController.muteLockedReason, icon: Icons.lock),
+);
+
+void switchMuteLock(
+  BuildContext context,
+  MixerController controller,
+  MixerChannel ch,
+) {
+  final lock = !controller.muteLocked(ch);
+  hapticTick();
+  unawaited(controller.setMuteLocked(ch, lock));
+  showConsoleNotice(
+    context,
+    ConsoleNotice(
+      '${ch.name} mute ${lock ? 'locked' : 'unlocked'}',
+      icon: lock ? Icons.lock : Icons.lock_open,
+    ),
+  );
+}
 
 /// Strip-level mute or solo row. The cell owns the live notifier so a tap
 /// rebuilds one strip, not the shell or its siblings.
@@ -53,9 +78,16 @@ class MixerToggleCell extends StatelessWidget {
         final groupNote = controller.store.controlGroupNoteOf(
           isMaster ? -1 : chIndex ?? -1,
         );
+        final locked = controller.muteLocked(ch);
+        void lock() {
+          if (current()) switchMuteLock(context, controller, ch);
+        }
+
         return ListenableBuilder(
           listenable: Listenable.merge([muteNote, groupNote]),
           builder: (context, _) => MixerToggle(
+            locked: locked,
+            onLock: ready & 2 != 0 ? lock : null,
             key: ValueKey(layer),
             label: !isMaster && controller.store.sendsOnFaders
                 ? 'Ch mute'
@@ -79,7 +111,9 @@ class MixerToggleCell extends StatelessWidget {
             activeForeground: ConsolePalette.of(context).onDanger,
             onPressed: ready & 2 != 0
                 ? () {
-                    if (current()) controller.toggleMute(ch, guard: current);
+                    if (!current()) return;
+                    if (locked) return showMuteLocked(context);
+                    controller.toggleMute(ch, guard: current);
                   }
                 : null,
           ),
@@ -124,6 +158,10 @@ class MixerToggle extends StatelessWidget {
   final String? unavailableReason;
   final String? mutedBy;
   final bool on;
+
+  /// Whether taps are kept off, and what holding the key does about it.
+  final bool locked;
+  final VoidCallback? onLock;
   final Color activeColor, activeForeground;
   final double visualHeight, fontSize;
   final VoidCallback? onPressed;
@@ -135,6 +173,8 @@ class MixerToggle extends StatelessWidget {
       this.unavailableReason,
       this.mutedBy,
       required this.on,
+      this.locked = false,
+      this.onLock,
       this.visualHeight = AppDesign.touchTarget,
       this.fontSize = AppDesign.sectionTitle,
       required this.activeColor,
@@ -148,13 +188,21 @@ class MixerToggle extends StatelessWidget {
       excludeSemantics: true,
       enabled: onPressed != null,
       onTap: onPressed,
+      onLongPress: onLock,
+      onLongPressHint: onLock == null ? null : locked ? 'Unlock' : 'Lock',
       toggled: on,
       label: [
         mutedBy == null ? '$channelName $label' : '$channelName local mute',
         ?unavailableReason,
         ?mutedBy,
+        if (locked) 'locked',
       ].join(', '),
-      child: Tooltip(
+      child: GestureDetector(
+          excludeFromSemantics: true,
+          onSecondaryTap: onLock,
+          child: Tooltip(
+          // Holding locks the key where it can be locked.
+          triggerMode: onLock == null ? null : TooltipTriggerMode.manual,
           message: mutedBy ?? unavailableReason ?? '$label $channelName',
           child: ConsolePressFeedback(
               enabled: onPressed != null,
@@ -169,8 +217,9 @@ class MixerToggle extends StatelessWidget {
                                 ? RubberKeySkin.filled(
                                     p, activeColor, activeForeground)
                                 : RubberKeySkin.off(p);
-                            return _markGroup(TextButton(
+                            return _mark(bounds.maxWidth, TextButton(
                               onPressed: onPressed,
+                              onLongPress: onLock,
                               style: TextButton.styleFrom(
                                       backgroundColor: Colors.transparent,
                                       foregroundColor: skin.text,
@@ -225,21 +274,34 @@ class MixerToggle extends StatelessWidget {
                                               : label,
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis))));
-                          }))))));
+                          })))))));
 
-  Widget _markGroup(Widget button) {
-    if (mutedBy == null) return button;
+  /// Marks lie over the corners, so the key and its word stay where they are.
+  Widget _mark(double width, Widget button) {
+    if (mutedBy == null && !locked) return button;
+    final color = on ? activeForeground : activeColor;
+    // The key can be lower than the room it takes taps in.
+    final above = math.max(0.0, (AppDesign.touchTarget - visualHeight) / 2);
+    final narrow = width < AppDesign.controlHeight;
     return Stack(children: [
       button,
-      Positioned(
-          top: 4,
-          right: 4,
-          child: IgnorePointer(
-              child: DecoratedBox(
-                  decoration: BoxDecoration(
-                      color: on ? activeForeground : activeColor,
-                      shape: BoxShape.circle),
-                  child: const SizedBox.square(dimension: 7)))),
+      if (locked)
+        Positioned(
+            top: above + (narrow ? 2 : 3),
+            left: narrow ? 1 : 3,
+            child: IgnorePointer(
+                child: Icon(Icons.lock,
+                    size: narrow ? 10 : AppDesign.spaceMd,
+                    color: on ? color : null))),
+      if (mutedBy != null)
+        Positioned(
+            top: above + 4,
+            right: 4,
+            child: IgnorePointer(
+                child: DecoratedBox(
+                    decoration:
+                        BoxDecoration(color: color, shape: BoxShape.circle),
+                    child: const SizedBox.square(dimension: 7)))),
     ]);
   }
 }
