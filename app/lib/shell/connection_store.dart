@@ -348,27 +348,20 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (!isConnected) {
       return 'No mixer connected';
     }
-    final link = engine.linkState.isEmpty ? '' : ', ${engine.linkState}';
-    final name = engine.linkName.isEmpty ? '' : ', ${engine.linkName}';
-    return 'Connected, desk ${engine.driver}$link$name';
+    final name = engine.linkName.isEmpty ? engine.model : engine.linkName;
+    return name.isEmpty ? 'Connected' : 'Connected to $name';
   }
 
   @override
   String get sub {
     if (_probing) return _connectionProgress;
     if (_recovery.status.isNotEmpty) return _recovery.status;
-    if (!isConnected) {
-      return _isSim
-          ? 'Simulator only - no desk hardware. Find a mixer or add one manually.'
-          : 'driver=${engine.driver} - scan/probe the desk Wi-Fi.';
-    }
-    if (_isSim) {
-      return 'SIMULATOR - ${engine.strips.length} strips, no desk hardware, '
-          'link=${engine.linkState.isEmpty ? '-' : engine.linkState}';
-    }
-    return '${engine.strips.length} strips, '
-        'link=${engine.linkState.isEmpty ? '-' : engine.linkState} '
-        '${engine.linkName} ${engine.linkIp}';
+    if (!isConnected) return 'Find a mixer or enter its address.';
+    if (_isSim) return 'Nothing is sent to a mixer.';
+    return [
+      if (engine.model != engine.linkName) engine.model,
+      engine.linkIp,
+    ].where((s) => s.isNotEmpty).join(', ');
   }
 
   @override
@@ -437,7 +430,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String? get emptyText =>
-      devices.isEmpty ? 'No connections found. Tap Discover.' : null;
+      devices.isEmpty ? 'No mixers found yet.' : null;
 
   @override
   String hostOf(String id) {
@@ -466,10 +459,9 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   @override
   String get linkInfo {
-    final simTag = _isSim ? 'SIM (not a desk)' : 'desk';
-    return '$simTag driver=${engine.driver} '
-        'link=${engine.linkState.isEmpty ? '-' : engine.linkState} '
-        '${engine.linkName}';
+    if (_isSim && engine.connected) return 'Offline mixer';
+    if (engine.linkState == 'reconnecting') return 'Reconnecting';
+    return isConnected ? 'Connected' : 'Not connected';
   }
 
   @override
@@ -479,7 +471,7 @@ class ShellConnectionStore extends ShellStoreAdapter
     engine.sampleRate == 0
         ? ''
         : '${engine.sampleRate % 1000 == 0 ? engine.sampleRate ~/ 1000 : (engine.sampleRate / 1000).toStringAsFixed(1)} kHz',
-    '${engine.strips.length} strips',
+    if (engine.strips.isNotEmpty) '${engine.strips.length} strips',
   ].where((s) => s.isNotEmpty).join(', ');
 
   @override
