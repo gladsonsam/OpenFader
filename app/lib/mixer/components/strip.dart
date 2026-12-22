@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../ui/console.dart';
+import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../../screens/channel.dart' show ChannelTab;
 import '../geometry.dart';
@@ -17,6 +18,7 @@ import 'layout_gestures.dart';
 import 'nameplate.dart';
 import 'pan.dart';
 import 'processing.dart';
+import 'strip_parts.dart';
 import 'toggle.dart';
 
 /// Stands in for a saved channel this mixer has no input for. It keeps the
@@ -177,6 +179,8 @@ class _MixerStripState extends State<MixerStrip> {
       final shortSurface = box.maxHeight < 800;
       final gap = shortSurface ? AppDesign.spaceXs : AppDesign.spaceSm;
       final previews = {...layout.previews};
+      final chosenSends = controller.stripSends(layout);
+      var sends = chosenSends;
       final fullRackHeight = (g.rackH * (3 / layout.faderWeight).clamp(.6, 1.5))
           .clamp(
             MixerProcessingRack.fullMinHeight,
@@ -187,15 +191,25 @@ class _MixerStripState extends State<MixerStrip> {
             previews.length == StripLayout.fullPreview.length
             ? fullRackHeight
             : MixerProcessingRack.minimumHeight(previews),
+        StripElement.source: AppDesign.touchTarget,
+        StripElement.automix: AppDesign.touchTarget,
+        StripElement.sends: AppDesign.touchTarget * sends.length,
+        StripElement.groups: AppDesign.touchTarget,
         StripElement.pan: AppDesign.touchTarget,
         StripElement.mute: AppDesign.touchTarget,
         StripElement.solo: AppDesign.touchTarget,
         StripElement.nameplate: AppDesign.space2xl + AppDesign.spaceXl,
       };
       final visible = [...layout.visibleOrder];
+      if (sends.isEmpty) visible.remove(StripElement.sends);
       // The cap needs room at both ends of the rail. Keep a usable well
       // while still allowing the compact dynamics rack at short heights.
-      var minimumFaderHeight = math.max(200.0, box.maxHeight * .45);
+      // Rows someone added may take more of the travel than the usual ones.
+      final added = visible.any((row) => row.optional);
+      var minimumFaderHeight = math.max(
+        200.0,
+        box.maxHeight * (added ? .3 : .45),
+      );
       double fixedHeight() =>
           visible.fold<double>(0, (sum, el) => sum + (heights[el] ?? 0));
       // Pan and the toggles already have clear space inside their
@@ -231,7 +245,11 @@ class _MixerStripState extends State<MixerStrip> {
       if (visible.contains(StripElement.processing)) {
         // Remove only previews the operator actually enabled. Never
         // substitute an unrequested EQ when a dynamics-only strip shrinks.
-        for (final part in [StripPreview.gain, StripPreview.dynamics]) {
+        for (final part in [
+          StripPreview.gain,
+          StripPreview.gate,
+          StripPreview.comp,
+        ]) {
           if (!faderNeedsSpace() || previews.length == 1) break;
           if (previews.remove(part)) {
             heights[StripElement.processing] =
@@ -240,10 +258,34 @@ class _MixerStripState extends State<MixerStrip> {
         }
         if (faderNeedsSpace()) visible.remove(StripElement.processing);
       }
+      for (final row in [
+        StripElement.groups,
+        StripElement.source,
+        StripElement.automix,
+      ]) {
+        if (faderNeedsSpace()) visible.remove(row);
+      }
+      while (visible.contains(StripElement.sends) && faderNeedsSpace()) {
+        sends = sends.sublist(0, sends.length - 1);
+        heights[StripElement.sends] = AppDesign.touchTarget * sends.length;
+        if (sends.isEmpty) visible.remove(StripElement.sends);
+      }
       // Pan is secondary to level control on the shortest surfaces; it is
       // still accessible by opening the channel. Mute and Solo stay at hand.
       if (faderNeedsSpace()) {
         visible.remove(StripElement.pan);
+      }
+      if (widget.edit != null) {
+        controller.edit.report(kind, {
+          for (final row in layout.visibleOrder)
+            if (!visible.contains(row)) row,
+          if (sends.length < chosenSends.length) StripElement.sends,
+          if (layout.shows(StripElement.processing))
+            for (final preview in layout.previews)
+              if (!visible.contains(StripElement.processing) ||
+                  !previews.contains(preview))
+                preview,
+        });
       }
       // On a landscape phone, keep the name and the cap in the same
       // viewport after previews and pan have yielded their space.
@@ -297,12 +339,17 @@ class _MixerStripState extends State<MixerStrip> {
           ? AppDesign.actionDenseHeight
           : AppDesign.actionCompactHeight;
       final panIndex = visible.indexOf(StripElement.pan);
+      final meterLane = previews.contains(StripPreview.comp)
+          ? ChannelTab.comp
+          : previews.contains(StripPreview.gate)
+          ? ChannelTab.gate
+          : null;
       // Extend Pan's drag area into the meter lane above it. A tap in
       // that lane still opens processing. EQ and the toggles stay separate.
       final sharesMeterLane =
           panIndex > 0 &&
           visible[panIndex - 1] == StripElement.processing &&
-          previews.contains(StripPreview.dynamics);
+          meterLane != null;
       const extraPanHeight = AppDesign.space2xl - AppDesign.spaceXl;
       final tallerPan =
           roomy &&
@@ -352,6 +399,10 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.pan: AppDesign.touchTarget - panOverhang,
           StripElement.mute: AppDesign.touchTarget,
           StripElement.solo: AppDesign.touchTarget,
+          StripElement.source: AppDesign.touchTarget,
+          StripElement.automix: AppDesign.touchTarget,
+          StripElement.sends: AppDesign.touchTarget * sends.length,
+          StripElement.groups: AppDesign.touchTarget,
         };
         final maximum = {
           StripElement.nameplate:
@@ -361,6 +412,10 @@ class _MixerStripState extends State<MixerStrip> {
           StripElement.pan: AppDesign.settingsRowHeight - panOverhang,
           StripElement.mute: AppDesign.settingsRowHeight,
           StripElement.solo: AppDesign.settingsRowHeight,
+          StripElement.source: AppDesign.settingsRowHeight,
+          StripElement.automix: AppDesign.settingsRowHeight,
+          StripElement.sends: AppDesign.settingsRowHeight * sends.length,
+          StripElement.groups: AppDesign.touchTarget * 2,
         };
         for (final MapEntry(key: el, value: height) in heights.entries) {
           limits[el] = (
@@ -491,6 +546,10 @@ class _MixerStripState extends State<MixerStrip> {
           : 0.0;
       final isMaster = ch.master;
       final chIndex = ch.channel;
+      Widget part(bool Function(int) has, Widget Function() build) =>
+          isMaster || personal || chIndex == null || !has(chIndex)
+          ? const SizedBox.shrink()
+          : build();
       final rows = <StripElement, Widget>{
         StripElement.processing: place(
           StripElement.processing,
@@ -503,6 +562,7 @@ class _MixerStripState extends State<MixerStrip> {
                 controller: controller,
                 previews: previews,
                 showPhantom: layout.showPhantom,
+                showGainValue: layout.showGainValue,
                 roomy: roomy,
                 onOpen: _openProcessing,
               ),
@@ -523,12 +583,61 @@ class _MixerStripState extends State<MixerStrip> {
                   onMeterTap:
                       !personal &&
                           panOverhang > 0 &&
-                          controller.hasProcessor(ch, ChannelTab.comp)
-                      ? () => _openProcessing(ChannelTab.comp)
+                          controller.hasProcessor(ch, meterLane!)
+                      ? () => _openProcessing(meterLane)
                       : null,
                   onControlFocus: onControlFocus,
                 ),
           leadingHitInset: isMaster && !personal ? 0 : panOverhang,
+        ),
+        // A strip without these keeps their height, so the faders line up.
+        StripElement.source: place(
+          StripElement.source,
+          part(
+            controller.store.stripHasSource,
+            () => StripSourceCell(
+              channel: ch,
+              store: controller.store,
+              onTap: () => _openProcessing(ChannelTab.input),
+            ),
+          ),
+        ),
+        StripElement.automix: place(
+          StripElement.automix,
+          part(
+            controller.store.stripHasAutomix,
+            () => StripAutomixCell(
+              channel: ch,
+              store: controller.store,
+              onTap: () => _openProcessing(ChannelTab.input),
+            ),
+          ),
+        ),
+        StripElement.groups: place(
+          StripElement.groups,
+          part(
+            controller.store.stripHasGroups,
+            () => StripGroupsCell(
+              channel: ch,
+              store: controller.store,
+              onTap: () => _openProcessing(ChannelTab.input),
+            ),
+          ),
+        ),
+        StripElement.sends: place(
+          StripElement.sends,
+          part(
+            (index) => sends.any(
+              (send) => controller.store.stripHasSend(index, send.key),
+            ),
+            () => StripSendsCell(
+              channel: ch,
+              store: controller.store,
+              sends: sends,
+              onTap: () => _openProcessing(ChannelTab.input),
+              onTouch: () => controller.select(ch),
+            ),
+          ),
         ),
         StripElement.mute: place(
           StripElement.mute,

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show listEquals;
+
 /// Per-strip vertical composition. The strip renders [order] top-to-bottom,
 /// skipping elements absent from [visible]. The meter has no row of its own:
 /// it is fused into the fader cell and shown when the layout includes it.
@@ -8,8 +10,16 @@ import 'dart:convert';
 /// strip, the settings editor and persisted layouts all use one typed model.
 /// Adding an element means extending this enum; every consumer follows.
 enum StripElement {
+  source(label: 'Source', description: 'Input source', optional: true),
   processing(label: 'Processing', description: 'Gain, EQ and dynamics preview'),
+  automix(
+    label: 'Automix',
+    description: 'Automix group, weight and gain',
+    optional: true,
+  ),
+  sends(label: 'Sends', description: 'Levels to chosen mixes', optional: true),
   pan(label: 'Pan', description: 'Balance control'),
+  groups(label: 'Groups', description: 'DCA and mute groups', optional: true),
   mute(label: 'Mute', description: 'Mute button'),
   fader(label: 'Fader', description: 'Level control', mandatory: true),
   meter(
@@ -29,6 +39,7 @@ enum StripElement {
     required this.description,
     this.mandatory = false,
     this.fused = false,
+    this.optional = false,
   });
 
   /// Short action/value name for editors and readouts.
@@ -43,6 +54,9 @@ enum StripElement {
 
   /// Has no row of its own and is drawn inside its host element.
   final bool fused;
+
+  /// Not on a strip before someone adds it.
+  final bool optional;
 
   /// Whether [StripLayout.order] carries this element as a draggable row.
   bool get hasOwnRow => !fused;
@@ -60,7 +74,8 @@ enum StripElement {
 enum StripPreview {
   gain('Gain'),
   eq('EQ'),
-  dynamics('Dynamics');
+  gate('Gate'),
+  comp('Compressor');
 
   final String label;
   const StripPreview(this.label);
@@ -92,13 +107,22 @@ class StripLayout {
   static const double defaultFaderWeight = 3.0;
 
   static const List<StripElement> defaultOrder = [
+    StripElement.source,
     StripElement.processing,
+    StripElement.automix,
+    StripElement.sends,
     StripElement.pan,
+    StripElement.groups,
     StripElement.mute,
     StripElement.fader,
     StripElement.solo,
     StripElement.nameplate,
   ];
+
+  static final _defaultVisible = {
+    for (final row in StripElement.values)
+      if (!row.optional) row,
+  };
 
   final List<StripElement> order;
   final Set<StripElement> visible;
@@ -106,7 +130,8 @@ class StripLayout {
   static const fullPreview = {
     StripPreview.gain,
     StripPreview.eq,
-    StripPreview.dynamics,
+    StripPreview.gate,
+    StripPreview.comp,
   };
 
   final Set<StripPreview> previews;
@@ -115,6 +140,13 @@ class StripLayout {
   final bool wrapName;
   final bool showPhantom;
   final bool showScale;
+
+  /// The gain in dB above its track.
+  final bool showGainValue;
+
+  /// The mixes the sends row shows, by the mixer's own key. Empty shows the
+  /// first one; a mix another mixer does not have is passed over there.
+  final List<String> sends;
 
   /// Signed adjustments from automatic sizing towards each row's physical
   /// minimum or maximum. Unspecified rows keep the responsive defaults.
@@ -131,10 +163,12 @@ class StripLayout {
     this.wrapName = true,
     this.showPhantom = true,
     this.showScale = true,
+    this.showGainValue = false,
+    this.sends = const [],
   });
 
   factory StripLayout.defaults() =>
-      StripLayout(order: defaultOrder, visible: StripElement.values.toSet());
+      StripLayout(order: defaultOrder, visible: _defaultVisible);
 
   static final standard = StripLayout.defaults();
 
@@ -200,15 +234,19 @@ class StripLayout {
   /// The meter is fused into the fader, so both must be present.
   bool get showMeter => shows(StripElement.meter) && shows(StripElement.fader);
 
-  /// All row elements exactly once, in [values] order first and canonical
-  /// order for anything missing. Fused elements are not rows.
+  /// All row elements exactly once, in [values] order. A missing one goes
+  /// after the row it follows by default. Fused elements are not rows.
   static List<StripElement> normalizeOrder(Iterable<StripElement> values) {
     final parsed = <StripElement>[];
     for (final element in values) {
       if (element.hasOwnRow && !parsed.contains(element)) parsed.add(element);
     }
-    for (final element in StripElement.values) {
-      if (element.hasOwnRow && !parsed.contains(element)) parsed.add(element);
+    for (final (index, element) in defaultOrder.indexed) {
+      if (parsed.contains(element)) continue;
+      parsed.insert(
+        index == 0 ? 0 : parsed.indexOf(defaultOrder[index - 1]) + 1,
+        element,
+      );
     }
     return parsed;
   }
@@ -263,6 +301,8 @@ class StripLayout {
     bool? wrapName,
     bool? showPhantom,
     bool? showScale,
+    bool? showGainValue,
+    List<String>? sends,
   }) => StripLayout(
     order: order ?? this.order,
     visible: visible ?? this.visible,
@@ -274,6 +314,8 @@ class StripLayout {
     wrapName: wrapName ?? this.wrapName,
     showPhantom: showPhantom ?? this.showPhantom,
     showScale: showScale ?? this.showScale,
+    showGainValue: showGainValue ?? this.showGainValue,
+    sends: sends ?? this.sends,
   );
 
   Map<String, Object> toJson() => {
@@ -290,6 +332,8 @@ class StripLayout {
     'wrapName': wrapName,
     'showPhantom': showPhantom,
     'showScale': showScale,
+    'showGainValue': showGainValue,
+    'sends': sends,
   };
 
   static StripLayout? tryDecode(String? raw) {
@@ -340,7 +384,12 @@ class StripLayout {
     final parts = json['previews'];
     final previews = {
       for (final part in StripPreview.values)
-        if (parts is List && parts.contains(part.name)) part,
+        if (parts is List &&
+            (parts.contains(part.name) ||
+                // Gate and compressor used to be one part.
+                parts.contains('dynamics') &&
+                    (part == StripPreview.gate || part == StripPreview.comp)))
+          part,
     };
     final rawSizes = json['sizes'];
     final sizes = <StripElement, double>{};
@@ -369,13 +418,20 @@ class StripLayout {
       wrapName: json['wrapName'] != false,
       showPhantom: json['showPhantom'] != false,
       showScale: json['showScale'] != false,
+      showGainValue: json['showGainValue'] == true,
+      sends: json['sends'] is List
+          ? List.unmodifiable(
+              (json['sends'] as List).whereType<String>().toSet(),
+            )
+          : const [],
     );
   }
 
   @override
   bool operator ==(Object other) =>
       other is StripLayout &&
-      _listEquals(order, other.order) &&
+      listEquals(order, other.order) &&
+      listEquals(sends, other.sends) &&
       visible.length == other.visible.length &&
       visible.containsAll(other.visible) &&
       faderWeight == other.faderWeight &&
@@ -384,6 +440,7 @@ class StripLayout {
       wrapName == other.wrapName &&
       showPhantom == other.showPhantom &&
       showScale == other.showScale &&
+      showGainValue == other.showGainValue &&
       previews.length == other.previews.length &&
       previews.containsAll(other.previews) &&
       sizes.length == other.sizes.length &&
@@ -399,17 +456,11 @@ class StripLayout {
     wrapName,
     showPhantom,
     showScale,
+    showGainValue,
+    Object.hashAll(sends),
     Object.hashAllUnordered(previews),
     Object.hashAllUnordered(
       sizes.entries.map((e) => Object.hash(e.key, e.value)),
     ),
   );
-}
-
-bool _listEquals(List<StripElement> a, List<StripElement> b) {
-  if (a.length != b.length) return false;
-  for (var i = 0; i < a.length; i++) {
-    if (a[i] != b[i]) return false;
-  }
-  return true;
 }

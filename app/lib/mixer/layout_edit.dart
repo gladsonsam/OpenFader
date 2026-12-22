@@ -213,6 +213,27 @@ class LayoutEdit {
 
   // --- strips ---------------------------------------------------------------
 
+  final _noRoom = <StripKind, Set<Object>>{};
+
+  /// A strip on screen left out [parts] (rows and previews) for lack of
+  /// height. Told while strips are laid out, so the panel follows later.
+  void report(StripKind kind, Set<Object> parts) {
+    if (setEquals(_noRoom[kind] ?? const {}, parts)) return;
+    _noRoom[kind] = parts;
+    if (_reporting) return;
+    _reporting = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _reporting = false;
+      if (_active) _mixer._editChanged();
+    });
+  }
+
+  bool _reporting = false;
+
+  /// Whether a part that is on does not fit in the window now.
+  bool hasNoRoom(Object part) =>
+      _kinds.any((kind) => _noRoom[kind]?.contains(part) == true);
+
   Iterable<StripKind> get _kinds => kind == null ? StripKind.values : [kind!];
 
   /// The layout shown in the panel for the chosen type of strip.
@@ -237,6 +258,19 @@ class LayoutEdit {
       ),
       from: _setup.copyWith(strips: {..._setup.strips, ...changed}),
     );
+  }
+
+  /// Show the send to a mix, or not. Without any left, the row goes.
+  void toggleSend(String key) {
+    final shown = [for (final send in _mixer.stripSends(layout)) send.key];
+    strips((layout) {
+      final sends = shown.contains(key)
+          ? ([...shown]..remove(key))
+          : [...shown, key];
+      return sends.isEmpty
+          ? layout.withVisibility(StripElement.sends, false)
+          : layout.copyWith(sends: sends);
+    });
   }
 
   /// Give every page the strips of this one.
@@ -298,6 +332,7 @@ class LayoutEdit {
       StripElement.pan => store.stripOffers(ch, 'pan'),
       StripElement.mute => store.stripOffers(ch, 'mute'),
       StripElement.solo => store.stripOffers(ch, 'solo'),
+      _ when row.optional => _offersRow(row, ch),
       _ => true,
     };
   }
@@ -336,6 +371,19 @@ class LayoutEdit {
         : 'This mixer has none on ${kind == StripKind.main ? 'the main strip' : kind.label.toLowerCase()}';
   }
 
+  bool _offersRow(StripElement row, int ch) {
+    final store = _mixer.store;
+    return switch (row) {
+      StripElement.source => store.stripHasSource(ch),
+      StripElement.automix => store.stripHasAutomix(ch),
+      StripElement.groups => store.stripHasGroups(ch),
+      StripElement.sends => store.stripSends.any(
+        (send) => store.stripHasSend(ch, send.key),
+      ),
+      _ => false,
+    };
+  }
+
   String? _rowReason(StripElement row, StripKind kind) {
     final store = _mixer.store;
     return switch (row) {
@@ -343,6 +391,10 @@ class LayoutEdit {
         StripPreview.values.every((part) => _previewReason(part, kind) != null)
             ? _reason(kind, (_) => false)
             : null,
+      _ when row.optional =>
+        kind == StripKind.main
+            ? 'Not on the main strip'
+            : _reason(kind, (ch) => _offersRow(row, ch)),
       // The main strip has the mix picker in this row.
       StripElement.pan when kind == StripKind.main =>
         store.busRows.length > 1 ? null : 'This mixer has one mix',
@@ -369,8 +421,8 @@ class LayoutEdit {
     return switch (part) {
       StripPreview.gain => store.stripOffers(ch, 'gain'),
       StripPreview.eq => processor(ChannelTab.eq),
-      StripPreview.dynamics =>
-        processor(ChannelTab.gate) || processor(ChannelTab.comp),
+      StripPreview.gate => processor(ChannelTab.gate),
+      StripPreview.comp => processor(ChannelTab.comp),
     };
   }
 

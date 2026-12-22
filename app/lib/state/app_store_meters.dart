@@ -64,6 +64,7 @@ mixin _AppStoreMeters on _AppStoreContext {
       .putIfAbsent(target, () => ValueNotifier(engine.outputMeter(target)));
 
   final _automixGain = ValueNotifier<double?>(null);
+  final _stripAutomixGains = <int, ValueNotifier<double?>>{};
   final _dynamicsMeters = ValueNotifier<ChannelDynamicsMetersVm?>(null);
   @override
   final ValueNotifier<double> _levelDb = ValueNotifier(double.nan);
@@ -141,6 +142,9 @@ mixin _AppStoreMeters on _AppStoreContext {
     final lv = ci >= 0 && ci < _meters.length ? _meters[ci].value : double.nan;
     _setMeterLevel(_levelDb, _linToDb(lv));
     _automixGain.value = engine.freshAutomixGain(_channel);
+    for (final entry in _stripAutomixGains.entries) {
+      entry.value.value = engine.freshAutomixGain(entry.key);
+    }
     final channels = engine.dynamicsMeterChannels;
     final dynamics = channels == null || channels.contains(_channel)
         ? engine.dynamicsMeters[_channel]

@@ -8,10 +8,16 @@ import '../strip_layout.dart';
 /// Parts of a strip that can be shown or hidden. A new one needs an entry
 /// here and a drawing below; the panel and its reasons follow from it.
 enum StripPart {
+  source('Source', row: StripElement.source),
   gain('Gain', preview: StripPreview.gain),
+  gainValue('Gain dB', preview: StripPreview.gain),
   eq('EQ', preview: StripPreview.eq),
-  dynamics('Dynamics', preview: StripPreview.dynamics),
+  gate('Gate', preview: StripPreview.gate),
+  comp('Comp', preview: StripPreview.comp),
+  automix('Automix', row: StripElement.automix),
+  sends('Sends', row: StripElement.sends),
   pan('Pan', row: StripElement.pan),
+  groups('Groups', row: StripElement.groups),
   mute('Mute', row: StripElement.mute),
   solo('Solo', row: StripElement.solo),
   meter('Meter', row: StripElement.meter),
@@ -27,6 +33,7 @@ enum StripPart {
   const StripPart(this.label, {this.row, this.preview});
 
   bool shownIn(StripLayout layout) => switch (this) {
+    gainValue => gain.shownIn(layout) && layout.showGainValue,
     StripPart(:final preview?) =>
       layout.shows(StripElement.processing) &&
           layout.previews.contains(preview),
@@ -39,6 +46,10 @@ enum StripPart {
   };
 
   StripLayout change(StripLayout layout, bool on) => switch (this) {
+    // The value stands on the gain, so it brings that along.
+    gainValue => (on ? gain.change(layout, true) : layout).copyWith(
+      showGainValue: on,
+    ),
     // The first part turns the row back on by itself.
     StripPart(:final preview?)
         when on && !layout.shows(StripElement.processing) =>
@@ -88,7 +99,38 @@ class StripPartPicture extends StatelessWidget {
         weight: FontWeight.w700,
       ),
     );
+    Widget mark(String text, Color fill, Color ink) => Container(
+      width: AppDesign.spaceXl,
+      height: AppDesign.spaceLg,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: AppDesign.actionCorners,
+      ),
+      child: Text(
+        text,
+        style: AppDesign.type(
+          AppDesign.caption,
+          color: ink,
+          weight: FontWeight.w700,
+        ),
+      ),
+    );
     return switch (part) {
+      StripPart.gainValue => text('24 dB', p.text),
+      StripPart.source => Icon(
+        Icons.input,
+        size: AppDesign.iconSize,
+        color: p.text,
+      ),
+      StripPart.groups => Row(
+        mainAxisSize: MainAxisSize.min,
+        spacing: AppDesign.spaceXs / 2,
+        children: [
+          mark('D1', p.bus, p.inkOn(p.bus)),
+          mark('M2', p.mute, p.onDanger),
+        ],
+      ),
       StripPart.mute => key('M', p.mute, p.onDanger),
       StripPart.solo => key('S', p.solo, p.onSolo),
       StripPart.phantom => text('48V', p.phantom),
@@ -146,10 +188,49 @@ class _PartPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = 2,
         );
-      case StripPart.dynamics:
-        for (final (y, share) in [(h * .25, .7), (h * .75, .4)]) {
+      // A gate opens above its threshold; a compressor bends down there.
+      case StripPart.gate || StripPart.comp:
+        final gate = part == StripPart.gate;
+        final x = w * .5;
+        canvas.drawPath(
+          Path()..addPolygon(
+            gate
+                ? [
+                    Offset(w * .2, h),
+                    Offset(x, h),
+                    Offset(x, h / 2),
+                    Offset(w * .8, 0),
+                  ]
+                : [
+                    Offset(w * .2, h),
+                    Offset(x, h * .4),
+                    Offset(w * .8, h * .2),
+                  ],
+            false,
+          ),
+          Paint()
+            ..color = p.comp
+            ..style = PaintingStyle.stroke
+            ..strokeJoin = StrokeJoin.round
+            ..strokeWidth = 2.5,
+        );
+      case StripPart.sends:
+        for (final (i, share) in const [.75, .45].indexed) {
+          final y = h * (.25 + i * .5);
           bar(0, y - 3, w, 6, p.control);
-          bar(w * (1 - share), y - 3, w * share, 6, p.comp);
+          bar(0, y - 3, w * share, 6, p.bus);
+          bar(w * share - 2, y - 5, 4, 10, p.knob);
+        }
+      // One voice turned up over the others.
+      case StripPart.automix:
+        for (final (i, level) in const [.35, 1.0, .35, .2].indexed) {
+          bar(
+            w * .16 + i * w * .18,
+            h * (1 - level),
+            6,
+            h * level,
+            i == 1 ? p.meter : p.control,
+          );
         }
       case StripPart.pan:
         canvas.drawPath(
@@ -243,9 +324,18 @@ class _StripPainter extends CustomPainter {
             box(Rect.fromLTWH(3, middle - 1, w - 6, 2), switch (part) {
               StripPreview.gain => p.meter,
               StripPreview.eq => p.text,
-              StripPreview.dynamics => p.comp,
+              StripPreview.gate || StripPreview.comp => p.comp,
             });
           }
+        case StripElement.source ||
+            StripElement.automix ||
+            StripElement.groups ||
+            StripElement.sends:
+          box(rect, p.well);
+          box(
+            Rect.fromLTWH(3, rect.center.dy - 1, w * .6, 2),
+            row == StripElement.automix ? p.meter : p.bus,
+          );
         case StripElement.pan:
           box(Rect.fromLTWH(3, rect.center.dy - 1, w - 6, 2), p.panShape);
           box(

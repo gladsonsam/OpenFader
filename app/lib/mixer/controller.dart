@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/widgets.dart' show WidgetsBinding;
 
 import '../engine.dart';
 import '../core/channel_name.dart';
@@ -375,6 +376,17 @@ class MixerController extends ChangeNotifier {
 
   StripLayout stripLayout(StripKind kind) =>
       activeLayer.strips[kind] ?? setup.strip(kind);
+
+  /// The mixes the sends row of [layout] shows, as far as this mixer has them.
+  List<StripSend> stripSends(StripLayout layout) {
+    if (!layout.shows(StripElement.sends)) return const [];
+    final all = store.stripSends;
+    final chosen = [
+      for (final send in all)
+        if (layout.sends.contains(send.key)) send,
+    ];
+    return chosen.isEmpty ? all.take(1).toList() : chosen;
+  }
 
   static const _layerSelectionPrefix = 'layer:';
 

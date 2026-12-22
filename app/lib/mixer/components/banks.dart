@@ -241,12 +241,17 @@ class MixerMixPicker extends StatelessWidget {
         enabled: canPick,
         label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
         onTap: action,
-        child: ConsoleButton(
-            label: active ? 'Sends' : 'Mix',
-            selected: active,
-            padding: ConsoleButtonPadding.tight,
-            trailing: canPick ? const Icon(Icons.expand_more, size: 18) : null,
-            onPressed: action));
+        child: LayoutBuilder(
+            // The word says more than the arrow where only one of them fits.
+            builder: (context, box) => ConsoleButton(
+                label: active ? 'Sends' : 'Mix',
+                selected: active,
+                padding: ConsoleButtonPadding.tight,
+                trailing: canPick &&
+                        box.maxWidth >= AppDesign.touchTarget * 1.5
+                    ? const Icon(Icons.expand_more, size: 18)
+                    : null,
+                onPressed: action)));
   }
 }
 

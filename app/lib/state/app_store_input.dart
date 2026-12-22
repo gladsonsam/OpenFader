@@ -111,15 +111,20 @@ mixin _AppStoreInput on _AppStoreContext {
 
   List _routingList(Object? value) => value is List ? value : const [];
 
-  Iterable<({Map destination, String title})> get _inputDestinations sync* {
+  Iterable<({Map destination, String title})> get _inputDestinations =>
+      _inputDestinationsOf(_channel, stripKey);
+
+  Iterable<({Map destination, String title})> _inputDestinationsOf(int ch,
+      [String? key]) sync* {
+    key ??= engine.strips.where((s) => s.ch == ch).firstOrNull?.key;
     for (final plane in _routingList(engine.routingCaps['planes'])) {
       if (plane is! Map) continue;
       for (final destination in _routingList(plane['destinations'])) {
         if (destination is Map &&
             plane['label'] is String &&
             destination['id'] is String &&
-            destination['key'] == stripKey &&
-            destination['strip'] == _channel &&
+            destination['key'] == key &&
+            destination['strip'] == ch &&
             destination['output'] != true) {
           yield (destination: destination, title: plane['label'] as String);
         }
@@ -604,6 +609,34 @@ mixin _AppStoreInput on _AppStoreContext {
         invert: paramBool('polarity') ?? false,
       );
 
+
+  /// The source of any channel, as far as the mixer names it.
+  String? _sourceLabelOf(int ch) {
+    Object? value(String field) =>
+        ps.optimisticValue(_maps, ch, _providerLeaf(engine, field));
+    final raw = value('source');
+    if (raw is String && raw.trim().isNotEmpty) return raw;
+    final selected = value('source_select');
+    if (selected is! num) return null;
+    final leaf = switch (mixerProviderPolicy(engine.driver)
+        .sourceSelection(selected.toInt())) {
+      0 => 'source_a',
+      1 => 'source_b',
+      _ => null,
+    };
+    final active = leaf == null ? null : value(leaf);
+    if (leaf == null || active is! num) return null;
+    return parameterChoices(parameterPresentation(
+            engine.parameterMetadata[_providerLeaf(engine, leaf)],
+            (field) {
+              final live = value(field);
+              return live is num ? live.toDouble() : null;
+            },
+            stripKind: _presetFamily(ch)?['kind'] as String?))
+        .where((choice) => choice.value == active)
+        .firstOrNull
+        ?.label;
+  }
 
   @override
   ChannelSourceVm get source {

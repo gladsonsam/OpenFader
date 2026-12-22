@@ -3,6 +3,7 @@ import '../../palette.dart';
 import 'dart:math' as math;
 
 import '../../core/output_meters.dart' show MeterReduction;
+
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -22,6 +23,7 @@ class MixerProcessingCell extends StatelessWidget {
   final MixerController controller;
   final Set<StripPreview> previews;
   final bool showPhantom;
+  final bool showGainValue;
   final bool roomy;
   final ValueChanged<ChannelTab> onOpen;
   const MixerProcessingCell({
@@ -30,6 +32,7 @@ class MixerProcessingCell extends StatelessWidget {
     required this.controller,
     required this.previews,
     required this.showPhantom,
+    this.showGainValue = false,
     required this.roomy,
     required this.onOpen,
   });
@@ -82,10 +85,12 @@ class MixerProcessingCell extends StatelessWidget {
             gainRange: controller.gainRangeOf(channel),
             phantom: phantom,
             phantomLabelSize: phantomLabelSize,
+            showGainValue: showGainValue,
             demo: controller.demo,
             onOpen: onOpen,
             releaseGain: gainContext != null,
-            onGain: (v) => controller.setGain(channel, v, expected: gainContext),
+            onGain: (v) =>
+                controller.setGain(channel, v, expected: gainContext),
           );
   }
 }
@@ -98,13 +103,12 @@ class MixerProcessingRack extends StatefulWidget {
   final bool demo;
   static const fullMinHeight = AppDesign.touchTarget * 4;
   static double minimumHeight(Set<StripPreview> parts) =>
-      AppDesign.touchTarget *
-      (parts.length + (parts.contains(StripPreview.dynamics) ? 1 : 0));
+      AppDesign.touchTarget * parts.length;
 
   final Set<StripPreview> previews;
   bool get showGain => previews.contains(StripPreview.gain);
   bool get showEq => previews.contains(StripPreview.eq);
-  bool get showDynamics => previews.contains(StripPreview.dynamics);
+  final bool showGainValue;
   final List<double>? gainRange;
   final bool? phantom;
   final double phantomLabelSize;
@@ -117,6 +121,7 @@ class MixerProcessingRack extends StatefulWidget {
     required this.demo,
     required this.controller,
     required this.previews,
+    this.showGainValue = false,
     this.gainRange,
     this.phantom,
     required this.phantomLabelSize,
@@ -285,6 +290,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                                 amount,
                                 widget.phantom,
                                 widget.phantomLabelSize,
+                                value: widget.showGainValue && hasGain
+                                    ? '${gain.toStringAsFixed(1)} dB'
+                                    : null,
                               ),
                             ),
                           ),
@@ -304,10 +312,11 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
                       )
                     : const SizedBox.shrink(),
               ),
-            if (widget.showDynamics) ...[
-              Expanded(child: meter(ChannelTab.gate)),
-              Expanded(child: meter(ChannelTab.comp)),
-            ],
+            for (final (part, tab) in const [
+              (StripPreview.gate, ChannelTab.gate),
+              (StripPreview.comp, ChannelTab.comp),
+            ])
+              if (widget.previews.contains(part)) Expanded(child: meter(tab)),
           ],
         ),
       );
@@ -408,7 +417,16 @@ class _GainPainter extends CustomPainter {
   final double? amount;
   final bool? phantom;
   final double phantomLabelSize;
-  _GainPainter(this.palette, this.amount, this.phantom, this.phantomLabelSize);
+
+  /// Written above the track.
+  final String? value;
+  _GainPainter(
+    this.palette,
+    this.amount,
+    this.phantom,
+    this.phantomLabelSize, {
+    this.value,
+  });
   @override
   void paint(Canvas c, Size s) {
     mixerBox(c, Offset.zero & s, palette.panel, radius: 6);
@@ -430,13 +448,26 @@ class _GainPainter extends CustomPainter {
     final labelX = s.width - inset - (label?.width ?? 0);
     final trackEnd = labelX - (label == null ? 0 : inset);
     final width = math.max(0.0, trackEnd - inset);
-    final trackY = (s.height - 6) / 2;
+    final reading = value;
+    if (reading != null) {
+      mixerText(
+        c,
+        reading,
+        const Offset(inset, AppDesign.spaceXs / 2),
+        AppDesign.caption,
+        color: palette.text,
+        weight: FontWeight.w600,
+      );
+    }
+    // The track stays centred in what the value leaves.
+    final top = reading == null ? 0.0 : AppDesign.caption + AppDesign.spaceXs;
+    final trackY = top + (s.height - top - 6) / 2;
     if (label != null) {
       // Align the lettering's ink with the centre of the track.
       const labelOpticalLift = 1.0;
       label.paint(
         c,
-        Offset(labelX, (s.height - label.height) / 2 - labelOpticalLift),
+        Offset(labelX, trackY + 3 - label.height / 2 - labelOpticalLift),
       );
       label.dispose();
     }
@@ -468,6 +499,7 @@ class _GainPainter extends CustomPainter {
   bool shouldRepaint(_GainPainter old) =>
       old.palette != palette ||
       old.amount != amount ||
+      old.value != value ||
       old.phantom != phantom ||
       old.phantomLabelSize != phantomLabelSize;
 }

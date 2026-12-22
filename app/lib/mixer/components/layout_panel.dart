@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ui/console.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../widgets/inline_feedback.dart';
+import '../../state/app_store.dart' show StripParts;
 import '../controller.dart';
 import '../mixer_layers.dart';
 import '../strip_layout.dart';
@@ -235,6 +236,9 @@ class _Tile extends StatelessWidget {
   final bool? on;
   final String? caption;
   final String? reason;
+
+  /// Something to know about a part that is on, in place of its picture.
+  final String? note;
   final double height;
   final Color? foot;
   final EdgeInsets padding;
@@ -247,6 +251,7 @@ class _Tile extends StatelessWidget {
     this.on,
     this.caption,
     this.reason,
+    this.note,
     this.height = AppDesign.controlHeight,
     this.foot,
     this.padding = const EdgeInsets.all(AppDesign.spaceXs),
@@ -256,7 +261,7 @@ class _Tile extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final enabled = onTap != null && reason == null;
-    final name = reason == null ? label : '$label. $reason';
+    final name = [label, ?note, ?reason].join('. ');
     final off = on == false;
     final color = selected ? p.accent : p.text;
     return Semantics(
@@ -321,7 +326,20 @@ class _Tile extends StatelessWidget {
           padding: padding,
           child: IconTheme.merge(
             data: IconThemeData(color: color),
-            child: Center(child: child),
+            child: Center(
+              child: note == null
+                  ? child
+                  : Text(
+                      note!,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
+                      style: AppDesign.type(
+                        AppDesign.caption,
+                        color: p.amber,
+                        weight: FontWeight.w700,
+                      ),
+                    ),
+            ),
           ),
         ),
       ),

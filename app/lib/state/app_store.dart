@@ -106,6 +106,7 @@ part 'app_store_meters.dart';
 part 'app_store_feedback_eq.dart';
 part 'app_store_gain_compensation.dart';
 part 'app_store_fx.dart';
+part 'app_store_strip_parts.dart';
 part 'app_store_strips.dart';
 part 'app_store_pan.dart';
 part 'app_store_solo.dart';
@@ -386,6 +387,7 @@ class AppStore extends _AppStoreContext
     for (final note in <ChangeNotifier>[
       ..._busMeters.values,
       _automixGain,
+      ..._stripAutomixGains.values,
       ..._reductions.values,
       _dynamicsMeters,
       _levelDb,

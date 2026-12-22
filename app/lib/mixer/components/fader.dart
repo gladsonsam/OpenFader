@@ -806,6 +806,19 @@ class _ScalePainter extends CustomPainter {
     const fontSize = AppDesign.minorText;
     final unity = g.top + (1 - _position(0)) * g.travel;
     final floor = g.top + g.travel;
+    final widest = TextPainter(
+      text: TextSpan(text: '−60', style: AppDesign.type(fontSize)),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    // On a narrow strip the numbers move in from the edge, up to the slot.
+    final x = math.max(
+      g.x + AppDesign.spaceXs,
+      math.min(
+        s.width * (g.compact ? 66 / 96.2 : 127 / 178.2),
+        s.width - AppDesign.spaceXs - widest.width,
+      ),
+    );
+    widest.dispose();
     var lastY = double.negativeInfinity;
     for (final mark in MixerFaderScale.marks) {
       final law = native;
@@ -816,7 +829,6 @@ class _ScalePainter extends CustomPainter {
       }
       // Silence shares the meter floor and minimum cap position.
       final y = g.top + (1 - _position(mark.$1)) * g.travel;
-      final x = s.width * (g.compact ? 66 / 96.2 : 127 / 178.2);
       final label = mark.$2;
       // Keep unity and silence legible when travel is short.
       const spacing = fontSize + AppDesign.spaceXs;

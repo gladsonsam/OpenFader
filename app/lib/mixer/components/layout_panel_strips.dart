@@ -36,6 +36,9 @@ class _StripsTab extends StatelessWidget {
       );
     }
     final layout = edit.layout;
+    final shownSends = [
+      for (final send in controller.stripSends(layout)) send.key,
+    ];
     final custom =
         controller.activeLayer.strips.isNotEmpty ||
         controller.activeLayer.width != 0;
@@ -112,6 +115,9 @@ class _StripsTab extends StatelessWidget {
                     caption: part.label,
                     reason: reason,
                     on: on,
+                    note: on && edit.hasNoRoom(part.preview ?? part.row ?? part)
+                        ? 'No room'
+                        : null,
                     height: _partHeight,
                     onTap: () =>
                         edit.strips((layout) => part.change(layout, !on)),
@@ -121,6 +127,27 @@ class _StripsTab extends StatelessWidget {
               ),
           ],
         ),
+        if (controller.edit.unavailable(StripElement.sends) == null &&
+            layout.shows(StripElement.sends)) ...[
+          const _Heading('Sends'),
+          _Tiles(
+            least: AppDesign.touchTarget + AppDesign.spaceMd,
+            children: [
+              for (final send in controller.store.stripSends)
+                _Tile(
+                  label: 'Send to ${send.name}',
+                  on: shownSends.contains(send.key),
+                  onTap: () => edit.toggleSend(send.key),
+                  child: ConsoleText(
+                    send.name,
+                    role: ConsoleTextRole.caption,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+            ],
+          ),
+        ],
         const _Heading('Start from'),
         Row(
           spacing: AppDesign.spaceSm,
