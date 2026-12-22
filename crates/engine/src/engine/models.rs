@@ -484,6 +484,14 @@ pub(super) fn strip_is_kind(
 
 pub(super) type ReadFailures = HashMap<(String, u16, String), (u8, Instant)>;
 
+/// Output relationships, resettable FX targets and factory FX presets, as last
+/// sent beside the destination controls.
+pub(super) type DestinationExtras = (
+    Vec<openfader_core::output_relationships::OutputRelationship>,
+    Vec<String>,
+    Vec<openfader_core::fx::FxFactoryPreset>,
+);
+
 /// Receive ordering and snapshot publication share one short, non-async lock.
 pub(super) struct SyncState {
     pub(super) epoch: Instant,
@@ -494,7 +502,7 @@ pub(super) struct SyncState {
     pub(super) destination_controls: Vec<openfader_core::destinations::DestinationControl>,
     pub(super) destination_sample: Option<Instant>,
     pub(super) destination_refresh: bool,
-    pub(super) destination_extras: Option<serde_json::Value>,
+    pub(super) destination_extras: Option<DestinationExtras>,
 }
 impl Default for SyncState {
     fn default() -> Self {
