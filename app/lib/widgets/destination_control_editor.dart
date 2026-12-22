@@ -213,7 +213,6 @@ class _TapChoices extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final selected = choices.indexWhere((c) => c.value == value);
     if (selected < 0) return const Text('Tap unavailable');
     final base = selected - selected % 2;
@@ -224,20 +223,13 @@ class _TapChoices extends StatelessWidget {
       final variant = withMute && index + 1 < choices.length ? index + 1 : index;
       return Semantics(
         selected: active,
-        child: TextButton(
-          style: TextButton.styleFrom(
-            alignment: Alignment.centerLeft,
-            foregroundColor: active ? palette.accent : palette.text,
-            backgroundColor: active
-                ? palette.processingSelected
-                : palette.panel.withValues(alpha: 0),
-            minimumSize: const Size(44, 44),
-          ),
+        child: ConsoleButton(
+          label: choices[index].label,
+          variant: ConsoleButtonVariant.quiet,
+          selected: active,
+          alignment: MainAxisAlignment.start,
+          trailing: active ? const Icon(Icons.check, size: 18) : null,
           onPressed: select == null ? null : () => select(choices[variant]),
-          child: Row(children: [
-            Expanded(child: Text(choices[index].label)),
-            if (active) const Icon(Icons.check, size: 18),
-          ]),
         ),
       );
     }
@@ -266,7 +258,6 @@ class _PairedSources extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     Widget option(DestinationChoiceVm choice) {
       final selected = choice.value == value;
       final action = onSelected == null ? null : () => onSelected!(choice);
@@ -277,22 +268,12 @@ class _PairedSources extends StatelessWidget {
           excludeSemantics: true,
           label: choice.label,
           onTap: action,
-          child: TextButton(
-              onPressed: action,
-              style: TextButton.styleFrom(
-                  minimumSize: const Size(44, 48),
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-                  backgroundColor:
-                      selected ? palette.processingSelected : palette.chip,
-                  foregroundColor: selected ? palette.accent : palette.text),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                if (selected) ...[
-                  const Icon(Icons.check, size: 16),
-                  const SizedBox(width: 4),
-                ],
-                Flexible(
-                    child: Text(choice.label, textAlign: TextAlign.center)),
-              ])));
+          child: ConsoleButton(
+              label: choice.label,
+              selected: selected,
+              icon: selected ? Icons.check : null,
+              padding: ConsoleButtonPadding.tight,
+              onPressed: action));
     }
 
     return Column(
