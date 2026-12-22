@@ -51,28 +51,16 @@ class _DraftViewState extends State<_DraftView> {
     if (!discard && !state.canPull) return;
     final previous = state.draft;
     if (previous != null && (discard || previous.changes > 0)) {
-      final confirmed = await showConsoleDialog<bool>(context,
-        builder: (context) => AlertDialog(
-          title: Text(discard ? 'Discard draft?' : 'Replace draft?'),
-          content: Text(
-            discard
-                ? 'The live mix stays as it is.'
-                : 'Read Main again and replace local edits.',
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('Cancel'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: Text(discard ? 'Discard' : 'Replace'),
-            ),
-          ],
-        ),
+      final confirmed = await showConsoleConfirmation(
+        context,
+        title: discard ? 'Discard draft?' : 'Replace draft?',
+        message: discard
+            ? 'The live mix stays as it is.'
+            : 'Read Main again and replace local edits.',
+        confirmLabel: discard ? 'Discard' : 'Replace',
       );
       if (!mounted ||
-          confirmed != true ||
+          !confirmed ||
           current.busy ||
           !identical(current.draft, previous)) {
         return;
@@ -141,24 +129,14 @@ class _DraftViewState extends State<_DraftView> {
     String title,
   ) async {
     if (!identical(current.rebase, preview) || current.busy) return;
-    final accepted = await showConsoleDialog<bool>(context,
-      builder: (context) => AlertDialog(
-        title: const Text('Discard this edit?'),
-        content: Text(title),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Discard'),
-          ),
-        ],
-      ),
+    final accepted = await showConsoleConfirmation(
+      context,
+      title: 'Discard this edit?',
+      message: title,
+      confirmLabel: 'Discard',
     );
     if (!mounted ||
-        accepted != true ||
+        !accepted ||
         current.busy ||
         !identical(current.rebase, preview) ||
         !identical(current.draft, draft)) {
