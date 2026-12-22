@@ -128,33 +128,54 @@ class MixerToggleCell extends StatelessWidget {
           isMaster ? -1 : chIndex ?? -1,
         );
         final locked = controller.muteLocked(ch);
+        // A mix without its own mute shows the one of the channel. It mutes
+        // the channel for everyone, so it cannot be used from here.
+        final send =
+            !isMaster &&
+            chIndex != null &&
+            controller.store.sendsOnFaders;
+        final ownMute = !send || controller.store.surfaceMuteOffered(chIndex);
+        final channelNote = send
+            ? controller.store.channelMuteOf(chIndex)
+            : null;
         void lock() {
           if (current()) switchMuteLock(context, controller, ch);
         }
 
         return ListenableBuilder(
-          listenable: Listenable.merge([muteNote, groupNote]),
+          listenable: Listenable.merge([muteNote, groupNote, channelNote]),
           builder: (context, _) => MixerToggle(
             locked: locked,
             onLock: ready & 2 != 0 ? lock : null,
             key: ValueKey(layer),
-            label: !isMaster && controller.store.sendsOnFaders
-                ? 'Ch mute'
-                : 'Mute',
-            short: !isMaster && controller.store.sendsOnFaders
-                ? 'Ch M'
-                : null,
+            label: !send
+                ? 'Mute'
+                : ownMute
+                ? 'Send mute'
+                : 'Ch mute',
+            short: !send
+                ? null
+                : ownMute
+                ? 'Mute'
+                : 'Ch M',
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
                 : _muteUnavailable(controller, ch),
-            mutedBy: groupNote.value.mutedBy,
+            mutedBy:
+                groupNote.value.mutedBy ??
+                (ownMute && channelNote?.value == true
+                    ? 'Channel muted'
+                    : null),
             visualHeight: visualHeight,
             fontSize: fontSize,
-            channelName: isMaster || controller.sendsOnFadersBusName == null
+            channelName:
+                isMaster || !ownMute || controller.sendsOnFadersBusName == null
                 ? ch.name
                 : '${ch.name} send to ${controller.sendsOnFadersBusName}',
-            on: ready & 2 != 0 && muteNote.value,
+            on: ownMute
+                ? ready & 2 != 0 && muteNote.value
+                : channelNote!.value,
             activeColor: ConsolePalette.of(context).mute,
             activeForeground: ConsolePalette.of(context).onDanger,
             onPressed: ready & 2 != 0
@@ -273,7 +294,8 @@ class MixerToggle extends StatelessWidget {
                               style: TextButton.styleFrom(
                                       backgroundColor: Colors.transparent,
                                       foregroundColor: skin.text,
-                                      disabledForegroundColor: p.mutedText,
+                                      disabledForegroundColor:
+                                          on ? skin.text : p.mutedText,
                                       padding: const EdgeInsets.symmetric(
                                           horizontal: AppDesign.spaceXs),
                                       minimumSize:
@@ -291,7 +313,8 @@ class MixerToggle extends StatelessWidget {
                                         ? Duration.zero
                                         : ConsoleMotion.state,
                                 backgroundBuilder: rubberBackground(skin,
-                                    disabledSkin: skin.disabled(p)),
+                                    disabledSkin:
+                                        on ? skin : skin.disabled(p)),
                                 overlayColor:
                                     WidgetStateProperty.resolveWith((states) {
                                   if (states.contains(WidgetState.pressed)) {
@@ -326,6 +349,8 @@ class MixerToggle extends StatelessWidget {
 
   /// Marks lie over the corners, so the key and its word stay where they are.
   Widget _mark(double width, Widget button) {
+    // On, but not to be changed from here.
+    final locked = this.locked || on && onPressed == null;
     if (mutedBy == null && !locked) return button;
     final color = on ? activeForeground : activeColor;
     // The key can be lower than the room it takes taps in.

@@ -133,6 +133,9 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   void setMixerFader(int ch, double value);
   ValueNotifier<bool> muteOf(int ch);
 
+  /// The mute of the channel itself, also while the faders show a mix.
+  ValueNotifier<bool> channelMuteOf(int ch);
+
   /// Fires when the frequency, gain or Q of an EQ band on the strip moves.
   ValueListenable<int> eqChangesOf(int ch);
   ValueNotifier<double> panNoteOf(int ch);
