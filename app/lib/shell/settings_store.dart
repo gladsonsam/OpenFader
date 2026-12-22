@@ -305,6 +305,7 @@ class ShellSettingsStore extends ShellStoreAdapter implements SettingsStore {
         'keepAwake': prefs.keepAwake,
         'meterRate': prefs.meterRate,
         'peakHold': prefs.peakHold,
+        'spectrumPeakHold': prefs.spectrumPeakHold,
         'holdClips': prefs.holdClips,
         'largeTargets': prefs.largeTargets,
         'autoBackup': prefs.autoBackup,

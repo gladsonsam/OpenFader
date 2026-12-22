@@ -117,6 +117,10 @@ abstract class ChannelStore extends ChangeNotifier
       );
 
   void resetAudioSpectrumPeaks() {}
+
+  /// One of [AudioSpectrumPeaks.holdSeconds]. Applies on this device only.
+  int get spectrumPeakHold => AudioSpectrumPeaks.untilReset;
+  Future<void> setSpectrumPeakHold(int seconds) async {}
   bool get canTargetSpectrum => false;
   void setChannelSpectrumActive(bool active, {Object? owner}) {}
   SpectrumSelection? get spectrumSelection => null;
