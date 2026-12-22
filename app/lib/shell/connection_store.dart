@@ -10,7 +10,9 @@ import '../core/wifi_net.dart';
 import '../connection/recovery.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
+import '../boot/remote_host.dart';
 import '../engine.dart';
+import '../state/app_store.dart';
 import '../screens/connection.dart';
 import 'store_adapter.dart';
 
@@ -107,7 +109,9 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   bool _blockedByServer() {
     if (_maySwitch) return false;
-    _operationError = 'Mixer connections are managed by the host.';
+    _operationError = engine.clientPolicy?.waiting == true
+        ? 'OpenFader is still starting. Try again in a moment.'
+        : 'Mixer connections are managed by the host.';
     notifyListeners();
     return true;
   }
@@ -301,6 +305,9 @@ class ShellConnectionStore extends ShellStoreAdapter
       _blockedByServer();
     }
     final complete = engine.deviceOperationComplete;
+    if (_lookRequest != null && complete?['request_id'] == _lookRequest) {
+      _lookedAt(complete!);
+    }
     if (_deviceRequest != null && complete?['request_id'] == _deviceRequest) {
       _deviceRequest = null;
       _scanning = false;
@@ -513,6 +520,45 @@ class ShellConnectionStore extends ShellStoreAdapter
     if (!_returningFromSettings) return;
     _returningFromSettings = false;
     unawaited(scanIfAllowed());
+  }
+
+  static const _lookEvery = Duration(seconds: 5);
+  final _looked = Stopwatch()..start();
+  String? _lookRequest;
+  VoidCallback? _found;
+
+  /// Asks now and then whether the last mixer is back, one read-only packet
+  /// for each kind of mixer. Nothing shows it. The shell calls this on its poll.
+  void look({required bool enabled, required VoidCallback found}) {
+    if (!enabled || probing || _scanning || _lastProbe.isEmpty || !_maySwitch) {
+      _lookRequest = null;
+      _looked.reset();
+      return;
+    }
+    if (_looked.elapsed < _lookEvery) return;
+    _looked.reset();
+    _found = found;
+    final request = 'look-${DateTime.now().microsecondsSinceEpoch}';
+    _lookRequest = request;
+    final host = _lastProbe;
+    WifiNet.prepareConnection(canonicalHost(host)).then((_) {
+      if (!isDisposed && _lookRequest == request) {
+        send(Cmds.refreshDevices(request, [host]));
+      }
+    });
+  }
+
+  void _lookedAt(Map<String, dynamic> complete) {
+    _lookRequest = null;
+    for (final result in complete['results'] as List? ?? const []) {
+      if (result case {'status': 'available', 'device': final Map device}) {
+        final id = '${device['id']}';
+        if (_lastMixerType == MixerType.automatic ||
+            id.startsWith('${_lastMixerType.driver}-')) {
+          _found?.call();
+        }
+      }
+    }
   }
 
   @override
@@ -752,6 +798,45 @@ class ShellConnectionStore extends ShellStoreAdapter
     _opening = false;
     _probing = false;
     _connectionProgress = '';
+  }
+
+  /// Connects to the last mixer as the app opens. Null when the shell has to
+  /// decide first, or when there is nothing to connect to.
+  static Future<ShellConnectionStore?> openLast(
+    EngineApi api,
+    AppStore store,
+  ) async {
+    final prefs = PrefsService.instance;
+    final addr = prefs.lastMixerAddr;
+    if (api is RemoteHost ||
+        !prefs.reconnectLast ||
+        !prefs.reconnectArmed ||
+        addr.isEmpty ||
+        store.engine.clientPolicy?.waiting == true) {
+      return null;
+    }
+    final driver = await RecentMixers.savedDriverFor(addr);
+    if (driver == MixerType.server.driver) return null;
+    return ShellConnectionStore(store)
+      ..probe(addr, mixerType: MixerType.fromDriver(driver));
+  }
+
+  /// The mixer that was asked for is connected and its faders are in.
+  bool get arrived =>
+      engine.connected &&
+      engine.driver != 'sim' &&
+      engine.linkIp.isNotEmpty &&
+      !probing &&
+      canonicalHost(engine.linkIp) == canonicalHost(_lastProbe);
+
+  /// Reads what the mixer sends before there is a shell to do it. Ends when the
+  /// connection is open, has failed, or takes longer than [limit].
+  Future<void> opened(Duration limit) async {
+    final waited = Stopwatch()..start();
+    while (_probing && !isDisposed && waited.elapsed < limit) {
+      await app.pollMeters();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
   }
 
   void openWith(String addr) {

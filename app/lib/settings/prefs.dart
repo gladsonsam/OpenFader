@@ -295,6 +295,8 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> _set<T>(String key, T value) async {
     final p = await _store();
+    // Each change builds the whole app again.
+    if (p.get(key) == value) return;
     final bool saved;
     try {
       if (value is bool) {

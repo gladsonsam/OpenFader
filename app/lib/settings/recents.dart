@@ -85,6 +85,18 @@ class RecentMixers extends ChangeNotifier {
     }
   }
 
+  /// The saved name of a mixer, or its address.
+  static String nameOf(String addr) {
+    final host = addr.trim().toLowerCase();
+    for (final entry in instance._items) {
+      if (entry.addr.trim().toLowerCase() == host) {
+        final name = entry.name.trim();
+        if (name.isNotEmpty) return name;
+      }
+    }
+    return addr;
+  }
+
   static Future<String> savedDriverFor(String addr) async {
     final prefs = await SharedPreferences.getInstance();
     final host = addr.trim().toLowerCase();

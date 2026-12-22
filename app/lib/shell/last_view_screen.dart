@@ -1,6 +1,7 @@
 /// The last known mixer under a note that says what the app is doing.
 library;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/timings.dart';
@@ -12,10 +13,8 @@ import '../ui/console.dart';
 import 'last_view.dart';
 import 'shell.dart';
 
-class LastViewScreen extends StatelessWidget {
-  final LastView view;
-
-  /// What is being done, or what went wrong.
+/// What the app is doing, or what went wrong.
+class LastViewNote {
   final String step;
   final String count;
   final double? progress;
@@ -23,9 +22,7 @@ class LastViewScreen extends StatelessWidget {
   final bool failed;
   final List<Widget> actions;
 
-  const LastViewScreen({
-    super.key,
-    required this.view,
+  const LastViewNote({
     required this.step,
     this.count = '',
     this.progress,
@@ -33,6 +30,34 @@ class LastViewScreen extends StatelessWidget {
     this.failed = false,
     this.actions = const [],
   });
+
+  /// What the note says while everything goes fast.
+  const LastViewNote.connecting(String name)
+    : this(step: 'Connecting to $name', progress: 0);
+
+  LastViewNote at(String step, double? progress) =>
+      LastViewNote(step: step, progress: progress);
+
+  /// The note stays as it is for this long. On a slow device each change of
+  /// it takes time from the connection.
+  static const calm = Duration(milliseconds: 1500);
+
+  bool sameAs(LastViewNote other) =>
+      step == other.step &&
+      count == other.count &&
+      progress == other.progress &&
+      message == other.message &&
+      failed == other.failed &&
+      actions.length == other.actions.length;
+}
+
+class LastViewScreen extends StatelessWidget {
+  final LastView view;
+
+  /// Only the note is built again when it changes.
+  final ValueListenable<LastViewNote?> note;
+
+  const LastViewScreen({super.key, required this.view, required this.note});
 
   @override
   Widget build(BuildContext context) {
@@ -55,55 +80,80 @@ class LastViewScreen extends StatelessWidget {
                       alpha: 1 - AppDesign.lastKnownOpacity,
                     ),
                   ),
-                  child: _LastMixer(view),
-                ),
-              ),
-            ),
-          ),
-        ),
-        SafeArea(
-          child: Align(
-            alignment: Alignment.topCenter,
-            child: failed
-                ? null
-                : ConsoleProgressBar(
-                    value: progress,
-                    label: count.isEmpty ? step : '$step, $count',
+                  // A scrollbar that is not shown still draws the page again.
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: _LastMixer(view),
                   ),
-          ),
-        ),
-        SafeArea(
-          child: Align(
-            // Over the previews, clear of the names and the faders.
-            alignment: Alignment.topCenter,
-            child: Padding(
-              padding: const EdgeInsets.all(AppDesign.spaceMd).copyWith(
-                top:
-                    AppDesign.spaceMd +
-                    (AppDesign.landscapePhone(MediaQuery.sizeOf(context))
-                        ? 0
-                        : AppDesign.toolbarHeight),
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: AppDesign.dialogMaxWidth,
                 ),
-                child: _note(context),
               ),
             ),
           ),
+        ),
+        ValueListenableBuilder(
+          valueListenable: note,
+          builder: (context, note, _) =>
+              note == null ? const SizedBox.shrink() : _NoteLayer(note),
         ),
       ],
     );
   }
+}
 
-  Widget _note(BuildContext context) {
+class _NoteLayer extends StatelessWidget {
+  final LastViewNote note;
+  const _NoteLayer(this.note);
+
+  String get _step => note.count.isEmpty
+      ? note.step
+      : '${note.step}, ${note.count}';
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: note.failed
+              ? null
+              : ConsoleProgressBar(value: note.progress, label: _step),
+        ),
+      ),
+      SafeArea(
+        child: Align(
+          // Over the previews, clear of the names and the faders.
+          alignment: Alignment.topCenter,
+          child: Padding(
+            padding: const EdgeInsets.all(AppDesign.spaceMd).copyWith(
+              top:
+                  AppDesign.spaceMd +
+                  (AppDesign.landscapePhone(MediaQuery.sizeOf(context))
+                      ? 0
+                      : AppDesign.toolbarHeight),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                maxWidth: AppDesign.dialogMaxWidth,
+              ),
+              child: _panel(context),
+            ),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _panel(BuildContext context) {
+    final LastViewNote(:message, :failed, :actions) = note;
     final text = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ConsoleText(
-          count.isEmpty ? step : '$step, $count',
+          _step,
           role: ConsoleTextRole.controlLabel,
           tone: failed ? ConsoleTextTone.danger : ConsoleTextTone.normal,
           maxLines: 1,
