@@ -170,10 +170,10 @@ class _SceneComparisonState extends State<_SceneComparison> {
                     prefixIcon: const Icon(Icons.search),
                     suffixIcon: _search.text.isEmpty
                         ? null
-                        : IconButton(
+                        : ConsoleIconButton(
                             onPressed: () => setState(_search.clear),
-                            tooltip: 'Clear search',
-                            icon: const Icon(Icons.clear),
+                            label: 'Clear search',
+                            child: const Icon(Icons.clear),
                           ),
                   ),
                 ),
