@@ -1002,7 +1002,12 @@ class _MixerPageState extends State<MixerPage> {
                   : _keepStrip(ch, mobile, () => newStrip(ch));
               Widget emptyState() {
                 if (widget.personalMix) {
-                  return const ConsoleStatus(label: 'No sources for this mix');
+                  return controller.monitorOptions.isEmpty
+                      ? const ConsoleStatus(label: 'No sources for this mix')
+                      : const ConsoleStatus(
+                          label: 'No channels chosen',
+                          icon: Icons.visibility_off_outlined,
+                        );
                 }
                 if (editing ||
                     controller.isCustomLayerActive ||

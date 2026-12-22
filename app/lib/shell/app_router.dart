@@ -50,7 +50,7 @@ import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
-    show cancelLayoutEdit, showMixerPages;
+    show MonitorChannelsButton, cancelLayoutEdit, showMixerPages;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
@@ -1287,6 +1287,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
+                      tools: [MonitorChannelsButton(_mixer)],
                       child: MixerPage(
                         controller: _mixer,
                         embedded: true,

@@ -552,6 +552,44 @@ class MixerController extends ChangeNotifier {
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.
   List<Strip> get _monitorSources {
+    final unseen = _unseen;
+    return unseen.isEmpty
+        ? _monitorRoster
+        : _monitorRoster.where((s) => !unseen.contains(s.key)).toList();
+  }
+
+  /// Channels that were taken out of the mix a musician has open.
+  List<String> get _unseen =>
+      surface.unseen[store.mixerFaderDestination] ?? const [];
+
+  /// Every channel a musician can have in this mix, and whether it shows.
+  List<({MixerChannel channel, bool shown})> get monitorOptions => [
+    for (final strip in _monitorRoster)
+      (
+        channel: _channel(strip, monitor: true),
+        shown: !_unseen.contains(strip.key),
+      ),
+  ];
+
+  /// Show or hide [keys] in the mix a musician has open.
+  Future<void> showMonitorSources(Iterable<String> keys, bool on) async {
+    final group = {for (final key in keys) ...edit._withPeer(key)};
+    final next = {
+      ...surface.unseen,
+      store.mixerFaderDestination: [
+        for (final key in {..._unseen, if (!on) ...group})
+          if (!on || !group.contains(key)) key,
+      ],
+    }..removeWhere((_, keys) => keys.isEmpty);
+    final layout = surface.copyWith(unseen: next);
+    if (edit.active) return edit.surface(layout);
+    await PrefsService.instance.saveLayout(
+      setup.withSurface(mixerScope, layout),
+      mixerScope,
+    );
+  }
+
+  List<Strip> get _monitorRoster {
     if (sendsOnFadersBusName == null) return const [];
     final strips = store.assignmentStrips
         .where(store.isMixerStripVisible)

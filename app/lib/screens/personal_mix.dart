@@ -194,6 +194,7 @@ class PersonalMixPage extends StatelessWidget {
     required this.onSettings,
     required this.onLeave,
     required this.readout,
+    this.tools = const [],
     required this.child,
   });
 
@@ -201,6 +202,9 @@ class PersonalMixPage extends StatelessWidget {
   final VoidCallback onSettings;
   final VoidCallback onLeave;
   final Widget readout;
+
+  /// Keys before the one for Settings.
+  final List<Widget> tools;
   final Widget child;
 
   @override
@@ -221,7 +225,10 @@ class PersonalMixPage extends StatelessWidget {
           onHome: onLeave,
           homeLabel: 'Leave mix',
           readout: readout,
-          actions: [MixerSettingsButton(onPressed: onSettings)],
+          actions: [
+            ...tools,
+            MixerSettingsButton(onPressed: onSettings),
+          ],
         ),
         Expanded(child: child),
       ],

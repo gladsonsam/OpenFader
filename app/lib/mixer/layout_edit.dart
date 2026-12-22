@@ -950,10 +950,14 @@ class LayoutEdit {
     from: _setup
         .withSurface(
           _mixer.mixerScope,
-          // One without buttons leaves the ones there are.
-          layout.surface.buttons.isEmpty
-              ? layout.surface.copyWith(buttons: _mixer.surface.buttons)
-              : layout.surface,
+          // One without buttons leaves the ones there are. What musicians see
+          // is not part of a look.
+          layout.surface.copyWith(
+            buttons: layout.surface.buttons.isEmpty
+                ? _mixer.surface.buttons
+                : null,
+            unseen: _mixer.surface.unseen,
+          ),
         )
         .copyWith(strips: {..._setup.strips, ...layout.strips}),
   );
