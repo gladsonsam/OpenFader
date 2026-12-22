@@ -406,7 +406,11 @@ class _MixerStripState extends State<MixerStrip> {
         );
         final minimum = {
           StripElement.nameplate: minName,
-          StripElement.processing: MixerProcessingRack.minimumHeight(previews),
+          // Pan reaches into the last part, so its share comes on top.
+          StripElement.processing: math.min(
+            MixerProcessingRack.minimumHeight(previews),
+            AppDesign.touchTarget + panOverhang,
+          ),
           StripElement.pan: AppDesign.touchTarget - panOverhang,
           StripElement.mute: AppDesign.touchTarget,
           StripElement.solo: AppDesign.touchTarget,
@@ -607,7 +611,18 @@ class _MixerStripState extends State<MixerStrip> {
                       !personal &&
                           panOverhang > 0 &&
                           controller.hasProcessor(ch, meterLane!)
-                      ? () => _openProcessing(meterLane)
+                      ? () => _openProcessing(
+                          MixerProcessingRack.isCompact(
+                                previews,
+                                heights[StripElement.processing]!,
+                              )
+                              ? MixerProcessingRack.entry(
+                                  controller,
+                                  ch,
+                                  previews,
+                                )
+                              : meterLane,
+                        )
                       : null,
                   onControlFocus: onControlFocus,
                 ),

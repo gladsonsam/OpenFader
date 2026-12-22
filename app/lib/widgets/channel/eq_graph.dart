@@ -180,7 +180,7 @@ class EqCurvePainter extends CustomPainter {
     final sx = size.width / EqGraphGeom.w;
     final sy = size.height / EqGraphGeom.h;
     void label(String text, Offset position,
-        {Color? color, double font = AppDesign.caption, bool centered = false}) {
+        {Color? color, double font = AppDesign.caption}) {
       final painter = TextPainter(
           text: TextSpan(
               text: text,
@@ -191,7 +191,7 @@ class EqCurvePainter extends CustomPainter {
       painter.paint(
           canvas,
           position -
-              Offset(centered ? painter.width / 2 : 0, painter.height / 2));
+              Offset(0, painter.height / 2));
     }
 
     final history = spectrograph;
@@ -218,17 +218,30 @@ class EqCurvePainter extends CustomPainter {
       label(db > 0 ? '+${db.toStringAsFixed(0)}' : db.toStringAsFixed(0),
           Offset(-24, y));
     }
-    for (final f in _freqTicks) {
-      if (size.width < _compactGraphWidth && ![20, 100, 1000, 10000, 20000].contains(f)) {
-        continue;
-      }
-      final x = (EqGraphGeom.xOf(f) * sx).clamp(6.0, size.width - 8);
-      label(
-          f >= 1000
+    // The ends of the scale first, then what still fits between them.
+    final taken = <({double left, double right})>[];
+    for (final f in [20.0, 20000.0, 100.0, 1000.0, 10000.0, ..._freqTicks]) {
+      final text = TextPainter(
+        text: TextSpan(
+          text: f >= 1000
               ? '${(f / 1000).toStringAsFixed(0)}k'
               : f.toStringAsFixed(0),
-          Offset(x, size.height + 16),
-          centered: true);
+          style: AppDesign.type(
+            AppDesign.caption,
+            color: palette.mutedText,
+            weight: FontWeight.w500,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final x = (EqGraphGeom.xOf(f) * sx).clamp(6.0, size.width - 8);
+      final left = x - text.width / 2, right = x + text.width / 2;
+      const gap = AppDesign.spaceSm;
+      if (taken.every((t) => right + gap <= t.left || left - gap >= t.right)) {
+        taken.add((left: left, right: right));
+        text.paint(canvas, Offset(left, size.height + 16 - text.height / 2));
+      }
+      text.dispose();
     }
     canvas.save();
     canvas.clipRect(Offset.zero & size);

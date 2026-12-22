@@ -15,6 +15,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 
 import '../core/channel_views.dart';
 import '../core/control_reset.dart';
@@ -544,6 +545,58 @@ class _ChannelPageState extends State<ChannelPage> {
     });
   }
 
+  /// A sideways swipe on the strip opens the next or the previous channel. The
+  /// fader and the pan of the strip keep their own drags.
+  Widget _stripSwipe(ChannelStore store) {
+    final step = widget.onChannelStep;
+    if (step == null) return widget.mixerControls ?? const SizedBox.shrink();
+    void shift(double by) => _swipeFeedback.value = Offset(
+      (by * AppDesign.pageDragFeedback).clamp(
+        -AppDesign.pageSwipeDistance,
+        AppDesign.pageSwipeDistance,
+      ),
+      0,
+    );
+    return Semantics(
+      container: true,
+      customSemanticsActions: {
+        const CustomSemanticsAction(label: 'Next channel'): () => step(1),
+        const CustomSemanticsAction(label: 'Previous channel'): () => step(-1),
+      },
+      child: GestureDetector(
+        dragStartBehavior: DragStartBehavior.down,
+        onHorizontalDragStart: (_) {
+          _swipeDistance = 0;
+          _swipeStripKey = store.stripKey;
+          _swipeEpoch = store.connectionEpoch;
+        },
+        onHorizontalDragUpdate: (details) {
+          _swipeDistance += details.delta.dx;
+          shift(_swipeDistance);
+        },
+        onHorizontalDragCancel: () => shift(0),
+        onHorizontalDragEnd: (_) {
+          shift(0);
+          if (_swipeDistance.abs() < AppDesign.pageFlingDistance ||
+              store.stripKey != _swipeStripKey ||
+              store.connectionEpoch != _swipeEpoch) {
+            return;
+          }
+          final by = _swipeDistance < 0 ? 1 : -1;
+          _motionAxis = Axis.horizontal;
+          _motionDirection = by.toDouble();
+          step(by);
+        },
+        child: ValueListenableBuilder(
+          valueListenable: _swipeFeedback,
+          child: widget.mixerControls,
+          builder: (context, offset, child) =>
+              Transform.translate(offset: Offset(offset.dx, 0), child: child),
+        ),
+      ),
+    );
+  }
+
   Widget _swipeNavigation(ChannelStore store, Widget child) {
     return Listener(
       onPointerDown: (event) => _startSwipePointer(store, event),
@@ -685,7 +738,7 @@ class _ChannelPageState extends State<ChannelPage> {
                         ),
                       ),
                     ),
-                    SizedBox(width: stripWidth, child: widget.mixerControls),
+                    SizedBox(width: stripWidth, child: _stripSwipe(store)),
                   ],
                 );
               },

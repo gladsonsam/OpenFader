@@ -17,7 +17,6 @@ import 'components/banks.dart';
 import 'components/bar_keys.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
-import 'components/nameplate.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
@@ -148,7 +147,13 @@ class _MixerPageState extends State<MixerPage> {
   void _resize(_StripGrid grid, double width, {double? slot, double? left}) {
     final zoom = _gestures.zoom;
     final now = (grid.width / zoom).round();
-    final next = (width / zoom).clamp(grid.least, grid.most).round();
+    final asked = width / zoom;
+    final next = asked.clamp(grid.least, grid.most).round();
+    _gestures.stopAt(
+      asked < grid.least - 1 || asked > grid.most + 1
+          ? (kind: null, row: null)
+          : null,
+    );
     widget.controller.edit.attempt(
       next == now ? null : () => widget.controller.edit.setWidth(next),
     );
@@ -708,7 +713,8 @@ class _MixerPageState extends State<MixerPage> {
                         LayoutPanelMetrics.tabsHeight / bodyHeight -
                         LayoutPanelMetrics.coverage;
               final sideWidth = sidePanel
-                  ? LayoutPanelMetrics.width
+                  ? LayoutPanelMetrics.width +
+                        (widget.sideToolbar == null ? 0 : railWidth)
                   : railWidth;
               // Reserve a scrollable channel and the master before pinning.
               // Extra pins stay in the list when this window is narrow.
@@ -909,7 +915,10 @@ class _MixerPageState extends State<MixerPage> {
                         controller: controller,
                         gestures: _gestures,
                         onCarry: carry,
+                        unavailable: _bar.unavailable,
                         toolbar: widget.sideToolbar,
+                        toolbarWidth: railWidth,
+                        toolbarLeft: layout.railLeft,
                       )
                     : MixerRail(
                         controller: controller,
@@ -1019,6 +1028,7 @@ class _MixerPageState extends State<MixerPage> {
                             controller: controller,
                             gestures: _gestures,
                             onCarry: carry,
+                            unavailable: _bar.unavailable,
                             overlay: true,
                             height: bodyHeight * LayoutPanelMetrics.coverage,
                           ),
@@ -1159,17 +1169,13 @@ class _MixerPageState extends State<MixerPage> {
                                   ),
                           ),
                         ),
-                        // The system gesture area belongs to the selected mix.
-                        // Keep it outside the scrolling channel nameplates.
+                        // The system gesture area belongs to no channel.
                         if (bottomInset > 0)
                           SizedBox(
                             width: double.infinity,
                             height: bottomInset,
                             child: ColoredBox(
-                              color: mixerTapeColor(
-                                ConsolePalette.of(context),
-                                output,
-                              ),
+                              color: ConsolePalette.of(context).page,
                             ),
                           ),
                       ],

@@ -450,7 +450,7 @@ class _FxCard extends StatelessWidget {
       selected: selected,
       onTap: onSelect,
       excludeSemantics: true,
-      label: '$title, $type, $status',
+      label: [title, if (type != title) type, status].join(', '),
       child: InkWell(
         onTap: onSelect,
         child: Container(
@@ -474,7 +474,8 @@ class _FxCard extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      title,
+                      // The name below is enough when it is the same.
+                      title == type ? '' : title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
