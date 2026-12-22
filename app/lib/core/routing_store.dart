@@ -84,6 +84,9 @@ abstract class RoutingStore extends ChangeNotifier {
   List<RouteSrcTile> get srcTiles;
   List<RouteSrcTile> get allSrcTiles => srcTiles;
   bool get routingSupported;
+
+  /// Why the selected plane has nothing to route on this mixer.
+  String? get unavailableReason => null;
   bool get isModeSelector;
   bool get canPatch => routingSupported;
   int get controlAccessEpoch => 0;

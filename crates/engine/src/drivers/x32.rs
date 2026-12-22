@@ -179,6 +179,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                 count: g.count,
                 options: Vec::new(),
                 mode: false,
+                unavailable: Vec::new(),
             })
             .collect();
         let topo = MixerDriver::topology(self);
@@ -208,6 +209,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             key: "input".into(),
             label: "Input source".into(),
             destinations,
+            unavailable: None,
         }];
         // FX insert-source selectors (slots 1..4 × L/R = 8 routes):
         // canonical 1-based `Source {n}` identities (native `0` =
@@ -218,6 +220,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         planes.push(RoutingPlaneCaps {
             key: "fx/source".into(),
             label: "FX source".into(),
+            unavailable: None,
             destinations: openfader_proto_x32::routing::fx_source_ids()
                 .into_iter()
                 .map(|id| {
@@ -247,6 +250,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                                 .map(|s| s.to_string())
                                 .collect(),
                             mode: false,
+                            unavailable: Vec::new(),
                         }],
                     }
                 })
@@ -256,6 +260,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             planes.push(RoutingPlaneCaps {
                 key: bank.key.into(),
                 label: bank.label.into(),
+                unavailable: None,
                 destinations: bank
                     .destinations
                     .iter()
@@ -274,6 +279,7 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
                             count: dest.options.len(),
                             options: dest.options.iter().map(|s| s.trim().to_string()).collect(),
                             mode: dest.source_group() == "Mode",
+                            unavailable: Vec::new(),
                         }],
                     })
                     .collect(),
