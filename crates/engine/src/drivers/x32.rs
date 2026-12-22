@@ -526,6 +526,24 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
             Ok(true)
         }
     }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::x32_scene_fit::fit(self, DynDriver::name(self), scene, scope, topo).await
+    }
+    fn scene_route_feeds_preamp(&self, target: &str) -> bool {
+        target.is_empty() || x32_routing::feeds_channels(target)
+    }
+    fn scene_reads_first(&self) -> bool { true }
+    async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
+        self.read_scene_link_state().await.map(Some)
+    }
+    async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        openfader_proto_x32::X32Driver::log_scene_writes(self, on)
+    }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
         if param == "source" { return Some("source"); }
         if param == "x32:mono_assign" || param == "x32:mono_level" { return Some("sends_main"); }

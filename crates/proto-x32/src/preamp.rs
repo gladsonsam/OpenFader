@@ -264,19 +264,19 @@ impl X32Driver {
         check(&members)?;
         let (gain, phantom) = headamp_mapping(index)?;
         let m = if param == "gain" { gain } else { phantom };
-        session.send(&m.path, vec![arg]).await?;
-        // Fresh independent readback of the same physical leaf.
-        let actual = session.query_timeout(&m.path, crate::QUERY_TIMEOUT).await?;
-        self.ensure_current(&session)?;
-        let read = m.decode(&actual)?;
-        let ok = match (&value, &read) {
+        let ok = |read: &ParamValue| match (&value, read) {
             // 0.5 dB steps: tolerate one desk quantum.
             (ParamValue::Float(a), ParamValue::Float(b)) => (a - b).abs() <= 0.26,
             (ParamValue::Bool(a), ParamValue::Bool(b)) => a == b,
             _ => false,
         };
+        let agrees = |reply: &rosc::OscMessage| m.decode(reply).is_ok_and(|read| ok(&read));
+        // Fresh independent readback of the same physical leaf.
+        let Some(actual) = self.send_and_read(&session, &m.path, arg, &agrees).await? else {
+            return Ok(());
+        };
         ensure!(
-            ok,
+            ok(&m.decode(&actual)?),
             "x32: headamp readback did not match the requested write"
         );
         Ok(())

@@ -1378,7 +1378,7 @@ pub fn all_route_ids(model: &ModelFacts) -> Vec<String> {
     for plane in BANK_PLANES {
         ids.extend(plane.destinations.iter().map(|d| d.id.to_string()));
     }
-    ids.extend(output_tap_ids());
+    ids.extend(output_tap_ids(model));
     for slot in 1..=48u16 {
         ids.push(format!("userrout/out/{slot:02}"));
     }
@@ -1965,7 +1965,13 @@ pub(crate) async fn read_route_int(
     session: &std::sync::Arc<openfader_transport::OscSession>,
     path: &str,
 ) -> anyhow::Result<i32> {
-    let reply = session.query_timeout(path, crate::QUERY_TIMEOUT).await?;
+    // Old firmware and some emulators never answer these.
+    let optional = path.starts_with("/config/userrout/") || path.starts_with("/outputs/aes/");
+    let reply = if optional {
+        session.query_once_timeout(path, crate::QUERY_TIMEOUT).await?
+    } else {
+        session.query_timeout(path, crate::QUERY_TIMEOUT).await?
+    };
     crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))
 }
 
@@ -1999,9 +2005,9 @@ fn extra_control_agrees(
     }
 }
 
-/// Every tap-carrying output destination id (`outputs/*` planes only:
-/// routing banks and user planes carry no tap leaf).
-pub(crate) fn output_tap_ids() -> Vec<String> {
+/// Every tap-carrying output destination id of this model (`outputs/*` planes
+/// only: routing banks and user planes carry no tap leaf).
+pub(crate) fn output_tap_ids(model: &ModelFacts) -> Vec<String> {
     let mut ids = Vec::new();
     for (plane, _, count, _) in addrs::OUTPUT_PLANES {
         let prefix = match *plane {
@@ -2015,7 +2021,16 @@ pub(crate) fn output_tap_ids() -> Vec<String> {
             ids.push(format!("{prefix}/{slot:02}"));
         }
     }
+    ids.retain(|id| destination_fits(model, id));
     ids
+}
+
+/// True for a route that decides which preamp a channel plays. A recall sets
+/// these before any gain.
+pub fn feeds_channels(id: &str) -> bool {
+    ["routing/in/", "routing/inaux/", "routing/play/", "routing/playaux/", "routing/mode/", "userrout/in/"]
+        .iter()
+        .any(|plane| id.starts_with(plane))
 }
 
 impl X32Driver {
@@ -2378,7 +2393,7 @@ impl X32Driver {
         let Ok(cache) = ROUTE_CACHE.lock() else {
             return Vec::new();
         };
-        output_tap_ids()
+        output_tap_ids(self.model_facts())
             .into_iter()
             .filter_map(|id| {
                 let hit = cache.get(&(generation, id.clone()))?;
@@ -2424,7 +2439,7 @@ impl X32Driver {
             return Vec::new();
         };
         let mut out = Vec::new();
-        for id in output_tap_ids() {
+        for id in output_tap_ids(self.model_facts()) {
             if id.starts_with("outputs/rec/") {
                 continue;
             }
@@ -2859,7 +2874,7 @@ impl X32Driver {
     /// for scene recall). Both passes must agree; anything unreadable or
     /// disagreement fails the whole capture rather than mixing revisions.
     pub async fn read_output_taps_snapshot(&self) -> anyhow::Result<Vec<OutputTapState>> {
-        let ids = output_tap_ids();
+        let ids = output_tap_ids(self.model_facts());
         let mut first = Vec::with_capacity(ids.len());
         for id in &ids {
             let detail = self.output_patch_detail(id).await?;

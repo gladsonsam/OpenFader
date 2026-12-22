@@ -1653,6 +1653,16 @@ pub trait DynDriver: Send + Sync {
     fn scene_input_route_target(&self, _target: &str) -> bool {
         false
     }
+    /// A route that decides which preamp a strip plays. A recall sets it
+    /// before the gains. An empty target is a strip's own source.
+    fn scene_route_feeds_preamp(&self, _target: &str) -> bool {
+        false
+    }
+    /// Read every saved setting before the recall and write only those that
+    /// differ. For a driver that confirms each write with a read of its own.
+    fn scene_reads_first(&self) -> bool {
+        false
+    }
 
     // ---- Native library and files ----
     fn scene_file_codec(&self) -> Option<SceneFileCodec> {

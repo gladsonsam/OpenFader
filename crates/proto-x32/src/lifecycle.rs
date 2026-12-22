@@ -93,10 +93,9 @@ impl X32Driver {
     /// rather than mis-driven.
     pub(crate) async fn connect_session(&self, addr: &str) -> anyhow::Result<()> {
         let _guard = self.lifecycle.lock().await;
-        self.link.write().unwrap().take();
-        *self.last_control.lock().unwrap() = None;
         let peer = openfader_transport::session::resolve_peer(addr, addrs::PORT)?;
         let session = Arc::new(OscSession::connect(peer, Some(KeepaliveConfig::xremote())).await?);
+        session.retry_reads();
         // Meter blobs need raw forwarding to the ordered receive plane
         // (the transport level hub cannot carry the X32 BE/LE blob form;
         // the telemetry drain decodes strictly there). Opt-in per
@@ -128,6 +127,9 @@ impl X32Driver {
                 "not an X32 family mixer (model {model:?} at {peer}) - refusing to apply X32 maps"
             )
         })?;
+        // A refused mixer must not end the session that is in use.
+        self.link.write().unwrap().take();
+        *self.last_control.lock().unwrap() = None;
         let info = MixerInfo {
             name: strings.get(1).cloned().unwrap_or_default(),
             model,

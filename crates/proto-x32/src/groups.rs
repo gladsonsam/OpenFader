@@ -92,14 +92,16 @@ impl X32Driver {
             "x32: group mask {current} outside legal 0..{max} width"
         );
         let desired = mask_edit(current, group, member, bits as u32);
-        session
-            .send(&path, vec![rosc::OscType::Int(desired)])
-            .await?;
-        let actual = {
-            let msg = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
-            self.ensure_current(&session)?;
-            crate::mapping::strict_int(&msg).map_err(|e| anyhow::anyhow!("x32: {e}"))?
+        let agrees = |reply: &rosc::OscMessage| {
+            crate::mapping::strict_int(reply).is_ok_and(|mask| mask == desired)
         };
+        let Some(reply) = self
+            .send_and_read(&session, &path, rosc::OscType::Int(desired), &agrees)
+            .await?
+        else {
+            return Ok(());
+        };
+        let actual = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         ensure!(
             actual == desired,
             "x32: group readback did not match the requested edit"

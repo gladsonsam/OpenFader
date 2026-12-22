@@ -614,6 +614,19 @@ impl OscSession {
             .await
     }
 
+    /// A read that some mixers never answer. It is not repeated, so it costs
+    /// no more than its own timeout.
+    pub async fn query_once_timeout(
+        &self,
+        addr: &str,
+        timeout: Duration,
+    ) -> anyhow::Result<OscMessage> {
+        let any = ReplyPredicate::Shape(|_| true);
+        self.query_received(addr, vec![], timeout, any, false)
+            .await
+            .map(|(_, message)| message)
+    }
+
     /// Query through interleaved same-address notifications using a wire-value
     /// predicate. Nonmatching packets remain on the update plane. This never
     /// retries writes and retains the ordinary query deadline.
@@ -688,8 +701,19 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
+        self.query_received(addr, args, timeout, accepts, true).await
+    }
+
+    async fn query_received(
+        &self,
+        addr: &str,
+        args: Vec<OscType>,
+        timeout: Duration,
+        accepts: ReplyPredicate,
+        repeat: bool,
+    ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
         let repeats = self.retry.enabled.load(Ordering::Relaxed);
-        let read = args.is_empty() && repeats;
+        let read = args.is_empty() && repeats && repeat;
         let bytes = osc::encode_message(addr, args)?;
         let _guard = self.query_locks.lock(addr, repeats).await;
         // A new read must not take the second reply to an older one.

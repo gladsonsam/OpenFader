@@ -22,6 +22,7 @@ pub mod models;
 pub mod native;
 mod preamp;
 mod presentation;
+mod recall;
 pub mod routing;
 pub mod sends;
 mod solo;

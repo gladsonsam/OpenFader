@@ -894,6 +894,16 @@ impl Engine {
                 }
             }
         }
+        let (feeds, other_routes): (Vec<_>, Vec<_>) = scene
+            .routing
+            .iter()
+            .filter(|r| !drv.scene_input_route_target(&r.target))
+            .cloned()
+            .partition(|r| drv.scene_route_feeds_preamp(&r.target));
+        if !feeds.is_empty() && scope.is_none_or(|sc| sc.allows_global("routing")) {
+            self.recall_routing(&feeds, writer, out, &check).await?;
+            check()?;
+        }
         if drv.guarded_preamp_writes() {
             let mut owners = Vec::new();
             for (scene_strip, strip) in &strips {
@@ -1227,13 +1237,7 @@ impl Engine {
         }
         if scope.is_none_or(|sc| sc.allows_global("routing")) {
             check()?;
-            let remaining: Vec<_> = scene
-                .routing
-                .iter()
-                .filter(|r| !drv.scene_input_route_target(&r.target))
-                .cloned()
-                .collect();
-            self.recall_routing(&remaining, writer, out, &check).await?;
+            self.recall_routing(&other_routes, writer, out, &check).await?;
             check()?;
             if let Some(taps) = output_taps {
                 let live = drv.read_output_taps().await?.ok_or_else(|| {
