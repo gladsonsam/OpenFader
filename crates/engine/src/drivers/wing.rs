@@ -25,6 +25,10 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn poll_inflight(&self) -> usize { 12 }
     fn poll_focus_limit(&self, inflight: usize) -> usize { (inflight / 3).max(1) }
     fn poll_visible_take(&self, rest: usize) -> usize { (rest / 4).max(1).min(rest) }
+    // The open channel has to follow the console all the time, and the rest
+    // must come around within minutes. Neither adds to the reads per tick.
+    fn prio_always_armed(&self) -> bool { true }
+    fn poll_bg_share(&self, _inflight: usize, _tick: u64, remaining: usize) -> usize { remaining.min(1) }
     fn essentials_extra_ids(&self, _kind: StripKind) -> &'static [&'static str] { &["solo"] }
     fn static_extra_rows(&self, _topo: &[StripFamily]) -> Vec<(u16, &'static str)> { (0..8).map(|n| (n, "_mute_group")).collect() }
 
