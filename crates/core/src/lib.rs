@@ -325,6 +325,14 @@ pub struct MixerInfo {
     pub addr: String,
 }
 
+/// What a mixer reports about itself that its controls depend on. The name is
+/// left out: people change it on the same mixer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MixerIdentity {
+    pub model: String,
+    pub firmware: String,
+}
+
 /// Generic parameter value for [`MixerDriver::set_param`]/[`MixerDriver::get_param`].
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParamValue {

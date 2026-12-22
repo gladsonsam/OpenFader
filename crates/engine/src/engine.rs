@@ -109,6 +109,7 @@ type PollVisibleCache = Option<(String, Vec<u16>, Vec<(u16, &'static str)>)>;
 #[derive(PartialEq, Eq)]
 struct LockScope {
     driver: String,
+    identity: Option<openfader_core::MixerIdentity>,
     endpoint: String,
     topology: Vec<openfader_core::StripFamily>,
 }

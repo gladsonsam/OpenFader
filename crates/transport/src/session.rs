@@ -8,7 +8,10 @@ use openfader_core::MeterFrame;
 use rosc::{OscMessage, OscType};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, SocketAddr};
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use std::time::Duration;
 use tokio::net::UdpSocket;
 use tokio::sync::{broadcast, oneshot, Mutex};
@@ -107,6 +110,18 @@ pub fn resolve_peer(addr: &str, default_port: u16) -> anyhow::Result<SocketAddr>
         .map_err(|e| anyhow::anyhow!("bad mixer address {addr:?}: {e}"))
 }
 
+/// A message without values is a query. These carry values but change nothing
+/// on the mixer.
+fn reads_only(addr: &str, args: &[OscType]) -> bool {
+    args.is_empty()
+        || addr == "/node"
+        || addr == "/subscribe"
+        || addr == "/batchsubscribe"
+        || addr == "/renew"
+        || addr == "/unsubscribe"
+        || addr.starts_with("/meters")
+}
+
 enum ReplyPredicate {
     Shape(fn(&OscMessage) -> bool),
     Matching(Box<dyn Fn(&OscMessage) -> bool + Send + Sync>),
@@ -172,6 +187,7 @@ pub struct OscSession {
     latest_meter: Arc<std::sync::Mutex<Option<(std::time::Instant, MeterFrame)>>>,
     meter_decoder: Arc<std::sync::OnceLock<MeterDecoder>>,
     received_address_forwarding: Arc<std::sync::OnceLock<HashSet<String>>>,
+    hold_writes: AtomicBool,
     _recv: JoinHandle<()>,
     _keepalive: Option<JoinHandle<()>>,
 }
@@ -329,6 +345,7 @@ impl OscSession {
             latest_meter,
             meter_decoder,
             received_address_forwarding,
+            hold_writes: AtomicBool::new(false),
             _recv: recv,
             _keepalive: keep,
         }
@@ -346,7 +363,22 @@ impl OscSession {
             .map_err(|_| anyhow::anyhow!("receive forwarding already configured"))
     }
 
+    /// Refuse values while it is not known which mixer answers at the peer
+    /// address. Queries and stream subscriptions still go out.
+    pub fn hold_writes(&self, hold: bool) {
+        self.hold_writes.store(hold, Ordering::Release);
+    }
+
+    fn check_hold(&self, reads: bool) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            reads || !self.hold_writes.load(Ordering::Acquire),
+            "Mixer not confirmed after an interruption"
+        );
+        Ok(())
+    }
+
     pub async fn send(&self, addr: &str, args: Vec<OscType>) -> anyhow::Result<()> {
+        self.check_hold(reads_only(addr, &args))?;
         let bytes = osc::encode_message(addr, args)?;
         self.socket.send(&bytes).await?;
         Ok(())
@@ -358,10 +390,12 @@ impl OscSession {
         args: Vec<OscType>,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        let reads = reads_only(addr, &args);
         let bytes = osc::encode_message(addr, args)?;
         loop {
             self.socket.writable().await?;
             check()?;
+            self.check_hold(reads)?;
             match self.socket.try_send(&bytes) {
                 Ok(_) => return Ok(()),
                 Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => continue,
