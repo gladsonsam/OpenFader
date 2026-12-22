@@ -37,52 +37,11 @@ class _DataDetail extends StatelessWidget {
             },
           ),
         );
-    final layouts = store.layouts;
-    final blocked = layouts.unavailable;
-    Widget layout(String label, String? reason, Future<void> Function() run) =>
-        reason == null
-        ? _ActionRow(label: label, onTap: run)
-        : _PrefRow(
-            label: label,
-            desc: reason,
-            trailing: const _ValueText('Unavailable'),
-          );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _Section(
           first: true,
-          title: 'Mixer layout',
-          children: [
-            layout('Save to a file', blocked, () async {
-              if (await layouts.save()) toast('Layout saved');
-            }),
-            if (layouts.canShare)
-              layout('Share', blocked, () async {
-                if (await layouts.share()) toast('Layout shared');
-              }),
-            layout('Open a file', blocked, () async {
-              final picked = await layouts.pick();
-              if (picked == null) return;
-              await confirm(
-                title: 'Open this layout?',
-                body:
-                    '“${picked.name}” replaces the pages, strips, buttons and colors of this mixer. You can go back to the present layout.',
-                action: 'Open layout',
-                onConfirm: () async => toast(await layouts.open(picked.file)),
-              );
-            }),
-            layout(
-              'Go back to previous layout',
-              layouts.hasPrevious ? null : 'No earlier layout yet',
-              () async {
-                await layouts.goBack();
-                toast('Previous layout is back');
-              },
-            ),
-          ],
-        ),
-        _Section(
           title: 'On this device',
           children: [
             _PrefRow(

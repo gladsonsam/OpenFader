@@ -204,7 +204,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         await onConfirm();
         if (mounted) setState(() {});
       } catch (error) {
-        _showFeedback('Could not complete the action. ${plainError(error)}');
+        _showFeedback(plainError(error));
       }
     }
   }
