@@ -314,7 +314,7 @@
         "app/lib/core/fader_law.dart"
       ],
       "engine_contracts": [
-        "fader_quantization"
+        "fader_grid"
       ],
       "required_hooks": [],
       "acceptance": {
@@ -910,6 +910,7 @@
         "scene_input_route_target",
         "scene_input_routes",
         "scene_membership_fields",
+        "scene_param_inert",
         "scene_strip_context"
       ],
       "required_hooks": [],
