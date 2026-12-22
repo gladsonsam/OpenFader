@@ -5,7 +5,16 @@ import '../../palette.dart';
 /// Filter shapes the EQ page can draw. Providers describe their own choices
 /// by label; [eqGlyphFor] only recognises a drawing for a label and never
 /// assigns a native value.
-enum EqGlyph { lowShelf, highShelf, bell, notch, lowCut, highCut, bandwidth }
+enum EqGlyph {
+  lowShelf,
+  highShelf,
+  bell,
+  wideBell,
+  notch,
+  lowCut,
+  highCut,
+  bandwidth,
+}
 
 /// Recognises a drawing from a provider choice label. [first] and [last] say
 /// whether the band is the lowest or highest parametric band, which resolves
@@ -27,6 +36,8 @@ EqGlyph? eqGlyphFor(String label, {required bool first, required bool last}) {
   if (text.contains('bell') || text.contains('peak') || text == 'peq') {
     return EqGlyph.bell;
   }
+  // A vintage EQ band is a broader bell.
+  if (text == 'veq') return EqGlyph.wideBell;
   if (text.contains('low cut') || text.contains('hpf')) return EqGlyph.lowCut;
   if (text.contains('high cut') || text.contains('lpf')) return EqGlyph.highCut;
   return null;
@@ -79,6 +90,11 @@ class _GlyphPainter extends CustomPainter {
           ..cubicTo(w * .4, h * .85, w * .4, h * .1, w * .5, h * .1)
           ..cubicTo(w * .6, h * .1, w * .6, h * .85, w * .75, h * .85)
           ..lineTo(w, h * .85);
+      case EqGlyph.wideBell:
+        path
+          ..moveTo(0, h * .85)
+          ..cubicTo(w * .3, h * .85, w * .25, h * .1, w * .5, h * .1)
+          ..cubicTo(w * .75, h * .1, w * .7, h * .85, w, h * .85);
       case EqGlyph.notch:
         path
           ..moveTo(0, h * .15)

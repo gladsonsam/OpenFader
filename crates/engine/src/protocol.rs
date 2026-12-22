@@ -707,10 +707,15 @@ pub enum Cmd {
     /// current preference (default off: JSON `meters`/`gr`/`spectrum`).
     /// R2 adds `"taps":true`: the client additionally wants per-strip meter
     /// taps (JSON `taps` frames, or WS BINARY type 3 when negotiated).
+    /// `"meter_batches":true` replaces the per-channel `gr` and
+    /// `automix_gain` frames with one `gr_batch` and one
+    /// `automix_gain_batch` per meter tick.
     Hello {
         binary_meters: Option<bool>,
         #[serde(default)]
         taps: Option<bool>,
+        #[serde(default)]
+        meter_batches: Option<bool>,
     },
     /// Provider-backed complete-block capture or guarded input recall step.
     InputProcessor {
@@ -1577,6 +1582,17 @@ pub enum Event {
         ch: u16,
         db: Option<f32>,
     },
+    /// Every channel's reduction as `[ch, gate, comp]`. Sent when a value
+    /// moved by a visible step, and as a refresh for late joiners.
+    GrBatch {
+        rows: Vec<(u16, f32, f32)>,
+    },
+    /// Every live channel's automix gain as `[ch, db]`. A channel that is
+    /// missing has no current gain.
+    AutomixGainBatch {
+        epoch: u64,
+        rows: Vec<(u16, f32)>,
+    },
     Caps {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         factory_processor_presets: Vec<serde_json::Value>,
@@ -2096,6 +2112,8 @@ pub enum Event {
         binary_meters: bool,
         #[serde(default, skip_serializing_if = "is_false")]
         taps: bool,
+        #[serde(default, skip_serializing_if = "is_false")]
+        meter_batches: bool,
     },
 }
 
@@ -2119,6 +2137,8 @@ impl Event {
             Event::AudioSpectrum { .. } => "audio_spectrum",
             Event::Gr { .. } => "gr",
             Event::AutomixGain { .. } => "automix_gain",
+            Event::GrBatch { .. } => "gr_batch",
+            Event::AutomixGainBatch { .. } => "automix_gain_batch",
             Event::OutputMeters { .. } => "output_meters",
             Event::DynamicsMeters { .. } => "dynamics_meters",
             Event::Caps { .. } => "caps",
@@ -2223,6 +2243,16 @@ impl Event {
                 out.push((*ch).min(u16::from(u8::MAX)) as u8);
                 out.push(db_to_u8(*gate));
                 out.push(db_to_u8(*comp));
+                Some(out)
+            }
+            Event::GrBatch { rows } => {
+                let n = rows.len().min(usize::from(u8::MAX));
+                let mut out = header(BIN_TYPE_GR, n, n * 3);
+                for (ch, gate, comp) in rows.iter().take(n) {
+                    out.push((*ch).min(u16::from(u8::MAX)) as u8);
+                    out.push(db_to_u8(*gate));
+                    out.push(db_to_u8(*comp));
+                }
                 Some(out)
             }
             Event::Taps { tap, levels } => {

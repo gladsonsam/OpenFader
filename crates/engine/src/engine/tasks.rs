@@ -4,6 +4,57 @@ use super::*;
 
 pub(super) mod feedback;
 
+/// Smallest change worth sending: one step of the finest readout.
+const VISIBLE_DB: f32 = 0.1;
+/// Clients drop a value they have not heard about for 500 ms.
+const VALUE_REFRESH: Duration = Duration::from_millis(250);
+
+/// Rows last sent for one per-channel meter family.
+#[derive(Default)]
+struct ValueFeed<const N: usize> {
+    sent: HashMap<u16, [f32; N]>,
+    at: Option<Instant>,
+}
+
+impl<const N: usize> ValueFeed<N> {
+    /// Channels that were sent and have no value now.
+    fn lost(&mut self, rows: &[(u16, [f32; N])]) -> Vec<u16> {
+        let mut lost = Vec::new();
+        self.sent.retain(|ch, _| {
+            let live = rows.iter().any(|(row, _)| row == ch);
+            if !live {
+                lost.push(*ch);
+            }
+            live
+        });
+        lost
+    }
+
+    /// Rows to send, or None when nothing moved and no refresh is due.
+    fn moved(&mut self, rows: &[(u16, [f32; N])], refresh: bool) -> Option<Vec<(u16, [f32; N])>> {
+        let all = refresh || self.at.is_none_or(|at| at.elapsed() >= VALUE_REFRESH);
+        let moved: Vec<_> = rows
+            .iter()
+            .filter(|(ch, values)| {
+                all || self.sent.get(ch).is_none_or(|sent| {
+                    sent.iter()
+                        .zip(values)
+                        .any(|(a, b)| (a - b).abs() >= VISIBLE_DB)
+                })
+            })
+            .copied()
+            .collect();
+        if moved.is_empty() {
+            return None;
+        }
+        if all {
+            self.at = Some(Instant::now());
+        }
+        self.sent.extend(moved.iter().copied());
+        Some(moved)
+    }
+}
+
 impl Engine {
     pub(super) fn ensure_tasks(self: &Arc<Self>) {
         if self.tasks_started.swap(true, Ordering::SeqCst) {
@@ -119,7 +170,9 @@ impl Engine {
                 let mut meters_live = false;
                 let mut live_taps = std::collections::HashSet::new();
                 let mut dynamics_live = false;
-                let mut automix_live = HashSet::new();
+                let mut meter_clients = 0;
+                let mut gr_feed = ValueFeed::<2>::default();
+                let mut automix_feed = ValueFeed::<1>::default();
                 let mut outputs_live = false;
                 let mut output_source_generation = 0;
                 let mut parameter_labels_last = None;
@@ -237,7 +290,8 @@ impl Engine {
                         audio_spectrum_generation = spectrum_generation;
                         had_audio_spectrum = false;
                         last_audio_spectrum_epoch = 0;
-                        automix_live.clear();
+                        automix_feed = ValueFeed::default();
+                        gr_feed = ValueFeed::default();
                         spectrum_receipts.clear();
                         feedback.reset();
                         engine.feedback_eq.lock().unwrap().clear_signal();
@@ -373,7 +427,13 @@ impl Engine {
                                 .frames
                                 .into_iter()
                                 .map(|m| {
-                                    let mut row = json!({"target": m.target, "levels": m.levels});
+                                    // Seven decimals reach below the quietest meter step.
+                                    let levels: Vec<f64> = m
+                                        .levels
+                                        .iter()
+                                        .map(|v| (f64::from(*v) * 1e7).round() / 1e7)
+                                        .collect();
+                                    let mut row = json!({"target": m.target, "levels": levels});
                                     if m.inferred {
                                         row["inferred"] = json!(true);
                                     }
@@ -401,49 +461,79 @@ impl Engine {
                             "comp_reduction": m.comp_reduction, "comp_out": m.comp_out,
                         })).collect() });
                     }
-                    for ch in 0..gr_count {
-                        if engine.connection_gen.load(Ordering::Acquire) != meter_generation {
-                            break;
+                    // A new client needs every current value.
+                    let joined = engine.next_client.load(Ordering::Relaxed);
+                    let refresh = joined != meter_clients;
+                    meter_clients = joined;
+                    if gr_count > 0 {
+                        let mut rows = Vec::with_capacity(gr_count);
+                        for ch in 0..gr_count {
+                            if let Some((gate, comp)) =
+                                engine.gr_db(drv.as_ref(), taps.as_deref(), ch).await
+                            {
+                                rows.push((ch as u16, [gate, comp]));
+                            }
                         }
-                        if let Some((gate, comp)) =
-                            engine.gr_db(drv.as_ref(), taps.as_deref(), ch).await
-                        {
-                            engine.broadcast(Event::Gr {
-                                ch: ch as u16,
-                                gate,
-                                comp,
-                            });
+                        let _sync = engine.sync_state.lock().unwrap();
+                        if engine.connection_gen.load(Ordering::Acquire) == meter_generation {
+                            if let Some(moved) = gr_feed.moved(&rows, refresh) {
+                                engine.broadcast_batch(
+                                    Event::GrBatch {
+                                        rows: rows
+                                            .iter()
+                                            .map(|(ch, [g, c])| (*ch, *g, *c))
+                                            .collect(),
+                                    },
+                                    moved.into_iter().map(|(ch, [gate, comp])| Event::Gr {
+                                        ch,
+                                        gate,
+                                        comp,
+                                    }),
+                                );
+                            }
                         }
                     }
                     if let Some(param) = drv
                         .automix_gain_param()
                         .filter(|_| !engine.reads_suspended.load(Ordering::Acquire))
                     {
-                        let generation = spectrum_generation;
+                        let epoch = spectrum_generation;
+                        let mut rows = Vec::new();
                         for ch in 0..drv.channel_count() {
-                            let db = match drv.get_param(StripId(ch as u16), param).await {
-                                Ok(ParamValue::Float(value)) if value.is_finite() => Some(value),
-                                _ => None,
-                            };
-                            let _sync = engine.sync_state.lock().unwrap();
-                            if generation != engine.connection_gen.load(Ordering::Acquire)
-                                || engine.active_driver() != drv.name()
-                                || engine.reads_suspended.load(Ordering::Acquire)
+                            if let Ok(ParamValue::Float(db)) =
+                                drv.get_param(StripId(ch as u16), param).await
                             {
-                                break;
+                                if db.is_finite() {
+                                    rows.push((ch as u16, [db]));
+                                }
                             }
+                        }
+                        let _sync = engine.sync_state.lock().unwrap();
+                        if epoch == engine.connection_gen.load(Ordering::Acquire)
+                            && engine.active_driver() == drv.name()
+                            && !engine.reads_suspended.load(Ordering::Acquire)
+                        {
                             // An unavailable lane needs one clear after its last
                             // live sample, including when a subscription lapses.
-                            if db.is_some() {
-                                automix_live.insert(ch);
-                            } else if !automix_live.remove(&ch) {
-                                continue;
+                            let lost = automix_feed.lost(&rows);
+                            let moved = automix_feed.moved(&rows, refresh);
+                            if moved.is_some() || !lost.is_empty() {
+                                engine.broadcast_batch(
+                                    Event::AutomixGainBatch {
+                                        epoch,
+                                        rows: rows.iter().map(|(ch, [db])| (*ch, *db)).collect(),
+                                    },
+                                    lost.into_iter()
+                                        .map(|ch| (ch, None))
+                                        .chain(
+                                            moved
+                                                .into_iter()
+                                                .flatten()
+                                                .map(|(ch, [db])| (ch, Some(db))),
+                                        )
+                                        .map(|(ch, db)| Event::AutomixGain { epoch, ch, db }),
+                                );
                             }
-                            engine.broadcast(Event::AutomixGain {
-                                epoch: generation,
-                                ch: ch as u16,
-                                db,
-                            });
                         }
                     }
                     // Read-only native desk snapshots: re-sample the driver
