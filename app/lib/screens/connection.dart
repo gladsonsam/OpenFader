@@ -367,17 +367,12 @@ class _U4ConnectionPageState extends State<U4ConnectionPage> {
                       ),
                     ],
                   ),
-                  if (store.probing)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8),
-                      child: Text(
-                        store.connectionProgress,
-                        style: TextStyle(
-                          fontSize: AppDesign.caption,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ),
+                  ConsoleStatusLine(
+                    store.probing ? store.connectionProgress : null,
+                    role: ConsoleTextRole.caption,
+                    tone: ConsoleTextTone.muted,
+                    padding: const EdgeInsets.only(top: AppDesign.spaceSm),
+                  ),
                   const SizedBox(height: AppDesign.spaceLg),
                   ExpansionTile(
                     title: const Text('Technical details'),

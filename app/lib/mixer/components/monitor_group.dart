@@ -312,19 +312,12 @@ class _GroupsState extends State<_Groups> {
                         ? LinearProgressIndicator(color: colors.accent)
                         : null,
                   ),
-                  if (message != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 5, 12, 4),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          message!,
-                          maxLines: 3,
-                          overflow: TextOverflow.ellipsis,
-                          style: mixerType(context, 13, color: colors.amber),
-                        ),
-                      ),
+                  ConsoleStatusLine(
+                    message,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
                     ),
+                  ),
                   if (editor)
                     ..._editor(colors)
                   else if (group != null)

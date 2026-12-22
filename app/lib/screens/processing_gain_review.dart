@@ -175,32 +175,15 @@ class _GainDialogState extends State<_GainDialog> {
                   ],
                 ),
             ],
-            if (message != null)
-              Semantics(
-                liveRegion: true,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      if (moving || loading) ...[
-                        const SizedBox.square(
-                          dimension: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                        const SizedBox(width: 10),
-                      ],
-                      Expanded(
-                        child: Text(
-                          message,
-                          style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: moving || loading
-                                ? palette.text
-                                : palette.amber),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+            const SizedBox(height: AppDesign.spaceSm),
+            ConsoleBusyBar(busy: moving || loading),
+            ConsoleStatusLine(
+              message,
+              tone: moving || loading
+                  ? ConsoleTextTone.normal
+                  : ConsoleTextTone.warning,
+              padding: const EdgeInsets.symmetric(vertical: AppDesign.spaceXs),
+            ),
           ],
         ),
         actions: [

@@ -494,8 +494,7 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       overflow: TextOverflow.ellipsis,
                       style: mixerType(context, 13, color: p.mutedText),
                     ),
-                  if (shown.message != null)
-                    Text(shown.message!, style: mixerType(context, 14, color: p.amber)),
+                  ConsoleStatusLine(shown.message),
                   if (stopped && shown.completed > 0)
                     Text('Completed steps stay in place.', style: mixerType(context, 13)),
                   const SizedBox(height: 10),
@@ -535,14 +534,14 @@ class _ReviewState extends State<_Review> with WidgetsBindingObserver {
                       ),
                   ],
                   if (excluded.isNotEmpty) _RemapExclusions(excluded),
-                  if (readingRemap ||
-                      running ||
-                      shown.stage == LayerStage.checking && options == null)
-                    LinearProgressIndicator(
-                      value: running ? shown.completed / rows.length : null,
-                      color: p.bus,
-                      minHeight: 2,
-                    ),
+                  ConsoleBusyBar(
+                    busy:
+                        readingRemap ||
+                        running ||
+                        shown.stage == LayerStage.checking && options == null,
+                    value: running ? shown.completed / rows.length : null,
+                    color: p.bus,
+                  ),
                   if (rows.isNotEmpty)
                     Flexible(
                       child: ListView.separated(

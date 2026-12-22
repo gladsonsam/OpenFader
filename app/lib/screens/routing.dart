@@ -398,15 +398,27 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
     ];
   }
 
-  Widget _targetBar() => Padding(
-    padding: AppDesign.pagePadding,
-    child: Row(
-      spacing: 8,
-      children: [
-        Expanded(child: _targetSelector()),
-        _mapButton(),
-      ],
-    ),
+  // Progress lies over the bar, whose keys wait for it anyway.
+  Widget _targetBar() => Stack(
+    children: [
+      Padding(
+        padding: AppDesign.pagePadding,
+        child: Row(
+          spacing: 8,
+          children: [
+            Expanded(child: _targetSelector()),
+            _mapButton(),
+          ],
+        ),
+      ),
+      if (_progress case final progress?)
+        Positioned.fill(
+          child: ColoredBox(
+            color: ConsolePalette.of(context).page,
+            child: _mapProgress(progress.applied, progress.total),
+          ),
+        ),
+    ],
   );
 
   Widget _mapButton() => Builder(
@@ -983,13 +995,7 @@ class _U4RoutingPageState extends State<U4RoutingPage> {
         child: SafeArea(
           child: Column(
             children: [
-              if (_progress case final progress?)
-                _mapProgress(progress.applied, progress.total)
-              else if (_feedback != null)
-                Padding(
-                  padding: AppDesign.pagePadding,
-                  child: Semantics(liveRegion: true, child: Text(_feedback!)),
-                ),
+              ConsoleFeedback(message: _feedback),
               Expanded(
                 child: ListenableBuilder(
                   listenable: store,

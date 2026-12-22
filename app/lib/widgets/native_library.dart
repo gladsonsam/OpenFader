@@ -136,6 +136,7 @@ mixin _SlotActions {
                     autofocus: !optional,
                     decoration: InputDecoration(
                         labelText: optional ? 'Name (optional)' : 'Name',
+                        helperText: ' ',
                         errorText: error),
                     onChanged: (value) => setState(() => draft = value)),
               ]),
@@ -819,7 +820,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                 ),
             ],
           ),
-          if (store.nativeBusy) const LinearProgressIndicator(minHeight: 2),
+          ConsoleBusyBar(busy: store.nativeBusy),
           if (view != null) ...[
             if (view.supports('read_show'))
               ConsoleButton(

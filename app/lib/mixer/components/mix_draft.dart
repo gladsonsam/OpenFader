@@ -180,11 +180,11 @@ class _DraftViewState extends State<_DraftView> {
             ? 1
             : rows.length;
         final desired = preview != null
-            ? (224.0 + preview.rows.length * 114).clamp(328.0, 650.0)
+            ? (248.0 + preview.rows.length * 114).clamp(352.0, 650.0)
             : comparing
-            ? (143.0 + count * (receipt ? 44 : 77) + (notice == null ? 0 : 44))
-                  .clamp(218.0, 640.0)
-            : (207.0 + count * 56).clamp(256.0, 680.0);
+            ? (167.0 + count * (receipt ? 44 : 77))
+                  .clamp(242.0, 640.0)
+            : (231.0 + count * 56).clamp(280.0, 680.0);
         final backInFooter = receipt || reviewing && review.selectable.isEmpty;
         return PopScope(
           canPop: !state.applying && !comparing,
@@ -254,19 +254,12 @@ class _DraftViewState extends State<_DraftView> {
                   ),
                   if (detached)
                     _identity(Icons.history, draft.sourceLabel, 'Saved draft'),
-                  if (notice != null && notice.isNotEmpty)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          notice,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: mixerType(context, 14, color: p.amber),
-                        ),
-                      ),
+                  ConsoleStatusLine(
+                    notice,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
                     ),
+                  ),
                   Expanded(
                     child: switch ((draft, comparing)) {
                       (final MixDraft draft, _) when preview != null => _resume(

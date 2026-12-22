@@ -381,6 +381,7 @@ class _PresetNameDialogState extends State<_PresetNameDialog> {
                             context, ConsoleTextRole.sectionTitle),
                         decoration: InputDecoration(
                             labelText: 'Preset name',
+                            helperText: ' ',
                             labelStyle: consoleTextStyle(context, ConsoleTextRole.body,
                                 tone: ConsoleTextTone.muted),
                             filled: true,

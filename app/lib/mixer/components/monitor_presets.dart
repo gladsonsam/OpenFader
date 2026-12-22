@@ -91,6 +91,7 @@ class _PresetsState extends State<_Presets> {
         fieldLabel: 'Preset name',
         confirmLabel: 'Import',
         initialValue: initial,
+        taken: names,
         maxLength: kMonitorPresetMaxNameLength,
       );
       if (!mounted || name == null) return;
@@ -105,6 +106,7 @@ class _PresetsState extends State<_Presets> {
       initialValue: saved?.name ?? '',
       fieldLabel: 'Preset name',
       confirmLabel: saved == null ? 'Save' : 'Rename',
+      taken: [for (final item in items) item.name],
       maxLength: kMonitorPresetMaxNameLength,
     );
     if (!mounted || name == null || name.trim() == saved?.name) return;
@@ -200,21 +202,13 @@ class _PresetsState extends State<_Presets> {
                       ],
                     ),
                   ),
-                  if (busy)
-                    LinearProgressIndicator(color: p.accent, minHeight: 2)
-                  else
-                    Divider(height: 1, color: p.line),
-                  if (notice != null)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 0),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: Text(
-                          notice,
-                          style: mixerType(context, 14, color: p.amber),
-                        ),
-                      ),
+                  ConsoleBusyBar(busy: busy, divider: true),
+                  ConsoleStatusLine(
+                    notice,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppDesign.spaceMd, AppDesign.spaceXs, AppDesign.spaceMd, 0,
                     ),
+                  ),
                   if (current && items.isNotEmpty)
                     Flexible(
                       child: ListView.builder(

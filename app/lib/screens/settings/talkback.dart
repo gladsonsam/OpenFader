@@ -89,13 +89,13 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
       TalkbackModePreference.momentary => 'Hold to talk; release to stop.',
       TalkbackModePreference.latch => 'Tap to toggle talkback.',
       TalkbackModePreference.auto =>
-        'Tap to latch; hold for 500 ms or longer for momentary talkback.',
+        'Tap to toggle, or hold to talk.',
     };
     final unavailable = _gesture.busy
-        ? 'Waiting for verified mixer readback.'
+        ? 'Waiting for the mixer.'
         : _savingMode
-        ? 'Saving the local talkback mode.'
-        : 'Fresh verified mixer readback and control access are required.';
+        ? 'Saving.'
+        : 'Not available now.';
     return Padding(
       padding: AppDesign.panelPadding,
       child: Column(
@@ -208,10 +208,11 @@ class _TalkbackSurfaceState extends State<_TalkbackSurface> {
               ),
             ),
           ),
-          if (!enabled && !_gesture.busy)
-            ConsoleText(unavailable, role: ConsoleTextRole.body),
-          if (_gesture.error != null)
-            ConsoleText(_gesture.error!, role: ConsoleTextRole.body),
+          ConsoleStatusLine(
+            _gesture.error ?? (enabled || _gesture.busy ? null : unavailable),
+            tone: ConsoleTextTone.muted,
+            padding: const EdgeInsets.only(top: AppDesign.spaceXs),
+          ),
           ConsoleFeedback(message: _preferenceError),
         ],
       ),

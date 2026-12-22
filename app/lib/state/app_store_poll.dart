@@ -39,7 +39,7 @@ mixin _AppStorePoll on _AppStoreContext {
     for (final key in _nameEdits.keys.toList()) {
       if (now >= (_nameEditDeadlines[key] ?? double.negativeInfinity)) {
         _finishNameEdit(key,
-            'The mixer did not acknowledge the name change. It may have changed.');
+            'Not confirmed. Check the name.');
       }
     }
     for (final entry in _appearanceEdits.entries.toList()) {
@@ -48,7 +48,7 @@ mixin _AppStorePoll on _AppStoreContext {
         _finishAppearanceEdit(
             entry.key,
             error ??
-                'The mixer did not acknowledge the ${entry.value.field} change. It may have changed.');
+                'Not confirmed. Check the ${entry.value.field}.');
       }
     }
     _pollLibrary(now);

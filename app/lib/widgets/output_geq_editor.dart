@@ -258,12 +258,11 @@ class _OutputGeqEditorState extends State<_OutputGeqEditor> {
                     onChanged: _editable ? _setSelectedGain : null,
                   ),
                 ),
-                if (_applying) const LinearProgressIndicator(),
-                if (_invalid != null || _message != null)
-                  Text(
-                    _invalid ?? _message!,
-                    style: TextStyle(color: palette.text),
-                  ),
+                ConsoleBusyBar(busy: _applying),
+                ConsoleStatusLine(
+                  _invalid ?? _message,
+                  tone: ConsoleTextTone.normal,
+                ),
               ],
             ),
           ),

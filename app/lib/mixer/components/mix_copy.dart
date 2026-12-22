@@ -275,10 +275,7 @@ class _CopyState extends State<_CopyDialog> {
                       ],
                     ),
                   ),
-                  if (busy)
-                    LinearProgressIndicator(color: palette.accent, minHeight: 2)
-                  else
-                    Divider(height: 1, color: palette.line),
+                  ConsoleBusyBar(busy: busy, divider: true),
                   if (copied || warning != null)
                     Flexible(
                       child: SingleChildScrollView(

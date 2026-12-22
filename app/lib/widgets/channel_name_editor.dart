@@ -629,6 +629,7 @@ class _NameEditorState extends State<_NameEditor> {
           style: AppDesign.type(AppDesign.sectionTitle, color: p.text),
           decoration: InputDecoration(
               labelText: 'Channel name',
+              helperText: ' ',
               errorText: _nameError ?? nameUnavailable,
               suffixText: limit == null ? null : '$bytes/$limit B',
               suffixStyle: AppDesign.type(AppDesign.smallLabel,
@@ -1162,6 +1163,7 @@ class _NameEditorState extends State<_NameEditor> {
                 _presetStore.presetTargetError(_presetTarget!) == null,
             decoration: InputDecoration(
                 labelText: 'Preset name',
+                helperText: ' ',
                 errorText: _presetStore.presetTargetError(_presetTarget!),
                 errorMaxLines: 4),
             onSubmitted: (_) {
@@ -1446,7 +1448,6 @@ class _ChannelPageContentsState extends State<_ChannelPageContents> {
 
   @override
   Widget build(BuildContext context) {
-    final p = ConsolePalette.of(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
           child: Scrollbar(
@@ -1457,17 +1458,16 @@ class _ChannelPageContentsState extends State<_ChannelPageContents> {
                   padding: const EdgeInsets.only(
                       top: AppDesign.spaceSm, bottom: AppDesign.spaceXs),
                   child: widget.body))),
-      if (widget.status != null) ...[
-        const SizedBox(height: AppDesign.spaceSm),
-        Text(widget.status!,
-            style: AppDesign.type(AppDesign.body,
-                color: widget.statusError ? p.mute : p.mutedText)),
-      ],
+      const SizedBox(height: AppDesign.spaceXs),
+      ConsoleStatusLine(widget.status,
+          tone: widget.statusError
+              ? ConsoleTextTone.warning
+              : ConsoleTextTone.muted),
       if (widget.onCancel != null)
         ConsoleButton(
-            label: 'Cancel operation', onPressed: widget.onCancel),
-      if (widget.footer != null) ...[
-        const SizedBox(height: AppDesign.spaceSm),
+            label: 'Cancel operation', onPressed: widget.onCancel)
+      else if (widget.footer != null) ...[
+        const SizedBox(height: AppDesign.spaceXs),
         ConstrainedBox(
             constraints: const BoxConstraints(minHeight: AppDesign.touchTarget),
             child: widget.footer),

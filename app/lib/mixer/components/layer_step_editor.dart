@@ -104,7 +104,13 @@ class LayerStepEditor extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = ConsolePalette.of(context);
     final options = menu;
-    if (options == null) return const LinearProgressIndicator();
+    if (options == null) {
+      // As high as the row that takes its place.
+      return const SizedBox(
+        height: 56,
+        child: Center(child: ConsoleBusyBar(busy: true)),
+      );
+    }
     final available = options.strips.difference(steps.map((s) => s.strip).toSet());
     final reason = options.unavailable;
     if (reason != null && steps.isEmpty) {

@@ -123,15 +123,16 @@ class _MixerNameDialogState extends State<_MixerNameDialog> {
           widget.store.mixerNameChanged(target);
       final changed = current && _name.text != target.name;
       final error = changed ? target.validate(_name.text) : null;
-      final palette = ConsolePalette.of(context);
       return PopScope<void>(
         canPop: !_writing,
         child: ConsoleDialog(
           title: 'Rename mixer',
           content: SizedBox(
             width: 340,
+            // As high as the field with its line below.
+            height: MediaQuery.textScalerOf(context).scale(AppDesign.body) * 6,
             child: _busy
-                ? LinearProgressIndicator(color: palette.accent)
+                ? const Center(child: ConsoleBusyBar(busy: true))
                 : target == null || !current && !conflict
                 ? Text(
                     _error ??

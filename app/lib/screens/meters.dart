@@ -1006,7 +1006,7 @@ class _MonitorControls extends StatelessWidget {
           if (pending)
             const Tooltip(
               message: 'Unconfirmed',
-              child: Icon(Icons.schedule, size: 17),
+              child: Icon(Icons.schedule, size: 18),
             )
           else
             Icon(
