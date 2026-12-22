@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import 'desktop_host.dart';
+import 'remote_host.dart';
 
 import '../core/timings.dart';
 import '../engine.dart';
@@ -15,7 +16,9 @@ import '../state/app_store.dart';
 import 'fake_sim_engine.dart';
 
 class BootController extends ChangeNotifier {
-  BootController({EngineApi? api})
+  /// Saved settings are there once [settings] completes. The engine starts
+  /// without them.
+  BootController({EngineApi? api, this.settings})
       : _api = api,
         _isRealEngine = api != null;
 
@@ -42,6 +45,7 @@ class BootController extends ChangeNotifier {
   bool _disposed = false;
   String? _error;
 
+  final Future<void>? settings;
   EngineApi? _api;
   AppStore? _store;
   bool _isRealEngine;
@@ -111,6 +115,8 @@ class BootController extends ChangeNotifier {
       _step = 3;
       notifyListeners();
       Timings.mark('engine-started');
+      await settings;
+      if (_disposed) return;
       final store = AppStore(api, id);
       pendingStore = store;
       await store.attach(id);
@@ -123,6 +129,16 @@ class BootController extends ChangeNotifier {
       store.setOnline(true);
       // One upfront drain paints strips on arrival instead of flashing one empty frame first.
       await store.pollMeters();
+      // A mixer may be connected once the host has named its permissions.
+      final waited = Stopwatch()..start();
+      while (!_disposed &&
+          api is! RemoteHost &&
+          store.engine.clientPolicy?.waiting == true &&
+          store.transportError.isEmpty &&
+          waited.elapsed < const Duration(seconds: 2)) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await store.pollMeters();
+      }
       if (_disposed) return;
       if (store.transportError.isNotEmpty) {
         throw StateError('Could not sync mixer state: ${store.transportError}');

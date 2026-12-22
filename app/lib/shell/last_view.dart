@@ -6,6 +6,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/widgets.dart' show WidgetsBinding;
+
 import '../core/timings.dart';
 import '../engine.dart';
 import '../mixer/controller.dart';
@@ -58,6 +60,10 @@ class LastViewRecorder {
   static const _numbered = {'bus', 'subgroup', 'master', 'mute_group',
     'mute_group_name'};
 
+  static const _unseen = {
+    'routing', 'input_insert', 'output_monitor', 'midi_setup', 'key_listen',
+  };
+
   final _frames = <String, Map<String, dynamic>>{};
 
   /// The view when the connection was lost.
@@ -99,9 +105,32 @@ class LastViewRecorder {
         engine.linkIp.isEmpty || engine.params.isEmpty) {
       return null;
     }
-    // Presets of the mixer take much room and are not part of the view.
-    final shown = Map.of(caps)..remove('factory_processor_presets');
+    // The mixer page draws none of this, and it is most of what a mixer sends.
+    final shown = Map.of(caps)
+      ..remove('factory_processor_presets')
+      ..remove('routing');
+    if (caps['fx'] case {'types': final List types} && final Map fx) {
+      shown['fx'] = {
+        ...fx,
+        'types': [
+          for (final type in types)
+            if (type is Map) {...type, 'params': const []},
+        ],
+      };
+    }
     final frames = {..._frames, 'caps': shown};
+    if (_frames['destination_controls'] case {
+      'controls': final List controls,
+    } && final frame) {
+      frames['destination_controls'] = {
+        ...frame,
+        'controls': [
+          for (final control in controls)
+            if (control is Map && !_unseen.contains(control['surface']))
+              control,
+        ],
+      };
+    }
     // The state names the driver, which starts a new session.
     const first = ['sync_epoch', 'state', 'link', 'info', 'caps'];
     return [
@@ -212,5 +241,13 @@ class LastView {
   void dispose() {
     mixer.dispose();
     store.dispose();
+  }
+
+  /// Once the page that shows it is gone.
+  Future<void> disposeLater() async {
+    final binding = WidgetsBinding.instance;
+    await binding.endOfFrame;
+    await binding.endOfFrame;
+    dispose();
   }
 }

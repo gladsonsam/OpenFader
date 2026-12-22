@@ -64,6 +64,15 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       ? '${(Platform.environment['XDG_DATA_HOME']?.startsWith('/') ?? false) ? Platform.environment['XDG_DATA_HOME'] : '${Platform.environment['HOME']}/.local/share'}/OpenFader/Recorder'
       : '${Platform.environment['LOCALAPPDATA']}\\OpenFader\\Recorder';
 
+  static String _user = '';
+
+  /// The numeric id of this user, or empty.
+  static Future<String> _userId() async {
+    if (_user.isNotEmpty) return _user;
+    final user = await Process.run('/usr/bin/id', ['-u']);
+    return user.exitCode == 0 ? _user = '${user.stdout}'.trim() : '';
+  }
+
   static Future<bool> _privatePath(
     String path, {
     required bool directory,
@@ -76,18 +85,20 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
       return false;
     }
     if (Platform.isMacOS || Platform.isLinux) {
-      final stat = await Process.run(
-        '/usr/bin/stat',
-        Platform.isMacOS ? ['-f', '%u %Lp', path] : ['-c', '%u %a', path],
-      );
-      final user = await Process.run('/usr/bin/id', ['-u']);
-      if (stat.exitCode != 0 || user.exitCode != 0) return false;
+      final (stat, user) = await (
+        Process.run(
+          '/usr/bin/stat',
+          Platform.isMacOS ? ['-f', '%u %Lp', path] : ['-c', '%u %a', path],
+        ),
+        _userId(),
+      ).wait;
+      if (stat.exitCode != 0 || user.isEmpty) return false;
       final fields = '${stat.stdout}'.trim().split(' ');
       final mode = fields.length == 2
           ? int.tryParse(fields[1], radix: 8)
           : null;
       return fields.length == 2 &&
-          fields[0] == '${user.stdout}'.trim() &&
+          fields[0] == user &&
           mode != null &&
           (mode & 0x3f) == 0 &&
           (mode & (directory ? 0x1c0 : 0x180)) == (directory ? 0x1c0 : 0x180);
@@ -107,10 +118,13 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
   static Future<DesktopHost?> _discover() async {
     try {
       final file = File('$_directory${Platform.pathSeparator}host.json');
-      if (!await _privatePath(_directory, directory: true) ||
-          !await _privatePath(file.path, directory: false)) {
-        return null;
-      }
+      // Checking the owner is slow, and pointless before there is a file.
+      if (!await file.exists()) return null;
+      final checked = await Future.wait([
+        _privatePath(_directory, directory: true),
+        _privatePath(file.path, directory: false),
+      ]);
+      if (checked.contains(false)) return null;
       final descriptor = jsonDecode(await file.readAsString());
       if (descriptor is! Map ||
           descriptor['version'] != 1 ||
@@ -188,10 +202,11 @@ class DesktopHost with HostMailbox implements HostTransport, LocalSceneFileEngin
     ], mode: ProcessStartMode.detached);
     // A competing launch can win the host lock. Discovery, not child exit,
     // determines whether startup succeeded.
-    for (var i = 0; i < 100; i++) {
+    final waited = Stopwatch()..start();
+    while (waited.elapsed < const Duration(seconds: 10)) {
       host = await _discover();
       if (host != null) return host;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     throw StateError(
       'Could not discover a secure recorder host (launch PID ${process.pid}).',
