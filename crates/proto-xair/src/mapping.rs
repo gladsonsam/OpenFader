@@ -165,7 +165,7 @@ impl XAirDriver {
     }
 
     pub fn fx_master_slot(&self, strip: StripId) -> Option<u8> {
-        if !self.has_xr18_fx_strips() {
+        if !self.known_model() {
             return None;
         }
         let family = XAIR_TOPOLOGY
@@ -181,7 +181,7 @@ impl XAirDriver {
         strip: StripId,
         field: &str,
     ) -> anyhow::Result<Option<String>> {
-        if !self.has_xr18_fx_strips() {
+        if !self.known_model() {
             return Ok(None);
         }
         if let Some((from, to)) = cross_fx_send(strip.0, field) {
@@ -203,13 +203,17 @@ impl XAirDriver {
         let target = self
             .fx_slot_target(slot)
             .ok_or_else(|| anyhow::anyhow!("FX destination unavailable"))?;
-        let generation = self.connection_generation.load(std::sync::atomic::Ordering::Acquire);
+        let generation = self
+            .connection_generation
+            .load(std::sync::atomic::Ordering::Acquire);
         let revision = self.fx_send_revision(slot)?;
-        Ok(Some(serde_json::to_string(&(target, generation, revision))?))
+        Ok(Some(serde_json::to_string(&(
+            target, generation, revision,
+        ))?))
     }
 
     pub fn fx_send_master_key(&self, slot: u16) -> Option<String> {
-        if !self.has_xr18_fx_strips() {
+        if !self.known_model() {
             return None;
         }
         let n = slot.checked_sub(u16::from(mix::AUX_SENDS))?;
@@ -221,7 +225,7 @@ impl XAirDriver {
     /// The stereo input's FX sends have a level and a tap.
     /// A /rtn/N response alone cannot make an effect feedback path safe.
     pub fn extra_param_families(&self, id: &str) -> &'static [&'static str] {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             extra_families(id)
         } else {
             &[]
@@ -232,7 +236,7 @@ impl XAirDriver {
     /// sources only, never a processor's own return or an offline edit.
     pub fn extra_param_strips(&self, id: &str) -> Vec<StripId> {
         if !self.connected.load(std::sync::atomic::Ordering::Acquire)
-            || !self.has_xr18_fx_strips()
+            || !self.known_model()
             || extra_families(id).is_empty()
         {
             return Vec::new();
@@ -298,12 +302,12 @@ pub(super) fn check_scope(
     param: &str,
     kind: openfader_core::StripKind,
     strip: u16,
-    xr18: bool,
+    known_model: bool,
 ) -> anyhow::Result<()> {
     let def = openfader_core::params::find(param)
         .ok_or_else(|| anyhow::anyhow!("xair: unknown param {param:?}"))?;
     if !scope_override(param).unwrap_or(def.scopes).contains(&kind)
-        && !(xr18 && (aux_fx_send(strip, param) || cross_fx_send(strip, param).is_some()))
+        && !(known_model && (aux_fx_send(strip, param) || cross_fx_send(strip, param).is_some()))
     {
         anyhow::bail!("xair: {param} out of scope for {kind:?} strips");
     }

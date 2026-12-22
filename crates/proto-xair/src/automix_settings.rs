@@ -157,7 +157,7 @@ struct Readback<'a> {
 impl Readback<'_> {
     fn authorize(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.driver.has_xr18_profile()
+            self.driver.known_model()
                 && self.driver.connected.load(Ordering::Acquire)
                 && self.driver.connection_generation.load(Ordering::Acquire) == self.generation
                 && (self.check)(),
@@ -252,7 +252,7 @@ impl XAirDriver {
             generation,
             ..Cache::default()
         };
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         let mut rx = session.subscribe_received_updates();
@@ -291,7 +291,7 @@ impl XAirDriver {
     }
 
     pub(super) fn refresh_automix_settings(&self, session: Arc<OscSession>, generation: u64) {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         {
@@ -315,7 +315,7 @@ impl XAirDriver {
 
     pub(super) fn automix_setting_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return Vec::new();
         }
         let state = self.automix_settings.lock().unwrap();

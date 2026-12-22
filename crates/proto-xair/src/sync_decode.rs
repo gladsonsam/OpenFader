@@ -122,8 +122,7 @@ pub(super) fn decode(p: &str, msg: &OscMessage) -> anyhow::Result<ParamValue> {
                 "mix",
             ),
             "comp_auto" | "comp_filter_on" => {
-                return comp::int_leaf_from_msg(msg, 0, 1, p)
-                    .map(|v| ParamValue::Bool(v == 1))
+                return comp::int_leaf_from_msg(msg, 0, 1, p).map(|v| ParamValue::Bool(v == 1))
             }
             "comp_key_src" => comp::int_leaf_from_msg(msg, 0, 22, "keysrc").map(|i| i as f32),
             "comp_filter_type" => {
@@ -257,15 +256,20 @@ pub(super) fn expand(msg: &OscMessage) -> Vec<OscMessage> {
     };
     let leaves: &[&str] = match block {
         "config" if root.starts_with("/ch/") => &["name", "color", "", "rtnsrc"],
-        "config" if root.starts_with("/rtn/") && matches!(msg.args.as_slice(),
-            [OscType::String(_), OscType::Int(_), OscType::Int(_)]) =>
+        "config"
+            if root.starts_with("/rtn/")
+                && matches!(
+                    msg.args.as_slice(),
+                    [OscType::String(_), OscType::Int(_), OscType::Int(_)]
+                ) =>
         {
             &["name", "color", "rtnsrc"]
         }
         "config" => &["name", "color"],
         "preamp" if root.starts_with("/ch/") => &["rtntrim", "rtnsw", "invert", "hpon", "hpf"],
-        "preamp" if root.starts_with("/rtn/") && matches!(msg.args.as_slice(),
-            [OscType::Float(_), OscType::Int(_)]) =>
+        "preamp"
+            if root.starts_with("/rtn/")
+                && matches!(msg.args.as_slice(), [OscType::Float(_), OscType::Int(_)]) =>
         {
             &["rtntrim", "rtnsw"]
         }
@@ -279,11 +283,14 @@ pub(super) fn expand(msg: &OscMessage) -> Vec<OscMessage> {
             "on", "mode", "det", "env", "thr", "ratio", "knee", "mgain", "attack", "hold",
             "release", "mix", "auto",
         ],
-        "dyn" if (root.starts_with("/ch/") || root.starts_with("/bus/"))
-            && msg.args.len() == 14 => &[
-            "on", "mode", "det", "env", "thr", "ratio", "knee", "mgain", "attack", "hold",
-            "release", "mix", "keysrc", "auto",
-        ],
+        "dyn"
+            if (root.starts_with("/ch/") || root.starts_with("/bus/")) && msg.args.len() == 14 =>
+        {
+            &[
+                "on", "mode", "det", "env", "thr", "ratio", "knee", "mgain", "attack", "hold",
+                "release", "mix", "keysrc", "auto",
+            ]
+        }
         "filter" if root.ends_with("/dyn") || root.ends_with("/gate") => &["on", "type", "f"],
         "eq" => &["on"],
         "mix" if root == "/lr" => &["on", "fader"],

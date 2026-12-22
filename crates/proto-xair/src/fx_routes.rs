@@ -236,7 +236,7 @@ fn assigned(value: &OscType) -> Result<u8> {
 }
 
 pub(super) fn insert_roots() -> impl Iterator<Item = String> {
-    (1..=super::addrs::XR18_CHANNELS)
+    (1..=super::addrs::INPUT_CHANNELS)
         .map(|n| format!("/ch/{n:02}"))
         .chain((1..=mix::AUX_SENDS).map(|n| format!("/bus/{n}")))
         .chain(std::iter::once("/lr".to_owned()))
@@ -476,7 +476,7 @@ impl XAirDriver {
     /// same decoder as desk readback. Each run starts at the previous end.
     pub fn send_level_detents(&self, field: &str) -> Vec<(f32, u16)> {
         if !field.starts_with("send")
-            || !self.has_xr18_profile()
+            || !self.known_model()
             || !matches!(super::generic_send(field), Ok((_, "level")))
         {
             return vec![];
@@ -504,7 +504,7 @@ impl XAirDriver {
     /// Aux and FX sends are level(161), with nonuniform dB spacing. A continuous
     /// gesture and its exact physical detent are the same mixer setting.
     pub fn send_level_matches(&self, field: &str, read: f32, written: f32) -> Option<bool> {
-        if !self.has_xr18_profile() || !matches!(super::generic_send(field), Ok((_, "level"))) {
+        if !self.known_model() || !matches!(super::generic_send(field), Ok((_, "level"))) {
             return None;
         }
         let actual = mix::send_db_to_wire(read).ok()?;
@@ -552,7 +552,7 @@ impl XAirDriver {
             !matches!(change, Change::Insert(_)) || !self.guarded_inserts(),
             "Insert changes require the current control guard."
         );
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             ensure!(
                 !matches!(
                     change,
@@ -720,7 +720,9 @@ impl XAirDriver {
             }
             Change::Assignment(ref plan) => {
                 ensure!(
-                    plan.expected.iter().all(|(path, value)| state[path] == OscType::Int(*value)),
+                    plan.expected
+                        .iter()
+                        .all(|(path, value)| state[path] == OscType::Int(*value)),
                     "Insert or link changed. Reopen the control."
                 );
             }

@@ -53,7 +53,7 @@ pub(super) fn predict(
         policy[i] = before.int(&format!("/config/linkcfg/{id}"))? == 1;
     }
     if policy[0] && sources[0] != sources[1] {
-        for ch in 0..addrs::XR18_CHANNELS {
+        for ch in 0..addrs::INPUT_CHANNELS {
             if members.contains(&StripId(ch)) {
                 continue;
             }

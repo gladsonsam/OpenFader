@@ -177,7 +177,7 @@ impl Preview {
 
 impl XAirDriver {
     pub fn send_detents(&self, field: &str) -> Vec<(f32, u16)> {
-        if (field == "pan" && self.has_xr18_profile())
+        if (field == "pan" && self.known_model())
             || (field.ends_with("_pan") && self.send_edit_fields(field).is_some())
         {
             return vec![(mix::PAN_MAX, mix::PAN_INTERVALS)];
@@ -224,7 +224,7 @@ impl XAirDriver {
     /// An empty list advertises topology guards only. Non-empty entries
     /// identify related send leaves whose values must be captured together.
     pub fn send_edit_fields(&self, field: &str) -> Option<&'static [&'static str]> {
-        if !self.has_xr18_profile() || !field.starts_with("send") {
+        if !self.known_model() || !field.starts_with("send") {
             return None;
         }
         match generic_send(field).ok()? {
@@ -237,7 +237,7 @@ impl XAirDriver {
 
     fn send_scope(&self, strip: StripId, field: &str) -> Result<Scope> {
         let (slot, leaf) = generic_send(field)?;
-        let linked = if strip.0 < addrs::XR18_CHANNELS && leaf != "pan" {
+        let linked = if strip.0 < addrs::INPUT_CHANNELS && leaf != "pan" {
             self.shared_input(strip, field)
                 .ok_or_else(|| anyhow!("Input link unconfirmed"))?
         } else {
@@ -303,7 +303,7 @@ impl XAirDriver {
         let started = Instant::now();
         let current = || {
             ensure!(
-                self.has_xr18_profile()
+                self.known_model()
                     && self.connected.load(Ordering::Acquire)
                     && self.connection_generation.load(Ordering::Acquire) == generation,
                 "Mixer changed"
@@ -370,7 +370,7 @@ impl XAirDriver {
         let session = self.session().await?.as_ref().unwrap().clone();
         let feed = std::sync::Mutex::new(session.subscribe_received_updates());
         let mut preview = Preview::default();
-        if strip.0 < addrs::XR18_CHANNELS {
+        if strip.0 < addrs::INPUT_CHANNELS {
             preview
                 .verify_switch(
                     &session,

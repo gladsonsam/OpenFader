@@ -39,11 +39,8 @@ async fn connect_explicit_port_dials_directly() {
     assert_eq!(info.model, "XR18");
 }
 #[tokio::test]
-async fn driver_channel_count_is_per_model() {
-    let xr18 = XAirDriver::new();
-    assert_eq!(xr18.channel_count(), 16);
-    let x32kind = XAirDriver::with_model(addrs::XAirModel::X32Kind);
-    assert_eq!(x32kind.channel_count(), 32);
+async fn driver_channel_count_matches_the_shared_dsp() {
+    assert_eq!(XAirDriver::new().channel_count(), 16);
 
     let (driver, _) = connected_driver().await;
     assert!(driver.set_fader(StripId(15), 0.5).await.is_ok());

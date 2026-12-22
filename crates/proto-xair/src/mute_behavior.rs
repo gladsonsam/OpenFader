@@ -41,7 +41,7 @@ impl XAirDriver {
     /// including restoring ON after the last overlapping group releases.
     /// Never infer an overlay from an expired or pending preference.
     pub fn group_mute_overlays(&self) -> (bool, bool) {
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return (false, false);
         }
         let c = self.mute_behavior.lock().unwrap();
@@ -55,7 +55,7 @@ impl XAirDriver {
     }
 
     pub(super) fn refresh_mute_behavior(&self, session: std::sync::Arc<OscSession>) {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.known_model() {
             return;
         }
         let task = tokio::spawn(async move {
@@ -68,7 +68,7 @@ impl XAirDriver {
         self.tasks.lock().unwrap().push(task);
     }
     pub(super) fn mute_behavior_controls(&self) -> Vec<DestinationControl> {
-        if self.model != addrs::XAirModel::Xr18 || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let generation = self.connection_generation.load(Ordering::Acquire);
@@ -139,7 +139,7 @@ impl XAirDriver {
             .position(|item| *item == id)
             .ok_or_else(|| anyhow::anyhow!("Unsupported mute behavior"))?;
         anyhow::ensure!(
-            self.model == addrs::XAirModel::Xr18 && (requested == 0.0 || requested == 1.0),
+            self.known_model() && (requested == 0.0 || requested == 1.0),
             "Invalid mute behavior"
         );
         let _lane = self.mute_behavior_write.lock().await;

@@ -181,7 +181,7 @@ impl Review {
 
     pub(super) fn before_send(&self, driver: &XAirDriver) -> Result<()> {
         ensure!(
-            driver.has_xr18_profile()
+            driver.known_model()
                 && driver.preamp_scope.changes.load(Ordering::Acquire) == self.revision,
             "Input routing changed. Reopen the control."
         );

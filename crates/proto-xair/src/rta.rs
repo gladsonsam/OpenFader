@@ -687,7 +687,7 @@ impl super::XAirDriver {
     }
 
     pub fn feedback_spectrum_eligible(&self, frame: &AudioSpectrum) -> bool {
-        self.has_xr18_profile() && frame.priority_base.is_none() && frame.position == POSITIONS[0]
+        self.known_model() && frame.priority_base.is_none() && frame.position == POSITIONS[0]
     }
 }
 

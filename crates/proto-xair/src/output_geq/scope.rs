@@ -160,7 +160,7 @@ impl XAirDriver {
         scope: Scope,
     ) -> anyhow::Result<()> {
         anyhow::ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && self.connected.load(Ordering::Acquire)
                 && self.connection_generation.load(Ordering::Acquire) == generation
                 && self.geq_scope(scope.target) == Some(scope),
@@ -179,7 +179,7 @@ impl XAirDriver {
         {
             return Ok(None);
         }
-        anyhow::ensure!(self.has_xr18_profile(), "Output EQ unavailable");
+        anyhow::ensure!(self.known_model(), "Output EQ unavailable");
         let topology = self.topology();
         let key = openfader_core::strip_key_for_index(&topology, usize::from(strip.0))
             .ok_or_else(|| anyhow::anyhow!("Unknown output EQ strip"))?;

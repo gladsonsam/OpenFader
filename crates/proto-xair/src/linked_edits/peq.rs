@@ -27,7 +27,7 @@ pub(super) fn fields(field: &str) -> &'static [&'static str] {
 
 impl XAirDriver {
     pub fn linked_edit_group(&self, field: &str) -> &'static [&'static str] {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return &[];
         }
         fields(field)
@@ -40,8 +40,10 @@ impl XAirDriver {
 fn eq_on(kind: StripKind, msg: &OscMessage, mode: i32) -> anyhow::Result<bool> {
     match (kind, msg.args.as_slice()) {
         (StripKind::In | StripKind::Ret, [OscType::Int(on @ 0..=1)]) => Ok(*on == 1),
-        (StripKind::Bus | StripKind::Main, [OscType::Int(on @ 0..=1), OscType::Int(actual @ 0..=2)])
-            if *actual == mode => Ok(*on == 1),
+        (
+            StripKind::Bus | StripKind::Main,
+            [OscType::Int(on @ 0..=1), OscType::Int(actual @ 0..=2)],
+        ) if *actual == mode => Ok(*on == 1),
         _ => anyhow::bail!("EQ mode unavailable or changed"),
     }
 }

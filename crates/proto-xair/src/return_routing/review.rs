@@ -122,7 +122,9 @@ impl Cache {
     // A monitor mix reads both selectors directly. Track intervening
     // ownership changes without adding a requirement for a USB trim read.
     pub(crate) fn selector_revision(&self, strip: StripId) -> u64 {
-        self.rows.get(&strip.0).map_or(0, |row| row.selector_revision)
+        self.rows
+            .get(&strip.0)
+            .map_or(0, |row| row.selector_revision)
     }
 
     pub(crate) fn selectors(&self, strip: StripId) -> Option<(ReturnRoute, u64)> {

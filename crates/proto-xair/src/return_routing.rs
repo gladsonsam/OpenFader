@@ -54,7 +54,7 @@ pub(super) fn changed_strip(address: &str) -> Option<StripId> {
 
 impl XAirDriver {
     pub fn supports_return_routing(&self) -> bool {
-        self.has_xr18_profile()
+        self.known_model()
     }
 
     fn return_route_root(&self, strip: StripId) -> anyhow::Result<String> {

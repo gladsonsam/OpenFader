@@ -54,7 +54,8 @@ impl Sample {
                 .collect(),
             "/config/linkcfg" => suffixes(&link_policy::IDS),
             addrs::SOLO_SW => (1..=target_solo::SIZE)
-                .map(|i| format!("{addr}/{i:02}")).collect(),
+                .map(|i| format!("{addr}/{i:02}"))
+                .collect(),
             _ if addr.starts_with("/routing/") => suffixes(&["src", "pos"]),
             _ if addr.ends_with("/config") => suffixes(&["name", "color", "insrc", "rtnsrc"]),
             _ if addr.ends_with("/automix") => suffixes(&["group", "weight"]),
@@ -93,9 +94,10 @@ impl Sample {
             let key = format!("{}/keysrc", msg.addr);
             self.values.get(&key).is_none_or(|value| {
                 let expected = if msg.addr.ends_with("/gate") { 8 } else { 14 };
-                msg.args.len() == expected && sync_decode::expand(msg).into_iter().any(|leaf| {
-                    leaf.addr == key && leaf.args.as_slice() == std::slice::from_ref(value)
-                })
+                msg.args.len() == expected
+                    && sync_decode::expand(msg).into_iter().any(|leaf| {
+                        leaf.addr == key && leaf.args.as_slice() == std::slice::from_ref(value)
+                    })
             })
         } else {
             true
@@ -222,7 +224,7 @@ pub(super) async fn capture(
         rows.push((format!("{h}/phantom"), "b"));
     }
     if linking && sample.int("/config/linkcfg/preamp")? == 1 && heads.len() == 2 {
-        for ch in 0..addrs::XR18_CHANNELS {
+        for ch in 0..addrs::INPUT_CHANNELS {
             if !members.contains(&StripId(ch)) {
                 // Include dormant inputs. Link can change physical gain
                 // even with both channels currently on USB.

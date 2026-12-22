@@ -172,7 +172,7 @@ fn slot(text: &str, last: u16) -> Result<u16> {
     let n = text.parse::<u16>().context("invalid slot identifier")?;
     ensure!(
         (1..=last).contains(&n) && text == format!("{n:02}"),
-        "invalid XR18 slot identifier"
+        "invalid slot identifier"
     );
     Ok(n)
 }

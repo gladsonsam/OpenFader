@@ -6,13 +6,14 @@ use input_link::sample::Sample;
 use std::sync::Arc;
 
 pub(crate) async fn pin(
+    model: Option<&ModelFacts>,
     session: &Arc<OscSession>,
     sample: &mut Sample,
     strips: &[StripId],
 ) -> Result<()> {
     let mut heads = BTreeMap::new();
     for &strip in strips {
-        let ch = addrs::channel_in(strip.0, addrs::XR18_CHANNELS)?;
+        let ch = addrs::channel_in(strip.0, addrs::INPUT_CHANNELS)?;
         let root = format!("/ch/{ch:02}");
         let mode = sample.int(&format!("{root}/preamp/rtnsw"))?;
         if mode == 1 {
@@ -24,7 +25,7 @@ pub(crate) async fn pin(
             continue;
         }
         let index = sample.int(&format!("{root}/config/insrc"))?;
-        let target = ActiveSource { mode, index }.preamp()?;
+        let target = ActiveSource { mode, index }.preamp(model)?;
         heads.insert(headamp::headamp_gain(target.headamp), target);
     }
     let rows = heads
@@ -61,12 +62,16 @@ pub(crate) struct Level {
 }
 
 impl Level {
-    pub(crate) fn new(strip: StripId, source: &ActiveSource) -> Result<Self> {
-        let ch = addrs::channel_in(strip.0, addrs::XR18_CHANNELS)?;
+    pub(crate) fn new(
+        model: Option<&ModelFacts>,
+        strip: StripId,
+        source: &ActiveSource,
+    ) -> Result<Self> {
+        let ch = addrs::channel_in(strip.0, addrs::INPUT_CHANNELS)?;
         let (path, physical) = if source.mode == 1 {
             (input::preamp_rtntrim(ch), None)
         } else {
-            let target = source.preamp()?;
+            let target = source.preamp(model)?;
             (headamp::headamp_gain(target.headamp), Some(target))
         };
         Ok(Self { path, physical })

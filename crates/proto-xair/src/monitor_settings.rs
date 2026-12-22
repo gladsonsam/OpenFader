@@ -118,7 +118,7 @@ impl Readback<'_> {
     fn authorize(&self) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.driver.connected.load(Ordering::Acquire)
-                && self.driver.has_xr18_profile()
+                && self.driver.known_model()
                 && self.driver.connection_generation.load(Ordering::Acquire) == self.generation
                 && (self.check)(),
             "Monitor access or session changed"
@@ -222,7 +222,7 @@ impl XAirDriver {
             generation,
             ..Cache::default()
         };
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return;
         }
         let cache = self.monitor_settings.clone();
@@ -260,7 +260,7 @@ impl XAirDriver {
 
     pub(super) fn monitor_setting_controls(&self) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let state = self.monitor_settings.lock().unwrap();

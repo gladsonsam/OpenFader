@@ -1,6 +1,7 @@
 //! Active physical preamp resolution. The OSC protocol has no compare-and-swap;
 //! guarded writes pin the physical address and re-read the route before send.
 use super::*;
+use crate::models::ModelFacts;
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -28,9 +29,16 @@ impl ActiveSource {
     fn label(&self) -> String {
         input::source_label(self.mode, self.index)
     }
-    fn preamp(&self) -> anyhow::Result<PreampTarget> {
+    /// Line inputs on the smaller models have a gain control, but no source
+    /// agrees on its address. The aux gain exists only beside the aux input.
+    fn preamp(&self, model: Option<&ModelFacts>) -> anyhow::Result<PreampTarget> {
+        let exists = model.is_some_and(|m| match self.index {
+            0..=15 => (self.index as u16) < m.mic_preamps,
+            16 | 17 => m.aux_input(),
+            _ => false,
+        });
         anyhow::ensure!(
-            self.mode == 0 && (0..=17).contains(&self.index),
+            self.mode == 0 && exists,
             "xair: active source has no controllable physical preamp"
         );
         Ok(PreampTarget {
@@ -69,8 +77,8 @@ impl XAirDriver {
 
     pub(super) async fn active_preamp_state(&self, strip: StripId) -> anyhow::Result<String> {
         let source = self.active_source(strip).await?;
-        let target = source.preamp().ok();
-        if self.has_xr18_profile() && target.is_some() {
+        let target = source.preamp(self.model_facts()).ok();
+        if self.known_model() && target.is_some() {
             let scope = self.display_preamp_scope(strip, &source).await?;
             let mut values = Vec::new();
             if scope.gain && scope.heads.len() > 1 {
@@ -96,7 +104,7 @@ impl XAirDriver {
         param: &str,
     ) -> anyhow::Result<ParamValue> {
         let source = self.active_source(strip).await?;
-        let target = source.preamp()?;
+        let target = source.preamp(self.model_facts())?;
         anyhow::ensure!(
             param != "phantom" || target.phantom,
             "xair: active source has no phantom power"
@@ -119,7 +127,7 @@ impl XAirDriver {
             self.active_source(strip).await? == source,
             "xair: input source changed during preamp read"
         );
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return target.native_value(param, &reply);
         }
         match param {
@@ -145,7 +153,7 @@ impl XAirDriver {
         if let Some(flag) = expected.get(GAIN_SYNC) {
             anyhow::ensure!(
                 param == "gain"
-                    && self.has_xr18_profile()
+                    && self.known_model()
                     && flag == &ParamValue::Bool(true)
                     && matches!(expected.get("gain"), Some(ParamValue::Float(_)))
                     && matches!(expected.get("source"), Some(ParamValue::Text(_)))
@@ -183,14 +191,14 @@ impl XAirDriver {
         let generation = self
             .connection_generation
             .load(std::sync::atomic::Ordering::Acquire);
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return self
                 .write_verified_preamp(strip, param, value, expected, check, false)
                 .await
                 .map(drop);
         }
         let source = self.active_source(strip).await?;
-        let target = source.preamp()?;
+        let target = source.preamp(self.model_facts())?;
         let members = self.preamp_control_members(strip).await?;
         check(&members)?;
         anyhow::ensure!(
@@ -249,11 +257,11 @@ impl XAirDriver {
         &self,
         strip: StripId,
     ) -> anyhow::Result<Vec<StripId>> {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return Ok(self.fresh_preamp_scope(strip).await?.members);
         }
         let source = self.active_source(strip).await?;
-        let target = source.preamp()?;
+        let target = source.preamp(self.model_facts())?;
         let mut members = self.stereo_control_members(strip, "gain")?;
         for i in 0..16_u16 {
             let candidate = self.active_source(StripId(i)).await?;
@@ -326,7 +334,7 @@ impl scope::Scope {
         param: &str,
         publishing_gain: Option<&ParamValue>,
     ) -> anyhow::Result<Vec<ParamValue>> {
-        let target = self.source.preamp()?;
+        let target = self.source.preamp(self.model)?;
         let mut values = Vec::with_capacity(self.heads.len());
         for &head in &self.heads {
             let path = match param {
@@ -420,7 +428,7 @@ impl XAirDriver {
         self.validate_gain_sync("gain", expected)?;
         let _lane = self.preamp_write.lock().await;
         anyhow::ensure!(
-            self.has_xr18_profile()
+            self.known_model()
                 && expected.contains_key("xair:preamp_state")
                 && expected.contains_key("gain"),
             "xair: reopen the gain control"
@@ -440,7 +448,7 @@ impl XAirDriver {
         publish_gain: bool,
     ) -> anyhow::Result<Option<(Instant, ParamValue)>> {
         let scope = self.fresh_preamp_scope(strip).await?;
-        let target = scope.source.preamp()?;
+        let target = scope.source.preamp(self.model_facts())?;
         let authorize = || {
             anyhow::ensure!(
                 scope.current(self),

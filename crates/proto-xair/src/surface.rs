@@ -79,7 +79,7 @@ impl XAirDriver {
                 self.fx_send_revision(slot)?;
                 Ok(vec![strip])
             } else if input {
-                anyhow::ensure!(self.has_xr18_profile(), "input profile changed");
+                anyhow::ensure!(self.known_model(), "input profile changed");
                 self.direct_control_members(strip, param)
             } else {
                 self.current_bus_control_members(strip)?
@@ -185,7 +185,7 @@ impl XAirDriver {
 
     pub(super) async fn driver_set_name(&self, strip: StripId, name: &str) -> anyhow::Result<()> {
         let generation = self.surface_generation();
-        if self.has_xr18_profile() {
+        if self.known_model() {
             look::validate_name(name)?;
         }
         let (_, root) = strip_root(strip.0)?;

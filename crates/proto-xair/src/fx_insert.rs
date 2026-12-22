@@ -80,7 +80,7 @@ impl XAirDriver {
     /// The recovery fill rereads every bank. A queued second step must
     /// not inherit the previous review, even when the bank is unchanged.
     pub fn expire_fx_guards(&self) {
-        if self.has_xr18_fx_strips() {
+        if self.known_model() {
             let generation = self.connection_generation.load(Ordering::Acquire);
             invalidate(&self.fx_insert, generation);
             // Input and output insert approvals have an independent
@@ -115,9 +115,9 @@ pub(super) fn record(
     }
     let state = &mut cache.slots[usize::from(slot - 1)];
     if !matches!(leaf, "" | "type" | "insert") {
-        return state.effect.is_some_and(|effect| {
-            state.parameters.observe(effect, leaf, &msg.args, at)
-        });
+        return state
+            .effect
+            .is_some_and(|effect| state.parameters.observe(effect, leaf, &msg.args, at));
     }
     let mut changed = false;
     let mut initialized = false;
@@ -231,7 +231,9 @@ impl XAirDriver {
                 && state.mode == Some(false),
             "FX {slot} Send mode unconfirmed"
         );
-        let effect = state.effect.ok_or_else(|| anyhow::anyhow!("FX type unknown"))?;
+        let effect = state
+            .effect
+            .ok_or_else(|| anyhow::anyhow!("FX type unknown"))?;
         Ok((state.mode_revision(owners), effect))
     }
 
@@ -250,21 +252,31 @@ impl XAirDriver {
                 .fx_slot_target(slot)
                 .ok_or_else(|| anyhow::anyhow!("FX destination unavailable"))?;
             let state = &cache.slots[usize::from(slot - 1)];
-            anyhow::ensure!(!state.pending && state.fresh(), "FX {slot} mode unconfirmed");
+            anyhow::ensure!(
+                !state.pending && state.fresh(),
+                "FX {slot} mode unconfirmed"
+            );
             Ok::<_, anyhow::Error>((key, state.mode_revision(owners)))
         };
         let (from, left) = row(source)?;
         let (to, right) = row(target)?;
-        Ok(serde_json::to_string(&(from, to, generation, left, right, assignments))?)
+        Ok(serde_json::to_string(&(
+            from,
+            to,
+            generation,
+            left,
+            right,
+            assignments,
+        ))?)
     }
 
     pub fn fx_slot_target(&self, slot: u8) -> Option<String> {
-        (self.has_xr18_fx_strips() && fx::check_slot(slot).is_ok())
+        (self.known_model() && fx::check_slot(slot).is_ok())
             .then(|| openfader_core::strip_key("fx", slot.into()))
     }
 
     pub(super) fn fx_insert_controls(&self) -> Vec<DestinationControl> {
-        if !self.has_xr18_fx_strips() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return Vec::new();
         }
         let generation = self.connection_generation.load(Ordering::Acquire);
@@ -307,7 +319,8 @@ impl XAirDriver {
                     target_name: state.effect.and_then(fx::fx_effect_name).map(str::to_owned),
                     send_slot: None,
                     surface: "fx".into(),
-                    description: assignments.as_ref()
+                    description: assignments
+                        .as_ref()
                         .map(|rows| rows[usize::from(slot - 1)].clone())
                         .unwrap_or_else(|| "Insert assignments unavailable".into()),
                     id: "insert_mode".into(),

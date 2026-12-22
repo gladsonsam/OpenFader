@@ -1,5 +1,5 @@
 //! Bank identity and wire shape are part of the meter measurement.
-use super::{addrs, LevelSample, OscMessage, OscType};
+use super::{addrs, models, LevelSample, OscMessage, OscType};
 use openfader_core::MeterFrame;
 use openfader_transport::meters::{parse_meter_blob, parse_xair_meter_blob};
 use std::time::{Duration, Instant};
@@ -56,7 +56,7 @@ pub(super) fn primary(msg: &OscMessage) -> Option<MeterFrame> {
 // ordered layout. Correlation covers meter lanes, not acoustic or host I/O.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Layout {
-    Xr18V120,
+    V120,
 }
 
 impl Layout {
@@ -64,10 +64,10 @@ impl Layout {
         match reply.args.as_slice() {
             [OscType::String(_), OscType::String(_), OscType::String(model), OscType::String(firmware)]
                 if reply.addr == addrs::INFO
-                    && model.eq_ignore_ascii_case("XR18")
-                    && firmware == "1.20" =>
+                    && models::facts(model).is_some()
+                    && models::meter_layout_v120(firmware) =>
             {
-                Some(Self::Xr18V120)
+                Some(Self::V120)
             }
             _ => None,
         }
@@ -111,14 +111,14 @@ pub(super) static INPUTS: std::sync::LazyLock<PhysicalBank> =
         ports: mono("input/mic", 0..16, None)
             .chain(mono("input/aux", 16..18, None))
             // Each USB input was isolated individually on XR18 firmware 1.20.
-            .chain(mono("input/usb", 18..36, Some(Layout::Xr18V120)))
+            .chain(mono("input/usb", 18..36, Some(Layout::V120)))
             .collect(),
     });
 
 pub(super) static OUTPUTS: std::sync::LazyLock<PhysicalBank> = std::sync::LazyLock::new(|| {
     // Independent stereo side pilots and six coded passes over all 40
     // mono outputs, including the independently routed USB sends.
-    let observed = Some(Layout::Xr18V120);
+    let observed = Some(Layout::V120);
     PhysicalBank {
         width: 44,
         ports: mono("physical/aux", 0..6, observed)

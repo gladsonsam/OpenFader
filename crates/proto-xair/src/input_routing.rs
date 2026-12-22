@@ -177,7 +177,7 @@ impl XAirDriver {
             expected[0].bank == expected[1].bank,
             "xair: unequal pair banks"
         );
-        if self.has_xr18_profile() {
+        if self.known_model() {
             let review = self.input_review(left).await?;
             let guard = review.guard("bank");
             anyhow::ensure!(

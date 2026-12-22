@@ -10,7 +10,7 @@ impl XAirDriver {
         let (kind, root) = strip_root(strip.0)?;
         if param == input::RETURN_TRIM_ID {
             anyhow::ensure!(
-                self.has_xr18_profile() && input::RETURN_TRIM_DEF.scopes.contains(&kind),
+                self.known_model() && input::RETURN_TRIM_DEF.scopes.contains(&kind),
                 "xair: USB return trim requires a stereo return"
             );
         }
@@ -19,12 +19,12 @@ impl XAirDriver {
             "automix_on" | "automix_group" | "automix_weight" | "xair:automix_gain"
         ) {
             anyhow::ensure!(
-                self.has_xr18_profile() && kind == openfader_core::StripKind::In,
+                self.known_model() && kind == openfader_core::StripKind::In,
                 "xair: automix unavailable on this strip"
             );
         }
         if openfader_core::params::find(param).is_some() {
-            check_scope(param, kind, strip.0, self.has_xr18_profile())?;
+            check_scope(param, kind, strip.0, self.known_model())?;
         }
         let ch = || self.check_channel(strip.0);
         if let Some(suffix) = param.strip_prefix("_node/") {

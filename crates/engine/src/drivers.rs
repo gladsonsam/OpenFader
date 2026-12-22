@@ -2747,7 +2747,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn param_step(&self, param: &str) -> Option<f32> {
         use openfader_proto_xair::input::{RETURN_TRIM_ID, RETURN_TRIM_STEP_DB};
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return None;
         }
         match param {
@@ -2973,7 +2973,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.current_output_control_members(strip, param).map(Some)
     }
     async fn input_routes_bulk(&self) -> Option<std::collections::HashMap<(u16, String), (String, serde_json::Value)>> {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             let mut out = crate::engine::providers::xair_routes::reviewed_inputs(self).await;
             xair_returns::read_bulk(self, &mut out).await;
             return Some(out);
@@ -2996,7 +2996,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if xair_returns::is_strip(strip) {
             return Ok(Some(xair_returns::guard(strip, self.return_review(strip).await?)));
         }
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return Ok(Some(self.input_review(strip).await?.guard("bank")));
         }
         Ok(Some(xair_route_json(&self.input_route(strip).await?)))
@@ -3028,7 +3028,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             ("bank", Some(("Bank", n @ 1..=2))) => { desired.bank = i32::from(n) - 1; format!("Bank {n}") },
             _ => anyhow::bail!("xair: invalid input route"),
         };
-        if self.has_xr18_profile() {
+        if self.known_model() {
             self.write_input_review(strip, target, desired, guard, check).await?;
         } else {
             self.set_input_route_guarded(strip, expected, desired, check).await?;
@@ -3073,7 +3073,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn scene_strip_context(&self, kind: StripKind) -> &'static [&'static str] {
         // USB and Off have no physical preamp, but their selector set must
         // still match a separately observed active source during capture.
-        if self.has_xr18_profile() && kind == StripKind::In { &["source"] } else { &[] }
+        if self.known_model() && kind == StripKind::In { &["source"] } else { &[] }
     }
     fn param_write_context(&self, param: &str) -> &'static [&'static str] {
         if matches!(param, "gain" | "phantom") { &["source"] } else { &[] }
@@ -3105,7 +3105,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         }
         if matches!(param, "fader" | "mute") && (self.current_bus_control_members(strip)?.is_some()
             || self.fx_master_slot(strip).is_some()
-            || (self.has_xr18_profile() && strip.0 < openfader_proto_xair::addrs::XR18_CHANNELS)) {
+            || (self.known_model() && strip.0 < openfader_proto_xair::addrs::INPUT_CHANNELS)) {
             for (id, wanted) in expected {
                 anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Control changed; reopen the control.");
             }
@@ -3117,7 +3117,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         }
         if param.starts_with("send") {
             let explicit = self.extra_param_strips(param).contains(&strip);
-            if self.has_xr18_profile() && !explicit {
+            if self.known_model() && !explicit {
                 let fields = self.send_edit_fields(param);
                 anyhow::ensure!(fields.is_some() || !param.ends_with("_grpon"), "No subgroup on this send");
                 if fields.is_some_and(|f| !f.is_empty() || expected.contains_key("epoch")
@@ -3142,7 +3142,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.set_param_guarded(strip, param, value, expected).await
     }
     async fn set_mute_group_assign_checked(&self, ch: StripId, group: u8, member: bool, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<Option<Vec<ParamUpdate>>> {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return self.set_verified_mute_membership(ch, group, member, check).await.map(Some);
         }
         openfader_proto_xair::XAirDriver::set_mute_group_assign_checked(self, ch, group, member, check).await?;
@@ -3164,7 +3164,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn fx_control_target(&self, slot: u8) -> Option<String> {
         self.fx_slot_target(slot)
     }
-    fn guarded_fx_parameters(&self) -> bool { self.has_xr18_fx_strips() }
+    fn guarded_fx_parameters(&self) -> bool { self.known_model() }
     fn expire_fx_guards(&self) {
         openfader_proto_xair::XAirDriver::expire_fx_guards(self);
     }
@@ -3199,7 +3199,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     ) -> anyhow::Result<u64> {
         self.replace_fx_algorithm(edit, check).await
     }
-    fn fx_insert_supported(&self) -> bool { self.has_xr18_fx_strips() }
+    fn fx_insert_supported(&self) -> bool { self.known_model() }
     async fn get_fx_insert(&self, slot: u8) -> anyhow::Result<bool> {
         openfader_proto_xair::XAirDriver::get_fx_insert(self, slot).await
     }
@@ -3444,7 +3444,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Ok(Box::new(self.review_memberships(fields, mutes, settings, inputs).await?))
     }
     fn guarded_insert_fields(&self) -> &'static [&'static str] {
-        if self.has_xr18_profile() { &["insert_on", "insert_sel"] } else { &[] }
+        if self.known_model() { &["insert_on", "insert_sel"] } else { &[] }
     }
     async fn review_scene_inserts(
         &self,
@@ -3463,7 +3463,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Ok(SceneInsertReview { strips, rack })
     }
     fn guarded_scene_fx(&self) -> bool {
-        self.has_xr18_fx_strips()
+        self.known_model()
     }
     async fn apply_reviewed_scene_fx(
         &self,
@@ -3485,7 +3485,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn live_preamp_guard(&self, param: &str) -> Option<&'static str> {
         if matches!(param, "gain" | "phantom") {
-            return self.has_xr18_profile().then_some("xair:preamp_state");
+            return self.known_model().then_some("xair:preamp_state");
         }
         if self.route_guarded_params().contains(&param) {
             return Some(xair_returns::TRIM_SCOPE);
@@ -3540,7 +3540,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         routes: &std::collections::BTreeMap<u16, Vec<SceneRouteChange>>,
         check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<Vec<u16>> {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return crate::engine::providers::xair_routes::restore_inputs(self, routes, check).await;
         }
         Ok(Vec::new())
@@ -3564,7 +3564,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         openfader_proto_xair::XAirDriver::expire_preamp_guards(self);
     }
     fn preamp_invalidation_fields(&self, source: bool) -> &'static [&'static str] {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             if source {
                 return &["source", "xair:preamp_state", "xair:input_stage", "gain", "phantom", "usbreturn"];
             }
@@ -3574,7 +3574,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn preamp_invalidation_count(&self) -> usize { 16 }
     fn automix_gain_param(&self) -> Option<&'static str> {
-        self.has_xr18_profile().then_some("xair:automix_gain")
+        self.known_model().then_some("xair:automix_gain")
     }
     fn initial_read_timeout(&self) -> std::time::Duration { openfader_transport::session::CONNECT_BURST_TIMEOUT }
     fn concurrent_initial_master_reads(&self) -> bool { true }
@@ -3624,7 +3624,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
 
     fn group_mute_policy(&self) -> GroupMutePolicy {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return GroupMutePolicy::default();
         }
         let (mute_groups, dcas) = self.group_mute_overlays();
@@ -3780,7 +3780,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             }
             let tap_target = xfx::fx_tap_target(index)
                 .map(|target| target.par)
-                .or_else(|| self.has_xr18_fx_strips().then(|| xfx::fx_tap_speed(index)).flatten())
+                .or_else(|| self.known_model().then(|| xfx::fx_tap_speed(index)).flatten())
                 .map(|par| format!("par{par:02}"))
                 .filter(|id| params.iter().any(|p| {
                     p.id == *id && p.choices.is_empty() && p.position.as_ref().is_some_and(|s| s.steps > 0)
@@ -3886,7 +3886,8 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn claims_device(&self, id: &str, model: &str) -> bool {
         let m = model.to_lowercase();
-        id.starts_with("xair-") || m.contains("x-air") || m.contains("xr18")
+        id.starts_with("xair-") || m.contains("x-air")
+            || openfader_proto_xair::models::facts(model).is_some()
     }
     fn dyn_gr(&self) -> bool {
         true

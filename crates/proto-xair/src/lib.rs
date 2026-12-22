@@ -30,6 +30,7 @@ pub mod insert;
 pub mod look;
 pub mod mix;
 mod mix_copy;
+pub mod models;
 pub use mix_copy::TargetMixReview;
 mod native_library;
 mod output_geq;
@@ -52,22 +53,22 @@ pub mod addrs;
 mod assignments;
 mod clock_rate;
 mod discovery;
+mod exclusive_solo;
 mod fx_driver;
 mod fx_insert;
 mod fx_routes;
+pub mod gain_compensation;
 mod inbound;
+pub mod input_link;
 mod key_listen;
-mod exclusive_solo;
 pub mod lan;
 mod layer_action;
 mod lifecycle;
-pub mod gain_compensation;
-pub mod local_group;
-pub mod input_link;
 mod link_policy;
 mod link_settings;
 mod linked_controls;
 mod linked_edits;
+pub mod local_group;
 mod mapping;
 mod metadata;
 mod meter_banks;
@@ -164,9 +165,8 @@ pub struct XAirDriver {
     // several timeouts during an outage. Health must not wait behind them.
     health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
-    model: addrs::XAirModel,
-    xr18_profile: std::sync::atomic::AtomicBool,
-    xr18_v120: std::sync::atomic::AtomicBool,
+    truncating_faders: std::sync::atomic::AtomicBool,
+    facts: std::sync::RwLock<Option<&'static models::ModelFacts>>,
     /// Last decoded `/meters/6` ALL DYN frame (`None` until the first blob
     /// is ingested). Serves the `gate_gr` / `comp_gr` param reads — the
     /// desk has no GR query address, so there is nothing else to read.
@@ -191,20 +191,12 @@ pub struct XAirDriver {
 
 impl Default for XAirDriver {
     fn default() -> Self {
-        Self::with_model(addrs::XAirModel::Xr18)
+        Self::new()
     }
 }
 
 impl XAirDriver {
     pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Build a driver for an explicit geometry. Default ([`XAirDriver::new`])
-    /// is XR18 (16 channels, hardware-verified); pass
-    /// [`addrs::XAirModel::X32Kind`] only for 32-strip maps (not
-    /// hardware-verified on X-Air).
-    pub fn with_model(model: addrs::XAirModel) -> Self {
         let (update_tx, _) = broadcast::channel(256);
         Self {
             receive_since: std::sync::Arc::new(std::sync::Mutex::new(std::time::Instant::now())),
@@ -276,9 +268,8 @@ impl XAirDriver {
             session: Mutex::new(None),
             health_session: Default::default(),
             peer: Mutex::new(String::new()),
-            model,
-            xr18_profile: std::sync::atomic::AtomicBool::new(model == addrs::XAirModel::Xr18),
-            xr18_v120: std::sync::atomic::AtomicBool::new(false),
+            truncating_faders: std::sync::atomic::AtomicBool::new(false),
+            facts: std::sync::RwLock::new(Some(models::offline())),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),
             automix_gain_cache: std::sync::Arc::new(Mutex::new(None)),
             update_tx,
@@ -287,10 +278,17 @@ impl XAirDriver {
         }
     }
 
-    /// Offline catalogues use the configured geometry. A connected mixer
-    /// must also have identified itself as an XR18 in its own /info reply.
-    pub fn has_xr18_profile(&self) -> bool {
-        self.xr18_profile.load(std::sync::atomic::Ordering::Acquire)
+    /// True when the connected desk named a model in [`models`], and before a
+    /// connection. The shared DSP controls need this and nothing narrower;
+    /// connector differences come from [`Self::model_facts`].
+    pub fn known_model(&self) -> bool {
+        self.model_facts().is_some()
+    }
+
+    /// Connectors on the identified console. `None` when the connected desk
+    /// did not name a known X Air or M Air model.
+    pub fn model_facts(&self) -> Option<&'static models::ModelFacts> {
+        *self.facts.read().unwrap()
     }
 
     /// The actual peer includes the selected port after discovery or sweep.
@@ -298,16 +296,19 @@ impl XAirDriver {
         self.peer.lock().await.clone()
     }
 
-    /// The alternate geometry has no verified FX send/return strip identities.
-    pub fn has_xr18_fx_strips(&self) -> bool {
-        self.has_xr18_profile()
+    /// A fresh `/info` reply still names the model this session connected to.
+    pub(crate) fn same_model(&self, info: &OscMessage) -> bool {
+        osc::string_args(info)
+            .get(2)
+            .and_then(|model| models::facts(model))
+            .is_some_and(|facts| self.model_facts() == Some(facts))
     }
 
     /// 0-based strip index to 1-based wire channel, validated against this
     /// driver's model bound (XR18: strips 0..=15; `/ch/17+` is silent on
     /// hardware, T3).
     fn check_channel(&self, strip: u16) -> anyhow::Result<u16> {
-        addrs::channel_in(strip, self.model.channels())
+        addrs::channel_in(strip, addrs::INPUT_CHANNELS)
     }
 
     /// Strip root for group-assignment leaves (`grp/dca`, `grp/mute`):
@@ -355,7 +356,7 @@ impl MixerDriver for XAirDriver {
     }
 
     fn input_processor_guard(&self) -> bool {
-        self.has_xr18_profile() && self.connected.load(std::sync::atomic::Ordering::Acquire)
+        self.known_model() && self.connected.load(std::sync::atomic::Ordering::Acquire)
     }
 
     fn channel_processing_guard(&self) -> bool {
@@ -376,13 +377,11 @@ impl MixerDriver for XAirDriver {
     }
 
     fn param_text_rules(&self, param: &str) -> Option<openfader_core::params::ParamTextRules> {
-        (self.has_xr18_profile() && param == "name").then_some(
-            openfader_core::params::ParamTextRules {
-                max_utf8_bytes: Some(look::NAME_BYTES),
-                allow_empty: true,
-                allow_edge_whitespace: true,
-            },
-        )
+        (self.known_model() && param == "name").then_some(openfader_core::params::ParamTextRules {
+            max_utf8_bytes: Some(look::NAME_BYTES),
+            allow_empty: true,
+            allow_edge_whitespace: true,
+        })
     }
 
     fn destination_controls(&self) -> Vec<openfader_core::destinations::DestinationControl> {
@@ -423,14 +422,14 @@ impl MixerDriver for XAirDriver {
     async fn read_link_settings(
         &self,
     ) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>> {
-        if self.model != addrs::XAirModel::Xr18 {
+        if !self.known_model() {
             return Ok(None);
         }
         self.read_link_settings_snapshot().await.map(Some)
     }
 
     async fn read_automix_settings(&self) -> anyhow::Result<Option<[bool; 4]>> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return Ok(None);
         }
         self.read_automix_snapshot().await.map(Some)
@@ -440,7 +439,7 @@ impl MixerDriver for XAirDriver {
         &self,
         target: &str,
     ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return Ok(None);
         }
         self.read_output_geq_snapshot(target).await.map(Some)
@@ -449,7 +448,7 @@ impl MixerDriver for XAirDriver {
     async fn read_output_taps(
         &self,
     ) -> anyhow::Result<Option<Vec<openfader_core::routing::OutputTapState>>> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return Ok(None);
         }
         self.read_output_tap_snapshot().await.map(Some)
@@ -458,7 +457,7 @@ impl MixerDriver for XAirDriver {
     async fn read_monitor_settings(
         &self,
     ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return Ok(None);
         }
         self.read_monitor_snapshot().await.map(Some)
@@ -467,7 +466,7 @@ impl MixerDriver for XAirDriver {
     async fn read_rta_settings(
         &self,
     ) -> anyhow::Result<Option<Vec<openfader_core::destinations::DestinationControl>>> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return Ok(None);
         }
         self.read_settings_snapshot(&desk_settings::RTA)
@@ -631,7 +630,7 @@ impl MixerDriver for XAirDriver {
     }
 
     fn native_library(&self) -> Option<serde_json::Value> {
-        self.has_xr18_profile().then(|| self.native_inventory())
+        self.known_model().then(|| self.native_inventory())
     }
 
     async fn mixer_name(
@@ -676,7 +675,7 @@ impl MixerDriver for XAirDriver {
 
     /// Loopback-tested param-plane set (see [`XAIR_CAPABILITIES`]).
     fn capabilities(&self) -> &'static [&'static str] {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             return XAIR_CAPABILITIES;
         }
         // Other profiles have no verified stereo return map or automix controls.
@@ -756,7 +755,7 @@ impl MixerDriver for XAirDriver {
     }
 
     fn param_label_overrides(&self) -> Vec<(&'static str, String)> {
-        if self.has_xr18_profile() {
+        if self.known_model() {
             vec![("trim", "USB trim".into())]
         } else {
             Vec::new()
@@ -792,7 +791,7 @@ impl MixerDriver for XAirDriver {
     /// `list`/sweeps off the phantom `/ch/17+` range the desk never
     /// answers (T3).
     fn channel_count(&self) -> usize {
-        self.model.channels() as usize
+        addrs::INPUT_CHANNELS as usize
     }
 
     async fn connect(&self, addr: &str) -> anyhow::Result<()> {
@@ -916,7 +915,7 @@ impl MixerDriver for XAirDriver {
         self.driver_poll_meters()
     }
     fn output_meter_targets(&self) -> Vec<String> {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return Vec::new();
         }
         let mut targets: Vec<_> = meter_banks::OUTPUTS.targets().collect();

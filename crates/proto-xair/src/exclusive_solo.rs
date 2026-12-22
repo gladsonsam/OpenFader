@@ -19,7 +19,7 @@ const TIMEOUT: Duration = Duration::from_millis(350);
 const SURFACE: &str = "exclusive_solo";
 
 fn strip(index: usize) -> Option<StripId> {
-    super::monitor::solo_strip(index, addrs::XAirModel::Xr18).map(StripId)
+    super::monitor::solo_strip(index).map(StripId)
 }
 
 fn key(index: usize) -> Option<String> {
@@ -248,7 +248,7 @@ impl Audition<'_> {
     fn admit(&self, bank: u64, revision: u64) -> anyhow::Result<()> {
         anyhow::ensure!(
             self.driver.connected.load(Ordering::Acquire)
-                && self.driver.has_xr18_profile()
+                && self.driver.known_model()
                 && self.driver.connection_generation.load(Ordering::Acquire) == self.generation
                 && (self.check)(),
             "Solo access or session changed"
@@ -349,7 +349,7 @@ impl XAirDriver {
     pub(super) fn exclusive_solo_controls(&self) -> Vec<DestinationControl> {
         let c = self.exclusive_solo.lock().unwrap();
         if !self.connected.load(Ordering::Acquire)
-            || !self.has_xr18_profile()
+            || !self.known_model()
             || c.generation != self.connection_generation.load(Ordering::Acquire)
         {
             return vec![];
@@ -384,7 +384,7 @@ impl XAirDriver {
             .ok_or_else(|| anyhow::anyhow!("Unsupported exclusive Solo strip"))?;
         anyhow::ensure!(
             self.connected.load(Ordering::Acquire)
-                && self.has_xr18_profile()
+                && self.known_model()
                 && row.generation == Some(generation)
                 && check()
                 && matches!(value, 0. | 1.)
@@ -412,13 +412,8 @@ impl XAirDriver {
         let mask = before | (1 << index);
         let session = self.session().await?.as_ref().unwrap().clone();
         let info = session.query_timeout(addrs::INFO, TIMEOUT).await?;
-        anyhow::ensure!(
-            osc::string_args(&info)
-                .get(2)
-                .is_some_and(|m| m.eq_ignore_ascii_case("XR18")),
-            "Solo mixer identity changed"
-        );
-        for i in (0..addrs::XR18_CHANNELS as usize).filter(|i| mask & (1 << i) != 0) {
+        anyhow::ensure!(self.same_model(&info), "Solo mixer identity changed");
+        for i in (0..addrs::INPUT_CHANNELS as usize).filter(|i| mask & (1 << i) != 0) {
             anyhow::ensure!(
                 !self.read_stereo_link(StripId(i as u16)).await?,
                 "Exclusive Solo requires unlinked inputs"

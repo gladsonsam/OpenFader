@@ -242,7 +242,7 @@ impl XAirDriver {
     }
     pub(super) fn setting_controls(&self, spec: &SettingsSpec) -> Vec<DestinationControl> {
         let generation = self.connection_generation.load(Ordering::Acquire);
-        if !self.has_xr18_profile() || !self.connected.load(Ordering::Acquire) {
+        if !self.known_model() || !self.connected.load(Ordering::Acquire) {
             return vec![];
         }
         let state = self.settings_cache(spec).lock().unwrap();
@@ -334,7 +334,7 @@ impl XAirDriver {
         let count = spec.addrs.len();
         let cache = self.settings_cache(spec);
         anyhow::ensure!(
-            self.has_xr18_profile() && target == spec.target,
+            self.known_model() && target == spec.target,
             "{noun} unavailable"
         );
         let index = spec

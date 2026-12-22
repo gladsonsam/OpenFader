@@ -1,10 +1,10 @@
-//! XR18 Rename Mixer. The console preference and both discovery replies must agree.
+//! Rename the mixer. The console preference and both discovery replies must agree.
+use super::models::{self, ModelFacts};
 use super::{OscSession, OscType, XAirDriver};
 use openfader_core::mixer_name::{Action, Change, Receipt, Rules, Snapshot};
 use std::{sync::atomic::Ordering, time::Duration};
 
 pub(super) const NAME: &str = "/-prefs/name";
-const MODEL: &str = "XR18";
 // Characters a mixer name may use. Reserve the NUL byte separately.
 const RULES: Rules = Rules {
     max_utf8_bytes: 24,
@@ -15,6 +15,7 @@ const RULES: Rules = Rules {
 
 async fn read(
     session: &OscSession,
+    facts: &ModelFacts,
     generation: u64,
     current: &(dyn Fn() -> bool + Send + Sync),
 ) -> Option<Snapshot> {
@@ -41,7 +42,7 @@ async fn read(
                 name = Some(value.clone());
             }
             ("/info", [Text(_), Text(value), Text(model), Text(fw)])
-                if model.eq_ignore_ascii_case(MODEL)
+                if models::facts(model) == Some(facts)
                     && name.as_ref() == Some(value)
                     && !fw.trim().is_empty() =>
             {
@@ -49,7 +50,7 @@ async fn read(
             }
             ("/xinfo", [Text(ip), Text(value), Text(model), Text(fw)])
                 if ip.parse().ok() == Some(peer)
-                    && model.eq_ignore_ascii_case(MODEL)
+                    && models::facts(model) == Some(facts)
                     && name.as_ref() == Some(value)
                     && firmware.as_ref() == Some(fw) => {}
             _ => return None,
@@ -73,12 +74,12 @@ impl XAirDriver {
     ) -> Receipt {
         let generation = self.connection_generation.load(Ordering::Acquire);
         let _lane = self.mixer_name_operations.lock().await;
-        if !self.has_xr18_profile() {
+        let Some(facts) = self.model_facts() else {
             return Receipt::Unsupported;
-        }
+        };
         let current = || {
             self.connected.load(Ordering::Acquire)
-                && self.has_xr18_profile()
+                && self.known_model()
                 && self.connection_generation.load(Ordering::Acquire) == generation
                 && authorize()
         };
@@ -94,7 +95,7 @@ impl XAirDriver {
             return Receipt::Rejected;
         };
         let changes = self.mixer_name_changes.subscribe();
-        let Some(mut snapshot) = read(&session, generation, &current).await else {
+        let Some(mut snapshot) = read(&session, facts, generation, &current).await else {
             return Receipt::Rejected;
         };
         if changes.has_changed().unwrap_or(true) {
@@ -126,7 +127,7 @@ impl XAirDriver {
                     return Receipt::Uncertain;
                 }
                 tokio::time::sleep(Duration::from_millis(delay)).await;
-                if let Some(actual) = read(&session, generation, &current).await {
+                if let Some(actual) = read(&session, facts, generation, &current).await {
                     if actual.name == *name {
                         verified = Some(actual);
                         break;
@@ -144,7 +145,7 @@ impl XAirDriver {
         Receipt::Verified {
             snapshot,
             rules: RULES,
-            model: MODEL,
+            model: facts.name,
         }
     }
 }

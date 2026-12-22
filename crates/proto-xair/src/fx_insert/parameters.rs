@@ -155,7 +155,7 @@ impl XAirDriver {
         let Ok(address) = fx::fx_type(slot) else {
             return false;
         };
-        if !self.has_xr18_fx_strips() {
+        if !self.known_model() {
             return false;
         }
         let generation = self.connection_generation.load(Ordering::Acquire);
@@ -207,7 +207,7 @@ impl XAirDriver {
     /// An empty guarded view remains guarded during repair. A disconnected or
     /// incomplete slot must never fall through to the legacy raw writer.
     pub fn fx_parameter_view(&self, slot: u8, epoch: u64) -> Option<View> {
-        if !self.has_xr18_fx_strips() {
+        if !self.known_model() {
             return None;
         }
         let index = usize::from(fx::check_slot(slot).ok()? - 1);
@@ -253,7 +253,7 @@ impl XAirDriver {
     fn fx_sample(&self, cache: &Cache, edit: &Edit, par: u8, effect: u8) -> anyhow::Result<Sample> {
         let state = &cache.slots[usize::from(edit.slot - 1)];
         anyhow::ensure!(
-            self.has_xr18_fx_strips()
+            self.known_model()
                 && self.connected.load(Ordering::Acquire)
                 && self.connection_generation.load(Ordering::Acquire) == edit.generation
                 && cache.generation == edit.generation
@@ -353,7 +353,8 @@ impl XAirDriver {
         edit: &Edit,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<Receipt> {
-        self.edit_fx_parameter_checked(edit, check, &|| Ok(())).await
+        self.edit_fx_parameter_checked(edit, check, &|| Ok(()))
+            .await
     }
 
     pub async fn edit_fx_parameter_checked(

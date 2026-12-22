@@ -193,7 +193,7 @@ impl XAirDriver {
     /// The editor captures each applicable witness for every affected
     /// member. The LR compressor has a filter and no key source.
     pub fn linked_edit_fields(&self, field: &str) -> &'static [&'static str] {
-        if !self.has_xr18_profile() {
+        if !self.known_model() {
             return &[];
         }
         match field {
@@ -354,7 +354,7 @@ impl XAirDriver {
             .await?;
         let authorize = || {
             anyhow::ensure!(
-                self.has_xr18_profile()
+                self.known_model()
                     && self.connected.load(Ordering::Acquire)
                     && generation == self.connection_generation.load(Ordering::Acquire),
                 "Mixer connection changed"

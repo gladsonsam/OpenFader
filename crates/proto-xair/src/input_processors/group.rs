@@ -16,7 +16,7 @@ pub struct GroupInput {
 
 impl XAirDriver {
     pub fn processor_group_fields(&self) -> &'static [&'static str] {
-        if self.has_xr18_profile() && self.channel_processing_guard() {
+        if self.known_model() && self.channel_processing_guard() {
             &["comp_thr", "gate_thr"]
         } else {
             &[]

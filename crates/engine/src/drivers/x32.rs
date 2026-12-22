@@ -157,14 +157,10 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     }
     fn claims_device(&self, id: &str, model: &str) -> bool {
         let m = model.to_lowercase();
-        id.starts_with("x32-") || m.contains("x32") || m.contains("m32")
+        id.starts_with("x32-") || m.contains("x32") || openfader_proto_x32::addrs::is_x32_model(model)
     }
     fn display_name(&self, model: &str) -> String {
-        if model.to_uppercase().starts_with("M32") {
-            format!("Midas M32 ({model})")
-        } else {
-            format!("Behringer X32 ({model})")
-        }
+        format!("{} {model}", openfader_proto_x32::addrs::brand(model))
     }
     async fn identify(&self, ip: IpAddr, budget: std::time::Duration) -> Option<openfader_transport::discovery::DiscoveredDevice> {
         Self::identify(ip, budget).await

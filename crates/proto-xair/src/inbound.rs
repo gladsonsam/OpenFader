@@ -61,7 +61,7 @@ pub fn parse_inbound(msg: &OscMessage) -> Vec<(u16, &'static str, ParamValue)> {
         let mut shared = shared;
         if let Some((strip, id, value)) = shared.first().cloned() {
             // The compatibility IDs only apply to mono inputs.
-            if let (true, Ok((slot, "level"))) = (strip < addrs::XR18_CHANNELS, generic_send(id)) {
+            if let (true, Ok((slot, "level"))) = (strip < addrs::INPUT_CHANNELS, generic_send(id)) {
                 let alias = if slot <= 6 {
                     AUX_LEVEL_IDS[slot as usize - 1]
                 } else {
@@ -155,7 +155,7 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
                 .collect(),
         );
     }
-    if addr == "-stat/solosw" && msg.args.len() >= addrs::XR18_CHANNELS as usize {
+    if addr == "-stat/solosw" && msg.args.len() >= addrs::INPUT_CHANNELS as usize {
         return Some(
             msg.args
                 .iter()
@@ -178,7 +178,7 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
         let Ok(n): Result<u16, _> = rest.parse() else {
             return None;
         };
-        if !(1..=addrs::XR18_CHANNELS).contains(&n) {
+        if !(1..=addrs::INPUT_CHANNELS).contains(&n) {
             return None;
         }
         let Ok(on) = osc::int_arg(msg) else {
@@ -258,7 +258,7 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
             return None;
         }
         let ch: u16 = root.strip_prefix("ch/")?.parse().ok()?;
-        if !(1..=addrs::XR18_CHANNELS).contains(&ch) {
+        if !(1..=addrs::INPUT_CHANNELS).contains(&ch) {
             return None;
         }
         let slot: usize = slot.parse().ok()?;
@@ -278,7 +278,7 @@ pub(super) fn parse_inbound_go(msg: &OscMessage) -> Option<Vec<(u16, &'static st
             return None;
         }
         let ch: u16 = root.strip_prefix("ch/")?.parse().ok()?;
-        if !(1..=addrs::XR18_CHANNELS).contains(&ch) {
+        if !(1..=addrs::INPUT_CHANNELS).contains(&ch) {
             return None;
         }
         let (id, value) = if leaf == "hpon" {
@@ -508,13 +508,11 @@ pub(super) fn non_input_solos(msg: &OscMessage) -> Vec<(u16, &'static str, Param
     let addr = msg.addr.trim_start_matches('/');
     let indices: Vec<usize> = if addr == "-stat/solosw" {
         (16..54)
-            .filter(|&i| super::monitor::solo_strip(i, addrs::XAirModel::Xr18).is_some())
+            .filter(|&i| super::monitor::solo_strip(i).is_some())
             .collect()
     } else if let Some(rest) = addr.strip_prefix("-stat/solosw/") {
         match rest.parse::<usize>() {
-            Ok(n @ 17..=54)
-                if super::monitor::solo_strip(n - 1, addrs::XAirModel::Xr18).is_some() =>
-            {
+            Ok(n @ 17..=54) if super::monitor::solo_strip(n - 1).is_some() => {
                 vec![n - 1]
             }
             _ => vec![],
@@ -532,7 +530,7 @@ pub(super) fn non_input_solos(msg: &OscMessage) -> Vec<(u16, &'static str, Param
             };
             let value = super::monitor::solo_value(arg, i).ok()?;
             Some((
-                super::monitor::solo_strip(i, addrs::XAirModel::Xr18)?,
+                super::monitor::solo_strip(i)?,
                 "solo",
                 ParamValue::Bool(value),
             ))
