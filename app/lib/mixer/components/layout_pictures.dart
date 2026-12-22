@@ -383,10 +383,10 @@ class _StripPainter extends CustomPainter {
       old.layout != layout || old.color != color || old.p != p;
 }
 
-/// A page in small: one bar for each channel in the colour of its name, or the
-/// arranged controls where they are.
+/// A page in small: one bar for each channel in the colour of its name, none for
+/// an empty place, or the arranged controls where they are.
 class PagePicture extends StatelessWidget {
-  final List<Color> channels;
+  final List<Color?> channels;
   final MusicianLayout? arranged;
 
   /// Colour of the main strip at the end. Without one it is not drawn.
@@ -401,7 +401,7 @@ class PagePicture extends StatelessWidget {
 }
 
 class _PagePainter extends CustomPainter {
-  final List<Color> channels;
+  final List<Color?> channels;
   final MusicianLayout? arranged;
   final Color? main;
   final ConsolePalette p;

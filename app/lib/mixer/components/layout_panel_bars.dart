@@ -159,6 +159,17 @@ class _BarZonesState extends State<_BarZones> {
     );
   }
 
+  /// Offers the places of the key a hold asked for, once it is on screen.
+  void _arrive(BuildContext anchor, BarItem item, String? note) {
+    final spot = (channel: null, row: null, key: item);
+    if (!edit.isAt(spot)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!anchor.mounted || !edit.arrive(spot)) return;
+      await Scrollable.ensureVisible(anchor, alignment: .5);
+      if (anchor.mounted) await _choose(anchor, item, note);
+    });
+  }
+
   Future<void> _choose(BuildContext anchor, BarItem item, String? note) async {
     final now = _placeOf(item).zone;
     final zone = await showAnchoredMenu<_BarZone>(anchor, [
@@ -209,15 +220,18 @@ class _BarZonesState extends State<_BarZones> {
               : null;
           final reason = widget.unavailable[item];
           final tile = Builder(
-            builder: (anchor) => _Tile(
-              label: item.label,
-              caption: item.caption,
-              note: note ?? reason,
-              dim: reason != null,
-              height: _height,
-              onTap: () => _choose(anchor, item, note ?? reason),
-              child: BarItemIcon(item, color: p.text),
-            ),
+            builder: (anchor) {
+              _arrive(anchor, item, note ?? reason);
+              return _Tile(
+                label: item.label,
+                caption: item.caption,
+                note: note ?? reason,
+                dim: reason != null,
+                height: _height,
+                onTap: () => _choose(anchor, item, note ?? reason),
+                child: BarItemIcon(item, color: p.text),
+              );
+            },
           );
           return AnimatedPositioned(
             key: ValueKey(item),

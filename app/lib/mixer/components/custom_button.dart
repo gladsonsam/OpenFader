@@ -93,7 +93,11 @@ class _ButtonNow {
         final destination = store.mixerFaderDestination;
         return _ButtonNow(
           ch.name,
-          on: can ? controller.muteNoteOf(ch.channel, ch.master).value : null,
+          on: can
+              ? controller.muteNoteOf(ch.channel, ch.master).value
+              : !ch.master && !store.surfaceMuteOffered(at)
+              ? store.channelMuteOf(at).value
+              : null,
           mix: ch.master ? null : controller.sendsOnFadersBusName,
           reason: can
               ? locked
@@ -195,7 +199,10 @@ class _ButtonNow {
       if (ch != null) ...[
         controller.store.controlReadyNote(at),
         action.kind == ButtonKind.mute
-            ? controller.muteNoteOf(ch.channel, ch.master)
+            ? Listenable.merge([
+                controller.muteNoteOf(ch.channel, ch.master),
+                if (at >= 0) controller.store.channelMuteOf(at),
+              ])
             : controller.soloNoteOf(at),
       ],
     ]);

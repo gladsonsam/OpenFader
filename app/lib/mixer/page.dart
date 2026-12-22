@@ -25,6 +25,7 @@ import 'components/meter_bar.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
+import 'components/space_strip.dart';
 import 'components/strip.dart';
 import 'components/toggle.dart' show showMuteLocked;
 import 'components/strip_edit.dart';
@@ -141,6 +142,7 @@ class _MixerPageState extends State<MixerPage> {
 
   @override
   void dispose() {
+    widget.controller.clearTouches();
     _gestures.dispose();
     if (!widget.personalMix) {
       widget.controller.scrollOffset = _scroll.hasClients ? _scroll.offset : 0;
@@ -302,8 +304,7 @@ class _MixerPageState extends State<MixerPage> {
       last = now;
       final page = scrolls ? _pageUnder(now) : null;
       over = page != null
-          ? widget.controller.edit.isOnPage(page, slot) &&
-                    shown != (page: page)
+          ? widget.controller.edit.isOnPage(page, slot) && shown != (page: page)
                 ? _Over.itsPage
                 : _Over.page
           : _global(_panel).contains(now)
@@ -405,11 +406,13 @@ class _MixerPageState extends State<MixerPage> {
           fit: BoxFit.fill,
           child: SizedBox.fromSize(
             size: Size(_grid.width, _global(_strips).height) / _gestures.zoom,
-            child: MixerStrip(
-              channel: channel,
-              controller: widget.controller,
-              onOpen: () {},
-            ),
+            child: channel.spacer
+                ? const SpaceStrip()
+                : MixerStrip(
+                    channel: channel,
+                    controller: widget.controller,
+                    onOpen: () {},
+                  ),
           ),
         );
 
@@ -684,7 +687,14 @@ class _MixerPageState extends State<MixerPage> {
       BarActions(onNavigate: widget.onNavigate, onOpenTools: widget.onHome);
 
   @override
-  Widget build(BuildContext context) => Material(
+  Widget build(BuildContext context) => Listener(
+    onPointerDown: (event) => widget.controller.touch(event.pointer, true),
+    onPointerUp: (event) => widget.controller.touch(event.pointer, false),
+    onPointerCancel: (event) => widget.controller.touch(event.pointer, false),
+    child: _page(context),
+  );
+
+  Widget _page(BuildContext context) => Material(
     key: _body,
     color: ConsolePalette.of(context).background,
     child: SafeArea(
@@ -735,7 +745,7 @@ class _MixerPageState extends State<MixerPage> {
               final editing = !widget.personalMix && controller.edit.active;
               final pageChannels = widget.personalMix
                   ? controller.personalChannels
-                  : controller.channels;
+                  : controller.placed;
               final layout = controller.surface;
               final page = controller.activeLayer;
               final pointing = editing && controller.edit.pointing;
@@ -890,8 +900,26 @@ class _MixerPageState extends State<MixerPage> {
                       builder: (context, ghost, strip) =>
                           ghost?.slot == slot ? const EmptySlot() : strip!,
                     );
-              Widget newStrip(MixerChannel ch, {int? index}) =>
-                  ch.unavailable != null
+              Widget newStrip(MixerChannel ch, {int? index}) => ch.spacer
+                  ? SpaceStrip(
+                      key: ValueKey(ch.key),
+                      overlay: !editing || pointing
+                          ? null
+                          : StripEditOverlay(
+                              controller: controller,
+                              gestures: _gestures,
+                              channel: ch,
+                              rows: const {},
+                              room: 0,
+                              scrolls: false,
+                              index: index,
+                              order: order,
+                              onLift: (at) =>
+                                  _carryChannel(ch, at, fromPanel: false),
+                              onWidth: (_) => null,
+                            ),
+                    )
+                  : ch.unavailable != null
                   ? UnavailableStrip(key: ValueKey(ch.key), channel: ch)
                   : MixerStrip(
                       key: ValueKey(ch.key),
@@ -990,12 +1018,17 @@ class _MixerPageState extends State<MixerPage> {
                       },
                     );
               Widget strip(MixerChannel ch, {int? index}) =>
-                  editing || widget.personalMix
+                  editing || widget.personalMix || ch.spacer
                   ? newStrip(ch, index: index)
                   : _keepStrip(ch, mobile, () => newStrip(ch));
               Widget emptyState() {
                 if (widget.personalMix) {
-                  return const ConsoleStatus(label: 'No sources for this mix');
+                  return controller.monitorOptions.isEmpty
+                      ? const ConsoleStatus(label: 'No sources for this mix')
+                      : const ConsoleStatus(
+                          label: 'No channels chosen',
+                          icon: Icons.visibility_off_outlined,
+                        );
                 }
                 if (editing ||
                     controller.isCustomLayerActive ||

@@ -114,6 +114,7 @@ class _MixesDetail extends StatelessWidget {
           children: [
             _PrefRow(
               label: 'Back up changes automatically',
+              desc: 'Copies on this device',
               trailing: _Toggle(
                 label: 'Back up changes automatically',
                 value: store.prefs.autoBackup,

@@ -82,6 +82,7 @@ mixin _AppStoreStrips on _AppStoreContext {
 
   final Map<int, ValueNotifier<double>> _faderNotes = {};
   final Map<int, ValueNotifier<bool>> _muteNotes = {};
+  final Map<int, ValueNotifier<bool>> _channelMuteNotes = {};
   final Map<int, ValueNotifier<double>> _panNotes = {};
   @override
   final Map<int, _StripPanMotion> _panMotions = {};
@@ -1272,6 +1273,13 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   @override
+  ValueNotifier<bool> channelMuteOf(int ch) =>
+      _channelMuteNotes.putIfAbsent(ch, () {
+        final strip = engine.strips.where((s) => s.ch == ch).firstOrNull;
+        return ValueNotifier(_stripMuteValue(ch, strip?.muted ?? false));
+      });
+
+  @override
   ValueNotifier<double> panNoteOf(int ch) {
     _ensureStripNotes(ch);
     return _panNotes[ch]!;
@@ -1296,6 +1304,11 @@ mixin _AppStoreStrips on _AppStoreContext {
     final f = _faderNotes[ch];
     if (f != null) {
       strip ??= engine.strips.where((s) => s.ch == ch).firstOrNull;
+    }
+    final own = _channelMuteNotes[ch];
+    if (own != null) {
+      strip ??= engine.strips.where((s) => s.ch == ch).firstOrNull;
+      if (strip != null) own.value = _stripMuteValue(ch, strip.muted);
     }
     if (strip != null && f != null) {
       final s = strip;

@@ -50,7 +50,7 @@ import '../screens/channel_names.dart';
 import '../screens/output_processing.dart';
 import '../mixer/components/banks.dart';
 import '../mixer/components/layout_panel.dart'
-    show cancelLayoutEdit, showMixerPages;
+    show MonitorChannelsButton, cancelLayoutEdit, showMixerPages;
 import '../mixer/components/rail.dart';
 import '../mixer/components/strip.dart';
 import '../screens/channel_toolbar.dart';
@@ -1287,6 +1287,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
                         setState(_personalMix.leave);
                       },
                       readout: _monitorReadout(),
+                      tools: [MonitorChannelsButton(_mixer)],
                       child: MixerPage(
                         controller: _mixer,
                         embedded: true,
@@ -1583,10 +1584,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     },
   );
 
-  void _editLayout() {
+  void _editLayout([BarItem? key]) {
     _settingsSection = null;
     _go(AppTab.mixer);
-    _mixer.edit.begin();
+    key == null ? _mixer.edit.begin() : _mixer.edit.beginAtKey(key);
   }
 
   Talkback? get _talkback {
@@ -1623,6 +1624,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           : null,
       onRecorder: () => _go(AppTab.recorder),
       onEditLayout: _editLayout,
+      onEditKey: _needsMixer(AppTab.mixer) ? null : _editLayout,
       activity: _activity(context),
       talkback: _talkback,
       unavailable: {

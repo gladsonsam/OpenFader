@@ -741,8 +741,8 @@ class _ChannelTile extends StatelessWidget {
     caption: channel.name,
     foot: mixerTapeColor(ConsolePalette.of(context), channel),
     onTap: onTap,
-    child: icon != null
-        ? Icon(icon, size: AppDesign.iconSize)
+    child: icon != null || channel.spacer
+        ? Icon(icon ?? Icons.space_bar, size: AppDesign.iconSize)
         : channel.showsArtwork
         ? SizedBox.square(
             dimension: AppDesign.space2xl,
