@@ -333,16 +333,11 @@ class _MidiSheetState extends State<_MidiSheet> {
 
   Widget _learnButton(_Draft row) {
     final active = midi.learning && listening == row;
-    return IconButton(
-      tooltip: active ? 'Cancel MIDI Learn' : 'Learn MIDI CC',
-      icon: Icon(active ? Icons.stop_circle_outlined : Icons.hearing_outlined, size: 20),
-      color: active ? ConsolePalette.of(context).accent : ConsolePalette.of(context).mutedText,
-      onPressed: active
+    return ConsoleIconButton(label: active ? 'Cancel MIDI Learn' : 'Learn MIDI CC', onPressed: active
           ? midi.disarm
           : locked
           ? null
-          : () => _learn(row),
-    );
+          : () => _learn(row), child: IconTheme.merge(data: IconThemeData(color: active ? ConsolePalette.of(context).accent : ConsolePalette.of(context).mutedText), child: Icon(active ? Icons.stop_circle_outlined : Icons.hearing_outlined, size: 20)));
   }
 
   Widget _address(_Draft row, bool feedback) => Padding(
@@ -421,11 +416,7 @@ class _MidiSheetState extends State<_MidiSheet> {
                 ),
               ),
               if (drafts.length > 1)
-                IconButton(
-                  tooltip: 'Remove mapping',
-                  onPressed: locked ? null : () => setState(() => drafts.remove(draft)),
-                  icon: const Icon(Icons.remove_circle_outline, size: 21),
-                ),
+                ConsoleIconButton(label: 'Remove mapping', onPressed: locked ? null : () => setState(() => drafts.remove(draft)), child: const Icon(Icons.remove_circle_outline, size: 21)),
             ],
           ),
           _address(draft, false),
@@ -479,19 +470,11 @@ class _MidiSheetState extends State<_MidiSheet> {
                         if (midi.busy)
                           const SizedBox.square(dimension: 22, child: CircularProgressIndicator())
                         else if (!midi.learning && blocked == null && midi.inputs.isNotEmpty)
-                          IconButton(
-                            onPressed: _refresh,
-                            icon: const Icon(Icons.refresh),
-                            tooltip: 'Refresh ports',
-                          ),
-                        IconButton(
-                          onPressed: () {
+                          ConsoleIconButton(label: 'Refresh ports', onPressed: _refresh, child: const Icon(Icons.refresh)),
+                        ConsoleIconButton(label: 'Close MIDI', onPressed: () {
                             if (opening || midi.learning) midi.disarm();
                             Navigator.pop(context);
-                          },
-                          icon: const Icon(Icons.close),
-                          tooltip: 'Close MIDI',
-                        ),
+                          }, child: const Icon(Icons.close)),
                       ],
                     ),
                     if (blocked == null && midi.inputs.isNotEmpty)
