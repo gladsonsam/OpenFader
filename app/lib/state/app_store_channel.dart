@@ -63,7 +63,7 @@ mixin _AppStoreChannel on _AppStoreContext {
     _outputProcessingTarget = null;
     if (!wasOutput && _channel == ch) return;
     _selectProcessorStrip(ch);
-    notifyListeners();
+    wasOutput ? notifyListeners() : _notifyOpenChannel();
   }
 
   @override
