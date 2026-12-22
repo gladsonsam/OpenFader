@@ -107,6 +107,11 @@ impl ModelFacts {
     /// The stereo aux input exists beside the 16 mic preamps. The other models
     /// use the same source numbers for their USB player.
     pub fn aux_input(&self) -> bool {
+        self.usb_audio()
+    }
+
+    /// USB return sources, USB trim and the USB interface mode exist.
+    pub fn usb_audio(&self) -> bool {
         self.usb == UsbPort::Interface
     }
 }

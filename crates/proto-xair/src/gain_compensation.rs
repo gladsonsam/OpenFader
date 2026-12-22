@@ -43,14 +43,18 @@ impl XAirDriver {
     /// Use precisely the values reported by the active source parameter.
     /// A configured return number alone does not select the return bank.
     pub fn gain_compensation_sources(&self) -> Vec<String> {
+        if !self.usb_audio() {
+            return Vec::new();
+        }
         (input::RTNSRC_MIN..=input::RTNSRC_MAX)
-            .map(|index| input::source_label(1, index))
+            .map(|index| input::source_label(self.model_facts(), 1, index))
             .collect()
     }
 
     pub fn gain_compensation_mics(&self) -> Vec<String> {
-        (0..addrs::INPUT_CHANNELS)
-            .map(|index| input::source_label(0, i32::from(index)))
+        let model = self.model_facts();
+        (0..model.map_or(0, |m| m.mic_preamps))
+            .map(|index| input::source_label(model, 0, i32::from(index)))
             .collect()
     }
 
@@ -257,7 +261,9 @@ impl Review {
             };
             // The path sweep can be long. Verify the interface again next
             // to dispatch without relying on the background settings cache.
-            prefs::require_full_usb(&session).await?;
+            if driver.usb_audio() {
+                prefs::require_full_usb(&session).await?;
+            }
             if let Some(scope) = &owner {
                 analog::confirm(&session, &expected, strip, scope.head()).await?;
             }

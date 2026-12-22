@@ -376,7 +376,8 @@ class _InputTab extends StatelessWidget {
         (store.preampPhantomAvailable == false
             ? preampScope?.linked == true
                 ? '48V read-only on linked inputs'
-                : '48V unavailable for this source'
+                : store.preampPhantomReason ??
+                    '48V unavailable for this source'
             : null);
     final trimLabel = store.paramMetadata('trim')?['label'];
     final pair = preampScope?.gainPair;
@@ -1226,7 +1227,7 @@ class _InputPreampControl extends StatelessWidget {
         (!store.capabilitiesReady
             ? 'Loading…'
             : leaf == 'gain' && store.preampGainAvailable == false
-            ? 'Unavailable for this source'
+            ? store.preampGainReason ?? 'Unavailable for this source'
             : metadata == null
             ? 'Not supported'
             : value == null || !value.isFinite || !store.supports(leaf)

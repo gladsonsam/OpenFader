@@ -93,7 +93,10 @@ pub(super) async fn capture(
     let root = strip_root(strip.0)?.1;
     let mut sample = Sample::default();
     // Keep the mode in the ordered observer as well as each fresh capture.
-    sample.row(prefs::require_full_usb(session).await?, "b")?;
+    // A model without a USB interface has no mode to keep.
+    if model.is_some_and(|m| m.usb_audio()) {
+        sample.row(prefs::require_full_usb(session).await?, "b")?;
+    }
     let bank = session
         .query_timeout(addrs::SOLO_SW, Duration::from_millis(350))
         .await?;
@@ -164,7 +167,7 @@ pub(super) async fn capture(
 
 impl Path {
     pub(super) fn from_sample(
-        model: Option<&'static models::ModelFacts>,
+        model: Option<&models::ModelFacts>,
         strip: StripId,
         sample: &Sample,
         all_monitors: bool,
@@ -225,13 +228,13 @@ impl Path {
             (
                 level,
                 db,
-                input::source_label(0, i32::from(head - 1)),
+                input::source_label(model, 0, i32::from(head - 1)),
                 "gain",
             )
         } else {
             let level = format!("{root}/preamp/rtntrim");
             let db = input::return_trim_db(wire(sample, &level)?)?;
-            (level, db, input::source_label(1, usb), "trim")
+            (level, db, input::source_label(model, 1, usb), "trim")
         };
         let mut monitors = Vec::new();
         let mut sends = Vec::new();

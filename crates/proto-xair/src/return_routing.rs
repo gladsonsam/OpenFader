@@ -139,6 +139,7 @@ impl XAirDriver {
         (leaf, arg): (&str, OscType),
         check: &(dyn Fn(&[StripId]) -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
+        anyhow::ensure!(self.usb_audio(), "This mixer has no USB audio");
         let root = self.return_route_root(strip)?;
         let _lane = self.preamp_write.lock().await;
         let authorize = || {
