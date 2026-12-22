@@ -27,7 +27,15 @@ enum ButtonKind {
 class ButtonAction {
   final ButtonKind kind;
   final String target, name;
-  const ButtonAction(this.kind, this.target, this.name);
+
+  /// What it switches to. Null switches to the other side each time, which only
+  /// a button with one step can do.
+  final bool? to;
+  const ButtonAction(this.kind, this.target, this.name, {this.to});
+
+  /// The same as one of several steps.
+  ButtonAction get asStep => kind.switches && to == null ? withTo(true) : this;
+  ButtonAction withTo(bool? to) => ButtonAction(kind, target, name, to: to);
 
   static ButtonAction? _decode(Object? data) {
     if (data is! Map) return null;
@@ -36,43 +44,74 @@ class ButtonAction {
         .firstOrNull;
     final target = data['on'], name = data['name'];
     if (kind == null || target is! String || target.isEmpty) return null;
-    return ButtonAction(kind, target, name is String ? name : target);
+    final to = data['to'];
+    return ButtonAction(
+      kind,
+      target,
+      name is String ? name : target,
+      to: kind.switches && to is bool ? to : null,
+    );
   }
 
-  Map<String, Object> toJson() => {'do': kind.name, 'on': target, 'name': name};
+  Map<String, Object> toJson() => {
+    'do': kind.name,
+    'on': target,
+    'name': name,
+    'to': ?to,
+  };
 
   @override
   bool operator ==(Object other) =>
       other is ButtonAction &&
       kind == other.kind &&
       target == other.target &&
-      name == other.name;
+      name == other.name &&
+      to == other.to;
 
   @override
-  int get hashCode => Object.hash(kind, target, name);
+  int get hashCode => Object.hash(kind, target, name, to);
 }
 
 class CustomButton {
   final String id;
 
-  /// Never empty. Only the first one is used for now.
+  /// Never empty. Several are done one after the other.
   final List<ButtonAction> actions;
+
+  /// Null shows what it does.
+  final String? name;
 
   /// Acts while it is held and goes back when it is let go.
   final bool hold;
-  const CustomButton(this.id, this.actions, {this.hold = false});
+  const CustomButton(this.id, this.actions, {this.hold = false, this.name});
+
+  static const mostSteps = 12;
+  bool get many => actions.length > 1;
 
   ButtonAction get action => actions.first;
 
   static String newId() => 'button_${DateTime.now().microsecondsSinceEpoch}';
 
-  CustomButton copyWith({List<ButtonAction>? actions, bool? hold}) =>
-      CustomButton(id, actions ?? this.actions, hold: hold ?? this.hold);
+  /// What it is called, or the names of what it acts on.
+  String get title =>
+      name ?? {for (final action in actions) action.name}.join(', ');
+
+  CustomButton copyWith({
+    List<ButtonAction>? actions,
+    bool? hold,
+    String? name,
+  }) => CustomButton(
+    id,
+    actions ?? this.actions,
+    hold: hold ?? this.hold,
+    name: name ?? this.name,
+  );
 
   Map<String, Object> toJson() => {
     'id': id,
     'actions': [for (final action in actions) action.toJson()],
     if (hold) 'hold': true,
+    'name': ?name,
   };
 
   /// Skips what cannot be read, so one button never loses the rest.
@@ -84,7 +123,21 @@ class CustomButton {
           if (entry case {'id': final String id, 'actions': final List list})
             if ([for (final action in list) ?ButtonAction._decode(action)]
                 case final actions when actions.isNotEmpty && seen.add(id))
-              CustomButton(id, actions, hold: entry['hold'] == true),
+              CustomButton(
+                id,
+                // Several steps never switch to and fro.
+                actions.length == 1
+                    ? [actions.single.withTo(null)]
+                    : [
+                        for (final action in actions.take(mostSteps))
+                          action.asStep,
+                      ],
+                hold: entry['hold'] == true && actions.length == 1,
+                name: switch (entry['name']) {
+                  final String name when name.trim().isNotEmpty => name,
+                  _ => null,
+                },
+              ),
     ]);
   }
 
@@ -93,7 +146,12 @@ class CustomButton {
     actions: [
       for (final action in actions)
         action.kind == ButtonKind.page && moved.containsKey(action.target)
-            ? ButtonAction(action.kind, moved[action.target]!, action.name)
+            ? ButtonAction(
+                action.kind,
+                moved[action.target]!,
+                action.name,
+                to: action.to,
+              )
             : action,
     ],
   );
@@ -103,10 +161,11 @@ class CustomButton {
       other is CustomButton &&
       id == other.id &&
       hold == other.hold &&
+      name == other.name &&
       listEquals(actions, other.actions);
 
   @override
-  int get hashCode => Object.hash(id, hold, Object.hashAll(actions));
+  int get hashCode => Object.hash(id, hold, name, Object.hashAll(actions));
 }
 
 /// The buttons of a page: under the key of a strip, or under [pageButtons].

@@ -836,16 +836,17 @@ class LayoutEdit {
 
   // --- buttons ----------------------------------------------------------------
 
-  ({ButtonPlace? place, CustomButton? replaces})? _pointing;
+  ({ButtonPlace? place, CustomButton? replaces, bool adds})? _pointing;
 
   /// The next tap on the mixer says what a button does or, without a place,
   /// which strip it goes on.
   bool get pointing => _pointing != null;
   bool get pointsAtStrip => pointing && _pointing!.place == null;
 
-  void point(ButtonPlace? place, {CustomButton? replaces}) {
+  /// With [adds] the action comes after the ones [replaces] has.
+  void point(ButtonPlace? place, {CustomButton? replaces, bool adds = false}) {
     if (!_active || holding) return;
-    _pointing = (place: place, replaces: replaces);
+    _pointing = (place: place, replaces: replaces, adds: adds);
     _mixer._editChanged();
   }
 
@@ -856,10 +857,12 @@ class LayoutEdit {
 
   /// The button that is being placed does [action].
   void choose(ButtonAction action) {
-    final (:place, :replaces) = _pointing ?? (place: null, replaces: null);
+    final (:place, :replaces, :adds) =
+        _pointing ?? (place: null, replaces: null, adds: false);
     if (place == null) return;
     _pointing = null;
     final buttons = buttonsAt(place);
+    if (adds && replaces != null) return addStep(place, replaces.id, action);
     // A strip has room for one.
     final old = place.strip == pageButtons ? replaces : buttons.firstOrNull;
     final next = CustomButton(old?.id ?? CustomButton.newId(), [
@@ -872,15 +875,33 @@ class LayoutEdit {
     ]);
   }
 
+  void addStep(ButtonPlace place, String id, ButtonAction action) =>
+      changeButton(place, id, (button) {
+        if (button.actions.length >= CustomButton.mostSteps) return button;
+        return button.copyWith(
+          hold: false,
+          actions: [
+            for (final step in button.actions) step.asStep,
+            action.asStep,
+          ],
+        );
+      });
+
+  void changeButton(
+    ButtonPlace place,
+    String id,
+    CustomButton Function(CustomButton button) change,
+  ) => _putButtons(place, [
+    for (final other in buttonsAt(place))
+      other.id == id ? change(other) : other,
+  ]);
+
   List<CustomButton> buttonsAt(ButtonPlace place) => place.sidebar
       ? _mixer.surface.buttons
       : page.buttons[place.strip] ?? const [];
 
   void holdButton(ButtonPlace place, CustomButton button, bool hold) =>
-      _putButtons(place, [
-        for (final other in buttonsAt(place))
-          other.id == button.id ? other.copyWith(hold: hold) : other,
-      ]);
+      changeButton(place, button.id, (other) => other.copyWith(hold: hold));
 
   void removeButton(ButtonPlace place, CustomButton button) =>
       _putButtons(place, [
