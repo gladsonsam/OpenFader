@@ -492,6 +492,7 @@ impl Engine {
         let start = Instant::now();
         let deadline = start + LOAD_LIMIT;
         let inflight = self.load_inflight(&driver);
+        let hardware = self.drv(&driver).is_hardware();
         let mut list = self.static_poll_list(&driver);
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
         let mut waiting = self.load_reads(&driver, &list);
@@ -506,6 +507,8 @@ impl Engine {
         let mut masters_asked = false;
         let mut answered = start;
         let mut reads = 0usize;
+        // What the waiting reads were sorted for, and how many were left.
+        let mut ordered: Option<(Vec<u16>, usize)> = None;
         loop {
             if self.connection_gen.load(Ordering::Acquire) != generation {
                 return;
@@ -514,7 +517,7 @@ impl Engine {
             if now >= deadline || (now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET) {
                 break;
             }
-            if let Some(event) = progress.event(generation, None) {
+            if let Some(event) = progress.event(generation, None).filter(|_| hardware) {
                 self.publish_initial(generation, event, start);
             }
             if levels == 0 && !masters_asked {
@@ -538,13 +541,16 @@ impl Engine {
             // A write in progress goes first. Reads already sent still finish.
             let yields = Self::poller_yields(self.writes_in_flight.load(Ordering::Relaxed));
             if !yields && running.len() < inflight && !waiting.is_empty() {
-                let visible = self.visible.read().unwrap().clone();
+                // The next read is at the end. Sort again only for another
+                // page or a read that came back.
+                let shown = self.visible.read().unwrap().clone();
+                if ordered.as_ref() != Some(&(shown.clone(), waiting.len())) {
+                    waiting.sort_by_cached_key(|read| std::cmp::Reverse(read.rank(&shown)));
+                }
                 while running.len() < inflight {
-                    let Some(next) = (0..waiting.len()).min_by_key(|&i| waiting[i].rank(&visible))
-                    else {
+                    let Some(mut read) = waiting.pop() else {
                         break;
                     };
-                    let mut read = waiting.swap_remove(next);
                     // The mixer may have sent some of these by itself.
                     read.leaves.retain(|&(ch, id)| {
                         let settled = self.fill_settled(&driver, ch, id);
@@ -560,6 +566,7 @@ impl Engine {
                     reads += 1;
                     running.push(self.load_read(&driver, read).boxed());
                 }
+                ordered = Some((shown, waiting.len()));
             }
             if running.is_empty() {
                 if waiting.is_empty() && masters_asked {
@@ -681,7 +688,7 @@ impl Engine {
         drop(queue);
         drop(dropped);
         drop(cache);
-        if let Some(event) = progress.event(generation, Some(missing)) {
+        if let Some(event) = progress.event(generation, Some(missing)).filter(|_| hardware) {
             self.broadcast(event);
         }
         drop(sync);
