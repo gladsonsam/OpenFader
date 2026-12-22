@@ -11,6 +11,7 @@ import 'fader.dart';
 import 'layer_action_review.dart';
 import 'musician_grid.dart';
 import 'musician_target_fader.dart';
+import 'toggle.dart';
 
 /// Render saved positions even when the mix has changed. A different strip
 /// must never fill an unavailable slot.
@@ -127,6 +128,8 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
           required Color surface,
           bool selected = false,
           String? semantics,
+          VoidCallback? onTap,
+          VoidCallback? onHold,
         }) => Semantics(
           button: true,
           selected: selected,
@@ -141,11 +144,13 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
             ),
             color: surface,
             child: InkWell(
+              onLongPress: onHold,
               onTap: handle == null
                   ? null
-                  : steps > 0
-                  ? () => _review(index, handle, focus)
-                  : () => run(handle.press),
+                  : onTap ??
+                        (steps > 0
+                            ? () => _review(index, handle, focus)
+                            : () => run(handle.press)),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4),
                 child: ExcludeSemantics(
@@ -181,14 +186,21 @@ class _MusicianSurfaceState extends State<MusicianSurfaceView> {
           }
           final ch = channel!.channel!;
           if (tile.control == MusicianControl.mute) {
+            final locked = controller.muteLocked(channel);
             return ValueListenableBuilder<bool>(
               valueListenable: controller.muteNoteOf(ch, false),
               builder: (_, muted, _) => card(
-                icon: muted ? Icons.volume_off_outlined : Icons.volume_up_outlined,
+                icon: locked
+                    ? Icons.lock
+                    : muted
+                    ? Icons.volume_off_outlined
+                    : Icons.volume_up_outlined,
+                onTap: locked ? () => showMuteLocked(context) : null,
+                onHold: () => switchMuteLock(context, controller, channel),
                 ink: muted ? p.onDanger : p.text,
                 surface: muted ? p.mute : p.chip,
                 selected: muted,
-                semantics: '$name, ${muted ? 'unmute' : 'mute'} channel in all mixes',
+                semantics: '$name, ${muted ? 'unmute' : 'mute'} channel in all mixes${locked ? ', locked' : ''}',
               ),
             );
           }

@@ -214,6 +214,23 @@ class PrefsService extends ChangeNotifier {
   bool exclusiveSolo(String scope) =>
       _scopes?.read(MixerScopes.exclusiveSoloKey, scope) == true;
 
+  // --- locked mutes (per mixer) ----------------------------------------------
+  (String, Set<String>)? _muteLocks;
+
+  /// Strips whose mute does not answer to a tap.
+  Set<String> muteLocks(String scope) {
+    final saved = _scopes?.read(MixerScopes.muteLocksKey, scope);
+    if (saved is! String) return const {};
+    final cached = _muteLocks;
+    if (cached != null && cached.$1 == saved) return cached.$2;
+    final keys = {...saved.split('\n')}..remove('');
+    _muteLocks = (saved, keys);
+    return keys;
+  }
+
+  Future<void> setMuteLocks(String scope, Set<String> keys) =>
+      _set('${MixerScopes.muteLocksKey}.$scope', keys.join('\n'));
+
   // --- mixer layout ----------------------------------------------------------
   MixerSetup? _setup;
   (String?, int)? _setupSource;

@@ -38,6 +38,7 @@ enum MixerDestination {
   scenes,
   fx,
   routing,
+  names,
   connect,
   settings,
   debug,
@@ -594,6 +595,31 @@ class MixerController extends ChangeNotifier {
       'dca' => 'DCA $index',
       _ => '${range == null ? label : label.substring(0, range.start)} $index',
     };
+  }
+
+  /// All strips with a name, by kind, in the order of the mixer.
+  List<NamedStrips> get namedStrips {
+    final groups = <String, List<NamedStrip>>{};
+    for (final strip in store.assignmentStrips) {
+      if (!store.accessTargetAllowed(strip.key)) continue;
+      final family = store.engine.topology.where((row) {
+        final first = (row['first'] as num).toInt();
+        return strip.ch >= first &&
+            strip.ch < first + (row['count'] as num).toInt();
+      }).firstOrNull;
+      final title = family == null || family['kind'] == 'in'
+          ? 'Channels'
+          : '${family['label'] ?? 'Strips'}';
+      (groups[title] ??= []).add((
+        channel: strip.ch,
+        number: _singleNumber(strip),
+        name: _channel(strip).name,
+      ));
+    }
+    return [
+      for (final MapEntry(:key, :value) in groups.entries)
+        (title: key, strips: value),
+    ];
   }
 
   MixerChannel _channel(
@@ -1285,7 +1311,41 @@ class MixerController extends ChangeNotifier {
     setPosition(ch, MixerFaderScale.positionForDb(0), scope: scope);
   }
 
+  static const muteLockedReason = 'Mute locked. Hold it to unlock.';
+
+  /// Both sides of a linked pair, as they mute together.
+  Set<String> _muteLockKeys(MixerChannel ch) {
+    final key = ch.master ? store.masterProcessingTarget : ch.key;
+    final strips = store.engine.strips;
+    final at = strips.where((s) => s.key == key).firstOrNull?.ch;
+    final pair = store.engine.stereoPairs
+        .where((pair) => pair.contains(at))
+        .firstOrNull;
+    return {
+      key,
+      if (pair != null && store.engine.params[at]?['link'] == true)
+        for (final strip in strips)
+          if (pair.contains(strip.ch)) strip.key,
+    };
+  }
+
+  bool muteLocked(MixerChannel ch) {
+    final locks = PrefsService.instance.muteLocks(mixerScope);
+    return locks.isNotEmpty && _muteLockKeys(ch).any(locks.contains);
+  }
+
+  Future<void> setMuteLocked(MixerChannel ch, bool locked) {
+    final keys = _muteLockKeys(ch);
+    final locks = PrefsService.instance.muteLocks(mixerScope);
+    return PrefsService.instance.setMuteLocks(
+      mixerScope,
+      locked ? locks.union(keys) : locks.difference(keys),
+    );
+  }
+
+  /// Does nothing while the mute is locked. Mute groups and scenes still work.
   void toggleMute(MixerChannel ch, {bool Function()? guard}) {
+    if (muteLocked(ch)) return;
     if (ch.master) {
       store.setMasterMuted(!store.masterMutedNote.value);
     } else {

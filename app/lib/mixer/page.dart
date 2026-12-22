@@ -24,6 +24,7 @@ import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
 import 'components/strip.dart';
+import 'components/toggle.dart' show showMuteLocked;
 import 'components/strip_edit.dart';
 import 'components/toolbar.dart';
 
@@ -595,7 +596,9 @@ class _MixerPageState extends State<MixerPage> {
       }
     } else if (event is KeyDownEvent) {
       if (key == LogicalKeyboardKey.keyM) {
-        controller.toggleMute(ch);
+        controller.muteLocked(ch)
+            ? showMuteLocked(context)
+            : controller.toggleMute(ch);
       } else {
         mixerSoloAction(context, controller, ch);
       }
