@@ -140,9 +140,7 @@ mixin _SlotActions {
                     onChanged: (value) => setState(() => draft = value)),
               ]),
             actions: [
-                TextButton(
-                    onPressed: () => Navigator.pop(dialog),
-                    child: const Text('Cancel')),
+                ConsoleButton(label: 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(dialog)),
                 ConsoleButton(
                     label: confirm,
                     variant: optional ? ConsoleButtonVariant.destructive : ConsoleButtonVariant.primary,
@@ -192,16 +190,10 @@ mixin _SlotActions {
               ),
             ),
             actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: Text(readOnly ? 'Done' : 'Cancel'),
-              ),
+              ConsoleButton(label: readOnly ? 'Done' : 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
               if (!readOnly)
-                TextButton(
-                  onPressed: draft.join() == slot['scope']
-                      ? null : () => Navigator.pop(context, draft.join()),
-                  child: const Text('Save scope'),
-                ),
+                ConsoleButton(label: 'Save scope', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: draft.join() == slot['scope']
+                      ? null : () => Navigator.pop(context, draft.join())),
             ],
             scrollable: false,
           );
@@ -564,9 +556,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                       ],
                     ]),
           actions: [
-                  TextButton(
-                      onPressed: () => Navigator.pop(dialog),
-                      child: const Text('Done')),
+                  ConsoleButton(label: 'Done', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(dialog)),
                 ],
         ));
   }
