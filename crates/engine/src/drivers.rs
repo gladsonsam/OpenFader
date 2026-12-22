@@ -3039,12 +3039,22 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         // Keep both dormant banks and the active selector independently
         // addressable. Input rows are enabled only with guarded dispatch.
         use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
+        // The group keys are stored in scenes. Only the labels follow the model.
+        use openfader_proto_xair::input::source_label;
+        let model = self.model_facts();
+        let names = |sources: std::ops::Range<i32>| -> Vec<String> {
+            sources.map(|n| source_label(model, 0, n)).collect()
+        };
+        let sockets = model.map_or(16, |m| usize::from(m.inputs));
+        let mic = if model.is_some_and(|m| m.mic_preamps < m.inputs) { "Input" } else { "Mic" };
+        let aux = if model.is_some_and(|m| !m.aux_input()) { "USB player" } else { "Aux" };
+        let mut selectors = vec![("analog", "Analog", true, vec![("Mic", mic, sockets), ("Aux", aux, 2)])];
+        if !self.known_model() || self.usb_audio() {
+            selectors.push(("usb", "USB return", false, vec![("USB", "USB", 18)]));
+            selectors.push(("bank", "Input mode", false, vec![("Bank", "Input mode", 2)]));
+        }
         let mut input = Vec::new();
-        for (target, label, clearable, groups) in [
-            ("analog", "Analog", true, vec![("Mic", "Mic", 16), ("Aux", "Aux", 2)]),
-            ("usb", "USB return", false, vec![("USB", "USB", 18)]),
-            ("bank", "Input mode", false, vec![("Bank", "Input mode", 2)]),
-        ] {
+        for (target, label, clearable, groups) in selectors {
             let plane = format!("input/{target}");
             let destinations = (0..16_u16).map(|strip| {
                 let key = format!("ch/{:02}", strip + 1);
@@ -3052,7 +3062,8 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     source_groups: groups.iter().map(|(key, label, count)| RoutingGroupCaps { key: (*key).into(), label: (*label).into(), count: *count,
                         options: match *key {
                             "Bank" => vec!["Analog".into(), "USB".into()],
-                            "Aux" => vec!["Aux L".into(), "Aux R".into()],
+                            "Mic" if model.is_some() => names(0..*count as i32),
+                            "Aux" => names(16..18),
                             _ => Vec::new(),
                         },
                         mode: target == "bank",
@@ -3404,7 +3415,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             field: "trim",
             source_field: "source",
             sources: self.gain_compensation_sources(),
-            source_control: Some(self.gain_compensation_control()),
+            source_control: self.gain_compensation_control(),
             all_monitors: true,
         })
     }
@@ -3413,7 +3424,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             field: "gain",
             source_field: "source",
             sources: self.gain_compensation_mics(),
-            source_control: Some(self.gain_compensation_control()),
+            source_control: self.gain_compensation_control(),
             all_monitors: true,
         }]
     }
@@ -3493,7 +3504,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.input_stage_guard(param)
     }
     fn route_guarded_params(&self) -> &'static [&'static str] {
-        if self.supports_return_routing() {
+        if self.usb_audio() {
             &[openfader_proto_xair::input::RETURN_TRIM_ID]
         } else {
             &[]
@@ -3582,6 +3593,11 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         // The bool loses the distinction between groups X and Y; snapshots
         // capture and restore the group enum instead. The source label is
         // derived from multiple desk fields and is not a routing write.
+        // Older scenes hold USB trims for mixers without USB audio.
+        if self.known_model() && !self.usb_audio()
+            && matches!(param, "trim" | openfader_proto_xair::input::RETURN_TRIM_ID) {
+            return true;
+        }
         matches!(param, "automix_on" | "source" | "xair:automix_gain" | "xair:preamp_state" | "xair:input_stage" | "usbreturn")
     }
     fn send_mode_control(&self, slot: u16) -> Option<(&'static str, i32, Option<&'static str>)> {
