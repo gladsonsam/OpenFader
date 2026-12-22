@@ -50,7 +50,6 @@ class ChoiceOverlay extends StatelessWidget {
                 Container(
                   margin: const EdgeInsets.only(right: 1),
                   decoration: BoxDecoration(
-                    color: on ? p.selectionFill : null,
                     border: on ? Border.all(color: p.accent, width: 3) : null,
                   ),
                 ),
@@ -260,6 +259,14 @@ class ChoiceBar extends StatelessWidget {
         value: choice.chooseNone,
         child: const Text('None'),
       ),
+      // The chosen ones stay chosen on another page.
+      const PopupMenuDivider(),
+      for (final (:key, :page) in controller.shownPages)
+        CheckedPopupMenuItem(
+          checked: key == controller.selectionKey,
+          value: () => unawaited(controller.openPage(key)),
+          child: Text(page.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
     ]);
     action?.call();
   }
@@ -364,6 +371,7 @@ class _GroupPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
     final choice = controller.choice;
     return ListenableBuilder(
       listenable: Listenable.merge([controller, choice]),
@@ -382,9 +390,12 @@ class _GroupPicker extends StatelessWidget {
                   toggle: true,
                   on: group.inIt == count,
                   expand: true,
-                  trailing: ConsoleText(
+                  trailing: Text(
                     '${group.inIt}/$count',
-                    role: ConsoleTextRole.caption,
+                    style: AppDesign.type(
+                      AppDesign.caption,
+                      color: group.inIt == count ? p.onAccent : p.mutedText,
+                    ),
                   ),
                   onPressed: choice.progress != null
                       ? null

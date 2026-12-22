@@ -233,7 +233,12 @@ class ChannelChoice extends ChangeNotifier {
       for (final target in targets)
         {
           for (final group in _store.assignmentsForChannel(target))
-            if (_group.hasMatch(group.id)) group.id: group.label,
+            if (_group.hasMatch(group.id))
+              group.id:
+                  group.id.startsWith('mute_group:') &&
+                      int.tryParse(group.label) != null
+                  ? 'Mute group ${group.label}'
+                  : group.label,
         },
     ];
     return [
