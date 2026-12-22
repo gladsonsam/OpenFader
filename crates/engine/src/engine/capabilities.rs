@@ -1,6 +1,7 @@
 //! Capabilities operations.
 
 use super::*;
+use openfader_core::FaderRounding;
 
 impl Engine {
     /// catalogue filtered by the driver's capabilities, `unsupported` the
@@ -122,13 +123,16 @@ impl Engine {
                     frame.presentations.insert(0, json!({ "detents": runs }));
                 }
                 if def.id == "fader" {
-                    if let Some((intervals, scale)) = self.drv(&driver).fader_quantization() {
-                        let steps = f32::from(intervals);
-                        if intervals > 0 && (steps..steps + 1.).contains(&scale) {
-                            frame.presentations.insert(0, json!({
-                                "fader_quantization": { "intervals": intervals, "truncate_scale": scale }
-                            }));
-                        }
+                    if let Some(grid) = self.drv(&driver).fader_grid().filter(|g| g.valid()) {
+                        let rule = match grid.rounding {
+                            FaderRounding::Truncate(scale) => json!({
+                                "intervals": grid.intervals, "truncate_scale": scale
+                            }),
+                            FaderRounding::Nearest => json!({
+                                "intervals": grid.intervals, "nearest": true
+                            }),
+                        };
+                        frame.presentations.insert(0, json!({ "fader_quantization": rule }));
                     }
                 }
                 if let Some((intervals, logarithmic)) = self.drv(&driver).param_grid(def.id) {
