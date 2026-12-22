@@ -420,7 +420,8 @@ Future<bool> showMixerPages(
 class _BarsTab extends StatelessWidget {
   final MixerController controller;
   final LayoutGestures gestures;
-  const _BarsTab(this.controller, this.gestures);
+  final Map<BarItem, String> unavailable;
+  const _BarsTab(this.controller, this.gestures, this.unavailable);
 
   Future<void> _pin(BuildContext anchor) async {
     final pins = controller.surface.pins;
@@ -492,7 +493,7 @@ class _BarsTab extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const SizedBox(height: AppDesign.spaceXs),
-        _BarZones(controller, gestures),
+        _BarZones(controller, gestures, unavailable),
         const SizedBox(height: AppDesign.spaceMd),
         _SurfacePicture(controller, gestures),
         const _Heading('Sidebar parts'),

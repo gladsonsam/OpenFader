@@ -714,7 +714,8 @@ class _MixerPageState extends State<MixerPage> {
                         LayoutPanelMetrics.tabsHeight / bodyHeight -
                         LayoutPanelMetrics.coverage;
               final sideWidth = sidePanel
-                  ? LayoutPanelMetrics.width
+                  ? LayoutPanelMetrics.width +
+                        (widget.sideToolbar == null ? 0 : railWidth)
                   : railWidth;
               // Reserve a scrollable channel and the master before pinning.
               // Extra pins stay in the list when this window is narrow.
@@ -915,7 +916,10 @@ class _MixerPageState extends State<MixerPage> {
                         controller: controller,
                         gestures: _gestures,
                         onCarry: carry,
+                        unavailable: _bar.unavailable,
                         toolbar: widget.sideToolbar,
+                        toolbarWidth: railWidth,
+                        toolbarLeft: layout.railLeft,
                       )
                     : MixerRail(
                         controller: controller,
@@ -1025,6 +1029,7 @@ class _MixerPageState extends State<MixerPage> {
                             controller: controller,
                             gestures: _gestures,
                             onCarry: carry,
+                            unavailable: _bar.unavailable,
                             overlay: true,
                             height: bodyHeight * LayoutPanelMetrics.coverage,
                           ),

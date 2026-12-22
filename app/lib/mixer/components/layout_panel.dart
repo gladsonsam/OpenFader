@@ -144,9 +144,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
     final layout = ConsoleKey(
       label: 'Layout',
       semanticLabel: open ? 'Close the layout panel' : 'Open the layout panel',
-      icon: widget.side && open
-          ? null
-          : open
+      icon: open && !widget.side
           ? Icons.expand_more
           : Icons.dashboard_customize_outlined,
       toggle: true,
@@ -154,7 +152,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
       expand: true,
       onPressed: () => edit.open(open ? null : edit.lastTab),
     );
-    if (widget.side && !open) {
+    if (widget.side) {
       Widget pair(Widget a, Widget b) => Row(
         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
         children: [a, b],
@@ -187,7 +185,7 @@ class _LayoutEditBarState extends State<LayoutEditBar> {
           spacing: AppDesign.spaceXs,
           children: [
             cancel,
-            if (widget.compact || widget.side)
+            if (widget.compact)
               Expanded(child: layout)
             else
               for (final tab in EditTab.values)
@@ -223,11 +221,15 @@ class LayoutPanel extends StatelessWidget {
   final bool overlay;
   final double? height;
 
-  /// The edit bar, where the panel holds it.
+  /// The edit bar, where the panel holds it, in a column as wide as the
+  /// sidebar it was in and on the same edge.
   final Widget? toolbar;
+  final double toolbarWidth;
+  final bool toolbarLeft;
 
-  /// Without the tabs in the edit bar, the panel has them.
-  bool get _tabs => overlay || toolbar != null;
+  /// Why a key of the bars does nothing here.
+  final Map<BarItem, String> unavailable;
+
   const LayoutPanel({
     super.key,
     required this.controller,
@@ -236,6 +238,9 @@ class LayoutPanel extends StatelessWidget {
     this.overlay = false,
     this.height,
     this.toolbar,
+    this.toolbarWidth = 0,
+    this.toolbarLeft = false,
+    this.unavailable = const {},
   });
 
   @override
@@ -243,24 +248,14 @@ class LayoutPanel extends StatelessWidget {
     final palette = ConsolePalette.of(context);
     final edit = controller.edit;
     final tab = edit.tab ?? edit.lastTab;
-    final tabs = Container(
-      height: LayoutPanelMetrics.tabsHeight,
-      padding: const EdgeInsets.all(AppDesign.spaceXs),
-      child: Row(
-        spacing: AppDesign.spaceXs,
-        children: [
-          for (final option in EditTab.values)
-            Expanded(
-              child: _Tile(
-                label: option.label,
-                height: AppDesign.controlHeight,
-                caption: option.label,
-                selected: option == tab,
-                onTap: () => edit.open(option),
-                child: Icon(_tabIcon(option), size: AppDesign.iconSize),
-              ),
-            ),
-        ],
+    Widget choice(EditTab option) => Expanded(
+      child: _Tile(
+        label: option.label,
+        height: AppDesign.controlHeight,
+        caption: option.label,
+        selected: option == tab,
+        onTap: () => edit.open(option),
+        child: Icon(_tabIcon(option), size: AppDesign.iconSize),
       ),
     );
     final body = InlineFeedbackScope(
@@ -278,17 +273,71 @@ class LayoutPanel extends StatelessWidget {
           EditTab.strips => _StripsTab(controller),
           EditTab.channels => _ChannelsTab(controller, gestures, onCarry),
           EditTab.pages => _PagesTab(controller, gestures),
-          EditTab.bars => _BarsTab(controller, gestures),
+          EditTab.bars => _BarsTab(controller, gestures, unavailable),
         },
       ),
     );
+    if (toolbar case final toolbar?) {
+      final column = SizedBox(
+        width: toolbarWidth,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            toolbar,
+            Expanded(
+              child: SingleChildScrollView(
+                primary: false,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppDesign.spaceXs,
+                ),
+                child: Column(
+                  spacing: AppDesign.spaceXs,
+                  children: [
+                    for (final option in EditTab.values)
+                      ConsoleKey(
+                        label: option.label,
+                        icon: _tabIcon(option),
+                        toggle: true,
+                        on: option == tab,
+                        expand: true,
+                        horizontalPadding: AppDesign.spaceXs,
+                        onPressed: () => edit.open(option),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+      return Material(
+        color: palette.processingPanel,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (toolbarLeft) column,
+            Expanded(child: body),
+            if (!toolbarLeft) column,
+          ],
+        ),
+      );
+    }
     return Material(
       color: palette.processingPanel,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          ?toolbar,
-          if (_tabs) tabs,
+          if (overlay)
+            Container(
+              height: LayoutPanelMetrics.tabsHeight,
+              padding: const EdgeInsets.all(AppDesign.spaceXs),
+              child: Row(
+                spacing: AppDesign.spaceXs,
+                children: [
+                  for (final option in EditTab.values) choice(option),
+                ],
+              ),
+            ),
           if (overlay)
             SizedBox(height: height, child: body)
           else
@@ -312,6 +361,8 @@ class _Tile extends StatelessWidget {
 
   /// Something to know about a part that is on. Marks the picture.
   final String? note;
+  /// Can still be moved, but does nothing on this mixer or device.
+  final bool dim;
   final double height;
   final Color? foot;
   final EdgeInsets padding;
@@ -325,6 +376,7 @@ class _Tile extends StatelessWidget {
     this.caption,
     this.reason,
     this.note,
+    this.dim = false,
     this.height = AppDesign.controlHeight,
     this.foot,
     this.padding = const EdgeInsets.all(AppDesign.spaceXs),
@@ -369,7 +421,7 @@ class _Tile extends StatelessWidget {
                 children: [
                   Positioned.fill(
                     child: Opacity(
-                      opacity: !enabled || off ? .4 : 1,
+                      opacity: !enabled || off || dim ? .4 : 1,
                       child: _face(p, color),
                     ),
                   ),

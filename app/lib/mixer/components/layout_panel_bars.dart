@@ -17,7 +17,8 @@ typedef _BarPlace = ({_BarZone zone, int index});
 class _BarZones extends StatefulWidget {
   final MixerController controller;
   final LayoutGestures gestures;
-  const _BarZones(this.controller, this.gestures);
+  final Map<BarItem, String> unavailable;
+  const _BarZones(this.controller, this.gestures, this.unavailable);
 
   @override
   State<_BarZones> createState() => _BarZonesState();
@@ -206,13 +207,15 @@ class _BarZonesState extends State<_BarZones> {
               zones[_BarZone.toolbar]!.contains(item) && !shown.contains(item)
               ? 'No room here, so it is in Tools'
               : null;
+          final reason = widget.unavailable[item];
           final tile = Builder(
             builder: (anchor) => _Tile(
               label: item.label,
               caption: item.caption,
-              note: note,
+              note: note ?? reason,
+              dim: reason != null,
               height: _height,
-              onTap: () => _choose(anchor, item, note),
+              onTap: () => _choose(anchor, item, note ?? reason),
               child: BarItemIcon(item, color: p.text),
             ),
           );
