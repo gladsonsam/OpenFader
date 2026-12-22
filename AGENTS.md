@@ -38,7 +38,8 @@ copy must be direct and factual; avoid metaphors, jokes and lifestyle slogans.
 - `crates/engine/src/engine/providers/` — driver-owned scene and selector
   adapters, including their validation, writes and readback.
 - `crates/engine/src/provider_library_validation.rs` — registered native archive schemas.
-- `crates/engine/src/drivers.rs` — central driver registry and hooks, also consumed by CLI.
+- `crates/engine/src/drivers.rs` — driver layer, also consumed by CLI. `drivers/dyn_driver.rs`
+  is the contract, `drivers/registry.rs` the registry, and each driver has its own file.
 - `crates/proto-dl32s/src/lib.rs` — driver composition; sibling modules own
   lifecycle, inputs, assignments, preamps, metadata, telemetry, FX, destinations
   and output processing. Keep protocol mappings beside their owning module.
