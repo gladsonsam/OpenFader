@@ -265,6 +265,13 @@ class AppStore extends _AppStoreContext
 
   @override
   final EngineApi _api;
+
+  /// The mixer is shown from memory and cannot be used.
+  bool get lastKnown => _api is LastKnownEngine;
+
+  /// Every control frame, before it is applied.
+  @override
+  void Function(Map<String, dynamic> frame)? onFrame;
   @override
   String _clientId;
   @override

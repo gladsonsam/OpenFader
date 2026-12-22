@@ -70,6 +70,9 @@ abstract final class AppDesign {
 
   /// Value-range bar at the foot of a value tile.
   static const valueBarHeight = 4.0;
+
+  /// The last known mixer behind a note, clearly not in use.
+  static const lastKnownOpacity = 0.5;
   static const actionCorners = BorderRadius.all(Radius.circular(actionRadius));
   static const actionPadding = EdgeInsets.symmetric(
     horizontal: spaceMd,

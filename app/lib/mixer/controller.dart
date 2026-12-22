@@ -189,7 +189,7 @@ class MixerController extends ChangeNotifier {
     _maybeRestoreSelection();
   }
   bool get demo => store.engine.driver == 'sim';
-  bool get connected => store.engine.connected;
+  bool get connected => store.engine.connected && !store.lastKnown;
   String get connectionDisplayName {
     final model = store.engine.model.trim();
     // Use the identity reported by the provider. One protocol can serve

@@ -393,6 +393,10 @@ abstract class EngineApi {
   Future<void> resync(String clientId);
 }
 
+/// Shows a mixer from memory. Commands go nowhere, and the mixer counts as
+/// not connected.
+abstract interface class LastKnownEngine implements EngineApi {}
+
 /// An automatically reconnecting transport may replace its underlying
 /// actor without replacing the EngineApi. Only the consumer of that actor's
 /// ordered snapshot and hello can enable commands on its connection.

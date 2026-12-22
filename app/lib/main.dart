@@ -14,6 +14,8 @@ import 'desktop/desktop_integration.dart';
 import 'settings/prefs.dart';
 import 'settings/recents.dart';
 import 'shell/app_router.dart';
+import 'shell/last_view.dart';
+import 'shell/last_view_screen.dart';
 import 'theme.dart';
 import 'ui/console.dart';
 
@@ -31,8 +33,9 @@ Future<void> main(List<String> arguments) async {
     startInTray: arguments.contains('--start-in-tray'),
   );
   Timings.mark('settings-read');
+  final lastView = kIsWeb ? null : await LastView.openLast();
   Timings.markFrame('first-frame');
-  runApp(OpenfaderApp(desktop: desktop));
+  runApp(OpenfaderApp(desktop: desktop, lastView: lastView));
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
     // frame, so a previously hidden or minimized window cannot strand startup.
@@ -46,7 +49,8 @@ Future<void> main(List<String> arguments) async {
 
 class OpenfaderApp extends StatelessWidget {
   final DesktopIntegration? desktop;
-  const OpenfaderApp({super.key, this.desktop});
+  final LastView? lastView;
+  const OpenfaderApp({super.key, this.desktop, this.lastView});
 
   @override
   Widget build(BuildContext context) {
@@ -115,7 +119,7 @@ class OpenfaderApp extends StatelessWidget {
           ),
           home: kIsWeb
               ? BrowserConnectionGate(connected: (host) => BootGate(api: host))
-              : BootGate(desktop: desktop),
+              : BootGate(desktop: desktop, lastView: lastView),
         );
       },
     );
@@ -127,7 +131,10 @@ class OpenfaderApp extends StatelessWidget {
 class BootGate extends StatefulWidget {
   final DesktopIntegration? desktop;
   final EngineApi? api;
-  const BootGate({super.key, this.desktop, this.api});
+
+  /// Shown while the app starts, in place of the launch screen.
+  final LastView? lastView;
+  const BootGate({super.key, this.desktop, this.api, this.lastView});
 
   @override
   State<BootGate> createState() => _BootGateState();
@@ -177,6 +184,7 @@ class _BootGateState extends State<BootGate> {
             store: store,
             initialTab: AppTab.mixer,
             isRealEngine: _boot.isRealEngine,
+            lastView: widget.lastView,
           ),
         ),
       );
@@ -195,11 +203,24 @@ class _BootGateState extends State<BootGate> {
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        LaunchScreen(
-          controller: _boot,
-          onRetry: () {
-            _navigated = false;
-            _boot.start();
+        ListenableBuilder(
+          listenable: _boot,
+          builder: (context, _) {
+            final view = widget.lastView;
+            if (view != null && _boot.error == null) {
+              return LastViewScreen(
+                view: view,
+                step: _boot.status,
+                progress: _boot.progress,
+              );
+            }
+            return LaunchScreen(
+              controller: _boot,
+              onRetry: () {
+                _navigated = false;
+                _boot.start();
+              },
+            );
           },
         ),
         if (widget.desktop != null)

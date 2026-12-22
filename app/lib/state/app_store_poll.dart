@@ -5,6 +5,7 @@ part of 'app_store.dart';
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
+  void Function(Map<String, dynamic> frame)? get onFrame;
 }
 
 mixin _AppStorePoll on _AppStoreContext {
@@ -240,6 +241,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveLan(e);
           continue;
         }
+        onFrame?.call(e);
         final previousSession = engine.session;
         final interrupted = e['type'] == 'link' &&
             e['state'] == 'reconnecting' &&
