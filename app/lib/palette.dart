@@ -37,6 +37,24 @@ class ConsolePalette extends ThemeExtension<ConsolePalette> {
   static Color accentOfCode(String code) =>
       Color(0xff000000 | int.parse(code.substring(1), radix: 16));
 
+  /// The hues an accent may have. Red is for mute and yellow for solo, so a
+  /// selected key never looks like one of them.
+  static const firstAccentHue = 64.0, lastAccentHue = 320.0;
+
+  /// The code with its hue moved to the nearest one that is allowed.
+  static String allowedAccent(String code) {
+    final color = HSVColor.fromColor(accentOfCode(code));
+    if (color.saturation == 0 ||
+        color.hue >= firstAccentHue && color.hue <= lastAccentHue) {
+      return code;
+    }
+    final toLast = (color.hue - lastAccentHue) % 360;
+    final toFirst = (firstAccentHue - color.hue) % 360;
+    return accentCode(
+      color.withHue(toLast < toFirst ? lastAccentHue : firstAccentHue).toColor(),
+    );
+  }
+
   static double _ratio(Color a, Color b) {
     final x = a.computeLuminance() + .05, y = b.computeLuminance() + .05;
     return x > y ? x / y : y / x;

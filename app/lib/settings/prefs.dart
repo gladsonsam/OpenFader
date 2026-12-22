@@ -203,8 +203,11 @@ class PrefsService extends ChangeNotifier {
       _accents.contains(value) || ConsolePalette.isAccentCode(value);
   String get accent {
     final value = _prefs?.getString('openfader.accent');
-    return _isAccent(value) ? value! : 'lime';
+    return _isAccent(value) ? _allowedAccent(value!) : 'lime';
   }
+
+  static String _allowedAccent(String value) =>
+      _accents.contains(value) ? value : ConsolePalette.allowedAccent(value);
 
   bool get highContrast => _prefs?.getBool('openfader.highContrast') ?? false;
   Future<void> setHighContrast(bool v) => _set('openfader.highContrast', v);
@@ -731,7 +734,7 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> setAccent(String v) {
     if (!_isAccent(v)) throw ArgumentError.value(v);
-    return _set('openfader.accent', v);
+    return _set('openfader.accent', _allowedAccent(v));
   }
 
   Future<void> setInterfaceSize(String v) => _set('openfader.interfaceSize', v);

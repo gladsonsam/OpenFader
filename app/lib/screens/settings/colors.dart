@@ -205,6 +205,8 @@ class _AccentPickerState extends State<_AccentPicker> {
         ? ConsolePalette.accentOfCode(widget.prefs.accent)
         : ConsolePalette(accentName: widget.prefs.accent).accent,
   ).withValue(1);
+  static const _first = ConsolePalette.firstAccentHue;
+  static const _span = ConsolePalette.lastAccentHue - _first;
 
   void _save() => _runSettingsAction(
     context,
@@ -217,7 +219,7 @@ class _AccentPickerState extends State<_AccentPicker> {
       accentName: ConsolePalette.accentCode(_color.toColor()),
       contrast: widget.prefs.highContrast,
     );
-    HSVColor hue(double at) => HSVColor.fromAHSV(1, at * 360 % 360, 1, 1);
+    HSVColor hue(double at) => HSVColor.fromAHSV(1, _first + at * _span, 1, 1);
     return Padding(
       padding: const EdgeInsets.all(AppDesign.spaceLg),
       child: Column(
@@ -248,10 +250,10 @@ class _AccentPickerState extends State<_AccentPicker> {
           ),
           _ColorBar(
             label: 'Color',
-            value: _color.hue / 360,
+            value: ((_color.hue - _first) / _span).clamp(0, 1),
             colors: [for (var i = 0; i <= 6; i++) hue(i / 6).toColor()],
             onChanged: (at) =>
-                setState(() => _color = _color.withHue(at * 359.9)),
+                setState(() => _color = _color.withHue(_first + at * _span)),
             onEnd: _save,
           ),
           _ColorBar(
