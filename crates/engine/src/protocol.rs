@@ -1505,6 +1505,19 @@ pub enum Event {
     SyncEpoch {
         epoch: u64,
     },
+    /// What a connection attempt is doing. `stage` is `finding`, `opening`,
+    /// then what is being read, and `done` at the end. Counts are values of
+    /// this mixer; they are 0 before its layout is known.
+    LoadProgress {
+        epoch: u64,
+        stage: String,
+        stage_done: usize,
+        stage_total: usize,
+        done: usize,
+        total: usize,
+        /// Values the mixer did not answer. They are asked again later.
+        missing: usize,
+    },
     /// Retire same-session control proofs after an unscoped native write.
     NativeControlsInvalidated {
         epoch: u64,
@@ -2142,6 +2155,7 @@ impl Event {
             Event::Param { .. } => "param",
             Event::Shows { .. } => "shows",
             Event::SyncEpoch { .. } => "sync_epoch",
+            Event::LoadProgress { .. } => "load_progress",
             Event::NativeControlsInvalidated { .. } => "native_controls_invalidated",
             Event::DestinationControls { .. } => "destination_controls",
             Event::InputProcessorResult { .. } => "input_processor_result",

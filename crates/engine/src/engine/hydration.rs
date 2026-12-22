@@ -1,5 +1,6 @@
 //! Connection epoch transitions and staged initial state hydration.
 
+use super::load_progress::LoadProgress;
 use super::*;
 
 /// Longest time one mixer load may hold back normal polling.
@@ -494,6 +495,12 @@ impl Engine {
         let mut list = self.static_poll_list(&driver);
         list.sort_by_key(|(ch, id)| (initial_load_priority(id), *ch));
         let mut waiting = self.load_reads(&driver, &list);
+        let inputs = self.drv(&driver).preamp_invalidation_fields(true);
+        let stage = |id: &str| LoadProgress::stage(id, inputs);
+        let mut progress = LoadProgress::new(
+            waiting.iter().flat_map(|read| read.leaves.iter().map(|(_, id)| *id)),
+            inputs,
+        );
         let mut running = FuturesUnordered::<BoxFuture<'_, LoadStep>>::new();
         let mut levels = waiting.iter().filter(|read| read.phase == 0).count();
         let mut masters_asked = false;
@@ -506,6 +513,9 @@ impl Engine {
             let now = Instant::now();
             if now >= deadline || (now - start >= LOAD_PATIENCE && now - answered >= LOAD_QUIET) {
                 break;
+            }
+            if let Some(event) = progress.event(generation, None) {
+                self.publish_initial(generation, event, start);
             }
             if levels == 0 && !masters_asked {
                 masters_asked = true;
@@ -536,7 +546,13 @@ impl Engine {
                     };
                     let mut read = waiting.swap_remove(next);
                     // The mixer may have sent some of these by itself.
-                    read.leaves.retain(|&(ch, id)| !self.fill_settled(&driver, ch, id));
+                    read.leaves.retain(|&(ch, id)| {
+                        let settled = self.fill_settled(&driver, ch, id);
+                        if settled {
+                            progress.settled(stage(id));
+                        }
+                        !settled
+                    });
                     if read.leaves.is_empty() {
                         levels -= usize::from(read.phase == 0);
                         continue;
@@ -588,6 +604,7 @@ impl Engine {
                                 continue;
                             };
                             left.swap_remove(at);
+                            progress.settled(stage(id));
                             self.note_read_ok(&driver, ch, id);
                             self.apply_initial_received(ch, id, &value, answered, started);
                             if !id.starts_with('_') {
@@ -596,16 +613,20 @@ impl Engine {
                         }
                     }
                     Err(e) if is_timeout_error(&e) => {
-                        if !read.retried {
+                        if read.retried {
+                            left.iter().for_each(|(_, id)| progress.settled(stage(id)));
+                            if let [(ch, id)] = *left {
+                                self.note_read_error(&driver, ch, id, &e);
+                            }
+                        } else {
                             levels += usize::from(read.phase == 0);
                             waiting.push(LoadRead { retried: true, ..read });
-                        } else if let [(ch, id)] = *left {
-                            self.note_read_error(&driver, ch, id, &e);
                         }
                         continue;
                     }
                     Err(e) => {
                         if let [(ch, id)] = *left {
+                            progress.settled(stage(id));
                             self.note_read_error(&driver, ch, id, &e);
                             continue;
                         }
@@ -642,7 +663,11 @@ impl Engine {
         let cache = self.param_cache.read().unwrap();
         let dropped = self.param_dropped.read().unwrap();
         let mut queue = self.focus_queue.write().unwrap();
+        let mut missing = 0;
         for (ch, id) in list {
+            if id != "solo" && !cache.get(&ch).is_some_and(|v| v.contains_key(id)) {
+                missing += 1;
+            }
             if id != "solo"
                 && !cache.get(&ch).is_some_and(|v| v.contains_key(id))
                 && !dropped.contains(&(driver.clone(), id.to_string()))
@@ -656,6 +681,9 @@ impl Engine {
         drop(queue);
         drop(dropped);
         drop(cache);
+        if let Some(event) = progress.event(generation, Some(missing)) {
+            self.broadcast(event);
+        }
         drop(sync);
         openfader_core::diagnostic!(
             "engine: {driver} initial fill {:?} ({reads} reads); the poller reads what is missing",

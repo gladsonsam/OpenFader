@@ -51,6 +51,7 @@ mod hydration;
 mod library_status;
 mod library_transactions;
 mod link;
+mod load_progress;
 mod mailbox;
 mod master_recovery;
 mod metadata;

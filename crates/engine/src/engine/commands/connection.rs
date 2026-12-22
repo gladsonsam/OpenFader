@@ -30,6 +30,9 @@ impl Engine {
         }
         match cmd {
             Cmd::Connect { driver, addr } => {
+                if self.known(&driver) && self.drv(&driver).is_hardware() {
+                    self.announce_connecting("opening");
+                }
                 self.select_driver(&driver, addr.as_deref(), LinkTarget::Manual)
                     .await?;
                 self.post_switch(writer, out, false).await?;
@@ -384,6 +387,9 @@ impl Engine {
                     id: &id,
                     ip: &entry.ip,
                 };
+                if self.drv(claimed).is_hardware() {
+                    self.announce_connecting("opening");
+                }
                 self.select_driver(claimed, Some(&dial), target).await?;
                 self.post_switch(writer, out, false).await?;
                 Ok(Some(Event::You {
@@ -391,6 +397,7 @@ impl Engine {
                 }))
             }
             Cmd::Probe { addr } => {
+                self.announce_connecting("finding");
                 // Ask every registered hardware provider; never infer the
                 // protocol from whichever desk happened to be active before.
                 let Some(found) = self
@@ -424,6 +431,7 @@ impl Engine {
                     id: &found.id,
                     ip: &found.ip,
                 };
+                self.announce_connecting("opening");
                 // The row above proved the port, so the driver need not search.
                 let dial = self.drv(claimed).dial_addr(&found.ip);
                 match self.select_driver(claimed, Some(&dial), target).await {
