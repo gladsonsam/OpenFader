@@ -146,57 +146,56 @@ impl Engine {
         )
         .await
         .map_err(|e| anyhow::anyhow!("{e}; mixer may be partly changed"))?;
-        for (link, state) in links.iter().zip(states) {
-            let operation = async {
-                anyhow::ensure!(
-                    state == link.wanted,
-                    "{} changed. Review the pair again.",
-                    pair_label(topo, link.pair)
-                );
-                let mut verified = None;
-                for attempt in 0..5 {
-                    check()?;
-                    let query_started = Instant::now();
-                    if self
-                        .read_scene_input_link(driver, link.pair, check)
-                        .await
-                        .ok()
-                        == Some(link.wanted)
-                    {
-                        verified = Some(query_started);
-                        break;
-                    }
-                    check()?;
-                    if attempt < 4 {
-                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
-                        check()?;
-                    }
+        let reads = links.iter().zip(states).map(|(link, state)| async move {
+            anyhow::ensure!(
+                state == link.wanted,
+                "{} changed. Review the pair again.",
+                pair_label(topo, link.pair)
+            );
+            let mut verified = None;
+            for attempt in 0..5 {
+                check()?;
+                let query_started = Instant::now();
+                if self
+                    .read_scene_input_link(driver, link.pair, check)
+                    .await
+                    .ok()
+                    == Some(link.wanted)
+                {
+                    verified = Some(query_started);
+                    break;
                 }
-                let verified = verified
-                    .ok_or_else(|| anyhow::anyhow!("snapshot link readback failed"))?;
-                for member in link.pair {
-                    // A conservative query-start stamp prevents old-session
-                    // proof being inserted after a concurrent SyncEpoch.
-                    self.apply_received(
-                        member,
-                        "link",
-                        &ParamValue::Bool(link.wanted),
-                        verified,
-                        Some(verified),
-                    );
-                    out.push(Event::Param {
-                        ch: member,
-                        field: "link".into(),
-                        value: json!(link.wanted),
-                        by: Some(writer.to_string()),
-                        key: openfader_core::strip_key_for_index(topo, member as usize),
-                        authority: Some("verified".into()),
-                    });
+                check()?;
+                if attempt < 4 {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    check()?;
                 }
-                Ok::<_, anyhow::Error>(())
             }
-            .await;
-            operation.map_err(|e| anyhow::anyhow!("{e}; mixer may be partly changed"))?;
+            verified.ok_or_else(|| anyhow::anyhow!("snapshot link readback failed"))
+        });
+        let verified = futures::future::try_join_all(reads)
+            .await
+            .map_err(|e| anyhow::anyhow!("{e}; mixer may be partly changed"))?;
+        for (link, verified) in links.iter().zip(verified) {
+            for member in link.pair {
+                // A conservative query-start stamp prevents old-session
+                // proof being inserted after a concurrent SyncEpoch.
+                self.apply_received(
+                    member,
+                    "link",
+                    &ParamValue::Bool(link.wanted),
+                    verified,
+                    Some(verified),
+                );
+                out.push(Event::Param {
+                    ch: member,
+                    field: "link".into(),
+                    value: json!(link.wanted),
+                    by: Some(writer.to_string()),
+                    key: openfader_core::strip_key_for_index(topo, member as usize),
+                    authority: Some("verified".into()),
+                });
+            }
         }
         Ok(())
     }

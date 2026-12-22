@@ -1698,6 +1698,7 @@ name = "openfader-proto-x32"
 version = "0.1.6"
 dependencies = [
  "anyhow",
+ "futures",
  "openfader-core",
  "openfader-transport",
  "rosc",

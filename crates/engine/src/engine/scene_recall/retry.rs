@@ -73,7 +73,7 @@ impl Engine {
             // On the heap: this future is too large for a worker's stack.
             let pass = Box::pin(self.recall_pass(scene, fade_ms, scope, access, out, &state));
             let error = match pass.await {
-                Ok(done) => break Ok(done),
+                Ok(done) => break check().map(|()| done),
                 Err(error) => error,
             };
             // The same refusal three times will not change by asking again.

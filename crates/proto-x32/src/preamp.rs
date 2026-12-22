@@ -155,12 +155,19 @@ impl X32Driver {
 
     /// Every strip consuming the same physical headamp is affected, even
     /// when the strips have different source labels or are not linked.
+    async fn read_ha_index(&self, strip: StripId) -> anyhow::Result<i32> {
+        self.read_int(&ha_index_addr(strip)?).await
+    }
+
     pub async fn preamp_control_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
         let index = self.resolve_headamp(strip).await?;
         let mut members = self.linked_members(strip).await?;
-        for candidate in 0..40 {
-            let member = StripId(candidate);
-            let observed = self.read_int(&ha_index_addr(member)?).await?;
+        let strips: Vec<_> = (0..40).map(StripId).collect();
+        let reads: Vec<_> = strips
+            .iter()
+            .map(|member| self.read_ha_index(*member))
+            .collect();
+        for (member, observed) in strips.into_iter().zip(futures::future::try_join_all(reads).await?) {
             ensure!(
                 (-1..=127).contains(&observed),
                 "x32: invalid routed headamp index"

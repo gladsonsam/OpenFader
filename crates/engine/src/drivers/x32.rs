@@ -394,6 +394,13 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         if self.get_fx_type_index(slot).await? != index {
             self.set_fx_type_index(slot, index).await?;
         }
+        // Every write takes several reads, so leave out what is already right.
+        let reads = values
+            .iter()
+            .map(|(param, ..)| self.read_fx_par_typed(slot, *param, Some(index)));
+        let live = futures::future::join_all(reads).await;
+        let mut live = live.into_iter();
+        values.retain(|(_, value, _)| !matches!(live.next(), Some(Ok(now)) if now == *value));
         let total = values.len();
         for (applied, (param, value, arg)) in values.into_iter().enumerate() {
             if let Err(error) = self
@@ -542,8 +549,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         self.read_scene_link_state().await.map(Some)
     }
     async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
-        openfader_proto_x32::X32Driver::log_scene_writes(self, on)
+        openfader_proto_x32::X32Driver::log_scene_writes(self, on).await
     }
+    fn scene_links_moved(&self) -> bool { openfader_proto_x32::X32Driver::scene_links_moved(self) }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
         if param == "source" { return Some("source"); }
         if param == "x32:mono_assign" || param == "x32:mono_level" { return Some("sends_main"); }

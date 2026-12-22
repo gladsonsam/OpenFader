@@ -1571,6 +1571,10 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         Ok(None)
     }
+    /// Whether somebody changed a stereo link since the recall began.
+    fn scene_links_moved(&self) -> bool {
+        false
+    }
     /// Remember plain writes so the recall can confirm them.
     async fn log_scene_writes(&self, _on: bool) -> anyhow::Result<()> {
         Ok(())

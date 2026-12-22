@@ -40,8 +40,12 @@ const RETRY_DRAIN: Duration = Duration::from_millis(60);
 /// No reply is slower than this.
 const RETRY_LATE: Duration = Duration::from_millis(2000);
 
-/// Reads in flight at once on a session that repeats them.
-const QUERY_WINDOW: usize = 16;
+/// Reads in flight at once on a session that repeats them. A long round trip
+/// allows more of them, so that the mixer gets the same number per second.
+const QUERY_WINDOW: usize = 64;
+const QUERY_WINDOW_NEAR: usize = 16;
+/// The round trip in microseconds from which on the whole window is open.
+const QUERY_WINDOW_FAR: u64 = 40_000;
 
 struct ReadRetry {
     enabled: AtomicBool,
@@ -55,6 +59,8 @@ struct ReadRetry {
     /// Addresses read more than once, and how long an unasked packet may
     /// still be the answer to one of those reads.
     late: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// Optional addresses that this mixer has answered.
+    answered: std::sync::Mutex<HashSet<String>>,
 }
 
 /// Unconfirmed writes since `log_writes(true)`.
@@ -64,12 +70,18 @@ struct WriteLog {
     /// When each address was last written, and what the mixer reported for
     /// it afterwards without being asked. That is somebody else's change.
     after: HashMap<String, (std::time::Instant, Option<Vec<OscType>>)>,
+    /// Settings that must keep these values, and whether one did not.
+    watched: HashMap<String, Vec<OscType>>,
+    moved: bool,
 }
 
 impl WriteLog {
     fn reported(&mut self, at: std::time::Instant, msg: &OscMessage) {
         if msg.args.is_empty() {
             return;
+        }
+        if self.watched.get(&msg.addr).is_some_and(|v| *v != msg.args) {
+            self.moved = true;
         }
         if let Some((sent, value)) = self.after.get_mut(&msg.addr) {
             if at > *sent {
@@ -88,6 +100,7 @@ impl Default for ReadRetry {
             heard: AtomicU64::default(),
             draining: Default::default(),
             late: Default::default(),
+            answered: Default::default(),
         }
     }
 }
@@ -109,6 +122,13 @@ impl ReadRetry {
         let late = self.late.lock().unwrap();
         late.get(addr)
             .is_some_and(|until| *until > std::time::Instant::now())
+    }
+
+    /// The part of the window that one read takes.
+    fn share(&self) -> u32 {
+        let most = (QUERY_WINDOW / QUERY_WINDOW_NEAR) as u64;
+        let trip = self.round_trip.load(Ordering::Relaxed).max(1);
+        (QUERY_WINDOW_FAR / trip).clamp(1, most) as u32
     }
 
     fn interval(&self) -> Duration {
@@ -515,6 +535,18 @@ impl OscSession {
         *self.written.lock().unwrap() = on.then(WriteLog::default);
     }
 
+    /// Notice when somebody changes one of these settings while writes are
+    /// logged, even if it changes back.
+    pub fn watch_settings(&self, settings: HashMap<String, Vec<OscType>>) {
+        if let Some(log) = self.written.lock().unwrap().as_mut() {
+            log.watched = settings;
+        }
+    }
+
+    pub fn watched_setting_moved(&self) -> bool {
+        self.written.lock().unwrap().as_ref().is_some_and(|log| log.moved)
+    }
+
     pub fn logging_writes(&self) -> bool {
         self.written.lock().unwrap().is_some()
     }
@@ -614,17 +646,23 @@ impl OscSession {
             .await
     }
 
-    /// A read that some mixers never answer. It is not repeated, so it costs
-    /// no more than its own timeout.
-    pub async fn query_once_timeout(
+    /// A read that some mixers never answer. It is repeated only when this
+    /// mixer has answered it before, so a missing address costs no more than
+    /// its own timeout.
+    pub async fn query_optional_timeout(
         &self,
         addr: &str,
         timeout: Duration,
     ) -> anyhow::Result<OscMessage> {
         let any = ReplyPredicate::Shape(|_| true);
-        self.query_received(addr, vec![], timeout, any, false)
-            .await
-            .map(|(_, message)| message)
+        let known = self.retry.answered.lock().unwrap().contains(addr);
+        let (_, message) = self
+            .query_received(addr, vec![], timeout, any, known)
+            .await?;
+        if !known {
+            self.retry.answered.lock().unwrap().insert(addr.to_string());
+        }
+        Ok(message)
     }
 
     /// Query through interleaved same-address notifications using a wire-value
@@ -722,7 +760,7 @@ impl OscSession {
             tokio::time::sleep_until(due.into()).await;
         }
         let _slot = match read {
-            true => Some(self.retry.window.acquire().await?),
+            true => Some(self.retry.window.acquire_many(self.retry.share()).await?),
             false => None,
         };
         let (tx, rx) = oneshot::channel();

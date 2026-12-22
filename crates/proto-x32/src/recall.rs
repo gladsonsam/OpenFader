@@ -42,19 +42,28 @@ impl X32Driver {
         }
     }
 
+    /// `send_and_read` for an int leaf that has to end up at `value`.
+    pub(crate) async fn recall_int(
+        &self,
+        session: &Arc<OscSession>,
+        path: &str,
+        value: i32,
+    ) -> anyhow::Result<OscMessage> {
+        let agrees =
+            |reply: &OscMessage| crate::mapping::strict_int(reply).is_ok_and(|read| read == value);
+        self.send_and_read(session, path, OscType::Int(value), &agrees)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("x32: {path} changed during write"))
+    }
+
     /// The stereo links right now, for a recall that has to start again. The
     /// desk's link preferences are not part of a scene.
     pub async fn read_scene_link_state(&self) -> anyhow::Result<SceneLinkState> {
-        let session = self.session()?;
-        let mut paths = Vec::new();
-        for [left, _] in crate::STEREO_PAIRS {
-            paths.push(crate::link::link_mapping(openfader_core::StripId(*left))?.path);
-        }
-        let replies = session.query_all(&paths, crate::QUERY_TIMEOUT).await?;
-        self.ensure_current(&session)?;
-        let inputs = replies
+        let inputs = self
+            .read_links(&self.session()?)
+            .await?
             .iter()
-            .map(|(_, reply)| crate::mapping::strict_bool(reply))
+            .map(crate::mapping::strict_bool)
             .collect::<anyhow::Result<_>>()?;
         Ok(SceneLinkState {
             settings: StereoLinkSettings {
@@ -65,9 +74,30 @@ impl X32Driver {
         })
     }
 
-    pub fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
-        self.session()?.log_writes(on);
+    async fn read_links(&self, session: &Arc<OscSession>) -> anyhow::Result<Vec<OscMessage>> {
+        let mut paths = Vec::new();
+        for [left, _] in crate::STEREO_PAIRS {
+            paths.push(crate::link::link_mapping(openfader_core::StripId(*left))?.path);
+        }
+        let replies = session.query_all(&paths, crate::QUERY_TIMEOUT).await?;
+        self.ensure_current(session)?;
+        Ok(replies.into_iter().map(|(_, reply)| reply).collect())
+    }
+
+    /// Linking a pair copies one side to the other, so the recall has to
+    /// know when that happened.
+    pub async fn log_scene_writes(&self, on: bool) -> anyhow::Result<()> {
+        let session = self.session()?;
+        session.log_writes(on);
+        if on {
+            let links = self.read_links(&session).await?;
+            session.watch_settings(links.into_iter().map(|m| (m.addr, m.args)).collect());
+        }
         Ok(())
+    }
+
+    pub fn scene_links_moved(&self) -> bool {
+        self.session().is_ok_and(|session| session.watched_setting_moved())
     }
 
     /// The preamp a strip plays now, or `None` when it has none.

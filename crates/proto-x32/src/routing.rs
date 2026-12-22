@@ -1968,7 +1968,7 @@ pub(crate) async fn read_route_int(
     // Old firmware may never answer these.
     let optional = path.starts_with("/config/userrout/") || path.starts_with("/outputs/aes/");
     let reply = if optional {
-        session.query_once_timeout(path, crate::QUERY_TIMEOUT).await?
+        session.query_optional_timeout(path, crate::QUERY_TIMEOUT).await?
     } else {
         session.query_timeout(path, crate::QUERY_TIMEOUT).await?
     };
@@ -2128,6 +2128,15 @@ impl X32Driver {
         anyhow::ensure!(check(), "x32: output engine session or policy changed");
         let session = self.session()?;
         let generation = self.route_generation_for(&session)?;
+        // A recall confirms routes that are already right. That needs a read,
+        // not a write.
+        if source == expected.source && generation == expected.generation {
+            let (src, tap, invert) = self.read_route_triple(&session, &addr).await?;
+            if src == value {
+                remember_route(id, generation, src, tap, invert, source)?;
+                return Ok(());
+            }
+        }
         let _guard = self.writes.lock().await;
         self.ensure_current(&session)?;
         anyhow::ensure!(
@@ -2162,14 +2171,18 @@ impl X32Driver {
         if let Some(sibling) = &sibling {
             invalidate_route(generation, sibling);
         }
-        session.send(&path, vec![OscType::Int(value)]).await?;
-        // Delayed old xremote values must not consume the confirmation slot.
-        // A refused write still fails at the ordinary query deadline.
-        let reply = session
-            .query_matching_timeout(&path, crate::QUERY_TIMEOUT, move |reply| {
-                crate::mapping::strict_int(reply).ok() == Some(value)
-            })
-            .await?;
+        let reply = if session.logging_writes() {
+            self.recall_int(&session, &path, value).await?
+        } else {
+            session.send(&path, vec![OscType::Int(value)]).await?;
+            // Delayed old xremote values must not consume the confirmation
+            // slot. A refused write still fails at the ordinary deadline.
+            session
+                .query_matching_timeout(&path, crate::QUERY_TIMEOUT, move |reply| {
+                    crate::mapping::strict_int(reply).ok() == Some(value)
+                })
+                .await?
+        };
         self.ensure_current(&session)?;
         let read = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         anyhow::ensure!(
@@ -2835,10 +2848,7 @@ impl X32Driver {
             _ => anyhow::bail!("x32: tap is outputs/* only"),
         };
         let path = format!("/outputs/{plane}/{slot:02}/pos");
-        session
-            .send(&path, vec![OscType::Int(i32::from(tap))])
-            .await?;
-        let reply = session.query_timeout(&path, crate::QUERY_TIMEOUT).await?;
+        let reply = self.recall_int(&session, &path, i32::from(tap)).await?;
         self.ensure_current(&session)?;
         let read = crate::mapping::strict_int(&reply).map_err(|e| anyhow::anyhow!("x32: {e}"))?;
         anyhow::ensure!(
@@ -2875,22 +2885,20 @@ impl X32Driver {
     /// disagreement fails the whole capture rather than mixing revisions.
     pub async fn read_output_taps_snapshot(&self) -> anyhow::Result<Vec<OutputTapState>> {
         let ids = output_tap_ids(self.model_facts());
-        let mut first = Vec::with_capacity(ids.len());
-        for id in &ids {
-            let detail = self.output_patch_detail(id).await?;
-            first.push((id.clone(), detail.source, detail.tap));
-        }
+        let read = || {
+            futures::future::try_join_all(ids.iter().map(|id| self.output_patch_detail(id)))
+        };
+        let first = read().await?;
         let mut out = Vec::with_capacity(ids.len());
-        for (id, source, tap) in &first {
-            let detail = self.output_patch_detail(id).await?;
+        for ((id, detail), before) in ids.iter().zip(read().await?).zip(first) {
             anyhow::ensure!(
-                &detail.source == source && &detail.tap == tap,
+                detail.source == before.source && detail.tap == before.tap,
                 "x32: output routing changed during tap capture at {id}"
             );
             out.push(OutputTapState {
                 target: id.clone(),
-                source: source.clone(),
-                tap: *tap,
+                source: detail.source,
+                tap: detail.tap,
             });
         }
         Ok(out)
