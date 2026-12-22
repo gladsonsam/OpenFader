@@ -324,8 +324,9 @@ class _MixerPageState extends State<MixerPage> {
         shown = next;
         widget.controller.edit.attempt(change(next));
       }
-      // Crossing the main strip on the way to the panel is not a scroll.
-      if (!scrolls || now.dx < listLeft || now.dx > listRight) {
+      // Only a finger over the strips scrolls them. Crossing the main strip or
+      // choosing a page tile does not.
+      if (over != _Over.strips || now.dx < listLeft || now.dx > listRight) {
         _edgeScroll?.stopAutoScroll();
       } else {
         _edgeScroll?.startAutoScrollIfNecessary(
