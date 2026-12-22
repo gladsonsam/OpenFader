@@ -287,9 +287,7 @@ class _AutomixGroupsState extends State<_AutomixGroups> {
 
     void edit(DestinationControlVm control) {
       if (!current(control)) return;
-      showDialog<void>(
-          animationStyle: AnimationStyle.noAnimation,
-          context: context,
+      showConsoleDialog<void>(context,
           builder: (_) => DestinationControlEditor(
               changes: store,
               accessEpoch: () => store.controlAccessEpoch,

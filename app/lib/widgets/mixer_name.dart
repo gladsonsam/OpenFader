@@ -21,9 +21,7 @@ class MixerIdentityRow extends StatelessWidget {
         label: 'Rename mixer',
         onPressed: reason != null
             ? null
-            : () => showDialog<void>(
-                context: context,
-                animationStyle: AnimationStyle.noAnimation,
+            : () => showConsoleDialog<void>(context,
                 barrierDismissible: false,
                 builder: (_) => _MixerNameDialog(store),
               ),

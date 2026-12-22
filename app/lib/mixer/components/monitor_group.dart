@@ -13,8 +13,7 @@ Future<void> showMonitorGroups(
 ) async {
   final store = controller.store;
   if (!store.monitorGroupsCurrent(menu)) return;
-  final result = await showDialog<MonitorGroup>(
-    context: context,
+  final result = await showConsoleDialog<MonitorGroup>(context,
     barrierDismissible: false,
     builder: (_) => _Groups(store, menu, controller.spill?.group.id),
   );

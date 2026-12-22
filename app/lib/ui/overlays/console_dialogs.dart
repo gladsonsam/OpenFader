@@ -77,10 +77,12 @@ Future<T?> showConsoleDialog<T>(
   BuildContext context, {
   required WidgetBuilder builder,
   bool barrierDismissible = true,
+  bool useSafeArea = true,
 }) => showDialog<T>(
   context: context,
   animationStyle: AnimationStyle.noAnimation,
   barrierDismissible: barrierDismissible,
+  useSafeArea: useSafeArea,
   builder: builder,
 );
 

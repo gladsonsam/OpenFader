@@ -3,8 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/layer_action.dart';
-import '../../design.dart';
-import '../../palette.dart';
+import '../../ui/console.dart';
 import '../design.dart';
 
 part 'scene_remap_review.dart';
@@ -15,8 +14,7 @@ Future<void> showLayerActionReview(
   String main,
   String focus,
   bool Function() visible,
-) => showDialog<void>(
-  context: context,
+) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _Review(initial: handle, main: main, focus: focus, visible: visible),
 );
@@ -26,8 +24,7 @@ Future<void> showSelectiveRecall(
   required String scene,
   required Future<SceneRecallMenu> Function() load,
   required bool Function() visible,
-}) => showDialog<void>(
-  context: context,
+}) => showConsoleDialog<void>(context,
   barrierDismissible: false,
   builder: (_) => _Review(scene: scene, load: load, visible: visible),
 );

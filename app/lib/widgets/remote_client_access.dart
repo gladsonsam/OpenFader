@@ -38,9 +38,7 @@ class RemoteClientAccess extends StatelessWidget {
   }
 
   Future<void> _client(BuildContext context, RemoteClientGrant client) async {
-    final reviewed = await showDialog<RemoteAccessEdit>(
-      context: context,
-      animationStyle: AnimationStyle.noAnimation,
+    final reviewed = await showConsoleDialog<RemoteAccessEdit>(context,
       builder: (context) => _RoleEditor(view: view, client: client),
     );
     if (reviewed == null || !context.mounted) return;

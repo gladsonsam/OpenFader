@@ -891,9 +891,7 @@ class _InsertRowState extends State<_InsertRow> {
     if (!_current(row)) return;
     final store = widget.store;
     setState(() => _error = null);
-    showDialog<void>(
-        animationStyle: AnimationStyle.noAnimation,
-        context: context,
+    showConsoleDialog<void>(context,
         builder: (_) => DestinationControlEditor(
             quickChoice: true,
             changes: store,

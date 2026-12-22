@@ -21,8 +21,7 @@ VoidCallback? snapshotStepShortcut(
         !store.nativeWritable) {
       return;
     }
-    showDialog<void>(
-      context: context,
+    showConsoleDialog<void>(context,
       barrierDismissible: false,
       builder: (_) => _SnapshotSteps(store, endpoint, disarm),
     );
