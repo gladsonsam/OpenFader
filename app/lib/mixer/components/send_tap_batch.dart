@@ -245,11 +245,7 @@ class _TapDialogState extends State<_TapDialog> {
                           ],
                         ),
                         if (reread != null)
-                          TextButton.icon(
-                            onPressed: reading ? null : () => _read(reread, refresh: true),
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('Read again'),
-                          ),
+                          ConsoleButton(label: 'Read again', variant: ConsoleButtonVariant.quiet, onPressed: reading ? null : () => _read(reread, refresh: true), leading: const Icon(Icons.refresh, size: 18)),
                       ],
                     ),
                   ),
