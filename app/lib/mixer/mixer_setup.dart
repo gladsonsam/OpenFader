@@ -20,12 +20,17 @@ class MixerSetup {
   /// Strips saved under a name.
   final Map<String, List<SavedStrips>> looks;
 
+  /// Which named setup this is, for each mixer. It is part of the layout, so
+  /// going back to an earlier one also goes back to its setup.
+  final Map<String, String> setups;
+
   const MixerSetup({
     this.strips = const {},
     this.pages = const [],
     this.surfaces = const {},
     this.saved = const {},
     this.looks = const {},
+    this.setups = const {},
   });
 
   StripLayout strip(StripKind kind) => strips[kind] ?? StripLayout.standard;
@@ -53,12 +58,14 @@ class MixerSetup {
     Map<String, SurfaceLayout>? surfaces,
     Map<String, List<SavedSurface>>? saved,
     Map<String, List<SavedStrips>>? looks,
+    Map<String, String>? setups,
   }) => MixerSetup(
     strips: strips ?? this.strips,
     pages: pages ?? this.pages,
     surfaces: surfaces ?? this.surfaces,
     saved: saved ?? this.saved,
     looks: looks ?? this.looks,
+    setups: setups ?? this.setups,
   );
 
   static bool _same(MixerLayer a, MixerLayer b) =>
@@ -88,10 +95,17 @@ class MixerSetup {
   MixerSetup withLooks(String scope, List<SavedStrips> list) =>
       copyWith(looks: {...looks, scope: list});
 
+  MixerSetup inSetup(String scope, String id) =>
+      copyWith(setups: {...setups, scope: id});
+
   /// Give [scope] a copy of what [sources] hold, best first. Lists are
   /// joined. Nothing [scope] already has is replaced.
   MixerSetup adopt(String scope, List<String> sources) {
     var next = this;
+    if (!setups.containsKey(scope)) {
+      final found = sources.map((s) => setups[s]).nonNulls.firstOrNull;
+      if (found != null) next = next.inSetup(scope, found);
+    }
     if (!surfaces.containsKey(scope)) {
       final found = sources.map((s) => surfaces[s]).nonNulls.firstOrNull;
       if (found != null) next = next.withSurface(scope, found);
@@ -189,6 +203,7 @@ class MixerSetup {
       looks: {...looks}
         ..remove(scope)
         ..addAll(own.looks),
+      setups: setups,
     );
   }
 
@@ -248,6 +263,7 @@ class MixerSetup {
       for (final entry in looks.entries)
         entry.key: [for (final item in entry.value) item.toJson()],
     },
+    if (setups.isNotEmpty) 'setups': setups,
   });
 
   static MixerSetup? decode(String? raw) {
@@ -270,6 +286,10 @@ class MixerSetup {
         looks: {
           for (final MapEntry(:key, :value) in entries(data['looks']))
             key: SavedStrips.decodeAll(value),
+        },
+        setups: {
+          for (final MapEntry(:key, :value) in entries(data['setups']))
+            if (value is String) key: value,
         },
       );
     } catch (_) {

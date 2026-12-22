@@ -28,6 +28,7 @@ import '../widgets/stored_lan.dart';
 import 'settings_access.dart';
 import 'connection.dart' show MixerType;
 
+import '../mixer/layout_setups.dart';
 import '../settings/mixes.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';

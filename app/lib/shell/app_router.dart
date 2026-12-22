@@ -1599,7 +1599,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           BarItem.talkback: 'This mixer has no talkback to switch here.',
         if (!known) BarItem.talkback: 'Connect a mixer to talk.',
         if (engine.strips.isEmpty)
-          BarItem.layout: 'Connect a mixer to change its layout.',
+          for (final item in const [BarItem.layout, BarItem.setups])
+            item: 'Connect a mixer to change its layout.',
       },
     );
   }
@@ -1681,6 +1682,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         snapshotSteps: _hasSnapshotSteps,
         consoleControls: _hasConsoleControls,
         talkback: _hasTalkback,
+        setups:
+            PrefsService.instance.layoutSetups(_mixer.mixerScope).length > 1,
         onSnapshotSteps: snapshotStepShortcut(
           context,
           _scenes,

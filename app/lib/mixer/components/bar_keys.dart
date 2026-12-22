@@ -7,6 +7,7 @@ import '../../widgets/channel_symbol.dart';
 import '../controller.dart';
 import '../surface_layout.dart';
 import 'banks.dart' show mixerSoloAction, showMixTools;
+import 'layout_setup_menu.dart';
 import 'talkback_key.dart';
 
 /// Something that goes on in the background, such as a recording.
@@ -102,6 +103,7 @@ class BarItemIcon extends StatelessWidget {
           on ? Icons.record_voice_over : Icons.record_voice_over_outlined,
         BarItem.mixTools => Icons.handyman_outlined,
         BarItem.names => Icons.label_outline,
+        BarItem.setups => Icons.switch_account_outlined,
         BarItem.connections => Icons.router_outlined,
         BarItem.layout => Icons.dashboard_customize_outlined,
       },
@@ -189,6 +191,9 @@ class BarKey extends StatelessWidget {
               showMixTools(context, controller),
             ),
             BarItem.names => go(MixerDestination.names),
+            BarItem.setups => () => unawaited(
+              showLayoutSetups(context, controller),
+            ),
             BarItem.connections => go(MixerDestination.connect),
             BarItem.layout => actions.onEditLayout,
           };

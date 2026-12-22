@@ -145,7 +145,7 @@ class LayoutEdit {
     _pointing = null;
     final start = _start!;
     if (!identical(_setup, start.states[start.at].setup)) {
-      await PrefsService.instance.keepPreviousLayout();
+      await PrefsService.instance.keepPreviousLayout(_mixer.mixerScope);
       await PrefsService.instance.saveSetup(_setup);
     }
     _active = false;

@@ -17,6 +17,7 @@ class _MixesDetail extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      _LayoutSetupSection(store: store, toast: toast),
       _LayoutFileSection(store: store, toast: toast),
       _mixes(context),
     ],
@@ -128,7 +129,7 @@ class _MixesDetail extends StatelessWidget {
               ),
             ),
             _PrefRow(
-              label: 'Last local backup',
+              label: 'Last mix backup',
               trailing: _ValueText(
                 store.prefs.backupCreatedAt.isEmpty
                     ? 'Not created'
@@ -164,7 +165,7 @@ class _MixesDetail extends StatelessWidget {
           ),
         ]),
         const _Note(
-          'Backups exclude processor presets and scenes/shows.',
+          'An exported backup holds local mixes only.',
         ),
       ],
     );
@@ -253,8 +254,8 @@ class _LayoutFileSection extends StatelessWidget {
             desc: reason,
             trailing: const _ValueText('Unavailable'),
           );
+    final backups = layouts.backups;
     return _Section(
-      first: true,
       title: 'Mixer layout',
       children: [
         layout('Save to a file', blocked, () async {
@@ -284,6 +285,203 @@ class _LayoutFileSection extends StatelessWidget {
             await layouts.goBack();
             toast('Previous layout is back');
           },
+        ),
+        Builder(
+          builder: (anchor) => layout(
+            'Earlier layouts',
+            blocked ??
+                (backups.isNotEmpty
+                    ? null
+                    : store.prefs.autoBackup
+                    ? 'Kept before each change. None yet'
+                    : 'Automatic backups are off'),
+            () => _earlier(context, anchor, backups),
+          ),
+        ),
+      ],
+    );
+  }
+  Future<void> _earlier(
+    BuildContext context,
+    BuildContext anchor,
+    List<LayoutBackup> backups,
+  ) async {
+    String when(DateTime at) {
+      final words = MaterialLocalizations.of(context);
+      final time = words.formatTimeOfDay(
+        TimeOfDay.fromDateTime(at),
+        alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+      );
+      final today = DateUtils.isSameDay(at, DateTime.now());
+      return '${today ? 'Today' : words.formatShortMonthDay(at)}, $time';
+    }
+
+    final chosen = await showAnchoredMenu<LayoutBackup>(anchor, [
+      for (final backup in backups)
+        PopupMenuItem(
+          value: backup,
+          child: Text(
+            '${when(backup.at)} · ${backup.setup}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+    ]);
+    if (chosen == null || !context.mounted) return;
+    final open = await showConsoleConfirmation(
+      context,
+      title: 'Open this layout?',
+      message:
+          'The layout from ${when(chosen.at)} replaces the present one. You can go back to the present layout.',
+      confirmLabel: 'Open layout',
+    );
+    if (open == true) toast(await store.layouts.open(chosen.file));
+  }
+}
+
+/// Named layouts of this mixer. A tap uses one.
+class _LayoutSetupSection extends StatelessWidget {
+  final SettingsStore store;
+  final void Function(String) toast;
+  const _LayoutSetupSection({required this.store, required this.toast});
+
+  Future<String?> _name(BuildContext context, [LayoutSetup? setup]) async {
+    final name = await showConsoleTextInput(
+      context,
+      title: setup == null ? 'New setup' : 'Rename setup',
+      fieldLabel: 'Setup name',
+      hintText: 'Person or venue',
+      initialValue: setup?.name ?? '',
+      confirmLabel: setup == null ? 'Add' : 'Rename',
+      maxLength: 36,
+      validate: (value) {
+        final name = value.trim().toLowerCase();
+        if (name.isEmpty) return 'Enter a name.';
+        return store.layouts.setups.any(
+              (other) =>
+                  other.id != setup?.id && other.name.toLowerCase() == name,
+            )
+            ? 'Choose a different name.'
+            : null;
+      },
+    );
+    return name?.trim();
+  }
+
+  Future<void> _more(
+    BuildContext context,
+    BuildContext anchor,
+    LayoutSetup setup,
+    bool used,
+  ) async {
+    final layouts = store.layouts;
+    final action = await showAnchoredMenu<Future<void> Function()>(anchor, [
+      PopupMenuItem(
+        value: () async {
+          final name = await _name(context, setup);
+          if (name != null) await layouts.renameSetup(setup, name);
+        },
+        child: const Text('Rename'),
+      ),
+      PopupMenuItem(
+        enabled: !used,
+        value: () async {
+          final delete = await showConsoleConfirmation(
+            context,
+            title: 'Delete “${setup.name}”?',
+            message: store.prefs.autoBackup
+                ? 'Its layout stays in Earlier layouts for a while.'
+                : 'Its layout is deleted with it.',
+            confirmLabel: 'Delete setup',
+          );
+          if (delete != true) return;
+          await layouts.deleteSetup(setup);
+          toast('“${setup.name}” deleted');
+        },
+        child: Text(used ? 'Delete: in use now' : 'Delete'),
+      ),
+    ]);
+    await action?.call();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final layouts = store.layouts;
+    if (layouts.unavailable case final reason?) {
+      return _Section(
+        first: true,
+        title: 'Setups',
+        children: [
+          _PrefRow(
+            label: 'Layouts by name',
+            desc: reason,
+            trailing: const _ValueText('Unavailable'),
+          ),
+        ],
+      );
+    }
+    final now = layouts.setup;
+    Widget row(LayoutSetup setup) {
+      final used = setup.id == now;
+      Future<void> use() async {
+        await layouts.useSetup(setup);
+        toast('“${setup.name}” is in use');
+      }
+
+      return Semantics(
+        button: true,
+        selected: used,
+        child: InkWell(
+          onTap: used ? null : () => _runSettingsAction(context, use),
+          child: ConsolePreferenceRow(
+            label: setup.name,
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (used)
+                  Icon(
+                    Icons.check,
+                    size: AppDesign.iconSize,
+                    color: p.accent,
+                    semanticLabel: 'In use',
+                  ),
+                const SizedBox(width: AppDesign.spaceSm),
+                Builder(
+                  builder: (anchor) => _IconBtnInline(
+                    tooltip: 'Rename or delete ${setup.name}',
+                    icon: Icons.more_horiz,
+                    onTap: () => _more(context, anchor, setup, used),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return _Section(
+      first: true,
+      title: 'Setups',
+      children: [
+        for (final setup in layouts.setups) row(setup),
+        InkWell(
+          onTap: () => _runSettingsAction(context, () async {
+            final name = await _name(context);
+            if (name == null) return;
+            await layouts.addSetup(name);
+            toast('“$name” is in use');
+          }),
+          child: ConsolePreferenceRow(
+            label: 'New setup',
+            description: 'A copy of the present layout',
+            trailing: _SettingsIcon(
+              Icons.add,
+              size: AppDesign.iconSize,
+              color: p.mutedText,
+            ),
+          ),
         ),
       ],
     );

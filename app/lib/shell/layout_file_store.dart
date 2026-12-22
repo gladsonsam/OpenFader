@@ -11,6 +11,7 @@ import '../core/layout_file_store.dart';
 import '../mixer/controller.dart';
 import '../mixer/custom_buttons.dart';
 import '../mixer/layout_file.dart';
+import '../mixer/layout_setups.dart';
 import '../mixer/mixer_layers.dart';
 import '../mixer/mixer_setup.dart';
 import '../settings/prefs.dart';
@@ -119,8 +120,41 @@ class ShellLayoutFileStore implements LayoutFileStore {
     if (_mixer.edit.active) {
       throw StateError('Finish editing the layout first.');
     }
-    return _prefs.restorePreviousLayout();
+    return _prefs.restorePreviousLayout(_mixer.mixerScope);
   }
+
+  @override
+  List<LayoutSetup> get setups => _prefs.layoutSetups(_mixer.mixerScope);
+
+  @override
+  String get setup => _prefs.layoutSetup(_mixer.mixerScope);
+
+  @override
+  Future<void> useSetup(LayoutSetup setup) async {
+    _check();
+    await _prefs.useLayoutSetup(_mixer.mixerScope, setup.id);
+  }
+
+  @override
+  Future<void> addSetup(String name) async {
+    _check();
+    await _prefs.addLayoutSetup(_mixer.mixerScope, name);
+  }
+
+  @override
+  Future<void> renameSetup(LayoutSetup setup, String name) async {
+    _check();
+    await _prefs.renameLayoutSetup(_mixer.mixerScope, setup.id, name);
+  }
+
+  @override
+  Future<void> deleteSetup(LayoutSetup setup) async {
+    _check();
+    await _prefs.deleteLayoutSetup(_mixer.mixerScope, setup.id);
+  }
+
+  @override
+  List<LayoutBackup> get backups => _prefs.layoutBackups(_mixer.mixerScope);
 
   /// Takes out the strips and buttons for what this mixer does not have.
   ({MixerSetup setup, int strips, int buttons}) _fit(MixerSetup setup) {
