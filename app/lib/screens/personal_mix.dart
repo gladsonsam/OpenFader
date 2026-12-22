@@ -11,6 +11,9 @@ abstract interface class PersonalMixStore {
   List<MonitorChoice> get choices;
   String? get unavailableReason;
   bool get valid;
+
+  /// After a reconnect, until the mixer has shown whether it has the mix.
+  bool get waiting;
   String get name;
 }
 
@@ -209,6 +212,13 @@ class PersonalMixPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    if (store.waiting) {
+      return ConsoleStatus(
+        label: 'Reading your mix',
+        loading: true,
+        action: ConsoleButton(label: 'Choose mix', onPressed: onLeave),
+      );
+    }
     if (!store.valid) {
       return ConsoleStatus(
         label: 'This mix is no longer available. Choose your mix again.',

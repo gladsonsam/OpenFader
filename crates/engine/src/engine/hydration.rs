@@ -33,12 +33,16 @@ enum LoadStep {
 }
 
 impl LoadRead {
-    /// Levels, mutes and names of every strip come first, then the rest of
+    /// Levels, mutes and names of every strip come first, with the values
+    /// behind the faders on screen right after the levels, then the rest of
     /// the strips on screen, then the rest of the mixer.
-    fn rank(&self, visible: &[u16]) -> (u8, bool, u8, u16) {
+    fn rank(&self, visible: &[u16], first: &[String]) -> (u8, bool, u8, u16) {
         let ch = self.leaves[0].0;
+        if self.phase > 0 && self.leaves.iter().any(|(_, id)| first.iter().any(|f| f == id)) {
+            return (1, false, 0, ch);
+        }
         if self.phase <= 2 {
-            return (self.phase, false, 0, ch);
+            return (self.phase, false, self.phase, ch);
         }
         let shown = self.leaves.iter().any(|(ch, _)| visible.contains(ch));
         (3, !shown, self.phase, ch)
@@ -528,7 +532,7 @@ impl Engine {
         let mut looked = start;
         let mut reads = 0usize;
         // What the waiting reads were sorted for, and how many were left.
-        let mut ordered: Option<(Vec<u16>, usize)> = None;
+        let mut ordered: Option<(Vec<u16>, Vec<String>, usize)> = None;
         loop {
             if self.connection_gen.load(Ordering::Acquire) != generation
                 || self.control_recoveries.load(Ordering::Acquire) != recovery
@@ -580,8 +584,9 @@ impl Engine {
                 // The next read is at the end. Sort again only for another
                 // page or a read that came back.
                 let shown = self.visible.read().unwrap().clone();
-                if ordered.as_ref() != Some(&(shown.clone(), waiting.len())) {
-                    waiting.sort_by_cached_key(|read| std::cmp::Reverse(read.rank(&shown)));
+                let first = self.read_first.read().unwrap().clone();
+                if ordered.as_ref() != Some(&(shown.clone(), first.clone(), waiting.len())) {
+                    waiting.sort_by_cached_key(|read| std::cmp::Reverse(read.rank(&shown, &first)));
                 }
                 while running.len() < inflight {
                     let Some(mut read) = waiting.pop() else {
@@ -602,7 +607,7 @@ impl Engine {
                     reads += 1;
                     running.push(self.load_read(&driver, read).boxed());
                 }
-                ordered = Some((shown, waiting.len()));
+                ordered = Some((shown, first, waiting.len()));
             }
             if running.is_empty() {
                 if waiting.is_empty() && masters_asked {

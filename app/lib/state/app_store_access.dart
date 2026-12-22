@@ -14,6 +14,9 @@ abstract interface class _AppStoreAccessContract implements AccessLimitsStore {
   Future<void> _command(String clientId, String json);
 }
 
+/// Where the sends of a mix go, comparable between two connections.
+typedef PersonalMixRoute = ({String target, String? link, String field});
+
 /// Local policy is intersected with existing readiness/locks, never substituted
 /// for them. This module owns all classifications and the final send boundary.
 mixin _AppStoreAccess on _AppStoreContext {
@@ -765,7 +768,19 @@ mixin _AppStoreAccess on _AppStoreContext {
   /// Local monitor selection carries the exact send authority, not just
   /// the displayed bus name. A linked pair can have distinct master and
   /// send targets. Do not offer an output with no advertised send level.
-  Object? personalMixAuthority(String id) {
+  Object? personalMixAuthority(String id) =>
+      switch (personalMixRoute(id)) {
+        final route? => (
+          engine.session,
+          route,
+          _outputRelationship(route.target),
+        ),
+        null => null,
+      };
+
+  /// Where the sends of this mix go. The same route in another connection to
+  /// the same mixer is the same mix.
+  PersonalMixRoute? personalMixRoute(String id) {
     if (!engine.connected || !engine.capsReady || _transportError.isNotEmpty ||
         !busRows.any((row) => row.id == id && row.role == MixerBusRole.aux)) {
       return null;
@@ -780,7 +795,11 @@ mixin _AppStoreAccess on _AppStoreContext {
       );
       final destination = metadata?['destination'];
       if (destination is Map && destination['key'] == context.target) {
-        return (engine.session, context.target, context.relationship, field);
+        return (
+          target: context.target,
+          link: context.relationship?.link,
+          field: field,
+        );
       }
     }
     return null;

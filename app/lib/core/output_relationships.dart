@@ -34,6 +34,18 @@ class OutputRelationship {
     };
   }
 
+  /// How the outputs are linked, comparable between two connections. Null
+  /// until the mixer has said it.
+  String? get link => state == OutputRelationshipState.unknown
+      ? null
+      : [
+          id,
+          state.name,
+          ...members,
+          for (final family in canonical.keys.toList()..sort())
+            '$family=${canonical[family]}',
+        ].join('\n');
+
   static String _text(Object? value, int limit) {
     if (value is! String ||
         value.isEmpty ||

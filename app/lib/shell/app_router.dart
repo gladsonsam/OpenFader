@@ -531,6 +531,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   /// Keep the view of a mixer that was read, show it when the connection is
   /// lost, and drop it when another mixer answers.
   void _followView() {
+    _personalMix.follow();
+    if (_personalMix.active) _conn.acceptCurrentView();
     if (widget.api is RemoteHost) return;
     final engine = widget.store.engine;
     final read = engine.connected && engine.loadProgress?.finished == true;
@@ -539,7 +541,10 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (read) unawaited(_saveView());
     }
     final view = _lastView;
-    if (view == null || !engine.connected || engine.mixerSilent) {
+    if (view == null ||
+        !engine.connected ||
+        engine.mixerSilent ||
+        _personalMix.waiting) {
       _viewWait
         ..stop()
         ..reset();
@@ -552,7 +557,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           ? _coldReconnectAddr == null
           : engine.driver == 'sim' ||
                 const {'offline', 'disconnected'}.contains(engine.linkState);
-      if (live || left || view.contradicts(engine)) {
+      if (live || left || _conn.viewUnavailable || view.contradicts(engine)) {
         _dropView();
       } else {
         _updateViewNote();
@@ -624,6 +629,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       _conn.probe(
         host,
         mixerType: MixerType.fromDriver(widget.store.engine.driver),
+        keepMix: _lastView?.store,
       );
       // The same mix goes on. The role was chosen already.
       _frontOfHouseRun = _conn.connectionRun;
@@ -643,7 +649,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     final waiting = _showStart ||
         _conn.probing ||
         _conn.recovering ||
-        widget.store.engine.connected && _viewWaitsForNames;
+        widget.store.engine.connected && _viewWaits;
     final failed = error != null || !waiting;
     final reading = at != null && !at.finished &&
         (_showStart || _conn.probing || widget.store.engine.connected);
@@ -817,7 +823,11 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // Traffic since resume proves the session survived suspension untouched.
     if (store.engine.connected && store.lastTrafficMs >= resumeWall) return;
     final mixing = _frontOfHouseRun == _conn.connectionRun;
-    _conn.probe(host, mixerType: MixerType.fromDriver(store.engine.driver));
+    _conn.probe(
+      host,
+      mixerType: MixerType.fromDriver(store.engine.driver),
+      keepMix: _lastView?.store ?? store,
+    );
     // The same mix goes on. The role was chosen already.
     if (mixing) _frontOfHouseRun = _conn.connectionRun;
   }
@@ -854,7 +864,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         unawaited(_mixer.midi.tick());
       }
       _conn.tickRecovery();
-      _viewWait.isRunning ? _followView() : _updateViewNote();
+      final waiting = _personalMix.waiting;
+      _viewWait.isRunning || waiting ? _followView() : _updateViewNote();
+      if (_mixWaited != waiting && mounted) setState(() => _mixWaited = waiting);
       final lifecycle = WidgetsBinding.instance.lifecycleState;
       _conn.look(
         enabled:
@@ -1498,18 +1510,24 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
 
   final _viewWait = Stopwatch();
 
-  /// The view from before knows the names and colors that the mixer has not
-  /// sent yet, so it stays until they are in.
-  bool get _viewWaitsForNames =>
+  /// The view from before knows the names, colors and levels that the mixer
+  /// has not sent yet, so it stays until they are in.
+  bool get _viewWaitsForPage =>
       _lastView != null &&
       _viewWait.elapsed < ShellConnectionStore.levelsLimit &&
-      !_mixer.identityRead(personalMix: _personalMix.active);
+      !_mixer.pageRead(personalMix: _personalMix.active);
+
+  /// Nor does a musician lose sight of the mix while the mixer shows whether
+  /// it is still there.
+  bool get _viewWaits =>
+      _lastView != null && _personalMix.waiting || _viewWaitsForPage;
+  bool _mixWaited = false;
 
   bool _needsMixer(AppTab tab) {
     final engine = widget.store.engine;
     return (!engine.connected ||
             _conn.waitingForView ||
-            tab == AppTab.mixer && _viewWaitsForNames) &&
+            tab == AppTab.mixer && _viewWaits) &&
         engine.driver != 'sim' &&
         engine.linkState != 'offline' &&
         const {
