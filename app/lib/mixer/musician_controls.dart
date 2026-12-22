@@ -157,7 +157,7 @@ extension MusicianControls on MixerController {
 
   MusicianLayout? get musicianLayout {
     if (_disposed || !isCustomLayerActive) return null;
-    return activeLayer.arrangements[store.musicianEndpoint];
+    return activeLayer.arrangementFor(store.musicianEndpoint);
   }
 
   MusicianBinding? _layoutBinding(MusicianTile tile, {bool midi = false}) {

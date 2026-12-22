@@ -95,7 +95,7 @@ Future<void> saveMixerLayer(MixerLayer layer) async {
 
 Future<MixerLayer> duplicateMixerLayer(MixerLayer layer,
     {required String? endpoint}) async {
-  final layout = layer.arrangements[endpoint];
+  final layout = layer.arrangementFor(endpoint);
   final copy = MixerLayer(
     id: MixerLayer.newId(),
     name: '${layer.name} copy',
@@ -1195,7 +1195,7 @@ class _LayerEditorState extends State<_LayerEditor> {
   Future<void> _arrange(MixerLayer layer) async {
     final catalog = widget.catalog(layer.channelKeys);
     if (catalog == null || catalog.mixes.isEmpty &&
-        !layer.arrangements.containsKey(catalog.endpoint)) {
+        layer.arrangementFor(catalog.endpoint) == null) {
       setState(() => _layoutError = 'Connect to an available mix to arrange controls.');
       return;
     }
@@ -1207,18 +1207,13 @@ class _LayerEditorState extends State<_LayerEditor> {
             fresh.owner != catalog.owner) {
           throw StateError('Mixer, layer or access changed. Reopen Arrange.');
         }
-        final layouts = {...layer.arrangements};
-        if (next == null) {
-          layouts.remove(catalog.endpoint);
-        } else {
-          if (!next.valid || next.tiles.any((tile) =>
-              !fresh.supports(tile) &&
-              layouts[catalog.endpoint]?.tiles.contains(tile) != true)) {
-            throw StateError('A control is unavailable. Check the mix and access.');
-          }
-          layouts[catalog.endpoint] = next;
+        final saved = layer.arrangementFor(catalog.endpoint);
+        if (next != null &&
+            (!next.valid || next.tiles.any((tile) =>
+                !fresh.supports(tile) && saved?.tiles.contains(tile) != true))) {
+          throw StateError('A control is unavailable. Check the mix and access.');
         }
-        await saveMixerLayer(layer.copyWith(arrangements: layouts));
+        await saveMixerLayer(layer.withArrangement(catalog.endpoint, next));
       });
   }
 

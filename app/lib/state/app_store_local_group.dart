@@ -247,17 +247,13 @@ mixin _AppStoreLocalGroups
     }
     final owner = menu.owner as _LocalOwner;
     // Reuse the identity-only monitor library with its own namespace.
-    return base64Url.encode(
-      utf8.encode(
-        jsonEncode([
-          'input-groups',
-          owner.mix.driver,
-          owner.model,
-          owner.address,
-          menu.destination,
-        ]),
-      ),
-    );
+    return MixerScopes.groupKey([
+      'input-groups',
+      owner.mix.driver,
+      owner.model,
+      mixerScope,
+      menu.destination,
+    ]);
   }
 
   @override

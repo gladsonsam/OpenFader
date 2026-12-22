@@ -750,6 +750,9 @@ class EngineState {
   String? clearSoloScope;
   String linkIp = '';
   String model = '';
+
+  /// The name set on the console, when it reports one.
+  String consoleName = '';
   String firmware = '';
   int sampleRate = 0;
   int clientCount = 0;
@@ -1028,6 +1031,7 @@ class EngineState {
     linkName = '';
     linkIp = '';
     model = '';
+    consoleName = '';
     firmware = '';
     error = '';
   }
@@ -1847,6 +1851,10 @@ class EngineState {
         return true;
       case 'info':
         model = e['model'] as String? ?? model;
+        // A later read that found no name does not make this another mixer.
+        if (e['console_name'] case final String name when name.isNotEmpty) {
+          consoleName = name;
+        }
         firmware = e['firmware'] as String? ?? firmware;
         sampleRate = (e['sample_rate'] as num?)?.toInt() ?? sampleRate;
         return true;

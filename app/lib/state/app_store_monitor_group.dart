@@ -190,11 +190,8 @@ mixin _AppStoreMonitorGroups
     }
     // Use the physical output set so a linked pair has the same saved
     // groups from either side, and never inherits a mono bus's groups.
-    return base64Url.encode(
-      utf8.encode(
-        jsonEncode([engine.driver, engine.model, engine.linkIp, menu.outputs]),
-      ),
-    );
+    return MixerScopes.groupKey(
+        [engine.driver, engine.model, mixerScope, menu.outputs]);
   }
 
   @override

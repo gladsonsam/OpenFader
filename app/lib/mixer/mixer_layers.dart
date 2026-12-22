@@ -94,8 +94,8 @@ class MixerLayer {
   // layer to a desk model is future work, so the tag stays unstructured and a
   // later migration can adopt it without a codec break.
   final String? deviceHint;
-  // Only local preferences may carry an endpoint binding. Clipboard import
-  // and export always produce an ordinary, unbound layer.
+  // Arranged controls for each mixer. A shared copy is filed under the
+  // driver and model only, so it never carries the name of a console.
   final Map<String, MusicianLayout> arrangements;
 
   const MixerLayer({
@@ -116,8 +116,46 @@ class MixerLayer {
 
   bool get isAll => id == allLayerId;
 
+  /// Driver and model, without the part that names one mixer.
+  static String? _modelOf(String? endpoint) {
+    if (endpoint == null) return null;
+    List<Object?> parts = endpoint.split(':');
+    if (endpoint.startsWith('[')) {
+      try {
+        parts = jsonDecode(endpoint) as List;
+      } catch (_) {
+        return null;
+      }
+    }
+    return parts.length < 3 ? null : '${parts[0]}:${parts[1]}';
+  }
+
+  /// Controls arranged for this mixer, or shared for its model.
+  MusicianLayout? arrangementFor(String? endpoint) =>
+      arrangements[endpoint] ?? arrangements[_modelOf(endpoint)];
+
+  MixerLayer withArrangement(String endpoint, MusicianLayout? layout) {
+    final next = {...arrangements};
+    if (layout == null) {
+      next
+        ..remove(endpoint)
+        ..remove(_modelOf(endpoint));
+    } else {
+      next[endpoint] = layout;
+    }
+    return copyWith(arrangements: next);
+  }
+
+  /// A copy for another device. The controls arranged for [endpoint] win over
+  /// those for another mixer of the same model.
+  MixerLayer shared(String? endpoint) => copyWith(arrangements: {
+        for (final entry in arrangements.entries)
+          _modelOf(entry.key) ?? entry.key: entry.value,
+        ?_modelOf(endpoint): ?arrangementFor(endpoint),
+      });
+
   String summaryFor(String? endpoint) {
-    final count = arrangements[endpoint]?.tiles.length;
+    final count = arrangementFor(endpoint)?.tiles.length;
     final channels = channelKeys.length;
     final summary = count != null
         ? '$count ${count == 1 ? 'control' : 'controls'}'
@@ -155,17 +193,17 @@ class MixerLayer {
             clearDeviceHint ? null : (deviceHint ?? this.deviceHint),
       );
 
-  Map<String, Object?> toJson({bool local = false}) => {
+  Map<String, Object?> toJson() => {
         'version': version,
         'id': id,
         'name': name,
         'channelKeys': channelKeys,
         'stripsPerPage': stripsPerPage,
         if (deviceHint != null) 'deviceHint': deviceHint,
-        if (local && arrangements.isNotEmpty) 'arrangements': arrangements,
+        if (arrangements.isNotEmpty) 'arrangements': arrangements,
       };
 
-  factory MixerLayer.fromJson(Map<dynamic, dynamic> json, {bool local = false}) {
+  factory MixerLayer.fromJson(Map<dynamic, dynamic> json) {
     if ((json['version'] as num?)?.toInt() != version) {
       throw const FormatException('unsupported mixer layer version');
     }
@@ -196,7 +234,7 @@ class MixerLayer {
     final rawHint = json['deviceHint'];
     final arrangements = <String, MusicianLayout>{};
     final saved = json['arrangements'];
-    if (local && saved is Map) {
+    if (saved is Map) {
       for (final entry in saved.entries) {
         final key = entry.key;
         if (key is! String || key.isEmpty || key.length > 512) continue;
@@ -217,13 +255,12 @@ class MixerLayer {
     );
   }
 
-  static String encodeList(List<MixerLayer> layers, {bool local = false}) =>
-      jsonEncode([for (final layer in layers) layer.toJson(local: local)]);
+  static String encodeList(List<MixerLayer> layers) => jsonEncode(layers);
 
   /// Decodes a persisted layers list. Returns null when the payload is
   /// missing or corrupt (caller falls back to defaults); skips individual
   /// invalid entries so one bad layer never nukes the rest.
-  static List<MixerLayer>? tryDecodeList(String? raw, {bool local = false}) {
+  static List<MixerLayer>? tryDecodeList(String? raw) {
     if (raw == null || raw.isEmpty) return null;
     try {
       final decoded = jsonDecode(raw);
@@ -233,7 +270,7 @@ class MixerLayer {
       for (final entry in decoded) {
         if (entry is! Map) continue;
         try {
-          final layer = MixerLayer.fromJson(entry, local: local);
+          final layer = MixerLayer.fromJson(entry);
           if (seenIds.add(layer.id)) layers.add(layer);
         } on FormatException {
           continue;
@@ -244,6 +281,17 @@ class MixerLayer {
       return null;
     }
   }
+
+  /// Whether a shared copy would add nothing to this layer.
+  bool sameAs(MixerLayer shared) =>
+      name == shared.name &&
+      _listEquals(channelKeys, shared.channelKeys) &&
+      stripsPerPage == shared.stripsPerPage &&
+      deviceHint == shared.deviceHint &&
+      shared.arrangements.entries.every((entry) =>
+          arrangements.entries.any((own) =>
+              (own.key == entry.key || _modelOf(own.key) == entry.key) &&
+              jsonEncode(own.value) == jsonEncode(entry.value)));
 
   @override
   bool operator ==(Object other) =>

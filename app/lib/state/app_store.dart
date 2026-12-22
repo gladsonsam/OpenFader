@@ -33,6 +33,7 @@ import '../core/routing_access.dart';
 import '../core/scene_file.dart';
 import '../core/setup_action.dart';
 import '../core/stored_lan.dart';
+import '../settings/mixer_scopes.dart';
 import '../settings/prefs.dart';
 import '../settings/monitor_presets.dart';
 import '../settings/mix_draft_storage.dart';

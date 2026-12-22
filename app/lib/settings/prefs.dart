@@ -19,6 +19,7 @@ import '../mixer/mixer_layers.dart';
 import '../mixer/strip_layout.dart';
 import '../mixer/surface_layout.dart';
 import 'channel_icons.dart';
+import 'mixer_scopes.dart';
 
 class PrefsService extends ChangeNotifier {
   PrefsService._();
@@ -27,12 +28,14 @@ class PrefsService extends ChangeNotifier {
 
   SharedPreferences? _prefs;
   ChannelIconRepository? channelIcons;
+  MixerScopes? _scopes;
   bool get loaded => _prefs != null;
 
   static Future<void> ensureInitialized() => _initializing ??= _initialize();
   static Future<void> _initialize() async {
     try {
       instance._prefs = await SharedPreferences.getInstance();
+      instance._scopes = MixerScopes(instance._prefs!);
       instance.channelIcons = ChannelIconRepository(instance._prefs!);
       await instance.channelIcons!.initialize();
     } catch (_) {
@@ -129,6 +132,25 @@ class PrefsService extends ChangeNotifier {
     await _saveAccess(accessPolicy.copyWith(passcode: ''));
   }
 
+  /// Where layouts for this mixer are saved. The first call for a mixer
+  /// copies what an earlier version saved under its network address.
+  String mixerScope({
+    required String driver,
+    required String model,
+    required String name,
+    required String address,
+  }) {
+    final (scope, saving) = _scopes!.open(
+        driver: driver, model: model, name: name, address: address);
+    if (saving != null) {
+      unawaited(saving.then((saved) {
+        if (!saved) debugPrint('Saved layouts will be copied next time.');
+        notifyListeners();
+      }));
+    }
+    return scope;
+  }
+
   // --- connection ----------------------------------------------------------
   bool get autoFind => _prefs?.getBool('openfader.autoFind') ?? true;
   bool get reconnectLast => _prefs?.getBool('openfader.reconnectLast') ?? true;
@@ -187,9 +209,9 @@ class PrefsService extends ChangeNotifier {
       _prefs?.getBool('openfader.selectOnFaderTouch') ?? true;
   bool get followLastSolo =>
       _prefs?.getBool('openfader.followLastSolo') ?? false;
-  static const _exclusiveSoloPrefix = 'openfader.exclusiveSolo.';
+  static const _exclusiveSoloPrefix = '${MixerScopes.exclusiveSoloKey}.';
   bool exclusiveSolo(String scope) =>
-      _prefs?.getBool('$_exclusiveSoloPrefix$scope') ?? false;
+      _scopes?.read(MixerScopes.exclusiveSoloKey, scope) == true;
 
   // --- channel strips -------------------------------------------------------
   static const stripLayoutKey = 'openfader.stripLayout.v1';
@@ -235,15 +257,20 @@ class PrefsService extends ChangeNotifier {
     });
   }
 
-  static const _surfaceKey = 'openfader.surface.v1';
-  static const _savedSurfacesKey = 'openfader.savedSurfaces.v1';
+  static const _surfaceKey = MixerScopes.surfaceKey;
+  static const _savedSurfacesKey = MixerScopes.savedSurfacesKey;
+
+  String? _scoped(String key, String scope) {
+    final value = _scopes?.read(key, scope);
+    return value is String ? value : null;
+  }
 
   SurfaceLayout surface(String scope) =>
-      SurfaceLayout.decode(_prefs?.getString('$_surfaceKey.$scope'));
+      SurfaceLayout.decode(_scoped(_surfaceKey, scope));
   Future<void> setSurface(String scope, SurfaceLayout layout) =>
       _set('$_surfaceKey.$scope', jsonEncode(layout.toJson()));
   List<SavedSurface> savedSurfaces(String scope) =>
-      SavedSurface.decode(_prefs?.getString('$_savedSurfacesKey.$scope'));
+      SavedSurface.decode(_scoped(_savedSurfacesKey, scope));
   Future<void> saveSurfaces(String scope, List<SavedSurface> layouts) =>
       _set('$_savedSurfacesKey.$scope', SavedSurface.encode(layouts));
 
@@ -259,9 +286,10 @@ class PrefsService extends ChangeNotifier {
   List<MixerLayer> get mixerLayers {
     final raw = _prefs?.getString(layersKey);
     if (raw != _layerData) {
-      _layers = MixerLayer.tryDecodeList(raw, local: true) ?? const [];
+      _layers = MixerLayer.tryDecodeList(raw) ?? const [];
       _layerData = raw;
     }
+    if (_scopes?.unsaved == true) return _scopes!.readArrangements(_layers);
     return _layers;
   }
 
@@ -275,10 +303,10 @@ class PrefsService extends ChangeNotifier {
       );
 
   Future<void> setMixerLayers(List<MixerLayer> layers) =>
-      _set(layersKey, MixerLayer.encodeList(layers, local: true));
+      _set(layersKey, MixerLayer.encodeList(layers));
 
   // --- selected layer/view (per mixer connection) --------------------------
-  static const mixerSelectionPrefix = 'openfader.mixerSelection.v1';
+  static const mixerSelectionPrefix = MixerScopes.selectionKey;
 
   String _selectionKey(String scope) {
     final trimmed = scope.trim();
@@ -288,7 +316,7 @@ class PrefsService extends ChangeNotifier {
   /// Last layer or native/custom view chosen for [scope]. Null means the
   /// connection has no saved selection yet and the mixer should start on All.
   String? mixerSelection(String scope) {
-    final value = _prefs?.getString(_selectionKey(scope));
+    final value = _scoped(mixerSelectionPrefix, scope);
     return value == null || value.isEmpty ? null : value;
   }
 
@@ -342,7 +370,7 @@ class PrefsService extends ChangeNotifier {
   List<MonitorGroup> monitorGroups(String scope) {
     const invalid = MonitorGroupException('Saved groups are unreadable.');
     try {
-      final raw = _prefs?.getString('openfader.monitorGroups.$scope');
+      final raw = _scopes?.readGroups(scope);
       if (raw == null) return const [];
       final data = jsonDecode(raw);
       if (data is! List) throw invalid;
@@ -370,12 +398,12 @@ class PrefsService extends ChangeNotifier {
   }
 
   Future<void> saveMonitorGroups(String scope, List<MonitorGroup> groups) =>
-      _set('openfader.monitorGroups.$scope', jsonEncode(groups));
+      _set('${MixerScopes.groupsKey}.$scope', jsonEncode(groups));
 
   List<CustomMixerView> mixerViews(String scope) {
     try {
       final data =
-          jsonDecode(_prefs?.getString('openfader.mixerViews.$scope') ?? '[]');
+          jsonDecode(_scoped(MixerScopes.viewsKey, scope) ?? '[]');
       if (data is! List) return const [];
       return [
         for (final row in data)
@@ -398,7 +426,7 @@ class PrefsService extends ChangeNotifier {
 
   Future<void> saveMixerViews(String scope, List<CustomMixerView> views) =>
       _set(
-          'openfader.mixerViews.$scope',
+          '${MixerScopes.viewsKey}.$scope',
           jsonEncode([
             for (final view in views)
               {
@@ -511,6 +539,7 @@ class PrefsService extends ChangeNotifier {
     }
 
     await icons?.removeManagedImages();
+    _scopes = MixerScopes(p);
     channelIcons = ChannelIconRepository(p);
     await channelIcons!.initialize();
     _applyWakeLock();

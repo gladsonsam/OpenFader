@@ -118,11 +118,9 @@ extension MusicianSurface on AppStore {
         !local && (engine.linkIp.isEmpty || engine.model.isEmpty)) {
       return null;
     }
-    final key = jsonEncode([
-      engine.driver,
-      engine.model,
-      local ? null : engine.linkIp,
-    ]);
+    final key = local
+        ? jsonEncode([engine.driver, engine.model, null])
+        : mixerScope;
     return key.length <= 512 ? key : null;
   }
 

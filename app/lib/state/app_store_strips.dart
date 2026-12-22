@@ -1549,8 +1549,28 @@ mixin _AppStoreStrips on _AppStoreContext {
     return built;
   }
 
-  String get _mixerViewScope =>
-      '${engine.driver}:${engine.model}:${engine.linkIp}';
+  String get _mixerViewScope {
+    final identity =
+        (engine.driver, engine.model, engine.consoleName, engine.linkIp);
+    if (identity == _scopeIdentity) return _scope;
+    final prefs = PrefsService.instance;
+    if (mixerProviderPolicy(engine.driver).offlineValues ||
+        engine.model.isEmpty ||
+        engine.linkIp.isEmpty ||
+        !prefs.loaded) {
+      return '${engine.driver}:${engine.model}:';
+    }
+    _scopeIdentity = identity;
+    return _scope = prefs.mixerScope(
+      driver: engine.driver,
+      model: engine.model,
+      name: engine.consoleName,
+      address: engine.linkIp,
+    );
+  }
+
+  Object? _scopeIdentity;
+  String _scope = '';
 
   @override
   String get mixerScope => _mixerViewScope;
