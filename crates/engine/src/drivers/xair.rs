@@ -492,11 +492,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     async fn set_solo_checked(&self, strip: StripId, soloed: bool, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
         openfader_proto_xair::XAirDriver::set_solo_checked(self, strip, soloed, check).await
     }
-    /// Live solo bank in one query (connect-burst fan-out): 1 query, not 16.
-    async fn solo_bank(&self, channels: usize) -> anyhow::Result<Vec<bool>> {
-        let _ = channels;
-        openfader_proto_xair::XAirDriver::solo_bank(self).await
-    }
     async fn solo_states(&self, _channels: usize) -> anyhow::Result<Vec<(StripId, bool)>> {
         openfader_proto_xair::XAirDriver::solo_states(self).await
     }
@@ -581,9 +576,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
     fn selector_change(&self, expected: crate::engine::selector_session::InputRouteSelectors, desired: crate::engine::selector_session::InputRouteSelectors) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
         crate::engine::providers::xair_routes::selector_change(expected, desired)
-    }
-    fn selector_pair_valid(&self, left: u16) -> bool {
-        left < openfader_proto_xair::addrs::INPUT_CHANNELS && left.is_multiple_of(2)
     }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
         if xair_returns::is_strip(strip) {
@@ -731,21 +723,6 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         params: &BTreeMap<String, f32>,
     ) -> anyhow::Result<()> {
         self.apply_fx_row(slot, fx_type, params).await
-    }
-    async fn fx_push(
-        &self,
-        strip: u8,
-        param: &str,
-        value: &serde_json::Value,
-    ) -> anyhow::Result<()> {
-        let Some(idx) = parse_par_id(param) else {
-            anyhow::bail!("fx push id {param:?} has no xair mapping")
-        };
-        let serde_json::Value::Number(n) = value else {
-            anyhow::bail!("fx push value must be a number")
-        };
-        let value = n.as_f64().ok_or_else(|| anyhow::anyhow!("invalid FX push value"))? as f32;
-        self.set_fx_param_checked(strip, idx, value, None).await
     }
     fn fx_type_name(&self, type_index: u8) -> Option<&'static str> {
         openfader_proto_xair::fx::fx_effect_name(type_index)

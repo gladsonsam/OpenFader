@@ -47,8 +47,8 @@ impl Engine {
     /// minus dropped pairs. Strip-major: every param of strip N precedes
     /// strip N+1, so one strip's whole set arrives as a block. Built on the
     /// cached static list (zero per-tick allocation in the poller).
-    /// Test/diagnostic helper (the poller uses the static list directly).
-    #[allow(dead_code)]
+    /// Test helper (the poller uses the static list directly).
+    #[cfg(test)]
     pub(super) async fn poll_list(&self, driver: &str) -> Vec<(u16, String)> {
         let dropped = self.param_dropped.read().unwrap();
         self.static_poll_list(driver)

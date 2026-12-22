@@ -72,7 +72,6 @@ impl_dyn_driver!(openfader_sim::SimDriver {
     fn selector_change(&self, expected: crate::engine::selector_session::InputRouteSelectors, desired: crate::engine::selector_session::InputRouteSelectors) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
         crate::engine::providers::xair_routes::selector_change(expected, desired)
     }
-    fn selector_pair_valid(&self, left: u16) -> bool { left < 16 && left.is_multiple_of(2) }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
         Ok(Some(soundcheck_selectors::route_json(self.selector_read(strip.0)?)))
     }
@@ -166,39 +165,6 @@ impl_dyn_driver!(openfader_sim::SimDriver {
             self.set_fx_param(slot, id, params[id])?;
         }
         Ok(())
-    }
-    async fn fx_push(
-        &self,
-        strip: u8,
-        param: &str,
-        value: &serde_json::Value,
-    ) -> anyhow::Result<()> {
-        match param {
-            "type" => {
-                let serde_json::Value::String(t) = value else {
-                    anyhow::bail!("fx type push value must be a string")
-                };
-                self.set_fx_type(strip, t)
-            }
-            "on" => {
-                let serde_json::Value::Bool(b) = value else {
-                    anyhow::bail!("fx on push value must be a bool")
-                };
-                self.set_fx_on(strip, *b)
-            }
-            "bypass" => {
-                let serde_json::Value::Bool(b) = value else {
-                    anyhow::bail!("fx bypass push value must be a bool")
-                };
-                self.set_fx_bypass(strip, *b)
-            }
-            _ => {
-                let serde_json::Value::Number(n) = value else {
-                    anyhow::bail!("fx push value must be a number")
-                };
-                self.set_fx_param(strip, param, n.as_f64().unwrap_or(0.0) as f32)
-            }
-        }
     }
 
     // ---- Scenes ----
