@@ -267,6 +267,7 @@ fn examples() -> Vec<(String, Value)> {
             "recalled",
             Event::Recalled {
                 overrode_locks: vec![1],
+                skipped: Vec::new(),
             },
         ),
         (

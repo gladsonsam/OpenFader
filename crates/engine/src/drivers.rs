@@ -229,6 +229,13 @@ pub struct SceneInsertReview {
     pub rack: BTreeMap<u8, openfader_core::destinations::DestinationControl>,
 }
 
+/// A scene without the settings the connected model has no hardware for.
+pub struct FittedScene {
+    pub scene: crate::engine::StoredScene,
+    /// What was left out, in words for the user.
+    pub skipped: Vec<String>,
+}
+
 /// A provider binds scene assignment changes to its live physical scopes.
 /// Restore DCA fields with the strip controls and mute groups before their masters.
 #[async_trait::async_trait]
@@ -1339,6 +1346,16 @@ pub trait DynDriver: Send + Sync {
         snapshot: &[openfader_core::destinations::DestinationControl],
         context: &(dyn Fn() -> bool + Send + Sync),
     ) -> anyhow::Result<openfader_core::destinations::DestinationControl>;
+    /// Fit a scene saved on another model of this family. None means every
+    /// saved setting must match the connected mixer.
+    async fn fit_scene(
+        &self,
+        _scene: &crate::engine::StoredScene,
+        _scope: Option<&crate::engine::RecallScope>,
+        _topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        Ok(None)
+    }
     async fn read_link_settings(
         &self,
     ) -> anyhow::Result<Option<openfader_core::link_settings::StereoLinkSettings>>;
@@ -3120,7 +3137,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if self.input_stage_guard(param).is_some() {
             return self.write_input_stage_checked(strip, param, value, expected, check).await;
         }
-        if !self.linked_edit_fields(param).is_empty() {
+        // A scene has no reviewed view of a bus pair. Its write below still
+        // checks every member.
+        let recalled = expected.is_empty() && self.current_bus_control_members(strip)?.is_some();
+        if !recalled && !self.linked_edit_fields(param).is_empty() {
             return self.write_linked_edit_checked(strip, param, value, expected, check).await;
         }
         if matches!(param, "fader" | "mute") && (self.current_bus_control_members(strip)?.is_some()
@@ -3482,6 +3502,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         let (strips, rack) = self.review_scene_insert_block(requested, settings, inputs, &slots).await?;
         Ok(SceneInsertReview { strips, rack })
     }
+    async fn fit_scene(
+        &self,
+        scene: &crate::engine::StoredScene,
+        scope: Option<&crate::engine::RecallScope>,
+        topo: &[openfader_core::StripFamily],
+    ) -> anyhow::Result<Option<FittedScene>> {
+        crate::engine::providers::xair_scene_fit::fit(self, DynDriver::name(self), scene, scope, topo).await
+    }
     fn guarded_scene_fx(&self) -> bool {
         self.known_model()
     }
@@ -3568,7 +3596,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn input_patch_requires_guard(&self) -> bool { true }
     fn input_route_guard_matches(&self, target: &str, group: &str, index: u8, guard: &serde_json::Value) -> bool {
         if xair_returns::is_target(target) {
-            return self.supports_return_routing() && xair_returns::guard_matches(target, group, index, guard);
+            return self.usb_audio() && xair_returns::guard_matches(target, group, index, guard);
         }
         let value = match target {
             "analog" => guard.get("analog").and_then(serde_json::Value::as_i64).map(|n| match n {

@@ -158,7 +158,7 @@ impl XAirDriver {
                 strip_root(s.0).is_ok_and(|(kind, _)| {
                     kind == StripKind::In
                         || kind == StripKind::Ret
-                            && self.supports_return_routing()
+                            && self.observes_returns()
                             && (key == "aux" || self.known_model() && fx_return_slot(s.0).is_some())
                 })
             })

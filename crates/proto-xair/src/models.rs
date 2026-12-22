@@ -70,6 +70,8 @@ static XR16: ModelFacts = ModelFacts {
 static XR12: ModelFacts = twelve("XR12");
 static MR12: ModelFacts = twelve("MR12");
 
+pub(crate) static ALL: [&ModelFacts; 6] = [&XR18, &X18, &MR18, &XR16, &XR12, &MR12];
+
 /// Facts for the model string in an `/info` reply. Later hardware can append
 /// `V2` or `W` for its network and USB modules; the protocol is the same.
 pub fn facts(model: &str) -> Option<&'static ModelFacts> {

@@ -1636,6 +1636,9 @@ pub enum Event {
     },
     Recalled {
         overrode_locks: Vec<u16>,
+        /// Saved settings this mixer has no hardware for.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<String>,
     },
     /// R2 devices event: `{"type":"devices","list":[{id,name,model,ip,
     /// kind,state,fw?}...],"scanned_at":<unix secs>}`. Broadcast after
@@ -1741,6 +1744,9 @@ pub enum Event {
         revision: u64,
         status: LocalRecallStatus,
         overrode_locks: Vec<u16>,
+        /// Saved settings this mixer has no hardware for.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        skipped: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         message: Option<String>,
     },

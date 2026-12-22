@@ -100,7 +100,8 @@ class LocalRecallTarget {
 enum LocalRecallStatus { success, partial, refused, unconfirmed }
 
 class LocalRecallResult {
-  const LocalRecallResult._(this.status, this.overrides, this.message);
+  const LocalRecallResult._(this.status, this.overrides, this.message,
+      [this.skipped = const []]);
   const LocalRecallResult.refused(String reason)
       : this._(LocalRecallStatus.refused, 0, reason);
   const LocalRecallResult.unconfirmed()
@@ -108,6 +109,9 @@ class LocalRecallResult {
 
   final LocalRecallStatus status;
   final int overrides;
+
+  /// Saved settings that the connected mixer has no hardware for.
+  final List<String> skipped;
   final String? message;
 
   /// Only an exact terminal engine receipt can release a dispatched recall.
@@ -117,6 +121,7 @@ class LocalRecallResult {
     final revision = frame['revision'];
     final message = frame['message'];
     final locks = frame['overrode_locks'];
+    final skipped = frame['skipped'] ?? const [];
     if (frame['type'] != 'local_library_recall_result' ||
         frame['request_id'] != requestId ||
         frame['driver'] != driver ||
@@ -124,6 +129,8 @@ class LocalRecallResult {
         frame['epoch'] != epoch ||
         !target.matches(frame['scene']) ||
         !_unsigned(revision) ||
+        skipped is! List ||
+        skipped.any((s) => s is! String || s.trim().isEmpty) ||
         locks is! List ||
         locks.any((n) => n is! int || n < 0 || n > 65535) ||
         locks.toSet().length != locks.length) {
@@ -131,7 +138,8 @@ class LocalRecallResult {
     }
     if (frame['status'] == 'success' && message == null &&
         revision == target.revision) {
-      return LocalRecallResult._(LocalRecallStatus.success, locks.length, null);
+      return LocalRecallResult._(LocalRecallStatus.success, locks.length, null,
+          skipped.cast<String>());
     }
     if (message is! String || message.trim().isEmpty || locks.isNotEmpty) {
       return null;

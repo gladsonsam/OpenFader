@@ -7,6 +7,14 @@ enum LibraryFrames {
     Scenes,
 }
 
+/// Report only a recall that overrode a lock or left a setting out.
+fn recalled_message(done: scene_recall::Recalled) -> Option<Event> {
+    (!done.locks.is_empty() || !done.skipped.is_empty()).then_some(Event::Recalled {
+        overrode_locks: done.locks,
+        skipped: done.skipped,
+    })
+}
+
 impl Engine {
     /// The caller holds lib_lock through scene lookup and recall. Older
     /// named captures carry strip settings only.
@@ -129,16 +137,10 @@ impl Engine {
                     .recall_authorized(&stored, fade_ms, None, &access, out)
                     .await;
                 self.check_scene_recall(&access)?;
-                let overrode = result?;
+                let done = result?;
                 self.note_writer_activity(writer);
                 self.push_state_with_by(writer, out).await;
-                if overrode.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(Event::Recalled {
-                        overrode_locks: overrode,
-                    }))
-                }
+                Ok(recalled_message(done))
             }
             Cmd::DeleteScene { show, name } => {
                 let action = LibraryAction::DeleteNamed { show, name };
@@ -182,18 +184,12 @@ impl Engine {
                     .recall_authorized(&scene, fade_ms, scope.as_ref(), &access, out)
                     .await;
                 self.check_scene_recall(&access)?;
-                let overrode = result?;
+                let done = result?;
                 self.note_writer_activity(writer);
                 *self.scenes_current.write().unwrap() = Some(n);
                 self.push_state_with_by(writer, out).await;
                 out.push(self.scenes_message());
-                if overrode.is_empty() {
-                    Ok(None)
-                } else {
-                    Ok(Some(Event::Recalled {
-                        overrode_locks: overrode,
-                    }))
-                }
+                Ok(recalled_message(done))
             }
             Cmd::SceneRename { n, name } => {
                 let action = LibraryAction::Rename { n, name };
