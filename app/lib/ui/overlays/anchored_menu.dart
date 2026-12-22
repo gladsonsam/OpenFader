@@ -38,9 +38,10 @@ Future<T?> showAnchoredPopover<T>(BuildContext anchor, WidgetBuilder builder,
   if (box == null || overlay == null || !box.attached) {
     return Future.value();
   }
-  final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
   return navigator.push(_AnchoredPopoverRoute<T>(
-      anchor: (anchorBounds ?? Offset.zero & box.size).shift(origin),
+      // The control can be drawn at another size than it was laid out.
+      anchor: MatrixUtils.transformRect(box.getTransformTo(overlay),
+          anchorBounds ?? Offset.zero & box.size),
       width: width,
       themes: InheritedTheme.capture(from: anchor, to: navigator.context),
       reduceMotion: MediaQuery.disableAnimationsOf(anchor),

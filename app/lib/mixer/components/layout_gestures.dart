@@ -63,6 +63,10 @@ class LayoutGestures with WidgetsBindingObserver {
   /// so the strip being sized stays under the pointer at either end.
   final shift = ValueNotifier<double>(0);
 
+  /// How large the strips are drawn. Beside a panel over the lower part they
+  /// are smaller, so all of a strip shows.
+  double zoom = 1;
+
   int? _pointer;
   LayoutDrag? _drag;
 

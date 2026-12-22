@@ -50,7 +50,7 @@ abstract final class LayoutPanelMetrics {
   static const width = AppDesign.touchTarget * 7;
 
   /// Share of a narrow window the open panel covers.
-  static const coverage = .52;
+  static const coverage = .48;
 }
 
 /// Takes the place of the mixer toolbar during an edit, at the same height.

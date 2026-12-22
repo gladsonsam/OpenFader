@@ -109,7 +109,10 @@ class _MixerPageState extends State<MixerPage> {
     final box = key.currentContext?.findRenderObject() as RenderBox?;
     return box == null || !box.attached
         ? Rect.zero
-        : box.localToGlobal(Offset.zero) & box.size;
+        : MatrixUtils.transformRect(
+            box.getTransformTo(null),
+            Offset.zero & box.size,
+          );
   }
 
   ScrollPosition? get _viewport {
@@ -127,23 +130,26 @@ class _MixerPageState extends State<MixerPage> {
   double _slotLeft(_StripGrid grid, int slot) =>
       _global(_strips).left +
       slot * grid.width -
-      (slot < grid.before ? 0 : _viewport?.pixels ?? 0);
+      (slot < grid.before ? 0 : _scrolled);
+
+  /// How far the list is scrolled, as it is drawn.
+  double get _scrolled => (_viewport?.pixels ?? 0) * _gestures.zoom;
 
   /// Draws all strips [width] wide with place [slot] at [left]. At the ends
   /// of the list the strips are shifted, and slide back after the drag.
   void _resize(_StripGrid grid, double width, {double? slot, double? left}) {
-    final next = width.clamp(grid.least, grid.most).round();
+    final zoom = _gestures.zoom;
+    final now = (grid.width / zoom).round();
+    final next = (width / zoom).clamp(grid.least, grid.most).round();
     widget.controller.edit.attempt(
-      next == grid.width.round()
-          ? null
-          : () => widget.controller.edit.setWidth(next),
+      next == now ? null : () => widget.controller.edit.setWidth(next),
     );
     final position = _viewport;
     if (position == null || slot == null || left == null) return;
     final strips = _global(_strips);
-    final shown = next == grid.width.round() ? grid.width : next.toDouble();
-    final wanted = slot * shown - (left - strips.left);
-    final last = math.max(0.0, grid.count * shown - strips.width);
+    final shown = next == now ? grid.width : next * zoom;
+    final wanted = (slot * shown - (left - strips.left)) / zoom;
+    final last = math.max(0.0, (grid.count * shown - strips.width) / zoom);
     final scroll = wanted.clamp(0.0, last);
     position.correctPixels(scroll);
     _gestures.shift.value = scroll - wanted;
@@ -172,8 +178,7 @@ class _MixerPageState extends State<MixerPage> {
   void Function(double, Offset)? _pinch(Offset at) {
     final grid = _grid;
     if (grid.width == 0) return null;
-    final slot =
-        (at.dx - _global(_strips).left + (_viewport?.pixels ?? 0)) / grid.width;
+    final slot = (at.dx - _global(_strips).left + _scrolled) / grid.width;
     return (scale, now) =>
         _resize(grid, grid.width * scale, slot: slot, left: now.dx);
   }
@@ -187,7 +192,7 @@ class _MixerPageState extends State<MixerPage> {
     return LayoutDrag(
       edits: false,
       move: (now) {
-        final by = now.dx - last;
+        final by = (now.dx - last) / _gestures.zoom;
         last = now.dx;
         drag?.update(
           DragUpdateDetails(
@@ -314,10 +319,16 @@ class _MixerPageState extends State<MixerPage> {
 
   Widget _carried(MixerChannel channel, bool overPanel) => overPanel
       ? CarriedTile(channel, removes: true)
-      : MixerStrip(
-          channel: channel,
-          controller: widget.controller,
-          onOpen: () {},
+      : FittedBox(
+          fit: BoxFit.fill,
+          child: SizedBox.fromSize(
+            size: Size(_grid.width, _global(_strips).height) / _gestures.zoom,
+            child: MixerStrip(
+              channel: channel,
+              controller: widget.controller,
+              onOpen: () {},
+            ),
+          ),
         );
 
   /// A channel on its way to a place in the list. From the panel, the panel
@@ -674,6 +685,15 @@ class _MixerPageState extends State<MixerPage> {
               final sidePanel =
                   editing &&
                   constraints.maxWidth >= AppDesign.compactToolbarBreakpoint;
+              final bottomInset = MediaQuery.paddingOf(context).bottom;
+              final bodyHeight = constraints.maxHeight - bottomInset;
+              _gestures.zoom = !editing || sidePanel
+                  ? 1
+                  : 1 -
+                        LayoutPanelMetrics.tabsHeight / bodyHeight -
+                        (controller.edit.tab == null
+                            ? 0
+                            : LayoutPanelMetrics.coverage);
               final sideWidth = !editing
                   ? railWidth
                   : sidePanel
@@ -725,7 +745,7 @@ class _MixerPageState extends State<MixerPage> {
               final order = [for (final ch in channels) ch.key];
               if (editing) {
                 _grid = _StripGrid(
-                  width: stripWidth,
+                  width: stripWidth * _gestures.zoom,
                   least: minWidth,
                   // Every pinned strip needs its place beside the list.
                   most: pinned.isEmpty
@@ -857,7 +877,6 @@ class _MixerPageState extends State<MixerPage> {
                 );
               }
 
-              final bottomInset = MediaQuery.paddingOf(context).bottom;
               final output = controller.masterFor(
                 personalMix: widget.personalMix,
               );
@@ -955,29 +974,38 @@ class _MixerPageState extends State<MixerPage> {
 
               Widget withPanel(Widget strips) => !editing || sidePanel
                   ? strips
-                  : LayoutBuilder(
-                      builder: (context, box) => Stack(
-                        children: [
-                          Positioned.fill(
-                            bottom: LayoutPanelMetrics.tabsHeight,
-                            child: strips,
-                          ),
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: LayoutPanel(
-                              key: _panel,
-                              controller: controller,
-                              gestures: _gestures,
-                              onCarry: carry,
-                              overlay: true,
-                              height:
-                                  box.maxHeight * LayoutPanelMetrics.coverage,
+                  : Stack(
+                      children: [
+                        // Laid out like on the mixer, so what fits there fits
+                        // here, and drawn small enough to show all of it.
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          top: 0,
+                          height: bodyHeight * _gestures.zoom,
+                          child: FittedBox(
+                            fit: BoxFit.fill,
+                            child: SizedBox(
+                              width: constraints.maxWidth / _gestures.zoom,
+                              height: bodyHeight,
+                              child: strips,
                             ),
                           ),
-                        ],
-                      ),
+                        ),
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          child: LayoutPanel(
+                            key: _panel,
+                            controller: controller,
+                            gestures: _gestures,
+                            onCarry: carry,
+                            overlay: true,
+                            height: bodyHeight * LayoutPanelMetrics.coverage,
+                          ),
+                        ),
+                      ],
                     );
 
               return Focus(
@@ -1137,7 +1165,8 @@ class _MixerPageState extends State<MixerPage> {
   );
 }
 
-/// The strips of an edit as they were last built. [order] scrolls between the
+/// The strips of an edit as they were last built. [width] is as drawn, [least]
+/// and [most] are as laid out. [order] scrolls between the
 /// main strip and the ones in [pins].
 class _StripGrid {
   final double width, least, most;

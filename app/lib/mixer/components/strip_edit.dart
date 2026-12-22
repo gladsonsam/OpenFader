@@ -87,7 +87,7 @@ class StripEditOverlay extends StatelessWidget {
     lift(held.top);
     return LayoutDrag(
       move: (now) {
-        final top = (held.top + now.dy - at.dy).clamp(
+        final top = (held.top + (now.dy - at.dy) / gestures.zoom).clamp(
           start.values.first.top,
           most,
         );
@@ -118,7 +118,7 @@ class StripEditOverlay extends StatelessWidget {
     var value = before;
     return LayoutDrag(
       move: (now) {
-        final by = (now.dy - at.dy) * (above ? 1 : -1);
+        final by = (now.dy - at.dy) / gestures.zoom * (above ? 1 : -1);
         final height = (rect.height + by).clamp(least, math.max(least, top));
         final span = height < automatic ? automatic - least : most - automatic;
         var share = span <= 0 ? 0.0 : (height - automatic) / span;
