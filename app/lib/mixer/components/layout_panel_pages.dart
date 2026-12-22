@@ -188,10 +188,11 @@ class _PagesTab extends StatelessWidget {
           child: const Text('Arrange controls'),
         ),
       if (own)
-        CheckedPopupMenuItem(
-          checked: page.scope == null,
+        PopupMenuItem(
           value: () => edit.shareWithMixers(page.scope != null),
-          child: const Text('Show on every mixer'),
+          child: Text(
+            page.scope == null ? 'Only on this mixer' : 'Show on every mixer',
+          ),
         ),
       PopupMenuItem(
         enabled: controller.pages.any((entry) => !entry.page.builtIn),
@@ -606,21 +607,33 @@ class _SectionTile extends StatelessWidget {
 
 /// The mixer screen in small. Tap the sidebar or the main strip, or drag it,
 /// to put it on the other side.
-class _SurfacePicture extends StatelessWidget {
+class _SurfacePicture extends StatefulWidget {
   final MixerController controller;
   final LayoutGestures gestures;
   const _SurfacePicture(this.controller, this.gestures);
 
-  /// Follows the pointer to the other half of the picture.
-  LayoutDrag? _across(BuildContext context, void Function(bool left) put) {
+  @override
+  State<_SurfacePicture> createState() => _SurfacePictureState();
+}
+
+class _SurfacePictureState extends State<_SurfacePicture> {
+  /// The part under the pointer and how far it has moved.
+  ({String part, double dx})? _held;
+
+  /// Follows the pointer. The side changes on the drop, since the panel with
+  /// this picture moves to the other side with the sidebar.
+  LayoutDrag _across(String part, Offset at, void Function(bool left) put) {
     final box = context.findRenderObject() as RenderBox;
-    bool? side;
+    final middle = box.localToGlobal(box.size.center(Offset.zero)).dx;
+    var last = at;
     return LayoutDrag(
       move: (now) {
-        final left = box.globalToLocal(now).dx < box.size.width / 2;
-        if (left == side) return;
-        side = left;
-        controller.edit.attempt(() => put(left));
+        last = now;
+        setState(() => _held = (part: part, dx: now.dx - at.dx));
+      },
+      drop: () => widget.controller.edit.attempt(() => put(last.dx < middle)),
+      end: () {
+        if (mounted) setState(() => _held = null);
       },
     );
   }
@@ -628,6 +641,7 @@ class _SurfacePicture extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    final controller = widget.controller;
     final surface = controller.surface;
     final edit = controller.edit;
     final groups = surface.groups && controller.muteGroupCount > 0;
@@ -694,18 +708,52 @@ class _SurfacePicture extends StatelessWidget {
     );
     void putSide(bool left) => edit.surface(surface.copyWith(railLeft: left));
     void putMain(bool left) => edit.surface(surface.copyWith(masterLeft: left));
-    Widget movable(Widget child, void Function(bool) put, bool enabled) =>
-        Listener(
-          onPointerDown: !enabled
-              ? null
-              : (event) => gestures.press(
-                  context,
-                  event,
-                  (_) => _across(context, put),
-                  axis: Axis.horizontal,
-                ),
-          child: child,
-        );
+    Widget movable(
+      String part,
+      Widget child,
+      void Function(bool) put, [
+      bool enabled = true,
+    ]) {
+      final held = _held?.part == part;
+      return Listener(
+        onPointerDown: !enabled
+            ? null
+            : (event) => widget.gestures.press(
+                context,
+                event,
+                (at) => _across(part, at, put),
+                axis: Axis.horizontal,
+              ),
+        child: Transform.translate(
+          offset: Offset(held ? _held!.dx : 0, 0),
+          child: held ? LiftedCard(child: child) : child,
+        ),
+      );
+    }
+
+    final sidebar = movable('side', side, putSide, wide);
+    final mainStrip = movable('main', main, putMain);
+    final strips = Expanded(
+      child: SizedBox(
+        height: AppDesign.touchTarget * 3,
+        child: PagePicture([
+          for (final channel in controller.channels.take(6))
+            mixerTapeColor(palette, channel),
+        ]),
+      ),
+    );
+    final onLeft = switch (_held?.part) {
+      'side' => surface.railLeft,
+      'main' => surface.masterLeft,
+      _ => false,
+    };
+    final parts = [
+      if (surface.railLeft) sidebar,
+      if (surface.masterLeft) mainStrip,
+      strips,
+      if (!surface.masterLeft) mainStrip,
+      if (!surface.railLeft) sidebar,
+    ];
     return Container(
       padding: const EdgeInsets.all(AppDesign.spaceXs),
       decoration: BoxDecoration(
@@ -713,23 +761,11 @@ class _SurfacePicture extends StatelessWidget {
         borderRadius: AppDesign.radius,
         border: Border.all(color: palette.line),
       ),
+      // The held part is drawn last, above what it passes over.
       child: Row(
         spacing: AppDesign.spaceXs,
-        children: [
-          if (surface.railLeft) movable(side, putSide, wide),
-          if (surface.masterLeft) movable(main, putMain, true),
-          Expanded(
-            child: SizedBox(
-              height: AppDesign.touchTarget * 3,
-              child: PagePicture([
-                for (final channel in controller.channels.take(6))
-                  mixerTapeColor(palette, channel),
-              ]),
-            ),
-          ),
-          if (!surface.masterLeft) movable(main, putMain, true),
-          if (!surface.railLeft) movable(side, putSide, wide),
-        ],
+        textDirection: onLeft ? TextDirection.rtl : TextDirection.ltr,
+        children: onLeft ? parts.reversed.toList() : parts,
       ),
     );
   }
