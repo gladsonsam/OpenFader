@@ -50,6 +50,7 @@ pub mod soundcheck_readback;
 mod sync_decode;
 
 pub mod addrs;
+mod analog_inputs;
 mod assignments;
 mod bus_link;
 mod clock_rate;
@@ -89,6 +90,7 @@ mod setup;
 mod surface;
 mod target_solo;
 mod telemetry;
+mod wifi;
 
 use discovery::*;
 pub use inbound::parse_inbound;
@@ -115,6 +117,7 @@ pub struct XAirDriver {
     link_cache: LinkCache,
     safe_levels: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     safe_levels_write: tokio::sync::Mutex<()>,
+    autosave: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     usb_interface: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate: std::sync::Arc<std::sync::Mutex<prefs::PrefCache>>,
     clock_rate_write: tokio::sync::Mutex<()>,
@@ -217,6 +220,7 @@ impl XAirDriver {
             link_writes: std::sync::Arc::new(std::sync::Mutex::new([None; 8])),
             safe_levels: Default::default(),
             safe_levels_write: tokio::sync::Mutex::new(()),
+            autosave: Default::default(),
             usb_interface: Default::default(),
             exclusive_solo: Default::default(),
             target_solo_write: Default::default(),
@@ -417,6 +421,7 @@ impl MixerDriver for XAirDriver {
             controls.extend(self.toggle_controls(&prefs::USB_INTERFACE, &self.usb_interface));
         }
         controls.extend(self.toggle_controls(&prefs::SAFE_LEVELS, &self.safe_levels));
+        controls.extend(self.toggle_controls(&prefs::AUTOSAVE, &self.autosave));
         controls.extend(self.clock_rate_controls());
         controls.extend(self.midi_setup_controls());
         controls.extend(self.mute_behavior_controls());

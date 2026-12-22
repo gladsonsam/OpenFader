@@ -82,6 +82,7 @@ class _MixerSetupDetail extends StatelessWidget {
       'link_policy_state' || 'link_policy' => 'Link preferences',
       'usb_interface' => 'Audio / USB',
       'safe_levels' => 'Safe levels',
+      'autosave' => 'Autosave',
       'clock_rate' => 'Clock',
       'midi_setup' => 'MIDI',
       'mute_behavior' => 'Mute behavior',
