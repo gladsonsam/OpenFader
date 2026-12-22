@@ -170,17 +170,10 @@ class _GainDialogState extends State<_GainDialog> {
                     for (final delta in options)
                       Semantics(
                         selected: preview == delta,
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            backgroundColor: preview == delta
-                                ? palette.accent
-                                : palette.control,
-                            foregroundColor: preview == delta
-                                ? palette.onAccent
-                                : palette.text,
-                          ),
+                        child: ConsoleButton(
+                          label: _db(delta, sign: true),
+                          selected: preview == delta,
                           onPressed: () => setState(() => _selected = delta),
-                          child: Text(_db(delta, sign: true)),
                         ),
                       ),
                   ],
