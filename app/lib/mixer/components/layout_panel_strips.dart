@@ -116,7 +116,9 @@ class _StripsTab extends StatelessWidget {
                     reason: reason,
                     on: on,
                     note: on && edit.hasNoRoom(part.preview ?? part.row ?? part)
-                        ? 'No room'
+                        ? part.row == StripElement.solo
+                              ? 'Strip too narrow'
+                              : 'No room'
                         : null,
                     height: _partHeight,
                     onTap: () =>

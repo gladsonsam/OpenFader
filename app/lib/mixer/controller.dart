@@ -374,7 +374,17 @@ class MixerController extends ChangeNotifier {
   /// Pages, strips and surface as shown now, including an unfinished edit.
   MixerSetup get setup =>
       edit._draft ?? PrefsService.instance.layoutOf(mixerScope);
-  SurfaceLayout get surface => setup.surface(mixerScope);
+  SurfaceLayout get surface {
+    if (!edit.active && !store.mixerIdentified) {
+      // Without a mixer every key keeps the place it had with the last one.
+      final prefs = PrefsService.instance;
+      if (prefs.lastMixerScope case final last?) {
+        return prefs.layoutOf(last).surface(last);
+      }
+    }
+    return setup.surface(mixerScope);
+  }
+
 
   /// The page on the mixer. The choice belongs to this mixer, so another one
   /// never inherits it.

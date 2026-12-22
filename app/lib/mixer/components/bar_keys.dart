@@ -188,10 +188,12 @@ class BarKey extends StatelessWidget {
     final on = live ?? false;
     final solo = item == BarItem.solo;
     final soloed = solo && controller.hasSolo;
+    final open = actions.pageTitle == _page;
     final reason = solo && !soloed
         ? 'No channel is soloed'
+        : open
+        ? null
         : actions.unavailable[item];
-    final open = actions.pageTitle == _page;
     VoidCallback go(MixerDestination to) =>
         () => actions.onNavigate(to);
     final action = open
