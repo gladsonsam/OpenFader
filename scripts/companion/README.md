@@ -107,9 +107,10 @@ The module reports levels where the connected provider measures them:
 
 - **DL32S inputs** (`ch/NN`) are measured before the mute and fader. A muted
   channel still shows its signal.
-- **DL32S returns** (`ret/NN`) use the mixer's Return IN meter. It comes before
-  the return compressor in the mixer's own meter list, so a muted return should
-  still show arriving sound. This has not been confirmed on a mixer.
+- **DL32S returns** (`ret/NN`) use the mixer's Return IN meter, which is measured
+  before the trim, mute and fader. A muted return still shows arriving sound.
+  Confirmed on a DL32S with a test tone. A steady -144 dB means nothing is
+  arriving, so check the return's input source.
 - **Other mixers** differ by strip type. Check a muted strip before relying on it.
 
 Levels need both this module version and a CLI that sends them. With an older
