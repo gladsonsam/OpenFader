@@ -1,17 +1,29 @@
-//! Read ahead only while a reviewed monitor write or scene recall is in flight. A client
-//! stop or lost socket must reach the provider between individual sends.
-//! All other commands and all replies stay on the normal ordered path.
+//! Read ahead while a command is in flight. A client stop or lost socket must
+//! reach a reviewed monitor write or scene recall between individual sends,
+//! and a move must keep the time it came in. Commands still run in order.
 use super::{Message, VecDeque, WebSocket};
 use axum::extract::ws::Utf8Bytes;
 use futures::{stream::SplitStream, StreamExt};
 use openfader_engine::{parse_cmd, Cmd, Engine};
+use std::time::Instant;
 
 const MAX_WAITING: usize = 32;
+// Moves of one control take one place, so this many never wait in practice.
+const MAX_QUEUED: usize = 256;
 const MAX_BYTES: usize = 256 * 1024;
 
 pub(super) struct Inbox {
     rx: SplitStream<WebSocket>,
-    waiting: VecDeque<Utf8Bytes>,
+    waiting: VecDeque<Waiting>,
+    /// When the frame that was handed out last came in.
+    received: Instant,
+}
+
+struct Waiting {
+    text: Utf8Bytes,
+    received: Instant,
+    /// Set for a move that a newer move of the same control replaces.
+    control: Option<String>,
 }
 
 fn monitor_write(text: &str) -> Option<Cmd> {
@@ -76,28 +88,96 @@ impl Inbox {
         Self {
             rx,
             waiting: VecDeque::new(),
+            received: Instant::now(),
         }
     }
 
     pub(super) async fn next(&mut self) -> Option<Result<Message, axum::Error>> {
-        if let Some(text) = self.waiting.pop_front() {
-            return Some(Ok(Message::Text(text)));
+        if let Some(frame) = self.waiting.pop_front() {
+            self.received = frame.received;
+            return Some(Ok(Message::Text(frame.text)));
         }
-        self.rx.next().await
+        let frame = self.rx.next().await;
+        self.received = Instant::now();
+        frame
+    }
+
+    /// Keep a frame that came in while another command runs. Of the moves of
+    /// one control only the newest stays, unless another command is between.
+    fn keep(&mut self, text: Utf8Bytes) -> Option<String> {
+        let control = parse_cmd(&text).ok().and_then(|cmd| cmd.control_key());
+        if control.is_some() {
+            let older = self
+                .waiting
+                .iter()
+                .enumerate()
+                .rev()
+                .take_while(|(_, frame)| frame.control.is_some())
+                .find(|(_, frame)| frame.control == control)
+                .map(|(index, _)| index);
+            if let Some(index) = older {
+                self.waiting.remove(index);
+            }
+        }
+        self.waiting.push_back(Waiting {
+            text,
+            received: Instant::now(),
+            control: control.clone(),
+        });
+        control
+    }
+
+    /// Run a command and note when the next ones come in, so that a move
+    /// does not count as new after it had to wait.
+    async fn run(
+        &mut self,
+        engine: &Engine,
+        writer: &str,
+        text: &str,
+        work: impl std::future::Future<Output = ()>,
+    ) -> bool {
+        tokio::pin!(work);
+        // Read only once a move waits, not for every fader command.
+        let mut active = None;
+        loop {
+            let full = self.waiting.len() >= MAX_QUEUED
+                || self.waiting.iter().map(|frame| frame.text.len()).sum::<usize>() >= MAX_BYTES;
+            tokio::select! {
+                biased;
+                () = &mut work => return true,
+                frame = self.rx.next(), if !full => match frame {
+                    Some(Ok(Message::Text(newer))) => {
+                        let Some(control) = self.keep(newer) else {
+                            continue;
+                        };
+                        let active = active.get_or_insert_with(|| {
+                            parse_cmd(text).ok().and_then(|cmd| cmd.control_key())
+                        });
+                        if active.as_ref() == Some(&control) {
+                            engine.note_newer_move(writer, control);
+                        }
+                    }
+                    Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
+                        work.await;
+                        return false;
+                    }
+                    Some(Ok(_)) => {}
+                },
+            }
+        }
     }
 
     pub(super) async fn dispatch(&mut self, engine: &Engine, writer: &str, text: &str) -> bool {
-        let work = engine.handle_json(writer, text);
+        let work = engine.handle_json_made(writer, text, self.received);
         let Some(active) = monitor_write(text) else {
-            work.await;
-            return true;
+            return self.run(engine, writer, text, work).await;
         };
         tokio::pin!(work);
-        let mut bytes = self.waiting.iter().map(|frame| frame.len()).sum::<usize>();
+        let mut bytes = self.waiting.iter().map(|frame| frame.text.len()).sum::<usize>();
         // This operation and its stop may both have queued behind a write.
-        let mut stop = self.waiting.iter().position(|frame| stops(&active, frame));
+        let mut stop = self.waiting.iter().position(|frame| stops(&active, &frame.text));
         let mut connected = true;
-        let mut remaining = MAX_WAITING - self.waiting.len();
+        let mut remaining = MAX_WAITING.saturating_sub(self.waiting.len());
         while stop.is_none() && remaining > 0 && bytes < MAX_BYTES {
             remaining -= 1;
             tokio::select! {
@@ -108,7 +188,11 @@ impl Inbox {
                             stop = Some(self.waiting.len());
                         }
                         bytes += frame.len();
-                        self.waiting.push_back(frame);
+                        self.waiting.push_back(Waiting {
+                            control: parse_cmd(&frame).ok().and_then(|cmd| cmd.control_key()),
+                            text: frame,
+                            received: Instant::now(),
+                        });
                     }
                     Some(Ok(Message::Close(_))) | Some(Err(_)) | None => {
                         connected = false;

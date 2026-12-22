@@ -1,5 +1,7 @@
 //! Command entry, connection serialization, write guard, and publication barrier.
 
+use std::{future::Future, pin::Pin};
+
 use super::*;
 
 mod client;
@@ -79,6 +81,14 @@ fn is_routing_mutation(cmd: &Cmd) -> bool {
     }
 }
 
+/// What became of a command, before its clients hear about it.
+pub(super) struct Applied {
+    started: Instant,
+    generation: u64,
+    group_write: Option<(u16, String)>,
+    pub(super) result: anyhow::Result<Option<Event>>,
+}
+
 impl Engine {
     /// Adapter entry: apply one raw JSON command line from `writer` without
     /// a [`ClientHandle`] (the serve inbound task owns none, the outbound
@@ -86,11 +96,19 @@ impl Engine {
     /// [`ClientHandle::send_json`]: parse failures and domain errors arrive
     /// as unicast `error` events, never closing the connection.
     pub async fn handle_json(&self, writer: &str, text: &str) {
+        self.handle_json_made(writer, text, Instant::now()).await;
+    }
+
+    /// `made` is when the client gave the command, if it had to wait.
+    pub async fn handle_json_made(&self, writer: &str, text: &str, made: Instant) {
         if !self.has_client(writer) {
             return;
         }
         match crate::protocol::parse_session_cmd(text) {
-            Ok((cmd, epoch)) => self.apply_cmd(writer, cmd, epoch).await,
+            Ok((cmd, epoch)) => {
+                self.apply_cmd_in_session(writer, cmd, epoch, None, made)
+                    .await
+            }
             Err(message) => {
                 if !self.has_client(writer) {
                     return;
@@ -111,7 +129,8 @@ impl Engine {
     /// [`handle_json`](Engine::handle_json): run [`apply`](Engine::apply),
     /// unicast the direct reply (or error), then broadcast.
     pub(super) async fn apply_cmd(&self, writer: &str, cmd: Cmd, epoch: Option<u64>) {
-        self.apply_cmd_in_session(writer, cmd, epoch, None).await;
+        self.apply_cmd_in_session(writer, cmd, epoch, None, Instant::now())
+            .await;
     }
 
     /// Local automation entry. Check the snapshot epoch after acquiring the
@@ -119,7 +138,7 @@ impl Engine {
     pub async fn handle_json_in_session(&self, writer: &str, text: &str, epoch: u64) {
         match crate::protocol::parse_cmd(text) {
             Ok(cmd) => {
-                self.apply_cmd_in_session(writer, cmd, Some(epoch), Some(epoch))
+                self.apply_cmd_in_session(writer, cmd, Some(epoch), Some(epoch), Instant::now())
                     .await
             }
             Err(message) => self.unicast(
@@ -156,12 +175,13 @@ impl Engine {
         cmd: Cmd,
         epoch: Option<u64>,
         session: Option<u64>,
+        made: Instant,
     ) {
         if !self.has_client(writer) {
             return;
         }
         if cmd.live_edit() {
-            self.dispatch_live_edit(writer, cmd, epoch).await;
+            self.dispatch_live_edit(writer, cmd, epoch, made).await;
             return;
         }
         let connecting = matches!(
@@ -196,7 +216,11 @@ impl Engine {
             if !self.check_command_epoch(writer, session) {
                 return;
             }
-            self.dispatch_cmd(writer, cmd, false).await;
+            if cmd.expires() {
+                self.dispatch_expiring(writer, cmd, made).await;
+            } else {
+                self.dispatch_cmd(writer, cmd, false).await;
+            }
         }
     }
 
@@ -207,11 +231,45 @@ impl Engine {
         if connecting && !self.has_client(writer) {
             return;
         }
-        let started = Instant::now();
-        let generation = self.connection_gen.load(Ordering::Acquire);
-        let mut out = Vec::new();
-        let group_write = self.group_write_field(&cmd);
-        let result = self.apply(cmd, writer, &mut out).await;
+        let (applied, out) = self.apply_edit(writer, cmd).await;
+        self.finish_cmd(writer, applied, out, connecting);
+    }
+
+    /// Boxed: the future holds every command, and its callers wrap it.
+    pub(super) fn apply_edit<'a>(
+        &'a self,
+        writer: &'a str,
+        cmd: Cmd,
+    ) -> Pin<Box<dyn Future<Output = (Applied, Vec<Event>)> + Send + 'a>> {
+        Box::pin(async move {
+            let started = Instant::now();
+            let generation = self.connection_gen.load(Ordering::Acquire);
+            let mut out = Vec::new();
+            let group_write = self.group_write_field(&cmd);
+            let result = self.apply(cmd, writer, &mut out).await;
+            let applied = Applied {
+                started,
+                generation,
+                group_write,
+                result,
+            };
+            (applied, out)
+        })
+    }
+
+    pub(super) fn finish_cmd(
+        &self,
+        writer: &str,
+        applied: Applied,
+        out: Vec<Event>,
+        connecting: bool,
+    ) {
+        let Applied {
+            started,
+            generation,
+            group_write,
+            result,
+        } = applied;
         if matches!(result, Ok(None)) && generation == self.connection_gen.load(Ordering::Acquire) {
             if let Some((index, field)) = group_write {
                 self.retire_group_observation(index, &field, started);

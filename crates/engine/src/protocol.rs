@@ -1707,6 +1707,20 @@ pub enum Event {
         #[serde(skip_serializing_if = "Option::is_none", default)]
         ch: Option<u16>,
     },
+    /// A control was moved while the mixer did not answer. Sent to the client
+    /// that moved it; the value the mixer had follows as `param`.
+    EditNotSent {
+        /// The `cmd` tag of the edit.
+        cmd: String,
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        ch: Option<u16>,
+        #[serde(skip_serializing_if = "Option::is_none", default)]
+        field: Option<String>,
+        /// The edit left just as the mixer went silent, so nobody knows
+        /// whether it arrived. It is not sent again.
+        #[serde(skip_serializing_if = "is_false", default)]
+        uncertain: bool,
+    },
     Recalled {
         overrode_locks: Vec<u16>,
         /// Saved settings this mixer has no hardware for.
@@ -2180,6 +2194,7 @@ impl Event {
             Event::Locks { .. } => "locks",
             Event::Clients { .. } => "clients",
             Event::Error { .. } => "error",
+            Event::EditNotSent { .. } => "edit_not_sent",
             Event::Recalled { .. } => "recalled",
             Event::Hello { .. } => "hello",
             Event::Devices { .. } => "devices",
@@ -2425,6 +2440,62 @@ pub(crate) fn parse_session_cmd(text: &str) -> Result<(Cmd, Option<u64>), String
 
 impl Cmd {
     /// The surface commands which predate epoch-bearing review requests.
+    /// Moves of one control share a key. Each sets an absolute value, so the
+    /// newest one replaces those that still wait.
+    pub fn control_key(&self) -> Option<String> {
+        if matches!(self, Self::Param { field, .. } if field == "link")
+            || !matches!(
+                self,
+                Self::Fader { .. }
+                    | Self::Mute { .. }
+                    | Self::MainFader { .. }
+                    | Self::MainMute { .. }
+                    | Self::Param { .. }
+                    | Self::BusFader { .. }
+                    | Self::BusMute { .. }
+                    | Self::SubgroupFader { .. }
+                    | Self::SubgroupMute { .. }
+                    | Self::MuteGroup { .. }
+                    | Self::FxParam { .. }
+                    | Self::FxBypass { .. }
+                    | Self::FxOn { .. }
+            )
+        {
+            return None;
+        }
+        let mut control = serde_json::to_value(self).ok()?;
+        let fields = control.as_object_mut()?;
+        for value in ["value", "muted", "on", "bypass"] {
+            fields.remove(value);
+        }
+        Some(control.to_string())
+    }
+
+    /// Edits that must not arrive long after they were made.
+    pub(crate) fn expires(&self) -> bool {
+        match self {
+            Self::InputProcessor { value, .. } => value.is_some(),
+            Self::DestinationParam { .. } => true,
+            Self::FxParamGuarded(edit) => edit.preset.is_none(),
+            Self::OfflinePush { .. } | Self::OfflineDiscard | Self::FxSetType { .. } => false,
+            _ => self.live_edit(),
+        }
+    }
+
+    /// The name of the command, and the strip and control it moves.
+    pub(crate) fn edited(&self) -> (String, Option<u16>, Option<String>) {
+        let edit = serde_json::to_value(self).unwrap_or_default();
+        let text = |name: &str| Some(edit.get(name)?.as_str()?.to_string());
+        let cmd = text("cmd").unwrap_or_default();
+        let field = match self {
+            Self::Fader { .. } | Self::Mute { .. } => Some(cmd.clone()),
+            Self::DestinationParam { .. } => text("control"),
+            _ => text("field"),
+        };
+        let ch = edit.get("ch").and_then(|ch| ch.as_u64()?.try_into().ok());
+        (cmd, ch, field)
+    }
+
     pub(crate) fn live_edit(&self) -> bool {
         matches!(
             self,

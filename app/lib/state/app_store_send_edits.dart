@@ -28,11 +28,40 @@ abstract interface class _AppStoreSendEditsContract {
   bool _queueScopedSend(int ch, String field, Object value,
       {bool Function()? guard});
   bool _observeScopedSend(Map<String, dynamic> frame);
+  EditNotSent? _observeNotSent(Map<String, dynamic> frame);
   void _pollScopedSends();
   void _interruptScopedSends([String? reason]);
 }
 
+/// An edit that was dropped because the mixer did not answer. The control
+/// already shows the last value the mixer had.
+class EditNotSent {
+  /// The engine command, for example `fader` or `mute`.
+  final String command;
+  final int? channel;
+  final String? field;
+
+  /// It left just as the mixer went silent, so it may have arrived.
+  final bool uncertain;
+
+  const EditNotSent({
+    required this.command,
+    this.channel,
+    this.field,
+    this.uncertain = false,
+  });
+
+  String get message => uncertain
+      ? 'The mixer did not answer. Check your last change.'
+      : 'The mixer did not answer. Your last change was not sent.';
+}
+
 mixin _AppStoreSendEdits on _AppStoreContext {
+  final _editNotSent = ValueNotifier<EditNotSent?>(null);
+
+  /// The last edit that was not sent. Every dropped edit sets a new one.
+  ValueListenable<EditNotSent?> get editNotSent => _editNotSent;
+
   final _sendEdits = <String, _SendEdit>{};
   final _sendNotice = ValueNotifier<String?>(null);
   ValueListenable<String?> get sendNotice => _sendNotice;
@@ -153,6 +182,28 @@ mixin _AppStoreSendEdits on _AppStoreContext {
     for (final key in _sendEdits.keys.toList()) {
       _finishSend(key, reason);
     }
+  }
+
+  /// Put the control back and say that its last change was not sent.
+  @override
+  EditNotSent? _observeNotSent(Map<String, dynamic> frame) {
+    if (frame['type'] != 'edit_not_sent') return null;
+    final edit = EditNotSent(
+      command: frame['cmd'] as String? ?? '',
+      channel: (frame['ch'] as num?)?.toInt(),
+      field: frame['field'] as String?,
+      uncertain: frame['uncertain'] == true,
+    );
+    final ch = edit.channel, field = edit.field;
+    if (ch != null && field != null) {
+      final key = ps.pendingKey(ch, field);
+      _finishSend(key);
+      _maps.pending.remove(key);
+      _invalidateDerived();
+    }
+    _editNotSent.value = edit;
+    _reportControlNotice(edit.message);
+    return edit;
   }
 
   @override

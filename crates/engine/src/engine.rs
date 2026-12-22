@@ -240,6 +240,8 @@ pub struct Engine {
     /// Controls to read once more after a live write, with the time each is
     /// due. A delayed datagram can land after the immediate readback.
     settle_reads: std::sync::Mutex<HashMap<(u16, String), Instant>>,
+    /// Controls whose last edit was not sent, read once the mixer answers.
+    unsent: std::sync::Mutex<HashSet<(u16, String)>>,
     lock_ttl: Duration,
     poll_interval: Duration,
     hydrate_on_connect: bool,
@@ -494,6 +496,7 @@ impl Engine {
             boot: Instant::now(),
             focus_queue: RwLock::new(VecDeque::new()),
             settle_reads: std::sync::Mutex::new(HashMap::new()),
+            unsent: std::sync::Mutex::default(),
             lock_ttl: config.lock_ttl,
             poll_interval: config.poll_interval,
             hydrate_on_connect: config.hydrate_on_connect,

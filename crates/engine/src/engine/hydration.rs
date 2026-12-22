@@ -204,6 +204,7 @@ impl Engine {
         self.hydrating.store(0, Ordering::Release);
         self.focus_queue.write().unwrap().clear();
         self.settle_reads.lock().unwrap().clear();
+        self.unsent.lock().unwrap().clear();
         generation
     }
 

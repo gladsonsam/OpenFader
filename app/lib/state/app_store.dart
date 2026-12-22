@@ -335,6 +335,7 @@ class AppStore extends _AppStoreContext
     _interruptFxEdits();
     _panMotions.clear();
     _sendNotice.dispose();
+    _editNotSent.dispose();
     _disposeFeedbackEq();
     _disposeGain();
     _interruptDestinationEdits(

@@ -1,6 +1,7 @@
 //! Bind unreviewed surface edits to the desk the controller actually saw.
 
 use super::*;
+use openfader_transport::edit::{EditWindow, EDIT_LIMIT};
 
 #[derive(Default)]
 pub(super) struct LiveEdits {
@@ -10,6 +11,15 @@ pub(super) struct LiveEdits {
     stop: Notify,
     pub(super) local_disconnect: AtomicU64,
     clients: std::sync::Mutex<HashMap<String, Binding>>,
+    controls: std::sync::Mutex<HashMap<(String, String), Arc<Control>>>,
+}
+
+/// The moves of one control by one client.
+#[derive(Default)]
+struct Control {
+    newest: AtomicU64,
+    // Held until the write of a move leaves.
+    lane: tokio::sync::Mutex<()>,
 }
 
 struct Binding {
@@ -63,7 +73,13 @@ impl LiveEdits {
 }
 
 impl Engine {
-    pub(super) async fn dispatch_live_edit(&self, writer: &str, cmd: Cmd, epoch: Option<u64>) {
+    pub(super) async fn dispatch_live_edit(
+        &self,
+        writer: &str,
+        cmd: Cmd,
+        epoch: Option<u64>,
+        made: Instant,
+    ) {
         let deny = |message: &str| {
             self.unicast(
                 writer,
@@ -112,6 +128,9 @@ impl Engine {
             == self.connection_generation()
             && !self.active_drv().is_hardware();
         if recovering || (self.reads_suspended.load(Ordering::Acquire) && !local) {
+            if recovering && cmd.expires() {
+                return self.report_unsent(writer, &cmd, false);
+            }
             return deny("Mixer not connected. Reopen the control.");
         }
         let (legacy, client_stop) = {
@@ -127,6 +146,7 @@ impl Engine {
         if !self.master_edit_ready(&cmd) {
             return deny("Waiting for a fresh master reading.");
         }
+        let edit = cmd.expires().then(|| cmd.clone());
         let work = async {
             if preview {
                 // Legacy sockets can inspect the exact local receipt. Without
@@ -140,14 +160,149 @@ impl Engine {
                     Err(error) => deny(&error.to_string()),
                 }
             } else {
-                self.dispatch_cmd(writer, cmd, false).await;
+                self.dispatch_expiring(writer, cmd, made).await;
             }
         };
         tokio::select! {
             biased;
-            _ = &mut stop => deny("Mixer connection interrupted. Check the last change."),
+            _ = &mut stop => match edit {
+                Some(edit) if self.link.read().unwrap().state == "reconnecting" => {
+                    self.report_unsent(writer, &edit, true);
+                }
+                _ => deny("Mixer connection interrupted. Check the last change."),
+            },
             _ = client_stop => deny("Access interrupted. Check the last change."),
             () = work => {}
+        }
+    }
+
+    /// Run an edit so that it cannot reach the mixer long after `made`. Of
+    /// the moves of one control that wait, only the newest is sent.
+    pub(super) async fn dispatch_expiring(&self, writer: &str, cmd: Cmd, made: Instant) {
+        if !cmd.expires() {
+            return self.dispatch_cmd(writer, cmd, false).await;
+        }
+        let Some(key) = cmd.control_key() else {
+            let window = EditWindow::new(made);
+            let (applied, out) = window.run(self.apply_edit(writer, cmd.clone())).await;
+            let failed = !matches!(applied.result, Ok(None));
+            if window.not_sent() && applied.result.is_err() {
+                return self.report_unsent(writer, &cmd, false);
+            }
+            if window.maybe_lost() && (applied.result.is_err() || !failed) {
+                return self.report_unsent(writer, &cmd, true);
+            }
+            if failed && (window.not_sent() || window.maybe_lost()) {
+                // The reply that names this request goes out as well.
+                self.report_unsent(writer, &cmd, window.wrote());
+            }
+            return self.finish_cmd(writer, applied, out, false);
+        };
+        let key = (writer.to_string(), key);
+        let control = self
+            .live_edits
+            .controls
+            .lock()
+            .unwrap()
+            .entry(key.clone())
+            .or_default()
+            .clone();
+        let turn = control.newest.fetch_add(1, Ordering::AcqRel) + 1;
+        let newest = || control.newest.load(Ordering::Acquire) == turn;
+        let mut lane = Some(control.lane.lock().await);
+        while newest() {
+            let moves = control.clone();
+            let window = EditWindow::new(made)
+                .replaced_when(move || moves.newest.load(Ordering::Acquire) != turn);
+            let work = window.run(self.apply_edit(writer, cmd.clone()));
+            tokio::pin!(work);
+            let (applied, out) = tokio::select! {
+                biased;
+                done = &mut work => done,
+                () = window.left() => {
+                    // Later moves need not wait for this one to be read back.
+                    lane = None;
+                    work.await
+                }
+            };
+            let lost = window.maybe_lost();
+            if !lost && !(window.not_sent() && applied.result.is_err()) {
+                self.finish_cmd(writer, applied, out, false);
+                break;
+            }
+            if !newest() {
+                break;
+            }
+            if made.elapsed() >= EDIT_LIMIT || window.too_late() {
+                self.report_unsent(writer, &cmd, lost);
+                break;
+            }
+            // The gap was short: the newest value still goes out.
+            if lane.is_none() {
+                lane = Some(control.lane.lock().await);
+            }
+        }
+        drop(lane);
+        // `work` and its window are gone, so only live moves hold the control.
+        let mut controls = self.live_edits.controls.lock().unwrap();
+        // The map and this move hold the last two references.
+        if Arc::strong_count(&control) == 2 {
+            controls.remove(&key);
+        }
+    }
+
+    /// A newer move of a control waits outside the engine. See
+    /// [`Cmd::control_key`].
+    pub fn note_newer_move(&self, writer: &str, control: String) {
+        let controls = self.live_edits.controls.lock().unwrap();
+        if let Some(control) = controls.get(&(writer.to_string(), control)) {
+            control.newest.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Tell the client that its edit was dropped, and what the mixer had.
+    fn report_unsent(&self, writer: &str, cmd: &Cmd, uncertain: bool) {
+        let (name, ch, field) = cmd.edited();
+        self.unicast(
+            writer,
+            Event::EditNotSent {
+                cmd: name,
+                ch,
+                field: field.clone(),
+                uncertain,
+            },
+        );
+        if let Some(control) = self.group_write_field(cmd).or(ch.zip(field)) {
+            let (ch, field) = control.clone();
+            self.unsent.lock().unwrap().insert(control);
+            let known = self
+                .param_cache
+                .read()
+                .unwrap()
+                .get(&ch)
+                .and_then(|values| values.get(&field))
+                .cloned();
+            if let Some(value) = known.filter(|_| !field.starts_with('_')) {
+                self.unicast(
+                    writer,
+                    Event::Param {
+                        ch,
+                        key: self.active_strip_key(ch),
+                        field,
+                        value,
+                        by: None,
+                        authority: None,
+                    },
+                );
+            }
+        }
+    }
+
+    /// The mixer answers again: read the controls whose edit was dropped.
+    pub(super) fn read_unsent(&self) {
+        let unsent = std::mem::take(&mut *self.unsent.lock().unwrap());
+        for (ch, field) in unsent {
+            self.settle_read(ch, &field);
         }
     }
 }

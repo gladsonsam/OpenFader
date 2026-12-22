@@ -9,7 +9,7 @@ use tokio::net::tcp::OwnedReadHalf;
 /// wait for more data.
 pub(super) async fn rx_loop(
     mut read: OwnedReadHalf,
-    write: Arc<Mutex<OwnedWriteHalf>>,
+    write: Arc<Mutex<WriteLane>>,
     pending: Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: Arc<Caches>,
 ) {
@@ -40,6 +40,7 @@ pub(super) async fn rx_loop(
         match read.read(&mut tmp).await {
             Ok(0) => break, // peer closed
             Ok(n) => {
+                caches.silence.heard();
                 let observed_at = openfader_core::snapshot_history::ObservedAt::now();
                 ingress.push_back((n, observed_at));
                 buf.extend_from_slice(&tmp[..n]);
@@ -66,7 +67,7 @@ fn consume_ingress(
 }
 
 pub(super) async fn send_frame(
-    write: &Arc<Mutex<OwnedWriteHalf>>,
+    write: &Arc<Mutex<WriteLane>>,
     seq: u8,
     msg_type: MessageType,
     command: Command,
@@ -175,7 +176,7 @@ fn complete_pending(
 
 async fn dispatch(
     msg: Message,
-    write: &Arc<Mutex<OwnedWriteHalf>>,
+    write: &Arc<Mutex<WriteLane>>,
     pending: &Arc<StdMutex<HashMap<u8, PendingRequest>>>,
     caches: &Caches,
     observed_at: openfader_core::snapshot_history::ObservedAt,
