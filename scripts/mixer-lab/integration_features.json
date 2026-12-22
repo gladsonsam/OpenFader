@@ -892,6 +892,7 @@
         "apply_reviewed_scene_fx",
         "capture_param_applicable",
         "capture_param_override",
+        "fit_scene",
         "guarded_scene_fx",
         "independent_layer_inputs",
         "layer_action_target",

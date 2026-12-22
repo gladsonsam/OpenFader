@@ -3,7 +3,7 @@
 use super::*;
 
 pub(super) fn rows(
-    model: Option<&'static models::ModelFacts>,
+    model: Option<&models::ModelFacts>,
     strip: StripId,
     rows: &mut Vec<(String, &'static str)>,
 ) -> Result<()> {

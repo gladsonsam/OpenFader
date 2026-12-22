@@ -434,7 +434,7 @@
     },
     "preamps": {
       "state": "implemented",
-      "reason": "Gain and phantom controls follow the selected physical input source. Line gain on the smaller models is unavailable because its address is unconfirmed. Both aux sides use one stereo gain, seen on the simulator but not on a physical mixer. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
+      "reason": "Gain and phantom controls follow the selected physical input source. Line gain on the smaller models is unavailable because its address is unconfirmed. Both aux sides use one stereo gain, confirmed on an XR18 with firmware 1.20. Reviewed software implementation; exact-model hardware and manual UI verification are tracked separately.",
       "public_note": "Gain and phantom controls follow the selected physical input source.",
       "references": [
         "crates/proto-xair/src/lib.rs",

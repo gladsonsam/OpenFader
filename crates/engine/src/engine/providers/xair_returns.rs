@@ -246,7 +246,7 @@ pub(crate) async fn read_bulk(
     driver: &XAirDriver,
     rows: &mut HashMap<(u16, String), (String, Value)>,
 ) {
-    if !driver.supports_return_routing() {
+    if !driver.usb_audio() {
         return;
     }
     let reads = strips().map(|strip| async move { (strip, driver.return_review(strip).await) });
@@ -337,7 +337,7 @@ pub(super) fn scene_changes(
             continue;
         };
         ensure!(
-            driver.supports_return_routing(),
+            driver.known_model(),
             "stereo return routing unavailable"
         );
         if !driver.usb_audio() {
