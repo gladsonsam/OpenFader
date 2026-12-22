@@ -1,11 +1,12 @@
 //! Reviewed stereo links between buses. Switching one on copies the odd bus,
-//! and every send to it, onto the even bus.
+//! and sends to it, onto the even bus.
 use super::input_link::{
     changes::{describe, number},
     drain,
     sample::{bus_rows, Sample},
     Observer,
 };
+use super::models::{BusLinkRules, LinkCopy};
 use super::*;
 use anyhow::{ensure, Context, Result};
 use openfader_core::{setup_action::*, ParamUpdate};
@@ -65,14 +66,36 @@ fn address(pair: usize) -> String {
     format!("/config/buslink/{}-{}", pair * 2 + 1, pair * 2 + 2)
 }
 
-/// Settings the link leaves separate return false.
-fn copied(leaf: &str, [eq, dynamics, fader]: [bool; 3]) -> Result<bool> {
+/// The link preferences of the mixer.
+struct Policy {
+    eq: bool,
+    dynamics: bool,
+    fader: bool,
+}
+
+impl Policy {
+    fn allows(&self, copy: LinkCopy) -> bool {
+        match copy {
+            LinkCopy::Never => false,
+            LinkCopy::Always => true,
+            LinkCopy::Eq => self.eq,
+            LinkCopy::Dynamics => self.dynamics,
+            LinkCopy::Fader => self.fader,
+        }
+    }
+}
+
+fn copied(rules: &BusLinkRules, leaf: &str) -> Result<LinkCopy> {
     Ok(match leaf {
-        "config/name" | "insert/on" | "insert/sel" => false,
-        "config/color" | "mix/lr" | "grp/dca" | "grp/mute" => true,
-        "mix/on" | "mix/fader" => fader,
-        _ if leaf.starts_with("dyn/") => dynamics,
-        _ if leaf.starts_with("eq/") || leaf.starts_with("geq/") => eq,
+        "config/name" | "insert/sel" => LinkCopy::Never,
+        "config/color" => LinkCopy::Always,
+        "insert/on" => rules.insert_on,
+        "mix/lr" | "grp/dca" | "grp/mute" => rules.assignments,
+        "mix/on" | "mix/fader" => LinkCopy::Fader,
+        "dyn/keysrc" => rules.key_source,
+        _ if leaf.starts_with("dyn/filter/") => rules.key_filter,
+        _ if leaf.starts_with("dyn/") => LinkCopy::Dynamics,
+        _ if leaf.starts_with("eq/") || leaf.starts_with("geq/") => LinkCopy::Eq,
         _ => anyhow::bail!("Unknown bus setting {leaf}"),
     })
 }
@@ -103,6 +126,7 @@ fn label(driver: &XAirDriver, path: &str, value: &OscType) -> Result<(String, St
 
 fn predict(
     driver: &XAirDriver,
+    rules: &BusLinkRules,
     pair: usize,
     linked: bool,
     before: &Sample,
@@ -128,7 +152,11 @@ fn predict(
     );
     let policy =
         |id: &str| Ok::<_, anyhow::Error>(before.int(&format!("/config/linkcfg/{id}"))? == 1);
-    let policy = [policy("eq")?, policy("dyn")?, policy("fdrmute")?];
+    let policy = Policy {
+        eq: policy("eq")?,
+        dynamics: policy("dyn")?,
+        fader: policy("fdrmute")?,
+    };
     let mut change = |target: String, path: &str, next: &OscType| -> Result<()> {
         let old = before.values.get(path).context("Missing bus setting")?;
         if old == next {
@@ -156,11 +184,14 @@ fn predict(
         if leaf == "mix/pan" {
             change(key(odd), path, &OscType::Float(0.0))?;
             change(key(even), &peer, &OscType::Float(1.0))?;
-        } else if copied(leaf, policy)? {
+        } else if policy.allows(copied(rules, leaf)?) {
             change(key(even), &peer, value)?;
         }
     }
     for (sender, root) in senders() {
+        if root.starts_with("/rtn/") && !policy.allows(rules.return_sends) {
+            continue;
+        }
         for leaf in ["level", "grpon", "tap"] {
             let value = before
                 .values
@@ -178,7 +209,8 @@ fn predict(
 
 impl XAirDriver {
     pub fn supports_bus_link_review(&self) -> bool {
-        self.connected.load(Ordering::Acquire) && self.firmware_rule(models::bus_link_copies)
+        self.connected.load(Ordering::Acquire)
+            && self.firmware_rule(models::bus_link_rules).is_some()
     }
 
     fn bus_link_session(&self, generation: u64) -> Result<()> {
@@ -209,10 +241,13 @@ impl XAirDriver {
         };
         let generation = self.connection_generation.load(Ordering::Acquire);
         self.bus_link_session(generation)?;
+        let rules = self
+            .firmware_rule(models::bus_link_rules)
+            .context("Bus links were not measured on this firmware")?;
         let session = self.session().await?.as_ref().unwrap().clone();
         let mut rx = session.subscribe_received_updates();
         let before = Arc::new(capture(&session, pair).await?);
-        let (after, changes) = predict(&self, pair, linked, &before)?;
+        let (after, changes) = predict(&self, rules, pair, linked, &before)?;
         drain(&mut rx, &before)?;
         self.bus_link_session(generation)?;
         ensure!(check(), "Mixer access changed");
@@ -220,7 +255,7 @@ impl XAirDriver {
         let notes = if linked {
             vec![
                 format!("Bus {even} takes over the settings of bus {odd}."),
-                "Names and inserts stay separate.".into(),
+                rules.separate.into(),
             ]
         } else {
             vec!["Both buses keep their current settings.".into()]

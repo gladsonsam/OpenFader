@@ -310,8 +310,13 @@ impl XAirDriver {
     }
 
     /// Ask a rule in [`models`] about the connected firmware.
-    fn firmware_rule(&self, rule: fn(&str) -> bool) -> bool {
-        self.known_model() && rule(&self.firmware.read().unwrap())
+    /// An unknown model gets the default: no, or nothing.
+    fn firmware_rule<T: Default>(&self, rule: fn(&str) -> T) -> T {
+        if self.known_model() {
+            rule(&self.firmware.read().unwrap())
+        } else {
+            T::default()
+        }
     }
 
     /// The actual peer includes the selected port after discovery or sweep.
