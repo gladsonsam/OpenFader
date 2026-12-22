@@ -1,6 +1,6 @@
 {
   "name": "companion-module-openfader-local",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Control your mixer from any device",
   "type": "module",
   "main": "src/main.js",

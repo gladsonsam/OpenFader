@@ -5,7 +5,7 @@
   "name": "OpenFader Local",
   "shortname": "OpenFader",
   "description": "Control the existing local OpenFader mixer and recorder host",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "license": "GPL-3.0-or-later",
   "repository": "git+https://github.com/gladsonsam/OpenFader.git",
   "bugs": "https://github.com/gladsonsam/OpenFader/issues",

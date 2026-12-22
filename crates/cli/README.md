@@ -229,7 +229,8 @@ Current feedback contracts:
 
 The loadable native module, installation steps, feedback schema and optional
 configuration guidance are in [`scripts/companion`](../../scripts/companion/README.md).
-Run `openfader-cli companion` for continuous NDJSON feedback and typed action input.
+Run `openfader-cli companion` for continuous NDJSON feedback, live levels by strip
+key and typed action input.
 It discovers credentials privately, binds actions to the current host instance,
 reattaches after a host restart, and never replays pending mutations. Status GET
 refreshes do not consume mutation-cache entries.

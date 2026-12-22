@@ -29,3 +29,18 @@ export function feedback(state, received, kind, options, now = Date.now()) {
   if (kind === 'snapshot') return state.snapshots?.epoch === state.epoch && state.snapshots?.supported === true && state.snapshots?.current === options.slot
   return false
 }
+// One set of variables per strip key: a dBFS reading and the same level on a
+// 0-100 scale. A Companion gauge draws an empty value as 0, so only the 0-100
+// scale shows an unavailable level as an empty gauge.
+export function levelVariables(levels, floor) {
+  const values = {}
+  if (!(floor < 0)) return values
+  for (const [key, db] of Object.entries(levels ?? {})) {
+    if (!Number.isFinite(db)) continue
+    const id = key.replace(/[^A-Za-z0-9]+/g,'_')
+    const level = Math.min(0,Math.max(floor,db))
+    values[`level_${id}`] = { value: level, name: `${key} level (dBFS)` }
+    values[`meter_${id}`] = { value: Math.round((1 - level / floor) * 1000) / 10, name: `${key} meter (0-100)` }
+  }
+  return values
+}

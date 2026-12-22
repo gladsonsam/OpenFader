@@ -1,14 +1,16 @@
 //! Versioned local Companion bridge. Credentials never cross stdio.
+mod levels;
 use crate::{
     host::{Failure, Host, Result},
     operations,
 };
 use futures::{SinkExt, StreamExt};
+use levels::Levels;
 use serde_json::{json, Map, Value};
 use std::{
     path::Path,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::io::BufReader;
 use tokio_tungstenite::tungstenite::Message;
@@ -116,7 +118,20 @@ fn validate_request<'a>(request: &'a Value, instance: &str) -> Result<(&'a str, 
 }
 
 pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
-    let mut input = BufReader::new(tokio::io::stdin());
+    // Other branches cancel a pending read, which would lose a partly read
+    // request. A separate reader keeps each request whole.
+    let (line_tx, mut lines) = tokio::sync::mpsc::channel(16);
+    tokio::spawn(async move {
+        let mut input = BufReader::new(tokio::io::stdin());
+        loop {
+            let line = crate::mcp::read_message(&mut input).await.transpose();
+            let Some(line) = line else { break };
+            let failed = line.is_err();
+            if line_tx.send(line).await.is_err() || failed {
+                break;
+            }
+        }
+    });
     let (tx, mut results) = tokio::sync::mpsc::channel::<Value>(32);
     let mut timer = tokio::time::interval(Duration::from_millis(750));
     timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -127,11 +142,16 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
         >,
     > = None;
     let mut pending = tokio::task::JoinSet::new();
+    // Polls run beside the loop so a slow reply holds up neither actions nor levels.
+    let mut refresh = tokio::task::JoinSet::<(Arc<Host>, Result<Value>, Result<Value>)>::new();
+    let mut levels = Levels::default();
+    let mut level_timer = tokio::time::interval(levels::INTERVAL);
+    level_timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("{}", unavailable("Discovering the local OpenFader host."));
     loop {
         tokio::select! {
-            line = crate::mcp::read_message(&mut input) => {
-                let Some(line) = line.map_err(|_| Failure::usage("Invalid bridge input."))? else { break; };
+            line = lines.recv() => {
+                let Some(line) = line.transpose().map_err(|_| Failure::usage("Invalid bridge input."))? else { break; };
                 let request: Value = match serde_json::from_slice(&line) { Ok(v) => v, Err(_) => { println!("{}",response(&Value::Null,"",Err(Failure::usage("Invalid request JSON.")))); continue; } };
                 let Some(current) = host.clone() else { println!("{}",response(&request["request_id"],"",Err(Failure::unavailable("Host disconnected; action was not sent.")))); continue; };
                 match validate_request(&request, current.instance()) {
@@ -156,7 +176,29 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                         socket = None; host = None;
                         println!("{}",unavailable("Host session closed; rediscovering. Pending actions will not be replayed."));
                     }
+                    Some(Ok(Message::Text(text))) => {
+                        if let Ok(event) = serde_json::from_str(&text) { levels.observe(&event, Instant::now()); }
+                    }
                     _ => {}
+                }
+            }
+            _ = level_timer.tick() => {
+                if let Some(message) = host.as_ref().and_then(|current| levels.message(current.instance(), Instant::now())) {
+                    println!("{message}");
+                }
+            }
+            Some(Ok((source,state,recorder))) = refresh.join_next(), if !refresh.is_empty() => {
+                // A reply from a host that has since closed describes nothing current.
+                if !host.as_ref().is_some_and(|current| Arc::ptr_eq(current,&source)) { continue; }
+                match (state,recorder) {
+                    (Ok(state),Ok(recorder)) if state["version"] == 1 && state["frames"].is_array() => {
+                        levels.snapshot(state["frames"].as_array().expect("checked frames"));
+                        println!("{}",normalize(source.instance(),&state,recorder));
+                    }
+                    _ => {
+                        println!("{}",unavailable("Feedback refresh failed; retained values are stale."));
+                        socket = None; host = None;
+                    }
                 }
             }
             _ = timer.tick() => {
@@ -166,6 +208,7 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                             Ok(mut session) => {
                                 if session.send(Message::Text(json!({"cmd":"hello","binary_meters":false}).to_string().into())).await.is_ok() {
                                     socket = Some(session); host = Some(Arc::new(current));
+                                    levels = Levels::default(); refresh = tokio::task::JoinSet::new();
                                 }
                             }
                             Err(error) => println!("{}",unavailable(&error.message)),
@@ -173,16 +216,12 @@ pub async fn run(path: &Path, timeout: Duration) -> Result<()> {
                         Err(error) => { println!("{}",unavailable(&error.message)); continue; }
                     }
                 }
-                if let Some(current) = &host {
-                    let state = current.get("/api/automation/v1/state").await;
-                    let recorder = current.get("/api/recorder/v1/state").await;
-                    match (state,recorder) {
-                        (Ok(state),Ok(recorder)) if state["version"] == 1 && state["frames"].is_array() => println!("{}",normalize(current.instance(),&state,recorder)),
-                        _ => {
-                            println!("{}",unavailable("Feedback refresh failed; retained values are stale."));
-                            socket = None; host = None;
-                        }
-                    }
+                if let Some(current) = host.clone().filter(|_| refresh.is_empty()) {
+                    refresh.spawn(async move {
+                        let state = current.get("/api/automation/v1/state").await;
+                        let recorder = current.get("/api/recorder/v1/state").await;
+                        (current,state,recorder)
+                    });
                 }
             }
         }
