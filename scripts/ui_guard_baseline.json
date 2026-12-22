@@ -8,16 +8,10 @@
  "app/lib/mixer/components/toggle.dart": {
   "raw-button": 1
  },
- "app/lib/screens/routing.dart": {
-  "raw-button": 1
- },
  "app/lib/shell/bank_rail.dart": {
   "color-literal": 4
  },
- "app/lib/widgets/channel/eq_graph.dart": {
-  "numeric-breakpoint": 2
- },
  "app/lib/widgets/channel_name_editor.dart": {
-  "color-literal": 2
+  "color-literal": 1
  }
 }
