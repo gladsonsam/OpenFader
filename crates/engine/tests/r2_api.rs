@@ -1759,6 +1759,7 @@ async fn new_xair_strip_ids_roundtrip_on_sim() {
         .send(Cmd::Hello {
             binary_meters: None,
             taps: None,
+            meter_batches: None,
         })
         .await
         .unwrap();

@@ -458,7 +458,18 @@ impl Host {
                     if meters
                         || !matches!(
                             value["type"].as_str(),
-                            Some("meters" | "meter" | "meter_frame")
+                            Some(
+                                "meters"
+                                    | "meter"
+                                    | "meter_frame"
+                                    | "output_meters"
+                                    | "dynamics_meters"
+                                    | "gr"
+                                    | "automix_gain"
+                                    | "taps"
+                                    | "spectrum"
+                                    | "audio_spectrum"
+                            )
                         )
                     {
                         println!("{text}");
