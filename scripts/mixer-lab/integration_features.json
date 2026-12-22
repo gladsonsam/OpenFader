@@ -508,6 +508,7 @@
         "routing_groups",
         "routing_param_ids",
         "routing_planes",
+        "output_destination_ids",
         "routing_source",
         "routing_strip_kind",
         "routing_targets",

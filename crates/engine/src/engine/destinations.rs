@@ -143,21 +143,19 @@ impl Engine {
             controls
         };
         let drv = self.active_drv();
-        let (output_relationships, fx_reset_targets, factory_fx_presets) =
+        let extras =
             if self.reads_suspended.load(Ordering::Acquire) {
                 (Vec::new(), Vec::new(), Vec::new())
             } else {
                 (drv.output_relationships(), drv.fx_reset_targets(), drv.factory_fx_presets())
             };
-        let extras = serde_json::json!([output_relationships, fx_reset_targets, factory_fx_presets]);
-        let extras_empty = output_relationships.is_empty()
-            && fx_reset_targets.is_empty()
-            && factory_fx_presets.is_empty();
+        let extras_empty = extras.0.is_empty() && extras.1.is_empty() && extras.2.is_empty();
         let changed = sync.destination_controls != controls
             || sync.destination_extras.as_ref() != Some(&extras);
         if !changed && (replay.is_none() || (controls.is_empty() && extras_empty)) {
             return;
         }
+        let (output_relationships, fx_reset_targets, factory_fx_presets) = extras.clone();
         let event = Event::DestinationControls {
             output_relationships,
             fx_reset_targets,

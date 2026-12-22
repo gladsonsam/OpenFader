@@ -64,6 +64,11 @@ impl_dyn_driver!(openfader_sim::SimDriver {
             })
             .collect()
     }
+    fn output_destination_ids(&self) -> Vec<String> {
+        // Every output exists on every model this driver serves.
+        static IDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+        IDS.get_or_init(|| crate::drivers::routing::output_ids(DynDriver::routing_planes(self))).clone()
+    }
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         let mut planes = routing::input_planes(self);
         planes.extend(routing::output_planes(openfader_sim::output_routing::planes()));
