@@ -327,3 +327,9 @@ pub(crate) fn fx_link_offset(index: u8) -> Option<u8> {
     }
     Some(half)
 }
+
+/// Effect index of a short code or a full name.
+pub fn fx_effect_index(name: &str) -> Option<u8> {
+    (0..=super::FX_TYPE_MAX)
+        .find(|&i| fx_effect_name(i) == Some(name) || fx_effect_full_name(i) == Some(name))
+}

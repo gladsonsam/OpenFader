@@ -1,6 +1,7 @@
-//! Input selector state shared by the drivers with analog, USB and bank picks.
+//! Soundcheck journal keys and state for drivers whose inputs store separate
+//! analog, USB and bank picks.
 
-pub(super) fn soundcheck_key(key: &str, count: u16) -> anyhow::Result<(u16, usize)> {
+pub fn parse_key(key: &str, count: u16) -> anyhow::Result<(u16, usize)> {
     let parts: Vec<_> = key.split('/').collect();
     anyhow::ensure!(
         parts.len() == 3 && parts[0] == "input",
@@ -17,11 +18,7 @@ pub(super) fn soundcheck_key(key: &str, count: u16) -> anyhow::Result<(u16, usiz
     Ok((channel, index))
 }
 
-pub(super) fn soundcheck_guard(
-    state: &serde_json::Value,
-    channel: u16,
-    route: [i32; 3],
-) -> anyhow::Result<()> {
+pub fn guard(state: &serde_json::Value, channel: u16, route: [i32; 3]) -> anyhow::Result<()> {
     if !state.is_null() {
         let expected = &state["expected"][channel.to_string()];
         anyhow::ensure!(
@@ -32,11 +29,7 @@ pub(super) fn soundcheck_guard(
     Ok(())
 }
 
-pub(super) fn soundcheck_update(
-    state: &serde_json::Value,
-    channel: u16,
-    route: [i32; 3],
-) -> serde_json::Value {
+pub fn update(state: &serde_json::Value, channel: u16, route: [i32; 3]) -> serde_json::Value {
     let mut updated = state.clone();
     if !updated.is_null() {
         updated["expected"][channel.to_string()] = route_json(route);
@@ -45,6 +38,6 @@ pub(super) fn soundcheck_update(
 }
 
 /// Captured guard and soundcheck expectation for one input selector triple.
-pub(super) fn route_json([analog, usb, bank]: [i32; 3]) -> serde_json::Value {
+pub fn route_json([analog, usb, bank]: [i32; 3]) -> serde_json::Value {
     serde_json::json!({"analog": analog, "usb": usb, "bank": bank})
 }

@@ -23,15 +23,18 @@ const COUNT: usize = addrs::MUTE_GROUPS as usize;
 const FRESH: Duration = Duration::from_secs(8);
 const TIMEOUT: Duration = Duration::from_millis(350);
 
+/// Strips that carry a mute-group mask.
+pub const MEMBER_KINDS: [StripKind; 4] = [
+    StripKind::In,
+    StripKind::Ret,
+    StripKind::Bus,
+    StripKind::FxSnd,
+];
+
 fn eligible() -> impl Iterator<Item = usize> {
     XAIR_TOPOLOGY
         .iter()
-        .filter(|f| {
-            matches!(
-                f.kind,
-                StripKind::In | StripKind::Ret | StripKind::Bus | StripKind::FxSnd
-            )
-        })
+        .filter(|f| MEMBER_KINDS.contains(&f.kind))
         .flat_map(|f| f.first..f.first + f.count)
 }
 

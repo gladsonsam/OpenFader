@@ -37,6 +37,7 @@ pub mod output_relationships;
 pub mod params;
 pub mod routing;
 pub mod solo;
+pub mod soundcheck_selectors;
 pub use output_meters::{OutputMeterFrame, OutputMeterSnapshot};
 pub mod input_processors;
 pub mod mixer_name;

@@ -98,19 +98,8 @@ pub(crate) async fn reviewed_inputs(
     for (left, result) in pairs.zip(reads) {
         let Ok([a, b]) = result else { continue };
         for (strip, view) in [(left, a), (left + 1, b)] {
-            let route = view.route;
-            let analog = match route.analog {
-                0..=15 => format!("Mic {}", route.analog + 1),
-                16..=17 => format!("Aux {}", route.analog - 15),
-                18 => "-".to_string(),
-                _ => continue,
-            };
-            for (target, label) in [
-                ("analog", analog),
-                ("usb", format!("USB {}", route.usb + 1)),
-                ("bank", format!("Bank {}", route.bank + 1)),
-            ] {
-                rows.insert((strip, target.into()), (label, view.guard(target)));
+            for (target, pick) in view.route.picks().into_iter().flatten() {
+                rows.insert((strip, target.into()), (pick, view.guard(target)));
             }
         }
     }

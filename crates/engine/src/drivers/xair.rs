@@ -1,6 +1,7 @@
 //! X Air/M Air capability projection into the shared engine contracts.
-use super::{selectors::*, *};
+use super::*;
 use crate::engine::providers::xair_returns;
+use openfader_proto_xair::input_routing::InputRoute;
 
 mod input_link;
 mod prepared;
@@ -37,9 +38,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         Some("xair")
     }
     fn claims_device(&self, id: &str, model: &str) -> bool {
-        let m = model.to_lowercase();
-        id.starts_with("xair-") || m.contains("x-air")
-            || openfader_proto_xair::models::facts(model).is_some()
+        openfader_proto_xair::XAirDriver::claims_device(id, model)
     }
     fn display_name(&self, model: &str) -> String {
         format!("X-Air {model}")
@@ -86,10 +85,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             out.push((group, "_mute_group"));
         }
         for fam in topo {
-            if matches!(
-                fam.kind,
-                StripKind::In | StripKind::Ret | StripKind::Bus | StripKind::FxSnd
-            ) {
+            if openfader_proto_xair::MEMBER_KINDS.contains(&fam.kind) {
                 for strip in fam.first..fam.first + fam.count {
                     for id in ["_mg1", "_mg2", "_mg3", "_mg4"] {
                         out.push((strip as u16, id));
@@ -107,19 +103,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
 
     // ---- Strips and parameter catalogue ----
     fn param_read_only(&self, param: &str) -> bool {
-        // The bool loses the distinction between groups X and Y; snapshots
-        // capture and restore the group enum instead. The source label is
-        // derived from multiple desk fields and is not a routing write.
-        // Older scenes hold USB trims for mixers without USB audio.
-        if self.known_model() && !self.usb_audio()
-            && matches!(param, "trim" | openfader_proto_xair::input::RETURN_TRIM_ID) {
-            return true;
-        }
-        // FX sends have no subgroup. The desk answers, but there is nothing to restore.
-        if self.known_model() && matches!(param, "send7_grpon" | "send8_grpon" | "send9_grpon" | "send10_grpon") {
-            return true;
-        }
-        matches!(param, "automix_on" | "source" | "xair:automix_gain" | "xair:preamp_state" | "xair:input_stage" | "usbreturn")
+        openfader_proto_xair::XAirDriver::param_read_only(self, param)
     }
     fn extra_param_families(&self, id: &str) -> &'static [&'static str] {
         openfader_proto_xair::XAirDriver::extra_param_families(self, id)
@@ -134,16 +118,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.dynamics_default(param)
     }
     fn param_step(&self, param: &str) -> Option<f32> {
-        use openfader_proto_xair::input::{RETURN_TRIM_ID, RETURN_TRIM_STEP_DB};
-        if !self.known_model() {
-            return None;
-        }
-        match param {
-            RETURN_TRIM_ID | "trim" => Some(RETURN_TRIM_STEP_DB),
-            "gain" => Some(openfader_proto_xair::headamp::GAIN_STEP_DB),
-            "automix_weight" => Some(openfader_proto_xair::automix::AUTOMIX_WEIGHT_STEP),
-            _ => None,
-        }
+        openfader_proto_xair::XAirDriver::param_step(self, param)
     }
     fn param_grid(&self, param: &str) -> Option<(u16, bool)> {
         self.processor_grid(param)
@@ -163,76 +138,16 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if matches!(param, "gain" | "phantom") { &["source"] } else { &[] }
     }
     fn param_readback_equivalent(&self, id: &str, read: &ParamValue, written: &ParamValue) -> Option<bool> {
-        match (read, written) {
-            (ParamValue::Float(a), ParamValue::Float(b)) => self.strip_fader_matches(id, *a, *b)
-                .or_else(|| self.strip_pan_matches(id, *a, *b))
-                .or_else(|| self.send_level_matches(id, *a, *b))
-                .or_else(|| self.processor_matches(id, *a, *b)),
-            _ => None,
-        }
+        self.readback_equivalent(id, read, written)
     }
     async fn set_param_guarded(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>) -> anyhow::Result<()> {
-        anyhow::ensure!(param != "link", "Review the stereo pair before changing its link");
-        if matches!(param, "gain" | "phantom") {
-            return self.write_active_preamp_guarded(strip, param, value, expected).await;
-        }
-        xair_expect(self, strip, expected, "Input source changed; reopen the control.").await?;
-        MixerDriver::set_param(self, strip, param, value).await
+        self.write_param_guarded(strip, param, value, expected).await
     }
     async fn set_param_guarded_checked(&self, strip: StripId, param: &str, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<()> {
-        anyhow::ensure!(param != "link", "Review the stereo pair before changing its link");
-        if matches!(param, "gain" | "phantom") {
-            return self.write_active_preamp_guarded_checked(strip, param, value, expected, check).await;
-        }
         if self.route_guarded_params().contains(&param) {
             return xair_returns::write_trim(self, strip, value, expected, check).await;
         }
-        if self.input_stage_guard(param).is_some() {
-            return self.write_input_stage_checked(strip, param, value, expected, check).await;
-        }
-        // A scene has no reviewed view of a bus pair. Its write below still
-        // checks every member.
-        let recalled = expected.is_empty() && self.current_bus_control_members(strip)?.is_some();
-        if !recalled && !self.linked_edit_fields(param).is_empty() {
-            return self.write_linked_edit_checked(strip, param, value, expected, check).await;
-        }
-        if matches!(param, "fader" | "mute") && (self.current_bus_control_members(strip)?.is_some()
-            || self.fx_master_slot(strip).is_some()
-            || (self.known_model() && strip.0 < openfader_proto_xair::addrs::INPUT_CHANNELS)) {
-            for (id, wanted) in expected {
-                anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Control changed; reopen the control.");
-            }
-            return self.set_surface_checked(strip, param, value, check).await;
-        }
-        if self.current_bus_control_members(strip)?.is_some() {
-            xair_expect(self, strip, expected, "Control changed; reopen the control.").await?;
-            return self.set_bus_param_checked(strip, param, value, check).await;
-        }
-        if param.starts_with("send") {
-            let explicit = self.extra_param_strips(param).contains(&strip);
-            if self.known_model() && !explicit {
-                let fields = self.send_edit_fields(param);
-                anyhow::ensure!(fields.is_some() || !param.ends_with("_grpon"), "No subgroup on this send");
-                if fields.is_some_and(|f| !f.is_empty() || expected.contains_key("epoch")
-                    || param.ends_with("_pan")) {
-                    return self.write_send_edit_checked(strip, param, value, expected, check).await;
-                }
-            }
-            let mut prior = None;
-            for (id, wanted) in expected {
-                if id == param && explicit {
-                    let ParamValue::Float(value) = wanted else {
-                        anyhow::bail!("Expected a numeric send value");
-                    };
-                    prior = Some(*value);
-                    continue;
-                }
-                anyhow::ensure!(MixerDriver::get_param(self, strip, id).await? == *wanted, "Input source changed; reopen the control.");
-            }
-            return self.set_send_checked_at(strip, param, value, prior, check).await;
-        }
-        check(&[strip])?;
-        self.set_param_guarded(strip, param, value, expected).await
+        self.write_param_guarded_checked(strip, param, value, expected, check).await
     }
 
     // ---- Levels, mutes and names ----
@@ -307,13 +222,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.validate_gain_sync(param, expected)
     }
     fn live_preamp_guard(&self, param: &str) -> Option<&'static str> {
-        if matches!(param, "gain" | "phantom") {
-            return self.known_model().then_some("xair:preamp_state");
-        }
         if self.route_guarded_params().contains(&param) {
             return Some(xair_returns::TRIM_SCOPE);
         }
-        self.input_stage_guard(param)
+        self.preamp_guard_field(param)
     }
     async fn write_live_gain(&self, strip: StripId, value: ParamValue, expected: &BTreeMap<String, ParamValue>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<Option<(std::time::Instant, ParamValue)>> {
         Self::write_live_gain(self, strip, value, expected, check).await
@@ -322,15 +234,11 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         openfader_proto_xair::XAirDriver::expire_preamp_guards(self);
     }
     fn preamp_invalidation_fields(&self, source: bool) -> &'static [&'static str] {
-        if self.known_model() {
-            if source {
-                return &["source", "xair:preamp_state", "xair:input_stage", "gain", "phantom", "usbreturn"];
-            }
-            return &["gain", "phantom", "xair:preamp_state"];
-        }
-        if source { &["source", "xair:preamp_state", "gain", "phantom"] } else { &["gain", "phantom"] }
+        openfader_proto_xair::XAirDriver::preamp_invalidation_fields(self, source)
     }
-    fn preamp_invalidation_count(&self) -> usize { 16 }
+    fn preamp_invalidation_count(&self) -> usize {
+        usize::from(openfader_proto_xair::addrs::INPUT_CHANNELS)
+    }
 
     // ---- Channel processing ----
     fn processor_group_fields(&self) -> &'static [&'static str] {
@@ -536,12 +444,12 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             mute_groups,
             dcas,
             // Recheck on transitions even if a preference changed in flight.
-            refresh_members: &[StripKind::In, StripKind::Ret, StripKind::Bus, StripKind::FxSnd],
+            refresh_members: &openfader_proto_xair::MEMBER_KINDS,
         }
     }
     fn mute_group_snapshot_supported(&self) -> bool { true }
     fn mute_group_snapshot_applies(&self, kind: StripKind) -> bool {
-        matches!(kind, StripKind::In | StripKind::Ret | StripKind::Bus | StripKind::FxSnd)
+        openfader_proto_xair::MEMBER_KINDS.contains(&kind)
     }
     async fn snapshot_mute_group_mask(&self, strip: StripId) -> anyhow::Result<u32> {
         openfader_proto_xair::XAirDriver::snapshot_mute_group_mask(self, strip).await
@@ -629,68 +537,37 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         // Keep both dormant banks and the active selector independently
         // addressable. Input rows are enabled only with guarded dispatch.
         use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
-        // The group keys are stored in scenes. Only the labels follow the model.
-        use openfader_proto_xair::input::source_label;
-        let model = self.model_facts();
-        let names = |sources: std::ops::Range<i32>| -> Vec<String> {
-            sources.map(|n| source_label(model, 0, n)).collect()
-        };
-        let sockets = model.map_or(16, |m| usize::from(m.inputs));
-        let mic = if model.is_some_and(|m| m.mic_preamps < m.inputs) { "Input" } else { "Mic" };
-        let aux = if model.is_some_and(|m| !m.aux_input()) { "USB player" } else { "Aux" };
-        let mut selectors = vec![("analog", "Analog", true, vec![("Mic", mic, sockets), ("Aux", aux, 2)])];
-        if !self.known_model() || self.usb_audio() {
-            selectors.push(("usb", "USB return", false, vec![("USB", "USB", 18)]));
-            selectors.push(("bank", "Input mode", false, vec![("Bank", "Input mode", 2)]));
-        }
-        let mut input = Vec::new();
-        for (target, label, clearable, groups) in selectors {
-            let plane = format!("input/{target}");
-            let destinations = (0..16_u16).map(|strip| {
-                let key = format!("ch/{:02}", strip + 1);
-                RoutingDestinationCaps { output: false, id: format!("{plane}/{key}"), key, strip, label: format!("Channel {}", strip + 1), target: target.into(), clearable,
-                    source_groups: groups.iter().map(|(key, label, count)| RoutingGroupCaps { key: (*key).into(), label: (*label).into(), count: *count,
-                        options: match *key {
-                            "Bank" => vec!["Analog".into(), "USB".into()],
-                            "Mic" if model.is_some() => names(0..*count as i32),
-                            "Aux" => names(16..18),
-                            _ => Vec::new(),
-                        },
-                        mode: target == "bank",
-                    }).collect() }
+        let mut planes: Vec<_> = self.input_selectors().into_iter().map(|selector| {
+            let plane = format!("input/{}", selector.target);
+            let groups: Vec<_> = selector.groups.into_iter().map(|g| RoutingGroupCaps {
+                key: g.key.into(), label: g.label.into(), count: g.count, options: g.options, mode: selector.mode,
             }).collect();
-            input.push(RoutingPlaneCaps { key: plane, label: label.into(), destinations });
-        }
-        input.extend(xair_returns::planes(self));
-        input.extend(crate::engine::providers::xair_routes::outputs(self));
-        input
+            let destinations = (0..openfader_proto_xair::addrs::INPUT_CHANNELS).map(|strip| {
+                let key = format!("ch/{:02}", strip + 1);
+                RoutingDestinationCaps {
+                    output: false, id: format!("{plane}/{key}"), key, strip,
+                    label: format!("Channel {}", strip + 1), target: selector.target.into(),
+                    clearable: selector.clearable, source_groups: groups.clone(),
+                }
+            }).collect();
+            RoutingPlaneCaps { key: plane, label: selector.label.into(), destinations }
+        }).collect();
+        planes.extend(xair_returns::planes(self));
+        planes.extend(crate::engine::providers::xair_routes::outputs(self));
+        planes
     }
     async fn routing_source(&self, strip: StripId, target: &str) -> anyhow::Result<String> {
         if xair_returns::is_strip(strip) || xair_returns::is_target(target) {
             return xair_returns::source(self, strip, target).await;
         }
-        let route = self.input_route(strip).await?;
-        match target {
-            "analog" => xair_analog_label(route.analog).ok_or_else(|| anyhow::anyhow!("xair: invalid analog source")),
-            "usb" => Ok(format!("USB {}", route.usb + 1)),
-            "bank" => Ok(format!("Bank {}", route.bank + 1)),
-            _ => anyhow::bail!("xair: invalid input routing target"),
-        }
+        self.input_route(strip).await?.pick(target)
     }
     fn input_patch_requires_guard(&self) -> bool { true }
     fn input_route_guard_matches(&self, target: &str, group: &str, index: u8, guard: &serde_json::Value) -> bool {
         if xair_returns::is_target(target) {
             return self.usb_audio() && xair_returns::guard_matches(target, group, index, guard);
         }
-        let value = match target {
-            "analog" => guard.get("analog").and_then(serde_json::Value::as_i64).map(|n| match n {
-                0..=15 => ("Mic", n + 1), 16..=17 => ("Aux", n - 15), 18 => ("", 0), _ => ("?", -1),
-            }),
-            "usb" => guard.get("usb").and_then(serde_json::Value::as_i64).map(|n| ("USB", n + 1)),
-            "bank" => guard.get("bank").and_then(serde_json::Value::as_i64).map(|n| ("Bank", n + 1)),
-            _ => None,
-        };
-        value == Some((group, i64::from(index)))
+        InputRoute::guard_matches(target, group, index, guard)
     }
     async fn restore_coupled_inputs(
         &self,
@@ -705,7 +582,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     fn selector_change(&self, expected: crate::engine::selector_session::InputRouteSelectors, desired: crate::engine::selector_session::InputRouteSelectors) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
         crate::engine::providers::xair_routes::selector_change(expected, desired)
     }
-    fn selector_pair_valid(&self, left: u16) -> bool { left < 16 && left.is_multiple_of(2) }
+    fn selector_pair_valid(&self, left: u16) -> bool {
+        left < openfader_proto_xair::addrs::INPUT_CHANNELS && left.is_multiple_of(2)
+    }
     async fn input_route_guard(&self, strip: StripId) -> anyhow::Result<Option<serde_json::Value>> {
         if xair_returns::is_strip(strip) {
             return Ok(Some(xair_returns::guard(strip, self.return_review(strip).await?)));
@@ -713,7 +592,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if self.known_model() {
             return Ok(Some(self.input_review(strip).await?.guard("bank")));
         }
-        Ok(Some(xair_route_json(&self.input_route(strip).await?)))
+        Ok(Some(self.input_route(strip).await?.to_json()))
     }
     async fn input_routes_bulk(&self) -> Option<std::collections::HashMap<(u16, String), (String, serde_json::Value)>> {
         if self.known_model() {
@@ -721,15 +600,13 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
             xair_returns::read_bulk(self, &mut out).await;
             return Some(out);
         }
-        let reads = futures::future::join_all((0..16_u16).map(|i| self.input_route(StripId(i)))).await;
+        let reads = futures::future::join_all((0..openfader_proto_xair::addrs::INPUT_CHANNELS).map(|i| self.input_route(StripId(i)))).await;
         let mut out = std::collections::HashMap::new();
         for (i, result) in reads.into_iter().enumerate() {
             let Ok(route) = result else { continue };
-            let guard = xair_route_json(&route);
-            let Some(analog) = xair_analog_label(route.analog) else { continue };
-            out.insert((i as u16, "analog".into()), (analog, guard.clone()));
-            out.insert((i as u16, "usb".into()), (format!("USB {}", route.usb + 1), guard.clone()));
-            out.insert((i as u16, "bank".into()), (format!("Bank {}", route.bank + 1), guard));
+            for (target, pick) in route.picks().into_iter().flatten() {
+                out.insert((i as u16, target.into()), (pick, route.to_json()));
+            }
         }
         xair_returns::read_bulk(self, &mut out).await;
         Some(out)
@@ -739,22 +616,14 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if xair_returns::is_strip(strip) || xair_returns::is_target(target) {
             return xair_returns::patch(self, strip, target, source, guard, check).await;
         }
-        let expected = xair_route_from_json(guard, "xair: invalid captured input route")?;
-        let mut desired = expected;
-        let label = match (target, source) {
-            ("analog", None) => { desired.analog = 18; "-".to_string() },
-            ("analog", Some(("Mic", n @ 1..=16))) => { desired.analog = i32::from(n) - 1; format!("Mic {n}") },
-            ("analog", Some(("Aux", n @ 1..=2))) => { desired.analog = i32::from(n) + 15; format!("Aux {n}") },
-            ("usb", Some(("USB", n @ 1..=18))) => { desired.usb = i32::from(n) - 1; format!("USB {n}") },
-            ("bank", Some(("Bank", n @ 1..=2))) => { desired.bank = i32::from(n) - 1; format!("Bank {n}") },
-            _ => anyhow::bail!("xair: invalid input route"),
-        };
+        let expected = InputRoute::from_json(guard, "xair: invalid captured input route")?;
+        let desired = expected.with_pick(target, source)?;
         if self.known_model() {
             self.write_input_review(strip, target, desired, guard, check).await?;
         } else {
             self.set_input_route_guarded(strip, expected, desired, check).await?;
         }
-        Ok(RoutingPatch { label, param: None })
+        Ok(RoutingPatch { label: desired.pick(target)?, param: None })
     }
 
     // ---- Output routing and processing ----
@@ -861,23 +730,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         _bypass: bool,
         params: &BTreeMap<String, f32>,
     ) -> anyhow::Result<()> {
-        let (effect, values) = xair_scene_parameters(self, fx_type, params)?;
-        if self.get_fx_type(slot).await? != effect {
-            self.set_fx_type(slot, effect).await?;
-            let mut confirmed = false;
-            for _ in 0..20 {
-                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                if self.get_fx_type(slot).await? == effect {
-                    confirmed = true;
-                    break;
-                }
-            }
-            anyhow::ensure!(confirmed, "xair: FX {slot} type change unconfirmed; parameters were not sent");
-        }
-        for (idx, value) in values {
-            self.set_fx_param_checked(slot, idx, value, Some(effect)).await?;
-        }
-        Ok(())
+        self.apply_fx_row(slot, fx_type, params).await
     }
     async fn fx_push(
         &self,
@@ -901,10 +754,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         openfader_proto_xair::fx::fx_param_count(type_index).map(|n| n as usize)
     }
     fn fx_type_index_of(&self, fx_type: &str) -> Option<u8> {
-        (0..=openfader_proto_xair::fx::FX_TYPE_MAX).find(|&index| {
-            openfader_proto_xair::fx::fx_effect_name(index) == Some(fx_type)
-                || openfader_proto_xair::fx::fx_effect_full_name(index) == Some(fx_type)
-        })
+        openfader_proto_xair::fx::fx_effect_index(fx_type)
     }
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
         use openfader_proto_xair::fx as xfx;
@@ -923,16 +773,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
                     continue;
                 };
                 let position = xfx::fx_position_def(index, par);
-                let mut label = position.and_then(|p| p.registered_label).unwrap_or(def.label).to_string();
-                if let Some(bank) = def.bank {
-                    if position.is_none() || !label.ends_with(bank) {
-                        label.push(' ');
-                        label.push_str(bank);
-                    }
-                }
-                if def.inferred && position.is_none() {
-                    label.push('?');
-                }
+                let label = xfx::fx_param_label(index, par).expect("definition checked above");
                 let options = def.options.unwrap_or(&[]);
                 let choices: Vec<_> = options.iter().enumerate()
                     .map(|(i, label)| crate::protocol::FxChoiceCaps {
@@ -1047,7 +888,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     ) -> anyhow::Result<SceneInsertReview> {
         let mut slots = BTreeMap::new();
         for row in rack {
-            let (effect, _) = xair_scene_parameters(self, &row.fx_type, &row.params)?;
+            let (effect, _) = openfader_proto_xair::scene_parameters(&row.fx_type, &row.params)?;
             let mode = row.insert.as_ref().filter(|i| i.provider == DynDriver::name(self)).map(|i| i.enabled);
             anyhow::ensure!(slots.insert(row.slot, (effect, mode)).is_none(), "Duplicate FX slot");
         }
@@ -1063,7 +904,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         guard: &openfader_core::destinations::DestinationControl,
         check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
     ) -> anyhow::Result<()> {
-        let (effect, values) = xair_scene_parameters(self, &row.fx_type, &row.params)?;
+        let (effect, values) = openfader_proto_xair::scene_parameters(&row.fx_type, &row.params)?;
         let mode = row.insert.as_ref().filter(|i| i.provider == DynDriver::name(self)).map(|i| i.enabled);
         self.apply_scene_fx(row.slot, effect, &values, mode, guard, check).await
     }
@@ -1076,14 +917,7 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if matches!(param, "gain" | "phantom") { self.preamp_capture_applicable(strip, param).await } else { Ok(true) }
     }
     fn scene_param_inert(&self, params: &std::collections::HashMap<String, serde_json::Value>, param: &str) -> bool {
-        if self.send_pan_inert(param) {
-            return true;
-        }
-        // The subgroup switch works only while the send tap is Sub Group.
-        param.strip_suffix("_grpon").is_some_and(|send| {
-            params.get(&format!("{send}_tap")).and_then(serde_json::Value::as_f64)
-                != Some(f64::from(openfader_proto_xair::mix::TAP_MAX))
-        })
+        self.saved_param_inert(param, |tap| params.get(tap).and_then(serde_json::Value::as_f64))
     }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
         (param == openfader_proto_xair::input::RETURN_TRIM_ID).then_some("input")
@@ -1135,43 +969,28 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
 
     // ---- Recording and soundcheck ----
     async fn recorder_descriptor(&self) -> anyhow::Result<Option<RecorderDescriptor>> {
-        let readback = openfader_proto_xair::XAirDriver::soundcheck_readback(self).await?;
-        let mut tracks: Vec<Vec<u16>> = vec![Vec::new(); 18];
-        for (strip, route) in readback["inputs"].as_array().unwrap().iter().enumerate() {
-            if route["bank"] == 0 {
-                for (track, send) in readback["sends"].as_array().unwrap().iter().enumerate() {
-                    if send["source"] == route["analog"] && send["tap"] == 0 { tracks[track].push(strip as u16); }
-                }
-            }
-        }
-        if readback["aux_bank"] == 0 {
-            for (track, send) in readback["sends"].as_array().unwrap().iter().enumerate() {
-                if send["tap"] == 0 && matches!(send["source"].as_i64(), Some(16 | 17)) { tracks[track].push(35); }
-            }
-        }
-        for ids in &mut tracks { ids.sort_unstable(); }
+        use openfader_proto_xair::soundcheck_profile::USB_CHANNELS;
+        let inventory = self.recorder_inventory().await?;
         Ok(Some(RecorderDescriptor {
-            // The provider checks the actual reported model before using this layout.
-            interface_names: vec![readback["model"].as_str().unwrap().into()],
+            interface_names: vec![inventory.interface_name],
             capture_asio_driver: None,
-            capture_channels: 18,
-            output_channels: 18,
-            capture_sources: readback["sends"].as_array().unwrap().iter().map(|s| format!("xair/{}/usb-send/source/{}/tap/{}", readback["model"].as_str().unwrap(), s["source"].as_i64().unwrap(), s["tap"].as_i64().unwrap())).collect(),
-            channel_names: vec![String::new(); tracks.len()],
-            capture_strip_ids: tracks,
+            capture_channels: USB_CHANNELS,
+            output_channels: USB_CHANNELS,
+            capture_sources: inventory.capture_sources,
+            channel_names: vec![String::new(); usize::from(USB_CHANNELS)],
+            capture_strip_ids: inventory.capture_strip_ids,
             input_channel_names: BTreeMap::new(),
         }))
     }
     async fn soundcheck_profile(&self) -> anyhow::Result<Option<SoundcheckProfile>> {
-        let readback = openfader_proto_xair::XAirDriver::soundcheck_readback(self).await?;
-        let (preflight, mut driver_state) = openfader_proto_xair::soundcheck_profile::playback_preflight(&readback)?;
-        self.require_soundcheck_isolation(&driver_state)?;
-        driver_state["sends"] = readback["sends"].clone();
-        driver_state["aux"] = serde_json::json!([readback["aux_usb_pair"], readback["aux_bank"]]);
-        let profile = SoundcheckProfile { capture_channels: 18, output_channels: 18,
-            capture_sources: readback["sends"].as_array().unwrap().iter().map(|s| format!("xair/{}/usb-send/source/{}/tap/0", readback["model"].as_str().unwrap(), s["source"].as_i64().unwrap())).collect(),
-            output_mapping: preflight.output_mapping,
-            output_mask: preflight.output_mask.to_vec(), route_changes: preflight.plan, snapshot_keys: preflight.keys, driver_state };
+        use openfader_proto_xair::soundcheck_profile::USB_CHANNELS;
+        let plan = self.soundcheck_plan().await?;
+        let profile = SoundcheckProfile {
+            capture_channels: USB_CHANNELS, output_channels: USB_CHANNELS,
+            capture_sources: plan.capture_sources, output_mapping: plan.output_mapping,
+            output_mask: plan.output_mask, route_changes: plan.route_changes,
+            snapshot_keys: plan.snapshot_keys, driver_state: plan.driver_state,
+        };
         profile.validate()?;
         Ok(Some(profile))
     }
@@ -1179,116 +998,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.verify_soundcheck_playback(state, fresh).await
     }
     async fn soundcheck_route_read(&self, key: &str, state: &serde_json::Value, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<i32> {
-        if let Some(rest) = key.strip_prefix("usb_send/") {
-            let (slot, field) = rest.split_once('/').ok_or_else(|| anyhow::anyhow!("Invalid USB capture key"))?;
-            let slot: usize = slot.parse()?;
-            check(&[])?;
-            let value = self.soundcheck_usb_selector(slot, field).await?;
-            if !state.is_null() { anyhow::ensure!(state["sends"][slot][field].as_i64() == Some(i64::from(value)), "USB capture routing changed"); }
-            check(&[])?;
-            return Ok(value);
-        }
-        if let Some(field) = key.strip_prefix("aux/") {
-            let index = match field { "usb_pair" => 0, "bank" => 1, _ => anyhow::bail!("Unknown aux selector") };
-            check(&[StripId(35)])?;
-            let route = self.soundcheck_aux_route().await?;
-            check(&[StripId(35)])?;
-            if !state.is_null() { anyhow::ensure!(state["aux"] == serde_json::json!(route), "Aux routing changed"); }
-            return Ok(route[index]);
-        }
-        if key.starts_with("return/") {
-            check(&[])?;
-            let value = self.soundcheck_return_read(key, state).await?;
-            check(&[])?;
-            return Ok(value);
-        }
-        if let Some(rest) = key.strip_prefix("input_pair/") {
-            let (left, field) = rest.split_once('/').ok_or_else(|| anyhow::anyhow!("invalid pair"))?;
-            let left: u16 = left.parse()?;
-            anyhow::ensure!(left < 16 && left.is_multiple_of(2), "invalid pair");
-            let members = [StripId(left), StripId(left + 1)];
-            check(&members)?;
-            let linked = matches!(MixerDriver::get_param(self, members[0], "link").await?, ParamValue::Bool(true));
-            check(&members)?;
-            if !state.is_null() { anyhow::ensure!(state["links"][usize::from(left / 2)].as_bool() == Some(linked), "input link changed"); }
-            if field == "link" { return Ok(i32::from(linked)); }
-            anyhow::ensure!(field == "bank" && linked, "input pair link changed");
-            let a = self.input_route(members[0]).await?; check(&members)?;
-            let b = self.input_route(members[1]).await?; check(&members)?;
-            soundcheck_guard(state, left, [a.analog,a.usb,a.bank])?;
-            soundcheck_guard(state, left + 1, [b.analog,b.usb,b.bank])?;
-            anyhow::ensure!(a.bank == b.bank, "unequal pair banks");
-            return Ok(a.bank);
-        }
-        let (channel,index) = soundcheck_key(key, 18)?;
-        check(&[StripId(channel)])?;
-        let route = self.input_route(StripId(channel)).await?;
-        check(&[StripId(channel)])?;
-        let route = [route.analog,route.usb,route.bank];
-        soundcheck_guard(state, channel, route)?;
-        Ok(route[index])
+        openfader_proto_xair::XAirDriver::soundcheck_route_read(self, key, state, check).await
     }
     async fn soundcheck_route_write(&self, key: &str, state: &serde_json::Value, expected: i32, desired: i32, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<serde_json::Value> {
-        check(&[])?;
-        self.guard_soundcheck_dependencies(state).await?;
-        check(&[])?;
-        if let Some(field) = key.strip_prefix("aux/") {
-            let index = match field { "usb_pair" => 0, "bank" => 1, _ => anyhow::bail!("Unknown aux selector") };
-            check(&[StripId(35)])?;
-            let route = self.soundcheck_aux_route().await?;
-            anyhow::ensure!((state.is_null() || state["aux"] == serde_json::json!(route)) && route[index] == expected, "Aux routing conflict");
-            let actual = self.soundcheck_aux_write(route, index, desired, check).await?;
-            let mut next = state.clone();
-            if !next.is_null() { next["aux"] = serde_json::json!(actual); }
-            return Ok(next);
-        }
-        if let Some(rest) = key.strip_prefix("input_pair/") {
-            let (left, field) = rest.split_once('/').ok_or_else(|| anyhow::anyhow!("invalid pair"))?;
-            let left: u16 = left.parse()?;
-            anyhow::ensure!(field == "bank" && left < 16 && left.is_multiple_of(2), "invalid pair");
-            anyhow::ensure!(DynDriver::soundcheck_route_read(self, key, state, check).await? == expected, "routing conflict");
-            let members = [StripId(left), StripId(left + 1)];
-            let a = self.input_route(members[0]).await?; check(&members)?;
-            let b = self.input_route(members[1]).await?; check(&members)?;
-            soundcheck_guard(state, left, [a.analog,a.usb,a.bank])?;
-            soundcheck_guard(state, left + 1, [b.analog,b.usb,b.bank])?;
-            anyhow::ensure!(a.bank == expected && b.bank == expected, "routing conflict");
-            let guarded = |ids: &[StripId]| {
-                check(ids)?;
-                if !state.is_null() && desired == 1 {
-                    self.require_soundcheck_isolation(state)?;
-                }
-                Ok(())
-            };
-            self.set_linked_input_bank_guarded(members[0], [a,b], desired, &guarded).await?;
-            check(&members)?;
-            let updated = soundcheck_update(state, left, [a.analog,a.usb,desired]);
-            return Ok(soundcheck_update(&updated, left + 1, [b.analog,b.usb,desired]));
-        }
-        let (channel,index) = soundcheck_key(key, 18)?;
-        let member = StripId(channel); check(&[member])?;
-        anyhow::ensure!(state.is_null() || state["live"][channel.to_string()].is_null(),
-            "Reserved live USB inputs cannot be changed by playback");
-        let route = self.input_route(member).await?; check(&[member])?;
-        let values = [route.analog,route.usb,route.bank];
-        soundcheck_guard(state, channel, values)?;
-        anyhow::ensure!(values[index] == expected, "routing conflict");
-        let mut next = route;
-        match index { 0 => next.analog = desired, 1 => next.usb = desired, _ => next.bank = desired };
-        let guarded = |ids: &[StripId]| {
-            check(ids)?;
-            // Closing playback must remain possible after an observed
-            // reversal. Recovery uses the journal's physical values.
-            if !state.is_null() && ((index == 2 && desired == 1) || (index == 1 && desired == route.analog)) {
-                self.require_soundcheck_isolation(state)?;
-            }
-            Ok(())
-        };
-        self.set_input_route_guarded(member, route, next, &guarded).await?;
-        check(&[member])?;
-        let actual = self.input_route(member).await?; check(&[member])?;
-        anyhow::ensure!(actual == next, "selector readback mismatch");
-        Ok(soundcheck_update(state, channel, [next.analog,next.usb,next.bank]))
+        openfader_proto_xair::XAirDriver::soundcheck_route_write(self, key, state, expected, desired, check).await
     }
     async fn soundcheck_readback(&self) -> anyhow::Result<Option<serde_json::Value>> { Ok(Some(openfader_proto_xair::XAirDriver::soundcheck_readback(self).await?)) }
 
@@ -1323,75 +1036,3 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         true
     }
 });
-
-fn xair_scene_parameters(
-    driver: &openfader_proto_xair::XAirDriver,
-    fx_type: &str,
-    params: &BTreeMap<String, f32>,
-) -> anyhow::Result<(u8, Vec<(u8, f32)>)> {
-    let effect = DynDriver::fx_type_index_of(driver, fx_type)
-        .ok_or_else(|| anyhow::anyhow!("xair: unknown FX type {fx_type:?}"))?;
-    let mut values = BTreeMap::new();
-    for (id, value) in params {
-        let idx =
-            parse_par_id(id).ok_or_else(|| anyhow::anyhow!("xair: invalid FX parameter {id:?}"))?;
-        openfader_proto_xair::fx::check_value(*value)?;
-        anyhow::ensure!(
-            openfader_proto_xair::fx::fx_param_def(effect, idx + 1).is_some(),
-            "xair: {id} unavailable for {fx_type}"
-        );
-        anyhow::ensure!(
-            values.insert(idx, *value).is_none(),
-            "Duplicate FX parameter"
-        );
-    }
-    Ok((effect, values.into_iter().collect()))
-}
-
-fn xair_route_json(route: &openfader_proto_xair::input_routing::InputRoute) -> serde_json::Value {
-    route_json([route.analog, route.usb, route.bank])
-}
-
-fn xair_route_from_json(
-    value: &serde_json::Value,
-    error: &str,
-) -> anyhow::Result<openfader_proto_xair::input_routing::InputRoute> {
-    let field = |key: &str| -> anyhow::Result<i32> {
-        Ok(i32::try_from(
-            value[key]
-                .as_i64()
-                .ok_or_else(|| anyhow::anyhow!("{error}"))?,
-        )?)
-    };
-    Ok(openfader_proto_xair::input_routing::InputRoute {
-        analog: field("analog")?,
-        usb: field("usb")?,
-        bank: field("bank")?,
-    })
-}
-
-/// X-Air analog selector label (`0..=15` mic, `16..=17` aux, `18` off).
-fn xair_analog_label(analog: i32) -> Option<String> {
-    match analog {
-        0..=15 => Some(format!("Mic {}", analog + 1)),
-        16..=17 => Some(format!("Aux {}", analog - 15)),
-        18 => Some("-".to_string()),
-        _ => None,
-    }
-}
-
-/// Reject a write when any stored companion field no longer matches the desk.
-async fn xair_expect(
-    driver: &openfader_proto_xair::XAirDriver,
-    strip: StripId,
-    expected: &BTreeMap<String, ParamValue>,
-    message: &str,
-) -> anyhow::Result<()> {
-    for (id, wanted) in expected {
-        anyhow::ensure!(
-            MixerDriver::get_param(driver, strip, id).await? == *wanted,
-            "{message}"
-        );
-    }
-    Ok(())
-}
