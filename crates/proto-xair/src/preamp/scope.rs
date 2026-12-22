@@ -1,4 +1,4 @@
-//! Routed preamp ownership on XR18. Keep physical addresses separate from
+//! Routed preamp ownership. Keep physical addresses separate from
 //! the channels currently listening to them, including a USB-selected pair.
 use super::*;
 use crate::input_routing::InputRoute;

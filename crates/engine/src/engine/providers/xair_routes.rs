@@ -106,7 +106,7 @@ pub(crate) async fn reviewed_inputs(
     rows
 }
 
-/// Validate the complete XR18 input-selector set before capture/recall. Older
+/// Validate the complete input-selector set before capture/recall. Older
 /// scenes with no input-route rows retain their legacy behavior.
 pub(crate) fn scene_input_routes(
     driver: &openfader_proto_xair::XAirDriver,
@@ -115,7 +115,10 @@ pub(crate) fn scene_input_routes(
     topo: &[openfader_core::StripFamily],
 ) -> anyhow::Result<Option<std::collections::BTreeMap<u16, Vec<crate::drivers::SceneRouteChange>>>>
 {
-    use openfader_proto_xair::{input::parse_source_label, input_routing::InputRoute};
+    use openfader_proto_xair::{
+        input::parse_source_label,
+        input_routing::{selector_value, InputRoute, SELECTORS},
+    };
     let usb_audio = driver.usb_audio() || !driver.known_model();
     let mut routes = super::xair_returns::scene_changes(driver, routing, topo)?;
     let mut parts: std::collections::BTreeMap<u16, [Option<i32>; 3]> =
@@ -134,14 +137,14 @@ pub(crate) fn scene_input_routes(
             strip < 16,
             "snapshot input route points outside the input channels"
         );
-        let (field, value) = match (row.target.as_str(), row.group.as_str(), row.index) {
-            ("analog", "", 0) => (0, 18),
-            ("analog", "Mic", n @ 1..=16) => (0, i32::from(n) - 1),
-            ("analog", "Aux", n @ 1..=2) => (0, i32::from(n) + 15),
-            ("usb", "USB", n @ 1..=18) => (1, i32::from(n) - 1),
-            ("bank", "Bank", n @ 1..=2) => (2, i32::from(n) - 1),
-            _ => anyhow::bail!("snapshot contains an invalid input route"),
-        };
+        let source = (!row.group.is_empty() || row.index != 0)
+            .then_some((row.group.as_str(), row.index));
+        let value = selector_value(&row.target, source)
+            .map_err(|_| anyhow::anyhow!("snapshot contains an invalid input route"))?;
+        let field = SELECTORS
+            .iter()
+            .position(|(target, _)| *target == row.target)
+            .expect("rows are filtered by selector");
         let entry = parts.entry(strip).or_insert([None; 3]);
         anyhow::ensure!(
             entry[field].replace(value).is_none(),
@@ -172,18 +175,6 @@ pub(crate) fn scene_input_routes(
             .ok_or_else(|| anyhow::anyhow!("snapshot input source context missing"))?;
         // Compare the socket. Its name has changed since older scenes.
         let saved = parse_source_label(saved);
-        let analog_source = match analog {
-            0..=15 => Some(("Mic", (analog + 1) as u8)),
-            16..=17 => Some(("Aux", (analog - 15) as u8)),
-            18 => None,
-            _ => unreachable!(),
-        };
-        let analog_change = crate::drivers::SceneRouteChange {
-            target: "analog",
-            desired: analog,
-            max: 18,
-            source: analog_source,
-        };
         if !usb_audio {
             // A saved USB source can come from another model.
             anyhow::ensure!(
@@ -191,7 +182,12 @@ pub(crate) fn scene_input_routes(
                 "Scene uses a USB source on channel {}. This mixer has no USB audio",
                 strip + 1
             );
-            routes.insert(strip, vec![analog_change]);
+            let route = InputRoute {
+                analog,
+                usb: 0,
+                bank: 0,
+            };
+            routes.insert(strip, vec![scene_change(route, 0)?]);
             continue;
         }
         let route = InputRoute {
@@ -205,47 +201,49 @@ pub(crate) fn scene_input_routes(
             "snapshot input route and preamp source disagree on channel {}",
             strip + 1
         );
-        routes.insert(
-            strip,
-            vec![
-                analog_change,
-                crate::drivers::SceneRouteChange {
-                    target: "usb",
-                    desired: route.usb,
-                    max: 17,
-                    source: Some(("USB", (route.usb + 1) as u8)),
-                },
-                crate::drivers::SceneRouteChange {
-                    target: "bank",
-                    desired: route.bank,
-                    max: 1,
-                    source: Some(("Bank", (route.bank + 1) as u8)),
-                },
-            ],
-        );
+        let changes = (0..SELECTORS.len())
+            .map(|index| scene_change(route, index))
+            .collect::<anyhow::Result<_>>()?;
+        routes.insert(strip, changes);
     }
     Ok(Some(routes))
 }
 
-/// Compatibility selector mapping used by the XR18 adapter and its simulator fixture.
+/// Recall of the selector at `index` of the provider's selector table.
+fn scene_change(
+    route: openfader_proto_xair::input_routing::InputRoute,
+    index: usize,
+) -> anyhow::Result<crate::drivers::SceneRouteChange> {
+    let (target, max) = openfader_proto_xair::input_routing::SELECTORS[index];
+    Ok(crate::drivers::SceneRouteChange {
+        target,
+        desired: route.values()[index],
+        max: max.into(),
+        source: route.source(target)?,
+    })
+}
+
+/// Selector change shared by the X Air driver and the simulator.
 pub(crate) fn selector_change(
     expected: crate::engine::selector_session::InputRouteSelectors,
     desired: crate::engine::selector_session::InputRouteSelectors,
 ) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
-    if expected.analog != desired.analog {
-        Ok(match desired.analog {
-            0..=15 => ("analog", Some(("Mic", (desired.analog + 1) as u8))),
-            16..=17 => ("analog", Some(("Aux", (desired.analog - 15) as u8))),
-            18 => ("analog", None),
-            _ => anyhow::bail!("invalid analog selector"),
-        })
-    } else if expected.usb != desired.usb {
-        anyhow::ensure!((0..=17).contains(&desired.usb), "invalid usb selector");
-        Ok(("usb", Some(("USB", (desired.usb + 1) as u8))))
-    } else {
-        anyhow::ensure!((0..=1).contains(&desired.bank), "invalid bank selector");
-        Ok(("bank", Some(("Bank", (desired.bank + 1) as u8))))
-    }
+    use openfader_proto_xair::input_routing::{InputRoute, SELECTORS};
+    let [expected, desired] = [expected, desired].map(|route| InputRoute {
+        analog: route.analog,
+        usb: route.usb,
+        bank: route.bank,
+    });
+    // With no change left, the bank is written again.
+    let index = (0..2)
+        .find(|&i| expected.values()[i] != desired.values()[i])
+        .unwrap_or(2);
+    let (target, max) = SELECTORS[index];
+    anyhow::ensure!(
+        (0..=max).contains(&desired.values()[index]),
+        "invalid {target} selector"
+    );
+    Ok((target, desired.source(target)?))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

@@ -389,15 +389,6 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         }
         Ok(())
     }
-    async fn fx_push(&self, strip: u8, param: &str, value: &serde_json::Value) -> anyhow::Result<()> {
-        let Some(param) = parse_par_id(param) else {
-            anyhow::bail!("x32: fx push id {param:?} has no mapping")
-        };
-        let serde_json::Value::Number(n) = value else {
-            anyhow::bail!("x32: fx push value must be a number")
-        };
-        MixerDriver::set_fx_param(self, strip, param, n.as_f64().unwrap_or(0.0) as f32).await
-    }
     fn fx_type_name(&self, type_index: u8) -> Option<&'static str> {
         // Bare indices are slot-domain ambiguous (28 = GEQ on slots 1..4,
         // DRV on slots 5..8); shared paths must use `fx_type_name_for_slot`.

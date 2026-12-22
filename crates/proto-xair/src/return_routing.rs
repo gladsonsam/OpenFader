@@ -1,7 +1,9 @@
-//! XR18 stereo USB returns. Each /rtn/{aux,1..4} has one stereo selector
+//! Stereo USB returns. Each /rtn/{aux,1..4} has one stereo selector
 //! and one source switch. The local source is fixed, with no insrc leaf.
 use super::*;
+mod guard;
 mod review;
+pub use guard::{guard, is_strip, parse_guard, strips, trim_context, TRIM_SCOPE};
 pub(crate) use review::Cache;
 pub use review::ReturnReview;
 use std::sync::atomic::Ordering;
@@ -11,6 +13,7 @@ pub const USB_PAIR_COUNT: u8 = 9;
 pub const BANK_COUNT: u8 = 2;
 /// Existing routing row shared by the USB trim and targeted return send.
 pub const USB_TARGET: &str = "return_usb";
+pub const BANK_TARGET: &str = "return_bank";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReturnRoute {
