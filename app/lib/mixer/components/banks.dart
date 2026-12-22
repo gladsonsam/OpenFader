@@ -4,7 +4,6 @@ import '../../core/mix_copy.dart';
 import '../../core/local_group.dart' show LocalGroupMenu;
 import '../../core/monitor_group.dart';
 import '../../core/send_tap_batch.dart';
-import '../design.dart';
 import '../../ui/console.dart';
 import 'package:material_ui/material_ui.dart';
 import '../controller.dart';
@@ -137,14 +136,11 @@ Future<void> showMixerBuses(
             crossAxisSpacing: 4),
         itemBuilder: (_, index) {
           if (index == rows.length) {
-            return TextButton.icon(
+            return ConsoleButton(
                 key: const ValueKey('gain-faders'),
-                style: TextButton.styleFrom(
-                    backgroundColor: palette.well,
-                    foregroundColor: palette.text,
-                    padding: const EdgeInsets.symmetric(horizontal: 8)),
-                icon: Icon(Icons.mic_none, size: 18, color: palette.phantom),
-                label: const Text('Gain'),
+                padding: ConsoleButtonPadding.tight,
+                leading: Icon(Icons.mic_none, size: 18, color: palette.phantom),
+                label: 'Gain',
                 onPressed: () {
                   tool = (label: 'Gain', icon: Icons.mic_none,
                       open: () => showGainFaders(context, controller));
@@ -157,25 +153,20 @@ Future<void> showMixerBuses(
               key: ValueKey(row.id),
               selected: row.active,
               label: row.sub,
-              child: TextButton(
-                  onPressed: () => Navigator.pop(panel, row.id),
-                  style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      foregroundColor: color,
-                      backgroundColor: row.active ? palette.selected : palette.well,
-                      shape: const RoundedRectangleBorder(
-                          borderRadius: AppDesign.radius)),
-                  child: Row(children: [
-                    Expanded(child: Text(row.name,
-                        style: mixerType(context, 15, color: color, weight: FontWeight.w600),
-                        maxLines: 1, overflow: TextOverflow.ellipsis)),
+              child: ConsoleButton(
+                  label: row.name,
+                  selected: row.active,
+                  alignment: MainAxisAlignment.start,
+                  padding: ConsoleButtonPadding.tight,
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                     if (row.insert)
                       Icon(Icons.swap_horiz, color: palette.amber, size: 17,
                           semanticLabel: 'Insert'),
                     if (row.muted)
                       Icon(Icons.volume_off_outlined, color: palette.mute, size: 17),
                     if (row.active) Icon(Icons.check, size: 18, color: color),
-                  ])));
+                  ]),
+                  onPressed: () => Navigator.pop(panel, row.id)));
           if (!row.active) return button;
           // Independent reads keep earlier actions available while the
           // remaining provider capabilities arrive.
@@ -239,7 +230,6 @@ class MixerMixPicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final palette = ConsolePalette.of(context);
     final canPick = controller.store.busRows.length > 1 ||
         controller.store.gainFadersAvailable;
     final active = controller.store.sendsOnFaders;
@@ -250,20 +240,12 @@ class MixerMixPicker extends StatelessWidget {
         enabled: canPick,
         label: '${active ? 'Sends' : 'Mix'}, ${controller.store.masterName}',
         onTap: action,
-        child: TextButton(
-            style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                backgroundColor: active ? palette.accent : palette.control,
-                foregroundColor: active ? palette.onAccent : palette.text,
-                shape: const RoundedRectangleBorder(
-                    borderRadius: AppDesign.radius)),
-            onPressed: action,
-            child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(active ? 'Sends' : 'Mix'),
-                  if (canPick) const Icon(Icons.expand_more, size: 18),
-                ]))));
+        child: ConsoleButton(
+            label: active ? 'Sends' : 'Mix',
+            selected: active,
+            padding: ConsoleButtonPadding.tight,
+            trailing: canPick ? const Icon(Icons.expand_more, size: 18) : null,
+            onPressed: action));
   }
 }
 
