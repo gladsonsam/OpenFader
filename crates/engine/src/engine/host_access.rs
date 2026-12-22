@@ -37,6 +37,11 @@ impl HostGrant {
         &self.selection
     }
 
+    /// Whether this grant may move the main mix faders of its strips.
+    pub fn main_faders(&self) -> bool {
+        self.policy.allow_main_faders
+    }
+
     pub fn stale(&self, engine: &Engine) -> bool {
         self.scope.as_ref().is_some_and(|(driver, epoch)| {
             *epoch != engine.connection_generation() || *driver != engine.active_driver()
@@ -108,11 +113,14 @@ impl Engine {
         }
     }
 
+    /// `main_faders` also lets the client move the selected strips' faders in
+    /// the main mix, up to the role's limit.
     pub fn personal_grant(
         &self,
         driver: &str,
         epoch: u64,
         keys: Vec<String>,
+        main_faders: bool,
     ) -> anyhow::Result<HostGrant> {
         let catalogue = self.control_catalogue();
         anyhow::ensure!(
@@ -136,7 +144,7 @@ impl Engine {
         }
         anyhow::ensure!(source, "Select an input or return.");
         Ok(HostGrant {
-            policy: Policy::musician(indices),
+            policy: Policy::musician(indices).with_main_faders(main_faders),
             selection: keys,
             scope: Some((driver.to_owned(), epoch)),
         })

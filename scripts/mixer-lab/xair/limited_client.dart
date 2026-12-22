@@ -7,8 +7,11 @@ import 'client.dart';
 
 extension LimitedClient on XairProbe {
   /// Pair a second client, as another device does, and let it control only
-  /// the given strips as a musician.
-  Future<LabClient> limitedClient(List<String> strips) async {
+  /// the given strips as a musician. Main mix faders need their own right.
+  Future<LabClient> limitedClient(
+    List<String> strips, {
+    bool? mainFaders,
+  }) async {
     final token = Platform.environment['OPENFADER_RECORDER_TOKEN'];
     if (token == null) throw Blocked('Client access checks need Linux');
     // The host makes its own certificate, and the lab has only loopback.
@@ -65,10 +68,15 @@ extension LimitedClient on XairProbe {
       'driver': catalogue['driver'],
       'epoch': catalogue['epoch'],
       'strips': strips,
+      'main_faders': ?mainFaders,
       'protect_new': true,
     });
+    // A read-only client reports the same role, without strips.
     await until(
-      () => client.latest['client_policy']?['role'] == 'musician',
+      () =>
+          (client.latest['client_policy']?['allowed_strips'] as List?)
+              ?.length ==
+          strips.length,
       'Musician role',
     );
     return client;

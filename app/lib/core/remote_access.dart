@@ -30,12 +30,16 @@ class RemoteClientGrant {
     this.connections,
     this.stripKeys,
     this.stale,
+    this.mainFaders,
   );
   final String id;
   final RemoteRole role;
   final int connections;
   final Set<String> stripKeys;
   final bool stale;
+
+  /// May move the selected strips' faders in the main mix.
+  final bool mainFaders;
 }
 
 class RemoteAccessView {
@@ -98,7 +102,8 @@ class RemoteAccessView {
           !ids.add(row['id']) ||
           row['connections'] is! int ||
           row['stale'] is! bool ||
-          row['strips'] is! List) {
+          row['strips'] is! List ||
+          row['main_faders'] is! bool?) {
         invalid();
       }
       final role = RemoteRole.read(row['role']);
@@ -120,6 +125,7 @@ class RemoteAccessView {
           row['connections'],
           Set.unmodifiable(strips),
           row['stale'],
+          row['main_faders'] == true,
         ),
       );
     }
@@ -143,11 +149,13 @@ class RemoteAccessEdit {
     this.role, {
     this.client,
     this.strips = const {},
+    this.mainFaders = false,
   });
   final RemoteAccessView view;
   final RemoteRole role;
   final RemoteClientGrant? client;
   final Set<String> strips;
+  final bool mainFaders;
 
   bool get protectNew =>
       client != null &&
@@ -171,6 +179,7 @@ class RemoteAccessEdit {
       'driver': view.driver,
       'epoch': view.epoch,
       'strips': strips.toList(),
+      'main_faders': mainFaders,
     },
     if (role == RemoteRole.full || client == null) 'confirmed': true,
     if (protectNew) 'protect_new': true,
@@ -185,6 +194,7 @@ class RemoteAccessEdit {
         row.role == role &&
         row.stripKeys.length == strips.length &&
         row.stripKeys.containsAll(strips) &&
+        (role != RemoteRole.musician || row.mainFaders == mainFaders) &&
         (!protectNew || updated.defaultRole == RemoteRole.readOnly);
   }
 }

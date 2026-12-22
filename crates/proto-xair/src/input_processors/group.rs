@@ -11,7 +11,7 @@ pub struct GroupInput {
     layout: Layout<'static>,
     index: usize,
     capture: Capture,
-    signal: signal::Signal,
+    signal: Option<signal::Signal>,
 }
 
 impl XAirDriver {
@@ -61,11 +61,25 @@ impl XAirDriver {
 }
 
 impl GroupInput {
+    fn signal_current(&self) -> Result<()> {
+        match &self.signal {
+            Some(signal) => signal.current(&self.driver, self.generation),
+            None => Ok(()),
+        }
+    }
+
+    async fn signal_recheck(&self) -> Result<()> {
+        match &self.signal {
+            Some(signal) => signal.recheck(&self.driver, self.generation).await,
+            None => Ok(()),
+        }
+    }
+
     /// Also used inside the socket guard for a different member. This only
     /// drains ordered observations, never starts another mixer operation.
     pub fn current(&self) -> Result<f32> {
         let field = self.layout.fields[self.index].0;
-        self.signal.current(&self.driver, self.generation)?;
+        self.signal_current()?;
         ensure!(
             self.generation == self.driver.connection_generation.load(Ordering::Acquire)
                 && self.driver.processor_group_fields().contains(&field)
@@ -90,7 +104,7 @@ impl GroupInput {
     pub async fn recheck(&self, check: RecallCheck<'_>) -> Result<()> {
         self.current()?;
         check()?;
-        self.signal.recheck(&self.driver, self.generation).await?;
+        self.signal_recheck().await?;
         self.driver
             .guarded_capture(
                 self.layout.strip,
@@ -118,9 +132,9 @@ impl GroupInput {
             "Choose a different threshold step"
         );
         check()?;
-        self.signal.recheck(&self.driver, self.generation).await?;
+        self.signal_recheck().await?;
         let admit = || {
-            self.signal.current(&self.driver, self.generation)?;
+            self.signal_current()?;
             before_dispatch()
         };
         let (after, observed) = self
@@ -135,7 +149,7 @@ impl GroupInput {
             )
             .await?;
         self.capture = after;
-        self.signal.recheck(&self.driver, self.generation).await?;
+        self.signal_recheck().await?;
         self.current()?;
         Ok(observed)
     }

@@ -999,7 +999,7 @@ async fn access_policy_musician_restrictions() {
     drain_snapshot(&mut admin).await;
     let mut mus = attach(&engine).await;
     drain_snapshot(&mut mus).await;
-    assert!(engine.set_client_policy(&mus.id, Policy::musician([0])));
+    assert!(engine.set_client_policy(&mus.id, Policy::musician([0]).with_main_faders(true)));
     assert!(!engine.set_client_policy("client-999", Policy::musician([0])));
 
     mus.send(Cmd::Fader {

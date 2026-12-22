@@ -182,8 +182,11 @@ impl Client<'_> {
                 Ok(StripId(e.resolve_strip(0, Some(key))?))
             })
             .collect::<Result<Vec<_>>>()?;
-        let limit = e
-            .policy_of(self.writer)
+        let policy = e.policy_of(self.writer);
+        for &strip in &strips {
+            policy.allow_fader(strip, 0.0)?;
+        }
+        let limit = policy
             .max_fader
             .context("This mixer has no known level scale")?;
         openfader_core::validate_fader(limit)?;

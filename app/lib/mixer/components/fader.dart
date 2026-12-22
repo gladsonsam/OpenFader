@@ -638,6 +638,9 @@ class MixerFaderCell extends StatelessWidget {
     bool current() =>
         controller.onStripLayer(layer) && personalMixValid?.call() != false;
     final enabled = ready & 1 != 0 && faderScope != null;
+    final locked = enabled || isMaster || chIndex == null
+        ? null
+        : controller.store.faderLockedReason(chIndex);
     return ListenableBuilder(
       listenable: controller.muteNoteOf(chIndex, isMaster),
       builder: (context, _) {
@@ -721,7 +724,9 @@ class MixerFaderCell extends StatelessWidget {
             if (!enabled)
               Center(
                 child: Text(
-                  '-',
+                  locked ?? '-',
+                  textAlign: TextAlign.center,
+                  semanticsLabel: locked == null ? null : '${ch.name} $locked',
                   style: AppDesign.type(
                     AppDesign.body,
                     color: ConsolePalette.of(context).mutedText,

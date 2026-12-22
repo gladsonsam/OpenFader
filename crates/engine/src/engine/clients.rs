@@ -359,6 +359,7 @@ impl Engine {
                 role: role.to_owned(),
                 allowed_strips,
                 allow_main: policy.allow_main,
+                allow_main_faders: policy.allow_main_faders,
                 allow_rename: policy.allow_rename,
                 allow_recall: policy.allow_recall,
                 allow_files: policy.allow_files,
