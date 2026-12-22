@@ -105,14 +105,27 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   bool get _maySwitch => engine.clientPolicy?.allowsSharedChanges != false;
 
+  /// What this device may do is not known yet, which is not a refusal.
+  bool get _waitingForRights => engine.clientPolicy?.waiting == true;
+
+  /// A search that was asked for before the rights were known.
+  void Function()? _searchWhenReady;
+
   bool _blockedByServer() {
     if (_maySwitch) return false;
-    _operationError = 'Mixer connections are managed by the host.';
+    _operationError = _waitingForRights
+        ? 'OpenFader is still starting. Try again in a moment.'
+        : 'Mixer connections are managed by the host.';
     notifyListeners();
     return true;
   }
 
   void tickRecovery() {
+    if (!_waitingForRights) {
+      final search = _searchWhenReady;
+      _searchWhenReady = null;
+      search?.call();
+    }
     _restoreView();
     _watchProgress();
     _recovery.tick(
@@ -523,6 +536,10 @@ class ShellConnectionStore extends ShellStoreAdapter
   String? checkStatusOf(String host) => _checks[host.trim().toLowerCase()];
 
   void _findDevices({List<String>? hosts, bool authorized = false}) {
+    if (_waitingForRights) {
+      _searchWhenReady = () => _findDevices(hosts: hosts, authorized: authorized);
+      return;
+    }
     if (_scanning || _probing || _blockedByServer()) return;
     _scanning = true;
     _scanAccess = null;
@@ -735,6 +752,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   void _cancelConnection() {
+    _searchWhenReady = null;
     _returningFromSettings = false;
     _scanAccess = null;
     _connectionRun++;
