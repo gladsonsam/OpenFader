@@ -319,15 +319,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                               if (choose) const Icon(Icons.expand_more, size: 18),
                             ])))))),
         if (widget.onOpenSceneFile != null)
-          IconButton(
-              tooltip: 'Open scene or preset',
-              onPressed: store.busy ? null : widget.onOpenSceneFile,
-              icon: const Icon(Icons.folder_open_outlined, size: 21)),
+          ConsoleIconButton(label: 'Open scene or preset', onPressed: store.busy ? null : widget.onOpenSceneFile, child: const Icon(Icons.folder_open_outlined, size: 21)),
         if (store.showLibraryActions)
-          IconButton(
-              tooltip: store.show == null ? 'New show' : 'Capture scene',
-              onPressed: _ready ? () => _capture() : null,
-              icon: const Icon(Icons.add)),
+          ConsoleIconButton(label: store.show == null ? 'New show' : 'Capture scene', onPressed: _ready ? () => _capture() : null, child: const Icon(Icons.add)),
       ]),
     );
   }
@@ -362,9 +356,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
               style: AppDesign.type(14, color: ConsolePalette.of(context).mutedText))),
         if (store.showLibraryActions && entries.isNotEmpty)
           Builder(
-              builder: (anchor) => IconButton(
-                  tooltip: 'Manage snapshots',
-                  onPressed: !_ready
+              builder: (anchor) => ConsoleIconButton(label: 'Manage snapshots', onPressed: !_ready
                       ? null
                       : () async {
                           final captured = store.actionContext;
@@ -382,13 +374,9 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                               store.validateActionContext(captured)) {
                             await _clear();
                           }
-                        },
-                  icon: const Icon(Icons.more_horiz))),
+                        }, child: const Icon(Icons.more_horiz))),
         if (store.showLibraryActions && !compact)
-          IconButton(
-              tooltip: 'Save snapshot',
-              onPressed: _ready ? save : null,
-              icon: const Icon(Icons.add)),
+          ConsoleIconButton(label: 'Save snapshot', onPressed: _ready ? save : null, child: const Icon(Icons.add)),
       ]),
     );
   }
@@ -554,10 +542,7 @@ class SceneRecallBar extends StatelessWidget {
                       icon: Icons.stop,
                       label: 'Stop recall')
                 else
-                  IconButton(
-                      tooltip: 'Dismiss recall result',
-                      onPressed: store.dismissRecallNotice,
-                      icon: const Icon(Icons.close)),
+                  ConsoleIconButton(label: 'Dismiss recall result', onPressed: store.dismissRecallNotice, child: const Icon(Icons.close)),
               ]),
               if (notice.pending) const LinearProgressIndicator(minHeight: 2),
             ]));
