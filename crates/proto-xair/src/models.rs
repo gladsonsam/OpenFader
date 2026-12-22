@@ -119,7 +119,27 @@ pub(crate) fn truncating_faders(firmware: &str) -> bool {
     firmware == "1.20"
 }
 
-/// Meter slot order checked against firmware 1.20.
-pub(crate) fn meter_layout_v120(firmware: &str) -> bool {
+/// Firmware whose meter slots were checked against an XR18. The slot order is
+/// the same in both; they differ in which slots were checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum MeterLayout {
+    /// Outputs and USB returns, one signal at a time.
+    V120,
+    /// Every slot, as recorded by the simulator project.
+    V126,
+}
+
+/// Meters still work on other firmware, but their lanes are marked uncertain.
+pub(crate) fn meter_layout(firmware: &str) -> Option<MeterLayout> {
+    match firmware {
+        "1.20" => Some(MeterLayout::V120),
+        "1.26" => Some(MeterLayout::V126),
+        _ => None,
+    }
+}
+
+/// 1.20 takes the RTA source and position in one write to their parent. That
+/// form is unmeasured elsewhere, so other firmware gets the two documented leaves.
+pub(crate) fn combined_rta_write(firmware: &str) -> bool {
     firmware == "1.20"
 }
