@@ -118,7 +118,6 @@ pub fn root(strip: StripId) -> anyhow::Result<(String, StripKind)> {
     Ok((wire, fam.kind))
 }
 
-/// The two brands ship the same desks under different model names.
 /// `/info` → `(model, firmware)`; index 0 is the protocol revision,
 /// index 1 the console name. Short replies yield empties, never guesses.
 pub fn info_model_firmware(strings: &[String]) -> (String, String) {

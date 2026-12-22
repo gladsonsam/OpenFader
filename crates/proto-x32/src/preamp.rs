@@ -153,12 +153,12 @@ impl X32Driver {
         Ok(value)
     }
 
-    /// Every strip consuming the same physical headamp is affected, even
-    /// when the strips have different source labels or are not linked.
     async fn read_ha_index(&self, strip: StripId) -> anyhow::Result<i32> {
         self.read_int(&ha_index_addr(strip)?).await
     }
 
+    /// Every strip consuming the same physical headamp is affected, even
+    /// when the strips have different source labels or are not linked.
     pub async fn preamp_control_members(&self, strip: StripId) -> anyhow::Result<Vec<StripId>> {
         let index = self.resolve_headamp(strip).await?;
         let mut members = self.linked_members(strip).await?;
