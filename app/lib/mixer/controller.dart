@@ -220,6 +220,8 @@ class MixerController extends ChangeNotifier {
       musicianLayout == null ? _pageStrips : _effectiveStrips;
 
   void _alignPageSelection() {
+    // A lost connection empties the surface. Keep the operator's place.
+    if (store.engine.strips.isEmpty) return;
     if (_page >= pageCount) _page = 0;
     final visible = _selectionStrips;
     bool present(String? key) =>
@@ -791,6 +793,8 @@ class MixerController extends ChangeNotifier {
     unawaited(_restoreSelection(scope));
   }
 
+  String? _restoredScope;
+
   Future<void> _restoreSelection(String scope) async {
     if (_disposed) return;
     _restoringSelection = true;
@@ -822,6 +826,14 @@ class MixerController extends ChangeNotifier {
         await prefs.setMixerSelection(scope, key);
       }
       if (_disposed) return;
+      // The same mixer came back: stay on the strip the operator was using.
+      final returned = _restoredScope == scope;
+      _restoredScope = scope;
+      if (returned) {
+        _alignPageSelection();
+        notifyListeners();
+        return;
+      }
       _page = 0;
       // Restore selection is UI-only. Do not open/focus a channel: opening a
       // strip can send a focus command to the desk, and a saved view must not

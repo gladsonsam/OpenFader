@@ -115,9 +115,12 @@ class Cmds {
   static String stats() => '{"cmd":"stats"}';
   static String diagnostics([int offset = 0]) =>
       jsonEncode({'cmd': 'diagnostics', 'offset': offset});
-  static String hello([bool binaryMeters = true, bool? taps]) => taps == null
-      ? '{"cmd":"hello","binary_meters":$binaryMeters}'
-      : '{"cmd":"hello","binary_meters":$binaryMeters,"taps":$taps}';
+  static String hello([bool binaryMeters = true, bool? taps]) => jsonEncode({
+    'cmd': 'hello',
+    'binary_meters': binaryMeters,
+    'meter_batches': true,
+    'taps': ?taps,
+  });
   static String fader(
     int ch,
     double value, [

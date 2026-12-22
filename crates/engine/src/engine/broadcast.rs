@@ -25,6 +25,25 @@ impl Engine {
         self.notify.notify_one();
     }
 
+    /// Send one batch to the clients that asked for batches and the
+    /// per-channel `rows` to the others.
+    pub(super) fn broadcast_batch(&self, batch: Event, rows: impl Iterator<Item = Event>) {
+        let clients = self.clients.read().unwrap();
+        let batch = SharedEvent::new(batch);
+        for entry in clients.values().filter(|e| e.meter_batches) {
+            Self::push_to(entry, batch.clone());
+        }
+        if clients.values().any(|e| !e.meter_batches) {
+            for row in rows.map(SharedEvent::new) {
+                for entry in clients.values().filter(|e| !e.meter_batches) {
+                    Self::push_to(entry, row.clone());
+                }
+            }
+        }
+        drop(clients);
+        self.notify.notify_one();
+    }
+
     /// [`broadcast`] to everyone except one client (join roster updates).
     /// Notifies tick waiters like [`broadcast`](Engine::broadcast) does.
     /// Serialization is shared exactly like [`broadcast`].

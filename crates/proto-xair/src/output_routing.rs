@@ -91,6 +91,15 @@ pub fn planes(model: &ModelFacts) -> Vec<OutputPlane> {
         .collect()
 }
 
+/// The outputs this model has, in plane order.
+pub fn ids(model: &ModelFacts) -> Vec<String> {
+    targets()
+        .iter()
+        .filter(|target| target.fits(model))
+        .map(|target| target.id.clone())
+        .collect()
+}
+
 pub fn stereo_sources(model: &ModelFacts) -> Vec<(&'static str, &'static str, usize)> {
     fitted_sources(model, STEREO)
 }

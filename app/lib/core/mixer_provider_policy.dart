@@ -166,6 +166,7 @@ class XairProviderPolicy extends MixerProviderPolicy {
     }
     final port = switch (target.substring(0, leaf)) {
       'input/mic' => ('Mic inputs', 'Mic'),
+      'input/line' => ('Line inputs', 'Line'),
       'input/aux' => ('Aux inputs', 'Aux'),
       'input/usb' => ('USB returns', 'USB'),
       'physical/aux' => ('Aux outputs', 'Aux'),

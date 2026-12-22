@@ -341,7 +341,7 @@ impl Engine {
             key: self.active_strip_key(ch),
             authority,
         });
-        self.push_state_with_by(writer, out).await;
+        self.push_state_after_strip(ch, writer, out).await;
         Ok(None)
     }
 
@@ -961,7 +961,7 @@ impl Engine {
                     authority,
                 });
                 self.project_param_dependents(ch, &field, writer, out).await;
-                self.push_state_with_by(writer, out).await;
+                self.push_state_after_strip(ch, writer, out).await;
                 Ok(None)
             }
             Cmd::ParamGuarded { .. } => unreachable!("guarded parameter normalized above"),

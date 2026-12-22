@@ -1061,6 +1061,11 @@ pub trait DynDriver: Send + Sync {
     fn routing_planes(&self) -> Vec<crate::protocol::RoutingPlaneCaps> {
         routing::input_planes(self)
     }
+    /// Stable IDs of the outputs in `routing_planes`. Sampled on every meter
+    /// tick, so a provider whose IDs are fixed should not rebuild the planes.
+    fn output_destination_ids(&self) -> Vec<String> {
+        routing::output_ids(self.routing_planes())
+    }
     fn routing_targets(&self) -> Vec<RoutingTarget> {
         if self.routing_groups().is_empty() {
             Vec::new()
