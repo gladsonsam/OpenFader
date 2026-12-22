@@ -7,7 +7,9 @@ pub use group::GroupInput;
 mod paired;
 use super::*;
 use openfader_core::{
-    input_processors::{member, segmented_domain, value, writable, RecallCheck},
+    input_processors::{
+        member, segmented_domain, value, writable, GuardedProcessorTargets, RecallCheck,
+    },
     StripKind,
 };
 use serde_json::{json, Value};
@@ -119,6 +121,25 @@ impl<'a> Layout<'a> {
             .chain(&self.link)
             .chain(&self.mode)
             .chain(&self.identity)
+    }
+}
+
+impl XAirDriver {
+    /// Strips whose complete block can be captured and recalled.
+    pub fn guarded_processor_targets(&self) -> Vec<GuardedProcessorTargets> {
+        let topology = self.topology();
+        ["eq", "gate", "compressor", "channel_processing"]
+            .into_iter()
+            .map(|processor| GuardedProcessorTargets {
+                processor: processor.into(),
+                strip_keys: (0..XAIR_STRIPS)
+                    .filter(|&strip| {
+                        Layout::new(self, StripId(strip as u16), processor, false).is_ok()
+                    })
+                    .filter_map(|strip| openfader_core::strip_key_for_index(&topology, strip))
+                    .collect(),
+            })
+            .collect()
     }
 }
 
@@ -243,6 +264,15 @@ impl History {
                     let (_, path) = assignments::channel_link_address(StripId((pair * 2) as u16))?;
                     if let Some(cell) = self.paths.get_mut(&path) {
                         cell.observe(Some(&OscType::Int(i32::from(linked))));
+                    }
+                }
+            } else if let ("/config/buslink", [a, b, c]) = (msg.addr.as_str(), msg.args.as_slice())
+            {
+                // Read in the background too, so equal states must not count
+                // as a change.
+                for (pair, state) in ["1-2", "3-4", "5-6"].into_iter().zip([a, b, c]) {
+                    if let Some(cell) = self.paths.get_mut(&format!("/config/buslink/{pair}")) {
+                        cell.observe(Some(state).filter(|s| matches!(s, OscType::Int(0..=1))));
                     }
                 }
             } else if matches!(msg.addr.as_str(), "/config/chlink" | "/config/buslink") {

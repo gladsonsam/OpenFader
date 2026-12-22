@@ -251,6 +251,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
     }
 
     // ---- Channel processing ----
+    fn guarded_processor_targets(&self) -> Option<Vec<openfader_core::input_processors::GuardedProcessorTargets>> {
+        Some(openfader_proto_xair::XAirDriver::guarded_processor_targets(self))
+    }
     fn processor_group_fields(&self) -> &'static [&'static str] {
         openfader_proto_xair::XAirDriver::processor_group_fields(self)
     }

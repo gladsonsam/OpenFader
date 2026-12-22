@@ -600,19 +600,21 @@
     },
     "processor_presets": {
       "state": "partial",
-      "reason": "Input EQ, filter, gate and compressor blocks can be captured and recalled, including linked pairs, with a guard on the complete block. The driver has no factory presets and no separate output processor preset domain. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "reason": "Input EQ, filter, gate and compressor blocks can be captured and recalled, including linked pairs, with a guard on the complete block. EQ and compressor presets also work on the six buses and the main output, and graphic EQ presets keep their own domain. A bus preset needs an unlinked bus, and bypass switches never follow a preset. The driver has no factory presets. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "app/lib/core/processor_presets.dart",
         "app/lib/state/app_store_presets.dart",
         "app/lib/widgets/processor_preset_library.dart",
         "crates/proto-xair/src/input_processors.rs",
         "crates/proto-xair/src/input_processors/paired.rs",
-        "crates/engine/src/drivers/xair.rs"
+        "crates/engine/src/drivers/xair.rs",
+        "app/lib/widgets/output_processor_presets.dart",
+        "crates/proto-xair/src/output_geq.rs"
       ],
       "acceptance": {
         "factory_catalogue": "Factory catalogue is optional and provider-owned; absent entries never inherit another mixer\u2019s factory values. Recheck existing local save/copy/recall and catalogue/session invalidation for this provider."
       },
-      "public_note": "Input processor presets are integrated. Factory presets are unavailable."
+      "public_note": "Input and output processor presets are integrated. Factory presets are unavailable."
     },
     "console_controls": {
       "state": "missing",
@@ -663,7 +665,7 @@
     },
     "output_processing": {
       "state": "partial",
-      "reason": "Bus and main EQ mode, 31 graphic EQ bands, dynamics and insert selection have guarded writes and readback. The six buses and the main output are the only output processors. Output processor presets are not provided. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "reason": "Bus and main EQ mode, 31 graphic EQ bands, dynamics and insert selection have guarded writes and readback. The six buses and the main output are the only output processors. Output presets are tracked with the processor presets. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
       "references": [
         "crates/proto-xair/src/output_geq.rs",
         "crates/proto-xair/src/output_misc.rs",
