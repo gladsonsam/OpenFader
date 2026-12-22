@@ -122,20 +122,33 @@ impl ReadRetry {
 /// One lock per queried address. Same-address queries take turns, because the
 /// pending map holds one reply slot per address. Different addresses never wait
 /// for each other, so a read the desk does not answer costs only its own time.
+///
+/// A session that repeats lost reads shares its few reply slots between all of
+/// them. There, addresses take turns in lanes, so a health check does not queue
+/// behind every read of a fill.
 #[derive(Default)]
 struct QueryLocks(std::sync::Mutex<HashMap<String, Arc<Mutex<()>>>>);
 
 impl QueryLocks {
     /// Idle locks are dropped above this count.
     const IDLE_LIMIT: usize = 256;
+    const LANES: u64 = 64;
 
-    async fn lock(&self, addr: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    async fn lock(&self, addr: &str, lanes: bool) -> tokio::sync::OwnedMutexGuard<()> {
+        use std::hash::{Hash, Hasher};
+        let key = if lanes {
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            addr.hash(&mut hash);
+            (hash.finish() % Self::LANES).to_string()
+        } else {
+            addr.to_string()
+        };
         let lock = {
             let mut locks = self.0.lock().unwrap();
-            if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(addr) {
+            if locks.len() >= Self::IDLE_LIMIT && !locks.contains_key(&key) {
                 locks.retain(|_, lock| Arc::strong_count(lock) > 1);
             }
-            locks.entry(addr.to_string()).or_default().clone()
+            locks.entry(key).or_default().clone()
         };
         lock.lock_owned().await
     }
@@ -675,9 +688,10 @@ impl OscSession {
         timeout: Duration,
         accepts: ReplyPredicate,
     ) -> anyhow::Result<(std::time::Instant, OscMessage)> {
-        let read = args.is_empty() && self.retry.enabled.load(Ordering::Relaxed);
+        let repeats = self.retry.enabled.load(Ordering::Relaxed);
+        let read = args.is_empty() && repeats;
         let bytes = osc::encode_message(addr, args)?;
-        let _guard = self.query_locks.lock(addr).await;
+        let _guard = self.query_locks.lock(addr, repeats).await;
         // A new read must not take the second reply to an older one.
         let due = self.retry.draining.lock().unwrap().remove(addr);
         if let Some(due) = due {
