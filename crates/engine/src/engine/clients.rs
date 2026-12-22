@@ -130,6 +130,7 @@ impl Engine {
                         taps: false,
                         meter_batches: false,
                         strip_params: false,
+                        output_levels: false,
                         caps_full: false,
                     },
                 );

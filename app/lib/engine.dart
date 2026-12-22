@@ -1591,6 +1591,7 @@ class EngineState {
         }
         return true;
       case 'output_meters':
+      case 'output_levels':
         _outputTelemetry.apply(
           e,
           epoch: _syncEpoch,
