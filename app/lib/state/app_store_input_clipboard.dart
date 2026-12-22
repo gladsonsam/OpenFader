@@ -122,6 +122,18 @@ extension _InputPresetGuards on _AppStorePresets {
         }
       }
     }
+    final key = engine.strips
+        .where((s) => s.ch == target.channel)
+        .firstOrNull
+        ?.key;
+    if (engine.destinationControls.any(
+      (row) =>
+          row.surface == 'bus_link' &&
+          row.value == 1 &&
+          row.members.contains(key),
+    )) {
+      return 'Unlink the bus pair before using presets.';
+    }
     if (reviewed != null) {
       final current = _readPresetPair(target.channel, target.kind);
       if (current == null ||
