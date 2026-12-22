@@ -229,7 +229,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
             rect: rect,
             child: Tooltip(
               message: 'Possible feedback · $_range',
-              child: TextButton(
+              child: ConsoleButton(
                 key: ValueKey((
                   widget.frame.ch,
                   widget.frame.source,
@@ -238,29 +238,12 @@ class _FeedbackHintState extends State<_FeedbackHint> {
                   _low,
                   _high,
                 )),
+                label: label,
+                variant: ConsoleButtonVariant.quiet,
+                size: ConsoleButtonSize.dense,
+                accent: palette.amber,
+                padding: ConsoleButtonPadding.tight,
                 onPressed: _open,
-                style: TextButton.styleFrom(
-                  padding: EdgeInsets.zero,
-                  foregroundColor: palette.amber,
-                ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 3,
-                  ),
-                  decoration: BoxDecoration(
-                    borderRadius: AppDesign.radius,
-                    color: palette.panel,
-                    border: Border.all(color: palette.amber),
-                  ),
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      style: AppDesign.type(13, weight: FontWeight.w600),
-                    ),
-                  ),
-                ),
               ),
             ),
           ),
