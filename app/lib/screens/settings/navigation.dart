@@ -130,7 +130,7 @@ class _OverviewBrand extends StatelessWidget {
             padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
             child: Row(
               children: [
-                SizedBox(width: 54, height: 54, child: SvgPictureAssetLogo()),
+                BrandLogo(size: 54, semanticsLabel: 'OpenFader'),
                 SizedBox(width: 14),
                 Text(
                   'OpenFader',
@@ -144,15 +144,6 @@ class _OverviewBrand extends StatelessWidget {
               ],
             ),
           )));
-}
-
-class SvgPictureAssetLogo extends StatelessWidget {
-  const SvgPictureAssetLogo({super.key});
-  @override
-  Widget build(BuildContext context) => SvgPicture.asset(
-        'assets/brand/open-fader-logo.svg',
-        semanticsLabel: 'OpenFader',
-      );
 }
 
 class _OverviewCard extends StatelessWidget {
