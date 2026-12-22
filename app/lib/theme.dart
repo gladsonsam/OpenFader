@@ -4,11 +4,17 @@ import 'palette.dart';
 import 'ui/density.dart';
 
 /// One theme for the mixer, detail pages, dialogs, menus and startup screen.
-ThemeData u4Theme(
-    {Brightness brightness = Brightness.dark,
-    String accent = 'lime',
-    bool largeTargets = true}) {
-  final p = ConsolePalette(brightness: brightness, accentName: accent);
+ThemeData u4Theme({
+  Brightness brightness = Brightness.dark,
+  String accent = 'lime',
+  bool contrast = false,
+  bool largeTargets = true,
+}) {
+  final p = ConsolePalette(
+    brightness: brightness,
+    accentName: accent,
+    contrast: contrast,
+  );
   final scheme = ColorScheme(
     brightness: brightness,
     surface: p.page,

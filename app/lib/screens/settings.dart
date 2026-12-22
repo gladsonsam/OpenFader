@@ -29,6 +29,7 @@ import '../widgets/stored_lan.dart';
 import 'settings_access.dart';
 import 'connection.dart' show MixerType;
 
+import '../mixer/components/layout_pictures.dart' show PagePicture;
 import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
 import '../settings/mixes.dart';
@@ -47,6 +48,7 @@ part 'settings/talkback.dart';
 part 'settings/mixes.dart';
 part 'settings/data.dart';
 part 'settings/appearance.dart';
+part 'settings/colors.dart';
 part 'settings/about.dart';
 
 enum SettingsSection {

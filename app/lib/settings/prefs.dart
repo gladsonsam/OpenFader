@@ -16,6 +16,7 @@ import '../core/talkback_gesture.dart';
 import '../core/monitor_group.dart';
 import '../core/name_action.dart';
 import '../mixer/layout_file.dart';
+import '../palette.dart';
 import '../mixer/layout_setups.dart';
 import '../mixer/start_layout.dart';
 import '../mixer/mixer_layers.dart';
@@ -196,8 +197,18 @@ class PrefsService extends ChangeNotifier {
   // --- appearance -----------------------------------------------------------
   static const _appearances = ['dark', 'light', 'system'];
   static const _accents = ['lime', 'ocean', 'violet', 'amber'];
-  String get appearance => _choice('openfader.appearance', _appearances, 'dark');
-  String get accent => _choice('openfader.accent', _accents, 'lime');
+  String get appearance =>
+      _choice('openfader.appearance', _appearances, 'dark');
+  static bool _isAccent(String? value) =>
+      _accents.contains(value) || ConsolePalette.isAccentCode(value);
+  String get accent {
+    final value = _prefs?.getString('openfader.accent');
+    return _isAccent(value) ? value! : 'lime';
+  }
+
+  bool get highContrast => _prefs?.getBool('openfader.highContrast') ?? false;
+  Future<void> setHighContrast(bool v) => _set('openfader.highContrast', v);
+
   String _choice(String key, List<String> choices, String fallback) {
     final value = _prefs?.getString(key);
     return choices.contains(value) ? value! : fallback;
@@ -469,7 +480,7 @@ class PrefsService extends ChangeNotifier {
     if (_appearances.contains(file.appearance)) {
       await setAppearance(file.appearance!);
     }
-    if (_accents.contains(file.accent)) await setAccent(file.accent!);
+    if (_isAccent(file.accent)) await setAccent(file.accent!);
   }
 
   /// The setup in use for [scope]. Its layout is the present one.
@@ -719,7 +730,7 @@ class PrefsService extends ChangeNotifier {
   }
 
   Future<void> setAccent(String v) {
-    if (!_accents.contains(v)) throw ArgumentError.value(v);
+    if (!_isAccent(v)) throw ArgumentError.value(v);
     return _set('openfader.accent', v);
   }
 
@@ -771,6 +782,7 @@ class PrefsService extends ChangeNotifier {
       'openfader.startupDest',
       'openfader.appearance',
       'openfader.accent',
+      'openfader.highContrast',
       'openfader.interfaceSize',
       'openfader.keepAwake',
       'openfader.meterRate',

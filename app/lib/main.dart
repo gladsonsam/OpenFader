@@ -74,20 +74,22 @@ class OpenfaderApp extends StatelessWidget {
           'large' => VisualDensity.comfortable,
           _ => VisualDensity.standard,
         };
+        ThemeData theme(Brightness brightness, {bool contrast = false}) =>
+            u4Theme(
+              brightness: brightness,
+              accent: PrefsService.instance.accent,
+              contrast: contrast || PrefsService.instance.highContrast,
+              largeTargets: PrefsService.instance.largeTargets,
+            ).copyWith(visualDensity: density);
         return MaterialApp(
           navigatorKey: desktop?.navigatorKey,
           title: 'OpenFader',
           debugShowCheckedModeBanner: false,
-          theme: u4Theme(
-            brightness: Brightness.light,
-            accent: PrefsService.instance.accent,
-            largeTargets: PrefsService.instance.largeTargets,
-          ).copyWith(visualDensity: density),
-          darkTheme: u4Theme(
-            brightness: Brightness.dark,
-            accent: PrefsService.instance.accent,
-            largeTargets: PrefsService.instance.largeTargets,
-          ).copyWith(visualDensity: density),
+          theme: theme(Brightness.light),
+          darkTheme: theme(Brightness.dark),
+          // Asked for by the device.
+          highContrastTheme: theme(Brightness.light, contrast: true),
+          highContrastDarkTheme: theme(Brightness.dark, contrast: true),
           themeMode: switch (PrefsService.instance.appearance) {
             'light' => ThemeMode.light,
             'system' => ThemeMode.system,
