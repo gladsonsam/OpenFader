@@ -1,0 +1,468 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../../core/haptics.dart';
+import '../../ui/console.dart';
+import '../../widgets/channel_name_editor.dart' show ChannelColorChip;
+import '../controller.dart';
+
+/// A strip while channels are chosen: a tap anywhere on it chooses it, and
+/// nothing on it can be moved by mistake.
+class ChoiceOverlay extends StatelessWidget {
+  final MixerController controller;
+  final MixerChannel channel;
+  final Widget child;
+  const ChoiceOverlay({
+    super.key,
+    required this.controller,
+    required this.channel,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final choice = controller.choice;
+    return ListenableBuilder(
+      listenable: choice,
+      child: ExcludeFocus(child: IgnorePointer(child: child)),
+      builder: (context, child) {
+        final on = choice.has(channel.key);
+        void tap() {
+          hapticTick();
+          choice.toggle(channel);
+        }
+
+        return Semantics(
+          button: true,
+          selected: on,
+          excludeSemantics: true,
+          label: 'Choose ${channel.name}',
+          onTap: tap,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: tap,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Opacity(opacity: on ? 1 : .5, child: child),
+                Container(
+                  margin: const EdgeInsets.only(right: 1),
+                  decoration: BoxDecoration(
+                    border: on ? Border.all(color: p.accent, width: 3) : null,
+                  ),
+                ),
+                // In the same place on every strip, over the fader.
+                Center(
+                  child: Container(
+                    width: AppDesign.space2xl,
+                    height: AppDesign.space2xl,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: on ? p.accent : p.panel,
+                      border: Border.all(
+                        color: on ? p.accent : p.mutedText,
+                        width: 2,
+                      ),
+                    ),
+                    child: on
+                        ? Icon(
+                            Icons.check,
+                            size: AppDesign.iconSize,
+                            color: p.onAccent,
+                          )
+                        : null,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Takes the place of the toolbar while channels are chosen, so no strip
+/// moves.
+class ChoiceBar extends StatelessWidget {
+  final MixerController controller;
+  final bool compact, side;
+  const ChoiceBar({
+    super.key,
+    required this.controller,
+    required this.compact,
+    this.side = false,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleNoticeSlot(
+    child: ListenableBuilder(
+      listenable: Listenable.merge([controller, controller.choice]),
+      builder: (context, _) => _bar(context),
+    ),
+  );
+
+  Widget _bar(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final choice = controller.choice;
+    final count = choice.count, progress = choice.progress;
+    final none = count == 0 ? 'Choose channels first' : null;
+    final busy = progress != null;
+    Widget key(
+      String label,
+      IconData icon,
+      void Function(BuildContext anchor) onTap, {
+      String? reason,
+      bool on = false,
+      ConsoleKeyTone tone = ConsoleKeyTone.accent,
+    }) => Expanded(
+      child: Builder(
+        builder: (anchor) {
+          final key = _PictureKey(
+            label: label,
+            picture: Icon(icon, size: AppDesign.iconSize),
+            on: on,
+            tone: tone,
+            reason: reason,
+            onPressed: busy
+                ? null
+                : reason == null
+                ? () => onTap(anchor)
+                : () => showConsoleNotice(
+                    context,
+                    ConsoleNotice(reason, icon: Icons.block, problem: true),
+                  ),
+          );
+          return reason == null && !busy ? key : ConsoleDimmed(child: key);
+        },
+      ),
+    );
+
+    final colors = choice.colors, groups = choice.groups;
+    final muted = choice.allMuted;
+    final muteReason = none ?? choice.muteReason;
+    final keys = [
+      Expanded(
+        child: Semantics(
+          liveRegion: true,
+          child: Builder(
+            builder: (anchor) => _PictureKey(
+              label: busy ? 'Changing' : 'Chosen',
+              spoken: busy
+                  ? 'Changing ${progress.done + 1} of ${progress.all}'
+                  : '$count chosen',
+              picture: ConsoleText(
+                busy ? '${progress.done + 1}/${progress.all}' : '$count',
+                role: ConsoleTextRole.sectionTitle,
+                maxLines: 1,
+              ),
+              onPressed: busy ? null : () => unawaited(_pick(anchor)),
+            ),
+          ),
+        ),
+      ),
+      key(
+        'Color',
+        Icons.palette_outlined,
+        (anchor) => showAnchoredPopover<void>(
+          anchor,
+          (_) => _ColorPicker(controller, onDone: (e) => _say(context, e)),
+        ),
+        reason:
+            none ??
+            (colors.isEmpty ? 'No color that all of them can have' : null),
+      ),
+      key(
+        'Groups',
+        Icons.groups_outlined,
+        (anchor) => showAnchoredPopover<void>(
+          anchor,
+          (_) => _GroupPicker(controller, onDone: (e) => _say(context, e)),
+        ),
+        reason:
+            none ??
+            (groups.isEmpty ? 'No group that all of them can be in' : null),
+      ),
+      key(
+        'Level',
+        Icons.height,
+        (anchor) => showAnchoredPopover<void>(
+          anchor,
+          (_) => _LevelSteps(controller, onDone: (e) => _say(context, e)),
+        ),
+        reason: none ?? (choice.hasLevels ? null : 'All of them are down'),
+      ),
+      key(
+        muted ? 'Unmute' : 'Mute',
+        Icons.volume_off_outlined,
+        (_) => _say(context, choice.setMuted(!muted)),
+        on: muted,
+        tone: ConsoleKeyTone.mute,
+        reason: muteReason,
+      ),
+      key('Undo', Icons.undo, (_) async {
+        final error = await choice.undo();
+        if (context.mounted) _say(context, error);
+      }, reason: choice.undoReason),
+      key('Done', Icons.check, (_) => choice.stop()),
+    ];
+    if (side) {
+      return Container(
+        color: p.panel,
+        padding: const EdgeInsets.all(AppDesign.spaceXs),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          spacing: AppDesign.spaceXs,
+          children: [
+            for (var i = 0; i < keys.length; i += 2)
+              Row(
+                spacing: AppDesign.spaceXs,
+                children: keys.skip(i).take(2).toList(),
+              ),
+          ],
+        ),
+      );
+    }
+    return ConsoleControlBar(
+      verticalPadding: AppDesign.toolbarVerticalPadding,
+      minHeight: compact
+          ? AppDesign.toolbarCompactHeight
+          : AppDesign.toolbarHeight,
+      horizontalPadding: AppDesign.spaceSm,
+      decoration: BoxDecoration(
+        color: p.panel,
+        border: Border(bottom: BorderSide(color: p.accent)),
+      ),
+      child: Row(spacing: AppDesign.spaceXs, children: keys),
+    );
+  }
+
+  void _say(BuildContext context, String? problem) {
+    if (problem == null || !context.mounted) return;
+    showConsoleNotice(
+      context,
+      ConsoleNotice(problem, icon: Icons.block, problem: true),
+    );
+  }
+
+  Future<void> _pick(BuildContext anchor) async {
+    final choice = controller.choice;
+    final action = await showAnchoredMenu<VoidCallback>(anchor, [
+      PopupMenuItem(
+        value: () => choice.chooseHere(!choice.allHere),
+        child: Text(choice.allHere ? 'None on this page' : 'All on this page'),
+      ),
+      PopupMenuItem(
+        enabled: choice.count > 0,
+        value: choice.chooseNone,
+        child: const Text('None'),
+      ),
+      // The chosen ones stay chosen on another page.
+      const PopupMenuDivider(),
+      for (final (:key, :page) in controller.shownPages)
+        CheckedPopupMenuItem(
+          checked: key == controller.selectionKey,
+          value: () => unawaited(controller.openPage(key)),
+          child: Text(page.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+    ]);
+    action?.call();
+  }
+}
+
+/// A key with a picture and its name below.
+class _PictureKey extends StatelessWidget {
+  final String label;
+  final String? spoken, reason;
+  final Widget picture;
+  final bool on;
+  final ConsoleKeyTone tone;
+  final VoidCallback? onPressed;
+  const _PictureKey({
+    required this.label,
+    this.spoken,
+    this.reason,
+    required this.picture,
+    this.on = false,
+    this.tone = ConsoleKeyTone.accent,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) => ConsoleKey(
+    label: label,
+    semanticLabel: [spoken ?? label, ?reason].join('. '),
+    on: on,
+    tone: tone,
+    expand: true,
+    horizontalPadding: 0,
+    height: AppDesign.touchTarget,
+    onPressed: onPressed,
+    glyph: Column(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        SizedBox(
+          height: AppDesign.space2xl - AppDesign.spaceXs,
+          child: Center(child: picture),
+        ),
+        ConsoleFitText([label], style: AppDesign.type(AppDesign.minorText)),
+      ],
+    ),
+  );
+}
+
+class _ColorPicker extends StatelessWidget {
+  final MixerController controller;
+  final ValueChanged<String?> onDone;
+  const _ColorPicker(this.controller, {required this.onDone});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final choice = controller.choice;
+    final now = choice.color;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(AppDesign.spaceMd),
+      child: Wrap(
+        spacing: AppDesign.spaceXs,
+        runSpacing: AppDesign.spaceXs,
+        children: [
+          for (final color in choice.colors)
+            Semantics(
+              button: true,
+              selected: color.value == now,
+              label: color.label,
+              child: Tooltip(
+                message: color.label,
+                child: InkWell(
+                  borderRadius: AppDesign.radius,
+                  onTap: () async {
+                    Navigator.pop(context);
+                    onDone(await choice.setColor(color.value));
+                  },
+                  child: Container(
+                    width: AppDesign.touchTarget,
+                    height: AppDesign.touchTarget,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      borderRadius: AppDesign.radius,
+                      border: Border.all(
+                        width: 2,
+                        color: color.value == now ? p.text : p.panel,
+                      ),
+                    ),
+                    child: ChannelColorChip(color, size: AppDesign.space2xl),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GroupPicker extends StatelessWidget {
+  final MixerController controller;
+  final ValueChanged<String?> onDone;
+  const _GroupPicker(this.controller, {required this.onDone});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = ConsolePalette.of(context);
+    final choice = controller.choice;
+    return ListenableBuilder(
+      listenable: Listenable.merge([controller, choice]),
+      builder: (context, _) {
+        final count = choice.count;
+        return SingleChildScrollView(
+          padding: const EdgeInsets.all(AppDesign.spaceMd),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final group in choice.groups)
+                ConsoleKey(
+                  label: group.label,
+                  semanticLabel:
+                      '${group.label}, ${group.inIt} of $count in it',
+                  toggle: true,
+                  on: group.inIt == count,
+                  expand: true,
+                  trailing: Text(
+                    '${group.inIt}/$count',
+                    style: AppDesign.type(
+                      AppDesign.caption,
+                      color: group.inIt == count ? p.onAccent : p.mutedText,
+                    ),
+                  ),
+                  onPressed: choice.progress != null
+                      ? null
+                      : () async => onDone(
+                          await choice.setGroup(group.id, group.inIt != count),
+                        ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Moves all levels together. What is between them stays.
+class _LevelSteps extends StatefulWidget {
+  final MixerController controller;
+  final ValueChanged<String?> onDone;
+  const _LevelSteps(this.controller, {required this.onDone});
+
+  @override
+  State<_LevelSteps> createState() => _LevelStepsState();
+}
+
+class _LevelStepsState extends State<_LevelSteps> {
+  double _moved = 0;
+
+  void _step(double by) {
+    final problem = widget.controller.choice.moveLevels(by, step: this);
+    if (problem == null) setState(() => _moved += by);
+    widget.onDone(problem);
+  }
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.all(AppDesign.spaceMd),
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ConsoleText(
+          '${_moved > 0 ? '+' : ''}${_moved.round()} dB',
+          role: ConsoleTextRole.sectionTitle,
+        ),
+        ConsoleText(
+          widget.controller.master.name,
+          role: ConsoleTextRole.caption,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: AppDesign.spaceSm),
+        Row(
+          spacing: AppDesign.spaceXs,
+          children: [
+            for (final by in const [-3, -1, 1, 3])
+              Expanded(
+                child: ConsoleKey(
+                  label: by > 0 ? '+$by' : '−${-by}',
+                  semanticLabel: '${by > 0 ? 'Up' : 'Down'} ${by.abs()} dB',
+                  expand: true,
+                  horizontalPadding: 0,
+                  onPressed: () => _step(by.toDouble()),
+                ),
+              ),
+          ],
+        ),
+      ],
+    ),
+  );
+}

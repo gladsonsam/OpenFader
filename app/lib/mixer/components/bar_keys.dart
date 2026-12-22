@@ -115,6 +115,7 @@ class BarItemIcon extends StatelessWidget {
           on ? Icons.record_voice_over : Icons.record_voice_over_outlined,
         BarItem.mixTools => Icons.handyman_outlined,
         BarItem.names => Icons.label_outline,
+        BarItem.channels => Icons.checklist,
         BarItem.setups => Icons.switch_account_outlined,
         BarItem.connections => Icons.router_outlined,
         BarItem.layout => Icons.dashboard_customize_outlined,
@@ -188,10 +189,12 @@ class BarKey extends StatelessWidget {
     final on = live ?? false;
     final solo = item == BarItem.solo;
     final soloed = solo && controller.hasSolo;
+    final open = actions.pageTitle == _page;
     final reason = solo && !soloed
         ? 'No channel is soloed'
+        : open
+        ? null
         : actions.unavailable[item];
-    final open = actions.pageTitle == _page;
     VoidCallback go(MixerDestination to) =>
         () => actions.onNavigate(to);
     final action = open
@@ -215,6 +218,10 @@ class BarKey extends StatelessWidget {
               showMixTools(context, controller),
             ),
             BarItem.names => go(MixerDestination.names),
+            BarItem.channels => () {
+              actions.onHome?.call();
+              controller.choice.start();
+            },
             BarItem.setups => () => unawaited(
               showLayoutSetups(context, controller),
             ),

@@ -453,7 +453,7 @@ class _BarPainter extends CustomPainter {
       mixerBox(canvas, Rect.fromLTWH(0, track.top + 1, x, 4), color, radius: 2);
     }
     if (knob) {
-      mixerBox(canvas, Rect.fromLTWH(x, 0, 3, size.height), p.knob, radius: 1);
+      mixerBox(canvas, Rect.fromLTWH(x, 0, 3, size.height), p.panKnob, radius: 1);
     }
   }
 

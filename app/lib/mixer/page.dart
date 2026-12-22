@@ -19,6 +19,7 @@ import 'surface_layout.dart';
 import '../settings/prefs.dart';
 import 'components/banks.dart';
 import 'components/bar_keys.dart';
+import 'components/channel_choice.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
 import 'components/meter_bar.dart';
@@ -1020,6 +1021,12 @@ class _MixerPageState extends State<MixerPage> {
               Widget strip(MixerChannel ch, {int? index}) =>
                   editing || widget.personalMix || ch.spacer
                   ? newStrip(ch, index: index)
+                  : controller.choice.active && controller.choice.canChoose(ch)
+                  ? ChoiceOverlay(
+                      controller: controller,
+                      channel: ch,
+                      child: _keepStrip(ch, mobile, () => newStrip(ch)),
+                    )
                   : _keepStrip(ch, mobile, () => newStrip(ch));
               Widget emptyState() {
                 if (widget.personalMix) {
@@ -1215,7 +1222,9 @@ class _MixerPageState extends State<MixerPage> {
                 },
                 onKeyEvent: editing
                     ? (_, event) => _editShortcut(event)
-                    : widget.personalMix || arrangement != null
+                    : widget.personalMix ||
+                          arrangement != null ||
+                          controller.choice.active
                     ? null
                     : (_, event) => _shortcut(
                         event,

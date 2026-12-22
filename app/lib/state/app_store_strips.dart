@@ -1594,13 +1594,15 @@ mixin _AppStoreStrips on _AppStoreContext {
       return '${engine.driver}:${engine.model}:';
     }
     _scopeIdentity = identity;
-    return _scope = prefs.mixerScope(
+    _scope = prefs.mixerScope(
       driver: engine.driver,
       model: engine.model,
       name: engine.consoleName,
       address: engine.linkIp,
       offline: mixerProviderPolicy(engine.driver).offlineValues,
     );
+    prefs.keepLastMixerScope(_scope);
+    return _scope;
   }
 
   /// False while a connection is new and has not said which mixer it is.
