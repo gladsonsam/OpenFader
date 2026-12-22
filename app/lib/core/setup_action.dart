@@ -170,6 +170,8 @@ abstract interface class SetupActionStore implements Listenable {
 
   /// Returns what to tell the operator, or throws [SetupException].
   Future<String> applySetup(SetupReview review, {String? secret});
-  String setupTargetLabel(String key);
+
+  /// Null for a channel this mixer model has no input for.
+  String? setupTargetLabel(String key);
   void closeSetup();
 }

@@ -251,13 +251,18 @@ class _SetupActionDialogState extends State<_SetupActionDialog> {
   }
 
   List<Widget> _changes(BuildContext context, SetupReview review) {
-    final targets = {for (final change in review.changes) change.target};
+    final targets = {
+      for (final change in review.changes)
+        if (change.target.isEmpty ||
+            widget.store.setupTargetLabel(change.target) != null)
+          change.target,
+    };
     return [
       for (final text in review.warnings) _line(context, text, warn: true),
       for (final text in review.notes) _line(context, text),
       if (review.lost.isNotEmpty) _list(context, 'Reset', review.lost),
       if (review.kept.isNotEmpty) _list(context, 'Kept', review.kept),
-      if (review.changes.isEmpty && review.lost.isEmpty)
+      if (targets.isEmpty && review.lost.isEmpty)
         _line(context, 'No other setting changes.'),
       for (final target in targets)
         _group(

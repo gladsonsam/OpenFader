@@ -240,8 +240,9 @@ mixin _AppStoreSetupAction on _AppStoreContext {
   }
 
   @override
-  String setupTargetLabel(String key) {
+  String? setupTargetLabel(String key) {
     final strip = engine.strips.where((s) => s.key == key).firstOrNull;
+    if (strip != null && !engine.hasConnector(strip.ch)) return null;
     final target = strip == null ? null : captureNameTarget(strip.ch);
     if (target == null) return strip?.name ?? key;
     return [
