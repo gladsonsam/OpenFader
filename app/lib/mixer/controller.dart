@@ -12,7 +12,6 @@ import '../core/access_limits.dart';
 import '../screens/channel.dart' show ChannelTab;
 import '../core/channel_views.dart'
     show
-        EqPreviewBand,
         ParameterStep,
         ParameterStepValues,
         parameterRange,
@@ -65,10 +64,9 @@ class MixerChannel {
   final ValueListenable<double> meter;
   final ValueListenable<MeterReduction?>? reduction;
   final Map<String, Object> params;
-  final List<double>? eqPreview;
 
-  /// Per-band preview contributions (0 = high-pass), for colouring.
-  final List<EqPreviewBand>? eqBands;
+  /// The strip whose EQ curve the preview draws; null without a preview.
+  final int? eqStrip;
 
   /// Why a saved channel cannot be used on this mixer. Its strip shows this
   /// instead of controls.
@@ -92,8 +90,7 @@ class MixerChannel {
     required this.meter,
     this.reduction,
     required this.params,
-    this.eqPreview,
-    this.eqBands,
+    this.eqStrip,
     this.unavailable,
   });
   String get levelLabel => '${fmtDb(fader)} dB';
@@ -596,8 +593,7 @@ class MixerController extends ChangeNotifier {
     master: false,
     meter: store.meterOf(s.ch),
     reduction: store.reductionOf(s.ch),
-    eqPreview: monitor ? null : store.eqPreviewFor(s.ch),
-    eqBands: monitor ? null : store.eqPreviewBandsFor(s.ch),
+    eqStrip: monitor ? null : s.ch,
     params: monitor
         ? const {}
         : Map.unmodifiable({
@@ -655,8 +651,7 @@ class MixerController extends ChangeNotifier {
       master: true,
       meter: store.masterMeter,
       reduction: strip == null ? null : store.reductionOf(strip.ch),
-      eqPreview: strip == null ? null : store.eqPreviewFor(strip.ch),
-      eqBands: strip == null ? null : store.eqPreviewBandsFor(strip.ch),
+      eqStrip: strip?.ch,
       params: strip == null
           ? const {}
           : Map.unmodifiable(store.engine.params[strip.ch] ?? const {}),

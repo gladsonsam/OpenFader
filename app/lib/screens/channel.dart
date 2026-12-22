@@ -191,6 +191,13 @@ abstract class ChannelStore extends ChangeNotifier
   List<DestinationControlVm> get inputInserts => const [];
   List<DestinationControlVm> get automixSettings => const [];
   ChannelEqVm get eq;
+
+  /// Fires when the frequency, gain or Q of a band moves. Everything else
+  /// about the EQ arrives with the store itself.
+  ValueListenable<int> get eqChanges;
+
+  /// Counts those moves for one band; 0 is the high-pass filter.
+  int eqBandRevision(int band);
   ChannelDynVm get gate;
   ChannelDynVm get comp;
   List<ChannelSendVm> get sends;
@@ -1102,7 +1109,11 @@ class _NavPreview extends StatelessWidget {
         );
       case ChannelTab.eq:
         return SizedBox.expand(
-          child: CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+          child: ListenableBuilder(
+            listenable: store.eqChanges,
+            builder: (context, _) =>
+                CustomPaint(painter: _EqPreviewPainter(store.eq, palette)),
+          ),
         );
     }
   }

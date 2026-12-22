@@ -131,6 +131,7 @@ mixin _AppStorePoll on _AppStoreContext {
     // Master frames update separate output maps. Strip frames also carry a
     // channel, so repeated echoes in this drain need just one refresh each.
     final touchedStrips = <int>{};
+    final touchedEq = <(int, String)>{};
     final transport = _api;
     if (transport is SessionEngineApi &&
         transport.polledSession != _hostSession) {
@@ -353,6 +354,14 @@ mixin _AppStorePoll on _AppStoreContext {
           if (e['type'] == 'param' || e['type'] == 'params') {
             final ch = e['ch'];
             if (ch is num) touchedStrips.add(ch.toInt());
+            final fields = e['type'] == 'param'
+                ? [e['field']]
+                : (e['values'] as Map).keys;
+            for (final field in fields) {
+              if (ch is num && field is String && _eqHotField.hasMatch(field)) {
+                touchedEq.add((ch.toInt(), field));
+              }
+            }
           }
         } else if (frameDirty) {
           dirty = true;
@@ -401,7 +410,13 @@ mixin _AppStorePoll on _AppStoreContext {
     if (controlsTouched || dirty) {
       _syncControlNotes(channels: dirty || allTouched ? null : touchedStrips);
     }
-    if (dirty) notifyListeners();
+    if (dirty) {
+      notifyListeners();
+    } else {
+      for (final (ch, field) in touchedEq) {
+        _noteEq(ch, field);
+      }
+    }
   }
 
   // Binary fan-in for the meter hot path; bad frames decode to null and are skipped.
@@ -422,10 +437,15 @@ mixin _AppStorePoll on _AppStoreContext {
 
   static final _sendHotField = RegExp(r'^send[1-9]\d*_(pan|level)$');
 
+  // Frequency, gain and Q of a band move with every step of a drag.
+  static final _eqHotField =
+      RegExp(r'^(hpf_freq|eq[1-9]\d*_(freq|gain|q))$');
+
   bool _isHotControlField(String field) =>
       _stripControlFields.contains(field) ||
       (_gainFadersActive && field == 'gain') ||
-      _sendHotField.hasMatch(field);
+      _sendHotField.hasMatch(field) ||
+      _eqHotField.hasMatch(field);
 
   bool _controlOnlyFrame(Map<String, dynamic> e) {
     switch (e['type']) {
