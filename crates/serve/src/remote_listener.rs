@@ -68,6 +68,13 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Tracked<T> {
     }
 }
 
+/// Ring builds on every platform without extra tools. It is deprecated only for
+/// having no post-quantum key exchange.
+#[allow(deprecated)]
+pub(crate) fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Serve an injected router until `shutdown` resolves. Shutdown closes every
 /// accepted socket, including upgraded connections, before returning.
 pub async fn serve<F: Future<Output = ()>>(
@@ -76,7 +83,8 @@ pub async fn serve<F: Future<Output = ()>>(
     identity: TlsIdentity,
     shutdown: F,
 ) -> anyhow::Result<()> {
-    let config = rustls::ServerConfig::builder()
+    let config = rustls::ServerConfig::builder_with_provider(crypto_provider())
+        .with_safe_default_protocol_versions()?
         .with_no_client_auth()
         .with_single_cert(
             vec![CertificateDer::from(identity.certificate_der)],
@@ -160,7 +168,9 @@ mod tests {
             .add(CertificateDer::from(identity.certificate_der.clone()))
             .unwrap();
         TlsConnector::from(Arc::new(
-            ClientConfig::builder()
+            ClientConfig::builder_with_provider(crypto_provider())
+                .with_safe_default_protocol_versions()
+                .unwrap()
                 .with_root_certificates(roots)
                 .with_no_client_auth(),
         ))

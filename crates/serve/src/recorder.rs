@@ -3187,7 +3187,15 @@ mod tests {
         ));
         std::fs::create_dir_all(&root).unwrap();
         let helper = root.join("helper");
-        std::fs::write(&helper, format!("#!/bin/sh\n{script}\n")).unwrap();
+        // A script this process has open for writing cannot run, and a child
+        // started by another test inherits the open file. Let `cp` write it.
+        let draft = root.join("draft");
+        std::fs::write(&draft, format!("#!/bin/sh\n{script}\n")).unwrap();
+        let copied = std::process::Command::new("cp")
+            .args([&draft, &helper])
+            .status();
+        assert!(copied.unwrap().success());
+        std::fs::remove_file(&draft).unwrap();
         std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o700)).unwrap();
         let device = openfader_audio::DeviceInfo {
             id: "fixture".into(),
@@ -3560,7 +3568,7 @@ done"#,
         assert_eq!(busy["ok"], false);
         std::fs::remove_file(root.join("routing-journal.json")).unwrap();
         let result = recorder.request(probe("allowed", true)).await;
-        assert_eq!(result["ok"], true);
+        assert_eq!(result["ok"], true, "{result}");
         assert_eq!(result["probe"]["stages"][0]["stage"], "stream_dropped");
         assert_eq!(result["probe"]["result"]["Ok"]["stage"], "stream_dropped");
         assert!(result["probe"]["pid"].is_u64());
