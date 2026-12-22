@@ -8,11 +8,16 @@ class LabCmds {
       jsonEncode({'cmd': 'scene_rename', 'n': n, 'name': name});
   static String sceneDelete(int n) =>
       jsonEncode({'cmd': 'scene_delete', 'n': n});
-  static String patchSet(int strip, String group, int index) => jsonEncode({
+  static String patchSet(
+    int strip,
+    String group,
+    int index, {
+    String target = '',
+  }) => jsonEncode({
     'cmd': 'patch_set',
     'strip': strip,
     'group': group,
     'index': index,
-    'target': '',
+    'target': target,
   });
 }
