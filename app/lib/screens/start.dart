@@ -79,7 +79,6 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   String? _pending;
   String? _pendingName;
   MixerType _pendingType = MixerType.automatic;
-  bool _wasProbing = false;
   String? _lastError;
   bool _scannedOnce = false;
 
@@ -193,29 +192,17 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     if (!mounted) return;
     final err = _store.scanError;
     if (err == null || err.isEmpty) _lastError = null;
+    // The connection card says why a connection failed.
+    if (_store.connectError != null) {
+      _pending = null;
+      _pendingName = null;
+    }
+    if (_store.probing || _store.connectError != null) _lastError = err;
     if (err != null && err.isNotEmpty && err != _lastError) {
       _lastError = err;
-      if (_pending != null) {
-        final target = _pendingName ?? _pending!;
-        _pending = null;
-        _pendingName = null;
-        _showFeedback('Could not connect to $target: $err');
-      } else {
-        _showFeedback(err);
-      }
+      _showFeedback(err);
     }
     final probing = _store.probing;
-    // A settled probe with no target hit and no engine error means the host stayed silent.
-    if (_wasProbing && !probing && _pending != null) {
-      final addr = _pending!;
-      final name = _pendingName ?? addr;
-      if (!_reached(addr) && (_store.scanError?.isEmpty ?? true)) {
-        _pending = null;
-        _pendingName = null;
-        _showFeedback('No response from $name');
-      }
-    }
-    _wasProbing = probing;
     if (_pending != null && !probing) {
       final addr = _pending!;
       final name = _pendingName ?? addr;
@@ -288,7 +275,7 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
     }
     _pending = host;
     _pendingName = row.name;
-    _store.probe(host, mixerType: row.mixerType);
+    _store.probe(host, mixerType: row.mixerType, name: row.name);
   }
 
   String _deviceIdFor(_Row row) {
@@ -313,123 +300,77 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
           ]),
           builder: (context, _) {
             final rows = _rows();
-            return Stack(
-              children: [
-                Column(
-                  children: [
-                    Expanded(
-                      child: Center(
-                        child: SingleChildScrollView(
-                          padding: EdgeInsets.fromLTRB(
-                            wide ? 32 : 24,
-                            wide ? 100 : 82,
-                            wide ? 32 : 24,
-                            wide ? 40 : 20,
-                          ),
-                          child: Transform.translate(
-                            offset: Offset(0, wide ? -40 : -10),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _Brand(wide: wide),
-                                SizedBox(height: wide ? 56 : 36),
-                                _Box(
-                                  wide: wide,
-                                  title: rows.any((r) => r.discovered)
-                                      ? 'Connections'
-                                      : 'Recent connections',
-                                  scanned: _store.lastScan != 'never',
-                                  refreshing: _store.scanning,
-                                  error: (_store.scanError?.isEmpty ?? true)
-                                      ? null
-                                      : _store.scanError,
-                                  rows: rows,
-                                  pending: _pending,
-                                  progress: _store.probing
-                                      ? _store.connectionProgress
-                                      : null,
-                                  onRetry:
-                                      !_store.probing &&
-                                          (_store.lastProbe?.isNotEmpty ??
-                                              false)
-                                      ? _retryConnection
-                                      : null,
-                                  onConnect: _connectRow,
-                                  onDiscover: _store.scanning || _store.probing
-                                      ? null
-                                      : () => _store.scan(),
-                                  onAdd: _showManualAdd,
-                                ),
-                                DiscoveryPermissionAction(store: _store),
-                                if (widget.drafts case final drafts?)
-                                  _DraftAction(
-                                    drafts: drafts,
-                                    busy: _store.probing,
-                                  ),
-                                if (_store.isConnected &&
-                                    !_store.isOffline &&
-                                    !rows.any((row) => row.connected)) ...[
-                                  const SizedBox(height: AppDesign.spaceMd),
-                                  ConsoleButton(
-                                    label: 'Open mixer',
-                                    variant: ConsoleButtonVariant.primary,
-                                    onPressed: widget.onEnterMixer,
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+            final connecting = _store.probing || _store.connectError != null;
+            return StartFrame(
+              footer: _WorkOffline(
+                active: _store.isOffline && !connecting,
+                onTap: _store.isOffline && !connecting
+                    ? widget.onEnterMixer
+                    : widget.onWorkOffline,
+              ),
+              corner: [
+                if (widget.onOpenSceneFile case final open?)
+                  _CornerIcon(
+                    tooltip: 'Open scene or preset',
+                    onTap: open,
+                    child: Icon(
+                      Icons.folder_open_outlined,
+                      size: 28,
+                      color: ConsolePalette.of(context).mutedText,
                     ),
-                    SizedBox(
-                      height: wide ? 112 : 100,
-                      child: Center(
-                        child: _WorkOffline(
-                          active: _store.isOffline,
-                          onTap: _store.isOffline
-                              ? widget.onEnterMixer
-                              : widget.onWorkOffline,
-                        ),
-                      ),
+                  ),
+                _CornerIcon(
+                  tooltip: 'Connection help',
+                  onTap: widget.onHelp,
+                  child: const DesignIcon(DesignSymbol.help, size: 28),
+                ),
+                _CornerIcon(
+                  tooltip: 'Settings',
+                  onTap: widget.onSettings,
+                  child: const DesignIcon(DesignSymbol.settings, size: 28),
+                ),
+              ],
+              children: [
+                if (connecting)
+                  _ConnectCard(
+                    store: _store,
+                    onRetry: _retryConnection,
+                    onCancel: _cancelConnection,
+                  )
+                else ...[
+                  _Box(
+                    wide: wide,
+                    title: rows.any((r) => r.discovered)
+                        ? 'Connections'
+                        : 'Recent connections',
+                    scanned: _store.lastScan != 'never',
+                    refreshing: _store.scanning,
+                    error: (_store.scanError?.isEmpty ?? true)
+                        ? null
+                        : _store.scanError,
+                    rows: rows,
+                    pending: _pending,
+                    onRetry: _store.lastProbe?.isNotEmpty ?? false
+                        ? _retryConnection
+                        : null,
+                    onConnect: _connectRow,
+                    onDiscover: _store.scanning ? null : () => _store.scan(),
+                    onAdd: _showManualAdd,
+                  ),
+                  DiscoveryPermissionAction(store: _store),
+                  if (widget.drafts case final drafts?)
+                    _DraftAction(drafts: drafts, busy: false),
+                  if (_store.isConnected &&
+                      !_store.isOffline &&
+                      !rows.any((row) => row.connected)) ...[
+                    const SizedBox(height: AppDesign.spaceMd),
+                    ConsoleButton(
+                      label: 'Open mixer',
+                      variant: ConsoleButtonVariant.primary,
+                      onPressed: widget.onEnterMixer,
                     ),
                   ],
-                ),
-                Positioned(
-                  top: wide ? 32 : 18,
-                  right: wide ? 40 : 18,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (widget.onOpenSceneFile case final open?) ...[
-                        _CornerIcon(
-                          tooltip: 'Open scene or preset',
-                          onTap: open,
-                          child: Icon(
-                            Icons.folder_open_outlined,
-                            size: 28,
-                            color: ConsolePalette.of(context).mutedText,
-                          ),
-                        ),
-                        SizedBox(width: wide ? 12 : 6),
-                      ],
-                      _CornerIcon(
-                        tooltip: 'Connection help',
-                        onTap: widget.onHelp,
-                        child: const DesignIcon(DesignSymbol.help, size: 28),
-                      ),
-                      SizedBox(width: wide ? 12 : 6),
-                      _CornerIcon(
-                        tooltip: 'Settings',
-                        onTap: widget.onSettings,
-                        child: const DesignIcon(
-                          DesignSymbol.settings,
-                          size: 28,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                ],
               ],
             );
           },
@@ -439,11 +380,21 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
   }
 
   void _retryConnection() {
-    if (_store.probing || _store.lastProbe == null) return;
+    if (_store.lastProbe == null) return;
     _pending = _store.lastProbe;
-    _pendingName = _store.lastProbe;
+    _pendingName = _store.targetName;
     _pendingType = _store.lastMixerType;
     unawaited(_store.retryProbe());
+  }
+
+  void _cancelConnection() {
+    _pending = null;
+    _pendingName = null;
+    if (_store.probing) {
+      _store.cancelProbe();
+    } else {
+      _store.dismissConnectError();
+    }
   }
 
   void _showManualAdd() {
@@ -457,9 +408,131 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
           _pendingType = mixerType;
           _pending = addr;
           _pendingName = name.isEmpty ? addr : name;
-          _store.probe(addr, mixerType: mixerType);
+          _store.probe(addr, mixerType: mixerType, name: name);
         },
       ),
+    );
+  }
+}
+
+/// What the connection is doing, or why it was not made.
+class _ConnectCard extends StatelessWidget {
+  final ConnectionStore store;
+  final VoidCallback onRetry;
+  final VoidCallback onCancel;
+  const _ConnectCard({
+    required this.store,
+    required this.onRetry,
+    required this.onCancel,
+  });
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: store.loadProgress,
+    builder: (context, at, _) {
+      final error = store.connectError;
+      final hint = store.progressHint;
+      final name = store.targetName;
+      final addr = store.lastProbe ?? '';
+      return ConsoleProgressCard(
+        title: name,
+        detail: name == addr ? store.lastMixerType.label : addr,
+        step: error != null ? 'Not connected' : at?.label ?? 'Connecting',
+        count: error != null ? '' : at?.count ?? '',
+        value: at?.fraction,
+        message: error ?? hint,
+        failed: error != null,
+        actions: [
+          ConsoleButton(
+            label: error != null ? 'Back' : 'Cancel',
+            variant: ConsoleButtonVariant.secondary,
+            size: ConsoleButtonSize.large,
+            onPressed: onCancel,
+          ),
+          if (error != null || hint.isNotEmpty)
+            ConsoleButton(
+              label: 'Try again',
+              variant: ConsoleButtonVariant.primary,
+              size: ConsoleButtonSize.large,
+              onPressed: onRetry,
+            ),
+        ],
+      );
+    },
+  );
+}
+
+/// The brand with one card under it. Starting, connecting and the list of
+/// mixers share it, so nothing moves from one to the next.
+class StartFrame extends StatelessWidget {
+  final List<Widget> children;
+  final Widget? footer;
+  final List<Widget> corner;
+  const StartFrame({
+    super.key,
+    required this.children,
+    this.footer,
+    this.corner = const [],
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final wide =
+        MediaQuery.sizeOf(context).width > AppDesign.settingsSidebarBreakpoint;
+    // A phone on its side has room for the card or the brand, not both.
+    final short = AppDesign.landscapePhone(MediaQuery.sizeOf(context));
+    return Stack(
+      children: [
+        Column(
+          children: [
+            Expanded(
+              child: Center(
+                child: SingleChildScrollView(
+                  padding: short
+                      ? const EdgeInsets.all(AppDesign.spaceSm)
+                      : EdgeInsets.fromLTRB(
+                          wide ? 32 : 24,
+                          wide ? 100 : 82,
+                          wide ? 32 : 24,
+                          wide ? 40 : 20,
+                        ),
+                  child: Transform.translate(
+                    offset: Offset(0, short ? 0 : wide ? -40 : -10),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (!short) ...[
+                          _Brand(wide: wide),
+                          SizedBox(height: wide ? 56 : 36),
+                        ],
+                        ...children,
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(
+              height: short
+                  ? AppDesign.touchTarget
+                  : wide
+                  ? 112
+                  : 100,
+              child: Center(child: footer),
+            ),
+          ],
+        ),
+        Positioned(
+          top: wide ? 32 : 18,
+          right: wide ? 40 : 18,
+          child: Flex(
+            direction: short ? Axis.vertical : Axis.horizontal,
+            mainAxisSize: MainAxisSize.min,
+            spacing: wide ? 12 : 6,
+            children: corner,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -501,7 +574,6 @@ class _Box extends StatelessWidget {
   final String? error;
   final List<_Row> rows;
   final String? pending;
-  final String? progress;
   final VoidCallback? onRetry;
   final ValueChanged<_Row> onConnect;
   final VoidCallback? onDiscover;
@@ -515,7 +587,6 @@ class _Box extends StatelessWidget {
     required this.error,
     required this.rows,
     required this.pending,
-    required this.progress,
     required this.onRetry,
     required this.onConnect,
     required this.onDiscover,
@@ -557,7 +628,6 @@ class _Box extends StatelessWidget {
                   ),
                   Tooltip(
                     message:
-                        progress ??
                         error ??
                         (onRetry == null
                             ? 'Choose a mixer first'

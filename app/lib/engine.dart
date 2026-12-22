@@ -623,7 +623,77 @@ class GuardedProcessorTargets {
   };
 }
 
+/// What a connection attempt is doing, as the engine reports it. Counts are
+/// real reads of this mixer, and 0 while its layout is not known yet.
+class LoadProgress {
+  const LoadProgress({
+    required this.stage,
+    this.stageDone = 0,
+    this.stageTotal = 0,
+    this.done = 0,
+    this.total = 0,
+    this.missing = 0,
+  });
+
+  factory LoadProgress.read(Map<String, dynamic> e) {
+    int count(String key) => (e[key] as num?)?.toInt() ?? 0;
+    return LoadProgress(
+      stage: e['stage'] as String? ?? '',
+      stageDone: count('stage_done'),
+      stageTotal: count('stage_total'),
+      done: count('done'),
+      total: count('total'),
+      missing: count('missing'),
+    );
+  }
+
+  final String stage;
+  final int stageDone;
+  final int stageTotal;
+  final int done;
+  final int total;
+  final int missing;
+
+  bool get finished => stage == 'done';
+
+  /// Faders and mutes of every strip are in.
+  bool get levelsReady =>
+      total > 0 && stage != 'levels' && stage != 'mutes' || finished;
+
+  /// Null while there is nothing to count yet.
+  double? get fraction => finished
+      ? 1
+      : total == 0
+      ? null
+      : done / total;
+
+  String get label => switch (stage) {
+    'finding' => 'Finding the mixer',
+    'opening' => 'Opening the connection',
+    'levels' => 'Reading faders',
+    'mutes' => 'Reading mutes and pan',
+    'names' => 'Reading names',
+    'inputs' => 'Reading inputs',
+    'eq' => 'Reading EQ',
+    'processing' => 'Reading dynamics and sends',
+    'done' => 'Ready',
+    _ => 'Connecting',
+  };
+
+  String get count => stageTotal == 0 ? '' : '$stageDone of $stageTotal';
+}
+
 class EngineState {
+  /// Has its own listener: it changes many times a second.
+  LoadProgress? _loadProgress;
+  LoadProgress? get loadProgress => _loadProgress;
+  void Function()? onLoadProgress;
+  set loadProgress(LoadProgress? next) {
+    if (identical(next, _loadProgress)) return;
+    _loadProgress = next;
+    onLoadProgress?.call();
+  }
+
   String clientId = '';
   ClientPolicy? _clientPolicy;
   bool _policyAware = false;
@@ -1130,6 +1200,9 @@ class EngineState {
         solos.clear();
         _outputTelemetry.reset();
         return true;
+      case 'load_progress':
+        loadProgress = LoadProgress.read(e);
+        return false;
       case 'sync_epoch':
         final epoch = (e['epoch'] as num?)?.toInt();
         if (epoch == null || epoch == _syncEpoch) return false;
@@ -1882,6 +1955,7 @@ class EngineState {
         linkIp = e['ip'] as String? ?? '';
         linkState = (e['state'] as String?) ?? linkState;
         if (linkState != 'connected') {
+          loadProgress = null;
           _nativeSnapshots = null;
           if (!connected) _clearMeterSamples();
         }
@@ -1900,7 +1974,12 @@ class EngineState {
       case 'offline_diff':
         return true;
       case 'error':
-        error = (e['message'] as String?) ?? error;
+        final message = e['message'] as String?;
+        // The app replaced this attempt itself, by a newer one or a cancel.
+        if (message?.startsWith('Connection command superseded') == true) {
+          return false;
+        }
+        error = message ?? error;
         return true;
       default:
         return false;

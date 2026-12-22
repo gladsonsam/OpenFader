@@ -27,4 +27,5 @@ export 'text/console_text.dart';
 export 'overlays/console_notice.dart';
 export 'overlays/console_feedback.dart';
 
+export 'layout/console_progress_card.dart';
 export 'layout/console_status.dart';

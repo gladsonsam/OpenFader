@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 
 import 'desktop_host.dart';
 
+import '../core/timings.dart';
 import '../engine.dart';
 import '../ffi_engine.dart';
 import '../state/app_store.dart';
@@ -20,18 +21,18 @@ class BootController extends ChangeNotifier {
 
   // Step labels in run order; the launch screen renders them as a checklist.
   static const steps = <String>[
-    'Preparing interface',
-    'Loading native engine',
-    'Starting mixer engine',
-    'Syncing mixer state',
+    'Preparing the screen',
+    'Loading the mixer engine',
+    'Starting the mixer engine',
+    'Reading saved settings',
   ];
 
   List<String> get stageLabels => kIsWeb
       ? const [
-          'Preparing interface',
-          'Connecting to server',
-          'Starting server session',
-          'Syncing mixer state',
+          'Preparing the screen',
+          'Connecting to the server',
+          'Starting the session',
+          'Reading the mixer',
         ]
       : steps;
 
@@ -49,9 +50,9 @@ class BootController extends ChangeNotifier {
   int get step => _done ? steps.length : _step;
 
   String get status {
-    if (_error != null) return 'Boot failed';
+    if (_error != null) return 'Not started';
     if (_done) return 'Ready';
-    return '${stageLabels[_step.clamp(0, stageLabels.length - 1)]}…';
+    return stageLabels[_step.clamp(0, stageLabels.length - 1)];
   }
 
   double get progress => _done ? 1.0 : _step / steps.length;
@@ -66,12 +67,6 @@ class BootController extends ChangeNotifier {
 
   // False means the FAKE sim fallback; the shell banner keeps saying so loudly.
   bool get isRealEngine => _isRealEngine;
-
-  String? get engineLabel {
-    if (_api == null) return null;
-    if (kIsWeb) return 'connected server';
-    return _isRealEngine ? 'embedded engine' : 'sim fallback';
-  }
 
   /// Run all stages in order. Safe to call again after a failure (Retry):
   /// progress resets, retaining the loaded API and its successful boot client.
@@ -106,6 +101,7 @@ class BootController extends ChangeNotifier {
         }
       }
       final api = _api!;
+      Timings.mark('engine-found');
 
       _step = 2;
       notifyListeners();
@@ -114,6 +110,7 @@ class BootController extends ChangeNotifier {
 
       _step = 3;
       notifyListeners();
+      Timings.mark('engine-started');
       final store = AppStore(api, id);
       pendingStore = store;
       await store.attach(id);
@@ -134,6 +131,7 @@ class BootController extends ChangeNotifier {
       pendingStore = null; // The shell owns the successfully synced store.
 
       _done = true;
+      Timings.mark('engine-synced');
     } catch (e) {
       if (!_disposed) _error = '$e';
     } finally {

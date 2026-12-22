@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/plain_error.dart';
+import '../core/timings.dart';
 import '../core/wifi_net.dart';
 import '../connection/recovery.dart';
 import '../settings/prefs.dart';
@@ -17,6 +19,8 @@ class ShellConnectionStore extends ShellStoreAdapter
   ShellConnectionStore(super.app) {
     _lastError = app.visibleError;
     app.addListener(_settle);
+    app.addListener(_progress);
+    engine.onLoadProgress = _onLoadProgress;
     _recovery = ConnectionRecovery(_recover)..addListener(_recoveryChanged);
   }
 
@@ -110,6 +114,7 @@ class ShellConnectionStore extends ShellStoreAdapter
 
   void tickRecovery() {
     _restoreView();
+    _watchProgress();
     _recovery.tick(
       enabled: _maySwitch && PrefsService.instance.reconnectLast,
       busy: _probing,
@@ -175,6 +180,94 @@ class ShellConnectionStore extends ShellStoreAdapter
   int get connectionRun => _connectionRun;
   bool _probing = false;
 
+  /// The last mixer is about to be connected again, as the app opens.
+  bool _opening = false;
+  Completer<void>? _progressed;
+
+  @override
+  final ValueNotifier<LoadProgress?> loadProgress = ValueNotifier(null);
+
+  void _onLoadProgress() {
+    loadProgress.value = engine.loadProgress;
+    if (engine.loadProgress?.finished == true && engine.linkIp.isNotEmpty) Timings.mark('all-read');
+    _progress();
+  }
+
+  String _targetName = '';
+  @override
+  String get targetName => _targetName.isEmpty ? _lastProbe : _targetName;
+
+  // A step that lasts longer than it should gets a reason and a next step.
+  final _stepWait = Stopwatch();
+  (String, int)? _stepSeen;
+  String _progressHint = '';
+  @override
+  String get progressHint => _progressHint;
+
+  bool _loadShown = false;
+  @override
+  bool get loadShown => _loadShown;
+  final _loadWait = Stopwatch();
+
+  /// Runs on the shell's loop, so waiting needs no timer of its own.
+  void _watchProgress() {
+    final at = engine.loadProgress;
+    final loading = engine.connected && at != null && !at.finished;
+    if (!probing && !loading) {
+      if (_progressHint.isEmpty && !_loadShown) return;
+      _stepSeen = null;
+      _progressHint = '';
+      _loadShown = false;
+      _loadWait
+        ..stop()
+        ..reset();
+      notifyListeners();
+      return;
+    }
+    if (loading) _loadWait.start();
+    final seen = (at?.stage ?? '', at?.done ?? 0);
+    if (seen != _stepSeen) {
+      _stepSeen = seen;
+      _stepWait
+        ..reset()
+        ..start();
+    }
+    final hint = _stepWait.elapsed < const Duration(seconds: 3)
+        ? ''
+        : switch (at?.stage) {
+            null || '' || 'finding' =>
+              'No answer yet. Check that the mixer is on, that this device '
+                  'is on the same Wi-Fi, and that the address is right.',
+            'opening' =>
+              'The mixer is slow to open a connection. Close other apps that '
+                  'control it, or move closer to the router.',
+            _ =>
+              'The mixer stopped answering. Check the Wi-Fi signal. Reading '
+                  'goes on by itself when it answers.',
+          };
+    // A load that is over in a moment shows no bar in the mixer.
+    final shown = loading && _loadWait.elapsed > const Duration(milliseconds: 400);
+    if (hint == _progressHint && shown == _loadShown) return;
+    _progressHint = hint;
+    _loadShown = shown;
+    notifyListeners();
+  }
+
+  void _progress() {
+    final waiting = _progressed;
+    if (waiting != null && !waiting.isCompleted) waiting.complete();
+  }
+
+  /// The next engine update, or [limit] at the latest.
+  Future<void> _nextProgress(Duration limit) async {
+    final next = _progressed = Completer<void>();
+    try {
+      await next.future.timeout(limit, onTimeout: () {});
+    } finally {
+      if (identical(_progressed, next)) _progressed = null;
+    }
+  }
+
   // Scanning ends on an engine answer; the timer is only a fallback so the spinner cannot stick.
 
   String _lastError = '';
@@ -189,6 +282,9 @@ class ShellConnectionStore extends ShellStoreAdapter
     _forgetView();
     _recovery.dispose();
     app.removeListener(_settle);
+    app.removeListener(_progress);
+    engine.onLoadProgress = null;
+    loadProgress.dispose();
     _scanTimer?.cancel();
     super.dispose();
   }
@@ -312,7 +408,7 @@ class ShellConnectionStore extends ShellStoreAdapter
   String get connectionProgress => _connectionProgress;
 
   @override
-  bool get probing => _probing;
+  bool get probing => _probing || _opening;
 
   @override
   List<ConnDevice> get devices => [
@@ -496,12 +592,17 @@ class ShellConnectionStore extends ShellStoreAdapter
   }
 
   @override
-  void probe(String addr, {MixerType mixerType = MixerType.automatic}) {
+  void probe(
+    String addr, {
+    MixerType mixerType = MixerType.automatic,
+    String name = '',
+  }) {
     // Ignore repeated submissions for the same pending target and type.
 
     if (_probing || addr.trim().isEmpty || _blockedByServer()) return;
     _cancelConnection();
     _lastProbe = addr.trim();
+    _targetName = name.trim().isEmpty ? _savedName(_lastProbe) : name.trim();
     _lastMixerType = mixerType;
     unawaited(_probeLoop(_lastProbe));
   }
@@ -525,7 +626,10 @@ class ShellConnectionStore extends ShellStoreAdapter
         engine.linkIp == addr &&
         (!direct || engine.driver == _lastMixerType.driver);
     _probing = true;
+    _stepSeen = null;
+    engine.loadProgress = null;
     _operationError = null;
+    _connectError = null;
     _connectionProgress = _lastMixerType == MixerType.automatic
         ? 'Connecting to $_lastProbe…'
         : 'Connecting to ${_lastMixerType.label} at $_lastProbe…';
@@ -547,15 +651,16 @@ class ShellConnectionStore extends ShellStoreAdapter
               .address;
           _canonicalHosts[addr.toLowerCase()] = target;
           addr = target;
-        } catch (error) {
-          _operationError = 'Could not resolve $_lastProbe: $error';
+        } catch (_) {
+          _operationError =
+              'This name was not found on the network. Check it, or use the IP address of the mixer.';
           return;
         }
       }
       if (cancelled()) return;
       if (!await WifiNet.prepareConnection(addr)) {
         _operationError =
-            'Could not prepare the network connection to $addr. Check Wi-Fi or VPN access.';
+            'This device could not reach the mixer network. Check Wi-Fi or VPN.';
         return;
       }
       if (cancelled()) return;
@@ -567,33 +672,47 @@ class ShellConnectionStore extends ShellStoreAdapter
             ? 'Connecting to ${_lastMixerType.label} at $_lastProbe…'
             : 'Connecting to mixer at $_lastProbe…';
         notifyListeners();
+        Timings.mark('connect-sent');
         send(
           direct ? Cmds.connect(_lastMixerType.driver, addr) : Cmds.probe(addr),
         );
         // Wait for this handshake to finish before starting another connection.
-
-        final deadline = DateTime.now().add(const Duration(seconds: 90));
-        while (!cancelled() && DateTime.now().isBefore(deadline)) {
-          if (connected() || app.visibleError.isNotEmpty) break;
-          await Future<void>.delayed(const Duration(milliseconds: 100));
+        final waited = Stopwatch()..start();
+        final linked = Stopwatch();
+        while (!cancelled() && waited.elapsed < const Duration(seconds: 90)) {
+          if (app.visibleError.isNotEmpty) break;
+          if (connected()) {
+            // Open the mixer with its faders and mutes in place. One that
+            // reads too slowly opens anyway, and fills in from there.
+            linked.start();
+            final at = engine.loadProgress;
+            if (at == null ||
+                at.levelsReady ||
+                linked.elapsed > const Duration(seconds: 6)) {
+              break;
+            }
+          }
+          await _nextProgress(const Duration(milliseconds: 500));
         }
         if (cancelled() || connected() || app.visibleError.isNotEmpty) break;
       }
       if (!cancelled() && !connected() && app.visibleError.isEmpty) {
         _operationError = direct
-            ? 'Still waiting for ${_lastMixerType.label} at $_lastProbe after 90 seconds. '
-                  'The connection may still complete; Retry starts a new connection.'
-            : 'Still waiting for a supported mixer at $_lastProbe after 90 seconds. Retry starts a new connection.';
+            ? 'No ${_lastMixerType.label} answered. Check the mixer type and address.'
+            : 'No supported mixer answered. Check the address.';
       }
     } catch (error) {
-      if (!cancelled()) _operationError = 'Connection failed: $error';
+      if (!cancelled()) _operationError = plainError(error);
     } finally {
       if (!cancelled()) {
         if (connected()) {
+          Timings.mark('faders-read');
           final driver = _lastMixerType == MixerType.automatic
               ? engine.driver
               : _lastMixerType.driver;
           unawaited(_persistLastConnection(_lastProbe, driver, cancelled));
+        } else {
+          _connectError = _connectFailure();
         }
         _probing = false;
         _connectionProgress = '';
@@ -629,8 +748,62 @@ class ShellConnectionStore extends ShellStoreAdapter
     _connectionRun++;
     _forgetView();
     _recovery.cancel();
+    _connectError = null;
+    _opening = false;
     _probing = false;
     _connectionProgress = '';
+  }
+
+  void openWith(String addr) {
+    _lastProbe = addr;
+    _targetName = _savedName(addr);
+    _opening = true;
+  }
+
+  void openWithout() {
+    if (!_opening) return;
+    _opening = false;
+    notifyListeners();
+  }
+
+  String _savedName(String addr) {
+    final host = canonicalHost(addr);
+    for (final row in RecentMixers.instance.items) {
+      if (canonicalHost(row.addr) == host) return row.name.trim();
+    }
+    return '';
+  }
+
+  @override
+  void cancelProbe() {
+    if (!probing) return;
+    _cancelConnection();
+    engine.loadProgress = null;
+    unawaited(WifiNet.unbindWifi());
+    send(Cmds.disconnect());
+    notifyListeners();
+  }
+
+  String? _connectError;
+  @override
+  String? get connectError => probing ? null : _connectError;
+
+  String _connectFailure() {
+    final own = _operationError;
+    if (own != null) return own;
+    final error = app.visibleError;
+    return error.startsWith('no reply')
+        ? 'The mixer did not answer. Check that it is on and that this '
+              'device is on the same network.'
+        : plainError(error, fallback: 'The mixer refused the connection.');
+  }
+
+  @override
+  void dismissConnectError() {
+    _connectError = null;
+    _operationError = null;
+    app.clearErrors();
+    notifyListeners();
   }
 
   @override

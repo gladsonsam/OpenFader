@@ -29,6 +29,7 @@ import '../mixer/components/toolbar.dart';
 import '../widgets/feedback_eq.dart';
 import '../widgets/native_library.dart' show snapshotStepShortcut;
 import '../core/selected_control_readout.dart';
+import '../core/timings.dart';
 import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../state/app_store.dart';
@@ -238,9 +239,9 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       // to keep mixing, not to tap Connect again after every relaunch.
       _coldReconnectAddr = prefs.lastMixerAddr;
       widget.store.addListener(_watchColdReconnect);
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        unawaited(_reconnectLast(prefs.lastMixerAddr));
-      });
+      _conn.addListener(_watchColdReconnect);
+      _conn.openWith(prefs.lastMixerAddr);
+      unawaited(_reconnectLast(prefs.lastMixerAddr));
     }
   }
 
@@ -406,12 +407,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             prefs.lastMixerAddr == addr &&
             engine.clientPolicy?.waiting != true) {
           _conn.probe(addr, mixerType: probe.type);
+        } else {
+          _conn.openWithout();
         }
       });
     }
     if (!engine.connected || engine.driver == 'sim' || engine.linkIp.isEmpty) {
       return;
     }
+    // The connection card stays until the faders are in.
+    if (_conn.probing) return;
     if (_conn.canonicalHost(engine.linkIp) == _conn.canonicalHost(addr)) {
       _coldReconnectEntered = true;
       _coldReconnectAddr = null;
@@ -427,6 +432,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       if (driver == MixerType.server.driver) {
         _coldReconnectAddr = null;
         widget.store.removeListener(_watchColdReconnect);
+        _conn.removeListener(_watchColdReconnect);
+        _conn.openWithout();
         await _connectServer(addr);
       } else if (widget.api is SessionEngineApi &&
           widget.store.engine.clientPolicy?.waiting == true) {
@@ -956,6 +963,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         // Choose a role once per opening, not on every return from a
         // processor or tool. A personal mix never mounts the FOH toolbar.
         if (_personalMix.active || _choosingRole) {
+          Timings.markFrame('role-shown');
           return U4Shell(
             header: const SizedBox.shrink(),
             bottomSafeArea: !_personalMix.active,
@@ -989,6 +997,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
         }
         final narrow =
             MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+        if (store.engine.strips.isNotEmpty) Timings.markFrame('mixer-shown');
         return U4Shell(
           header: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1003,8 +1012,14 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           bottomSafeArea:
               _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
           overlayOpen: _tab == AppTab.mixer || _tab == AppTab.channel,
-          overlay: _SendNotice(store.sendNotice,
-              banner: _tab == AppTab.mixer ? store.mixerBanner : null),
+          overlay: Stack(
+            fit: StackFit.expand,
+            children: [
+              _LoadBar(_conn),
+              _SendNotice(store.sendNotice,
+                  banner: _tab == AppTab.mixer ? store.mixerBanner : null),
+            ],
+          ),
           child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
         );
       },
@@ -1507,6 +1522,31 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ],
           );
         },
+      );
+    },
+  );
+}
+
+/// The rest of a mixer's first load, drawn over the top edge so the page
+/// under it never moves.
+class _LoadBar extends StatelessWidget {
+  final ConnectionStore store;
+  const _LoadBar(this.store);
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([store, store.loadProgress]),
+    builder: (context, _) {
+      final at = store.loadProgress.value;
+      if (at == null || !store.loadShown) return const SizedBox.shrink();
+      return IgnorePointer(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConsoleProgressBar(
+            value: at.fraction,
+            label: '${at.label}, ${at.count}',
+          ),
+        ),
       );
     },
   );

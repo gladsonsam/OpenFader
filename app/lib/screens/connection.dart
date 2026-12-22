@@ -1,7 +1,9 @@
 // Connection screen: scan, probe, connect, and disconnect desks.
 // Screens stay constructor-injected so Area A can implement the store.
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../engine.dart' show LoadProgress;
 import '../ui/console.dart';
 
 // Automatic asks every registered hardware driver to identify the host.
@@ -113,7 +115,30 @@ abstract class ConnectionStore extends ChangeNotifier {
   String? checkStatusOf(String host);
   MixerType get lastMixerType;
   String get connectionProgress;
-  void probe(String addr, {MixerType mixerType = MixerType.automatic});
+  void probe(
+    String addr, {
+    MixerType mixerType = MixerType.automatic,
+    String name = '',
+  });
+
+  /// Stops the connection being made. The saved mixer is kept.
+  void cancelProbe();
+
+  /// The name of the mixer being connected, or its address.
+  String get targetName;
+
+  /// Steps and counts from the engine.
+  ValueListenable<LoadProgress?> get loadProgress;
+
+  /// Why the current step takes long and what to do, or empty.
+  String get progressHint;
+
+  /// The mixer is open and has been reading long enough to say so.
+  bool get loadShown;
+
+  /// Why the last connection was not made.
+  String? get connectError;
+  void dismissConnectError();
   Future<void> retryProbe();
   void connectDevice(String id);
   void connectSim();

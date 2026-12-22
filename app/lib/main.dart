@@ -9,22 +9,29 @@ import 'boot/browser_connection_gate.dart';
 import 'engine_protocol.dart';
 import 'boot/launch_screen.dart';
 import 'boot/host_transport.dart';
+import 'core/timings.dart';
 import 'desktop/desktop_integration.dart';
 import 'settings/prefs.dart';
+import 'settings/recents.dart';
 import 'shell/app_router.dart';
 import 'theme.dart';
 import 'ui/console.dart';
 
 Future<void> main(List<String> arguments) async {
+  Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
+  Timings.watchFrames();
   try {
     await PrefsService.ensureInitialized();
+    RecentMixers.ensureLoaded();
   } catch (error) {
     debugPrint('Preferences unavailable; using defaults: $error');
   }
   final desktop = await DesktopIntegration.initialize(
     startInTray: arguments.contains('--start-in-tray'),
   );
+  Timings.mark('settings-read');
+  Timings.markFrame('first-frame');
   runApp(OpenfaderApp(desktop: desktop));
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
@@ -161,8 +168,10 @@ class _BootGateState extends State<BootGate> {
         return;
       }
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => AppShell(
+        PageRouteBuilder(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: Duration.zero,
+          pageBuilder: (_, _, _) => AppShell(
             desktop: widget.desktop,
             api: api,
             store: store,

@@ -1,7 +1,4 @@
 {
- "app/lib/boot/launch_screen.dart": {
-  "numeric-font-size": 1
- },
  "app/lib/mixer/components/nameplate.dart": {
   "color-literal": 1
  },
