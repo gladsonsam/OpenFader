@@ -6,7 +6,7 @@
   "scope": "provider",
   "source_paths": [
     "crates/sim/src/lib.rs",
-    "crates/engine/src/drivers.rs"
+    "crates/engine/src/drivers/sim.rs"
   ],
   "source_globs": [
     "crates/sim/src/**/*.rs"
@@ -147,7 +147,7 @@
         "crates/sim/src/lib.rs",
         "crates/sim/src/strip_schema.rs",
         "crates/sim/src/metadata.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/sim.rs",
         "app/lib/boot/fake_sim_engine.dart"
       ],
       "acceptance": {
@@ -197,7 +197,7 @@
         "crates/cli/src/host.rs",
         "crates/cli/src/mcp.rs",
         "crates/cli/src/operations.rs",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/sim.rs",
         "crates/sim/src/strip_schema.rs"
       ],
       "acceptance": {

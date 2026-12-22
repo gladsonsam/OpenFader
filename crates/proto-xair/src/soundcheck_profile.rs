@@ -6,7 +6,9 @@
 use crate::models;
 
 mod isolation;
+mod routes;
 pub use isolation::playback_preflight;
+pub use routes::{RecorderInventory, SoundcheckPlan, USB_CHANNELS};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UsbSend {

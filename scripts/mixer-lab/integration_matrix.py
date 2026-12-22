@@ -108,23 +108,22 @@ def methods(text):
 
 
 def source_inventory(root):
-    path = root / 'crates/engine/src/drivers.rs'
-    source = path.read_text()
+    layer = root / 'crates/engine/src/drivers'
+    sources = {file: file.read_text() for file in [layer.with_suffix('.rs'), *sorted(layer.glob('**/*.rs'))]}
     registered = set()
-    for _, start, end in regions(source, r'\bRegisteredDriver\s*\{'):
-        if match := re.search(r'\bname:\s*"([\w-]+)"', source[start:end]):
-            registered.add(match[1])
+    for source in sources.values():
+        for _, start, end in regions(source, r'\bRegisteredDriver\s*\{'):
+            if match := re.search(r'\bname:\s*"([\w-]+)"', source[start:end]):
+                registered.add(match[1])
     if not registered:
         raise ValueError('Cannot read driver registry; source scanner needs updating')
-    trait = list(regions(source, r'\bpub\s+trait\s+DynDriver\s*[^\{]*\{'))
+    trait = [source[start:end] for source in sources.values()
+             for _, start, end in regions(source, r'\bpub\s+trait\s+DynDriver\s*[^\{]*\{')]
     if len(trait) != 1:
         raise ValueError('Cannot identify the DynDriver contract')
-    _, start, end = trait[0]
-    contract = set(methods(source[start:end]))
+    contract = set(methods(trait[0]))
     implementations = {}
-    paths = [path, *sorted((root / 'crates/engine/src/drivers').glob('*.rs'))]
-    for file in paths:
-        text = file.read_text()
+    for file, text in sources.items():
         for match, start, end in regions(text, r'impl_dyn_driver!\s*\(\s*([\w:]+)\s*\{'):
             key = match[1]
             if key in implementations:

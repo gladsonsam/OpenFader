@@ -6,7 +6,7 @@
       "label": "Discovery & identity",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/screens/connection.dart",
         "app/lib/screens/start.dart",
         "app/lib/shell/app_router.dart",
@@ -81,7 +81,7 @@
       "label": "Topology, ranges & options",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/core/mixer_provider_policy.dart",
         "app/lib/ui/layout/console_status.dart",
         "app/lib/mixer/page.dart",
@@ -168,7 +168,7 @@
       "label": "Channel names",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/shell/app_router.dart",
         "app/lib/mixer/components/strip.dart",
         "app/lib/mixer/components/nameplate.dart"
@@ -483,7 +483,7 @@
       "label": "Input routing",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/screens/routing.dart",
         "app/lib/core/channel_views.dart",
         "app/lib/screens/channel.dart",
@@ -539,7 +539,7 @@
       "label": "Output / USB patch",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/screens/routing.dart"
       ],
       "engine_contracts": [
@@ -570,7 +570,7 @@
       "shared_paths": [
         "app/lib/core/coalescer.dart",
         "app/lib/state/app_store_channel.dart",
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/mixer/store.dart",
         "app/lib/mixer/components/banks.dart",
         "app/lib/screens/processing_assignments.dart",
@@ -744,7 +744,7 @@
       "label": "Meters & telemetry",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/screens/meters.dart",
         "app/lib/screens/channel.dart",
         "app/lib/screens/processing_dynamics.dart",
@@ -805,7 +805,7 @@
       "label": "FX catalogue & controls",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/screens/fx.dart",
         "crates/core/src/fx.rs",
         "app/lib/core/fx_presets.dart",
@@ -879,7 +879,7 @@
       "label": "Local scenes",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "app/lib/screens/scenes.dart",
         "crates/serve/src/automation.rs",
         "crates/cli/src/main.rs",
@@ -1051,7 +1051,7 @@
       "label": "Recorder USB names",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "crates/serve/src/recorder.rs",
         "app/lib/screens/recorder.dart",
         "crates/engine/src/engine/selector_session.rs",
@@ -1081,7 +1081,7 @@
       "label": "Automatic soundcheck",
       "scope": "provider",
       "shared_paths": [
-        "crates/engine/src/drivers.rs",
+        "crates/engine/src/drivers/dyn_driver.rs",
         "crates/serve/src/soundcheck.rs",
         "crates/serve/src/coordinator_backend.rs",
         "crates/serve/src/soundcheck_transport.rs",
