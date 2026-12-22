@@ -393,21 +393,16 @@ class _OutputProcessingPageState extends State<OutputProcessingPage> {
                               child: ConsoleActionGroup(children: [
                                 if (eq?.active == OutputEqKind.graphic &&
                                     strip != null)
-                                  IconButton(
-                                    tooltip: strip.paramBool('eq_on') == true
+                                  ConsoleIconButton(label: strip.paramBool('eq_on') == true
                                         ? 'Bypass EQ'
-                                        : 'Enable EQ',
-                                    color: strip.paramBool('eq_on') == true
-                                        ? palette.accent
-                                        : palette.mutedText,
-                                    onPressed: !_modePending &&
+                                        : 'Enable EQ', onPressed: !_modePending &&
                                             strip.supports('eq_on') &&
                                             strip.paramBool('eq_on') != null
                                         ? () => strip.setEqOn(
                                             strip.paramBool('eq_on') != true)
-                                        : null,
-                                    icon: const Icon(Icons.power_settings_new),
-                                  ),
+                                        : null, child: IconTheme.merge(data: IconThemeData(color: strip.paramBool('eq_on') == true
+                                        ? palette.accent
+                                        : palette.mutedText), child: const Icon(Icons.power_settings_new))),
                                 OutputProcessorPresetActions(
                                     store: store, surface: surface),
                                 if (surface == 'output_geq' &&
