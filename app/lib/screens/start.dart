@@ -4,6 +4,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -221,15 +222,20 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
       (addr.startsWith('id:') &&
           _store.devices.any((d) => d.connected && 'id:${d.id}' == addr));
 
+  /// Connected, and the mixer opens next. The list does not come back.
+  bool _entering = false;
+
   Future<void> _persistAndEnter(
     String name,
     String addr,
     MixerType mixerType,
   ) async {
+    setState(() => _entering = true);
     try {
       await _persistConnection(name, addr, mixerType);
       if (mounted) widget.onEnterMixer();
     } catch (error) {
+      if (mounted) setState(() => _entering = false);
       _showFeedback(
         'Connected, but this mixer could not be saved: $error. Tap Open mixer to continue.',
       );
@@ -300,7 +306,8 @@ class _ConnectionsStartState extends State<ConnectionsStartScreen> {
           ]),
           builder: (context, _) {
             final rows = _rows();
-            final connecting = _store.probing || _store.connectError != null;
+            final connecting =
+                _store.probing || _store.connectError != null || _entering;
             return StartFrame(
               footer: _WorkOffline(
                 active: _store.isOffline && !connecting,
@@ -468,6 +475,11 @@ class StartFrame extends StatelessWidget {
   final List<Widget> children;
   final Widget? footer;
   final List<Widget> corner;
+
+  /// Height of the brand with a usual card, to center both.
+  static const _content = 400.0;
+  static const _wideContent = 460.0;
+
   const StartFrame({
     super.key,
     required this.children,
@@ -486,30 +498,42 @@ class StartFrame extends StatelessWidget {
         Column(
           children: [
             Expanded(
-              child: Center(
-                child: SingleChildScrollView(
-                  padding: short
-                      ? const EdgeInsets.all(AppDesign.spaceSm)
-                      : EdgeInsets.fromLTRB(
-                          wide ? 32 : 24,
-                          wide ? 100 : 82,
-                          wide ? 32 : 24,
-                          wide ? 40 : 20,
-                        ),
-                  child: Transform.translate(
-                    offset: Offset(0, short ? 0 : wide ? -40 : -10),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!short) ...[
-                          _Brand(wide: wide),
-                          SizedBox(height: wide ? 56 : 36),
-                        ],
-                        ...children,
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final content = Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!short) ...[
+                        _Brand(wide: wide),
+                        SizedBox(height: wide ? 56 : 36),
                       ],
+                      ...children,
+                    ],
+                  );
+                  if (short) {
+                    return Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(AppDesign.spaceSm),
+                        child: content,
+                      ),
+                    );
+                  }
+                  // The place of the brand depends on the window alone, not
+                  // on how much is under it.
+                  final room = box.maxHeight - (wide ? _wideContent : _content);
+                  return Align(
+                    alignment: Alignment.topCenter,
+                    child: SingleChildScrollView(
+                      padding: EdgeInsets.fromLTRB(
+                        wide ? 32 : 24,
+                        math.max(wide ? 60 : 72, room / 2),
+                        wide ? 32 : 24,
+                        wide ? 40 : 20,
+                      ),
+                      child: content,
                     ),
-                  ),
-                ),
+                  );
+                },
               ),
             ),
             SizedBox(
@@ -1085,7 +1109,10 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
           MixerTypeField(
             value: _mixerType,
             includeServer: widget.onConnectServer != null,
-            onChanged: (type) => setState(() => _mixerType = type),
+            onChanged: (type) => setState(() {
+              _mixerType = type;
+              _error = null;
+            }),
           ),
           const SizedBox(height: AppDesign.spaceMd),
           const ConsoleText(
@@ -1101,9 +1128,24 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
             autocorrect: false,
             style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
             decoration: decoration,
+            onChanged: (_) {
+              if (_error != null) setState(() => _error = null);
+            },
             onSubmitted: (_) => _submit(),
           ),
-          const SizedBox(height: AppDesign.spaceMd),
+          const SizedBox(height: AppDesign.spaceXs),
+          // Its line is kept, so nothing moves when it comes or goes.
+          Semantics(
+            liveRegion: true,
+            child: ConsoleText(
+              _error ?? '',
+              role: ConsoleTextRole.body,
+              tone: ConsoleTextTone.danger,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(height: AppDesign.spaceXs),
           if (_mixerType != MixerType.server) ...[
             const ConsoleText(
               'Name (optional)',
@@ -1116,13 +1158,6 @@ class _ManualAddDialogState extends State<_ManualAddDialog> {
               style: consoleTextStyle(context, ConsoleTextRole.controlLabel),
               decoration: decoration,
               onSubmitted: (_) => _submit(),
-            ),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 10),
-            Text(
-              _error!,
-              style: AppDesign.type(AppDesign.rowLabel, color: palette.mute),
             ),
           ],
           const SizedBox(height: 18),
