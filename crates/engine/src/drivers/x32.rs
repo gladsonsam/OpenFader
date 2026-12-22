@@ -39,6 +39,12 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
     /// Every value is a read of its own here, so a slow network needs more
     /// of them under way. Not confirmed on a real mixer.
     fn load_inflight(&self) -> usize { 16 }
+    fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
+        openfader_proto_x32::X32Driver::param_section(self, strip, param)
+    }
+    async fn read_section(&self, section: &str) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> {
+        openfader_proto_x32::X32Driver::read_section(self, section).await
+    }
     fn essentials_extra_ids(&self, kind: StripKind) -> &'static [&'static str] {
         if matches!(kind, StripKind::In) { &["solo"] } else { &[] }
     }

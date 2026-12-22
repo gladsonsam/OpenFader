@@ -6,7 +6,7 @@
 //! `/config/mute/1..6` (`1` = group muted).
 use crate::{mapping::fam_of, X32Driver};
 use anyhow::ensure;
-use openfader_core::StripId;
+use openfader_core::{ParamValue, StripId};
 
 fn dca_group(param: &str) -> anyhow::Result<u8> {
     param
@@ -36,6 +36,32 @@ fn mask_edit(mask: i32, group: u8, member: bool, bits: u32) -> i32 {
 }
 
 impl X32Driver {
+    /// All groups of a strip sit in one mask leaf, so one read answers them.
+    pub fn param_section(&self, strip: StripId, param: &str) -> Option<String> {
+        let grouped = param.starts_with("_mg")
+            || param.starts_with("dca") && param.ends_with("_assign");
+        grouped
+            .then(|| crate::mapping::mapping(strip, param).ok())
+            .flatten()
+            .map(|m| m.path)
+    }
+
+    pub async fn read_section(
+        &self,
+        section: &str,
+    ) -> anyhow::Result<Vec<(u16, &'static str, ParamValue)>> {
+        let session = self.session()?;
+        let reply = session.query_timeout(section, crate::QUERY_TIMEOUT).await?;
+        self.ensure_current(&session)?;
+        Ok(crate::inbound::parse_inbound(&reply)
+            .into_iter()
+            .filter_map(|(strip, param, value)| {
+                let id = crate::presentation::capabilities().iter().find(|id| **id == param)?;
+                Some((strip.0, *id, value))
+            })
+            .collect())
+    }
+
     async fn group_mask(&self, strip: StripId, leaf: &str) -> anyhow::Result<(String, i32)> {
         let (root, fam) = fam_of(strip)?;
         ensure!(!fam.is_dca, "x32: group assignment unavailable on DCA");
