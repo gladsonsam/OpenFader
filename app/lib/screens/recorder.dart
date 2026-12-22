@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 
+import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'dart:convert';
@@ -988,7 +989,7 @@ class _RecorderPageState extends State<RecorderPage> {
         FileSystemException(:final path?, :final osError?) =>
           '${osError.message} ($path).',
         FileSystemException(:final message) => message,
-        _ => '$e',
+        _ => plainError(e),
       };
       _fail('${importing ? 'Import' : 'Export'} failed. $reason');
     } finally {
@@ -1330,7 +1331,7 @@ class _RecorderPageState extends State<RecorderPage> {
         _fail('Playback could not start: ${store.error}');
       }
     } catch (error) {
-      _fail('Playback could not start: $error');
+      _fail('Playback could not start. ${plainError(error)}');
     } finally {
       if (mounted) setState(() => _startingPlay = false);
     }
@@ -1571,7 +1572,7 @@ class _RecorderPageState extends State<RecorderPage> {
         ),
       );
     } catch (e) {
-      _fail('Could not read take details: $e');
+      _fail('Could not read take details. ${plainError(e)}');
     }
   }
 

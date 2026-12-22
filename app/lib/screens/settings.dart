@@ -7,6 +7,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import '../core/plain_error.dart';
 import '../widgets/inline_feedback.dart';
 
 import 'package:material_ui/material_ui.dart';
@@ -200,7 +201,7 @@ class _U4SettingsPageState extends State<U4SettingsPage> {
         await onConfirm();
         if (mounted) setState(() {});
       } catch (error) {
-        _showFeedback('Could not complete the action: $error');
+        _showFeedback('Could not complete the action. ${plainError(error)}');
       }
     }
   }

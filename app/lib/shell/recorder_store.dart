@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'dart:async';
 import 'dart:io';
+import '../core/plain_error.dart';
 import '../boot/desktop_host.dart';
 import 'dart:math';
 import 'package:flutter/services.dart';
@@ -586,7 +587,7 @@ class ShellRecorderStore extends RecorderStore {
         // reachable host. The refresh below still detects a lost transport.
         if (e is IOException) _connected = false;
         debugPrint('Recorder command $action failed: $e');
-        final detail = e is StateError ? e.message.toString() : '$e';
+        final detail = plainError(e);
         _error = detail == 'unknown action'
             ? 'The recorder service needs an update. Quit OpenFader on the recorder computer, then reopen the updated app.'
             : detail == 'capture active'
@@ -681,7 +682,7 @@ class ShellRecorderStore extends RecorderStore {
           _state['device_scan_pending'] == false &&
           _state['device_scan_error'] == null;
     } catch (e) {
-      if (current()) _error = 'Could not refresh audio devices: $e';
+      if (current()) _error = 'Could not refresh audio devices. ${plainError(e)}';
       return false;
     } finally {
       _pending = false;
@@ -699,7 +700,7 @@ class ShellRecorderStore extends RecorderStore {
       await host!.quitHost();
       return true;
     } catch (e) {
-      _error = 'Could not quit host: $e';
+      _error = 'Could not quit host. ${plainError(e)}';
       return false;
     } finally {
       _pending = false;

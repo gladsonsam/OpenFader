@@ -940,7 +940,7 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
                     try {
                       error = await store.setDestinationControl(control, value);
                     } catch (failure) {
-                      error = 'Could not change ${control.label}: $failure';
+                      error = 'Could not change ${control.label}. ${plainError(failure)}';
                     }
                     if (mounted) {
                       setState(() {
@@ -951,13 +951,14 @@ class _SendDestinationChoiceState extends State<_SendDestinationChoice> {
                   },
           ),
         ),
-        if (_error != null || !editable)
+        ConsoleFeedback(message: _error),
+        if (!editable)
           SizedBox(
             width: AppDesign.compactSelectMaxWidth,
             child: Semantics(
               liveRegion: true,
               child: ConsoleText(
-                _error ?? 'Connection or access unavailable',
+                'Connection or access unavailable',
                 role: ConsoleTextRole.caption,
                 tone: ConsoleTextTone.muted,
               ),

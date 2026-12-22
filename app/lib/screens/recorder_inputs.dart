@@ -1005,7 +1005,7 @@ class _InputEditorState extends State<_InputEditor> {
                   ),
               ],
             ),
-            if (_error != null) RecorderNotice(_error!),
+            ConsoleFeedback(message: _error),
             Row(
               children: [
                 const Expanded(child: ConsoleText('Monitor')),

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import '../core/plain_error.dart';
 import '../core/native_library.dart';
 import '../core/native_library_store.dart';
 import '../core/native_archive_files.dart';
@@ -94,7 +95,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
         _nativeArchive ??= await NativeArchiveFiles.latest();
       } catch (error) {
         result['message'] =
-            '${result['message']} Preserved ZIP discovery failed: $error';
+            '${result['message']} Preserved ZIP discovery failed. ${plainError(error)}';
       }
       if (stale()) return NativeActionResult.interrupted;
       final raw = result['file_bytes'] ??
@@ -108,7 +109,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
               '${result['message']} Original ZIP saved on this device; use Export preserved ZIP to share it.';
         } catch (error) {
           result['status'] = 'rejected';
-          result['message'] = 'Native file persistence unconfirmed: $error';
+          result['message'] = 'Native file persistence unconfirmed. ${plainError(error)}';
         }
       }
       final index = result['file_index'];
@@ -176,7 +177,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       if (isDisposed) return;
       _nativeLastConfirmed = false;
       _nativeNotice = 'Import failed';
-      _nativeStatus = 'Native file import failed: $error';
+      _nativeStatus = 'Native file import failed. ${plainError(error)}';
       notifyListeners();
     }
   }
@@ -193,7 +194,7 @@ mixin ShellNativeLibrary on ShellStoreAdapter {
       if (isDisposed) return;
       _nativeLastConfirmed = false;
       _nativeNotice = 'Export failed';
-      _nativeStatus = '$error';
+      _nativeStatus = plainError(error);
     }
     notifyListeners();
   }

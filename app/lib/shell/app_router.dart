@@ -5,6 +5,7 @@
 // Stats frames are not yet parsed into EngineState.
 library;
 
+import '../core/plain_error.dart';
 import '../boot/host_transport.dart';
 import '../core/app_window.dart';
 import '../boot/browser_session.dart';
@@ -33,6 +34,7 @@ import '../settings/prefs.dart';
 import '../settings/recents.dart';
 import '../state/app_store.dart';
 import '../u4law.dart' show fmtDb, panText;
+import 'control_notices.dart';
 import 'shell.dart';
 import 'marketing_fixture.dart';
 import 'workspace_home.dart';
@@ -380,7 +382,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
           context,
           builder: (context) => ConsoleDialog(
             title: 'OpenFader is still running',
-            message: '$error',
+            message: plainError(error),
             actions: [
               ConsoleButton(
                 label: 'OK',
@@ -682,7 +684,8 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     } catch (error) {
       if (mounted) {
         setState(
-          () => _serverConnectionError = 'Could not connect to server: $error',
+          () => _serverConnectionError =
+              'Could not connect to server. ${plainError(error)}',
         );
       }
     } finally {
@@ -957,67 +960,68 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
     // Structural listener only: hot-path writes update per-strip notifiers in place
     // so a fader drag rebuilds one strip instead of the whole shell.
 
-    return ListenableBuilder(
-      // The connection adapter forwards store changes and also releases the
-      // waiting screen once the previous mix has been independently resolved.
-      listenable: _conn,
-      builder: (context, _) {
-        // Choose a role once per opening, not on every return from a
-        // processor or tool. A personal mix never mounts the FOH toolbar.
-        if (_personalMix.active || _choosingRole) {
-          return U4Shell(
-            header: const SizedBox.shrink(),
-            bottomSafeArea: !_personalMix.active,
-            child: _personalMix.active
-                ? PersonalMixPage(
-                    store: _personalMix,
-                    onSettings: _openDisplaySettings,
-                    onLeave: () => setState(_personalMix.leave),
-                    readout: _monitorReadout(),
-                    child: MixerPage(
-                      controller: _mixer,
-                      embedded: true,
-                      personalMix: true,
-                      personalMixValid: () => _personalMix.valid,
-                      onNavigate: (_) {},
+    return ControlNotices(
+      store: store,
+      mixerName: _mixer.connectionDisplayName,
+      onReconnect: _personalMix.active ? null : () => _go(AppTab.connect),
+      child: ListenableBuilder(
+        // The connection adapter forwards store changes and also releases the
+        // waiting screen once the previous mix has been independently resolved.
+        listenable: _conn,
+        builder: (context, _) {
+          // Choose a role once per opening, not on every return from a
+          // processor or tool. A personal mix never mounts the FOH toolbar.
+          if (_personalMix.active || _choosingRole) {
+            return U4Shell(
+              header: const SizedBox.shrink(),
+              bottomSafeArea: !_personalMix.active,
+              child: _personalMix.active
+                  ? PersonalMixPage(
+                      store: _personalMix,
+                      onSettings: _openDisplaySettings,
+                      onLeave: () => setState(_personalMix.leave),
+                      readout: _monitorReadout(),
+                      child: MixerPage(
+                        controller: _mixer,
+                        embedded: true,
+                        personalMix: true,
+                        personalMixValid: () => _personalMix.valid,
+                        onNavigate: (_) {},
+                      ),
+                    )
+                  : MixerEntry(
+                      store: _personalMix,
+                      onSettings: _openDisplaySettings,
+                      onEngineer: () => setState(
+                        () => _frontOfHouseRun = _conn.connectionRun,
+                      ),
+                      onMonitor: (choice) {
+                        if (!_personalMix.enter(choice)) return false;
+                        setState(() {});
+                        return true;
+                      },
+                      onBack: _leaveRoleChoice,
                     ),
-                  )
-                : MixerEntry(
-                    store: _personalMix,
-                    onSettings: _openDisplaySettings,
-                    onEngineer: () =>
-                        setState(() => _frontOfHouseRun = _conn.connectionRun),
-                    onMonitor: (choice) {
-                      if (!_personalMix.enter(choice)) return false;
-                      setState(() {});
-                      return true;
-                    },
-                    onBack: _leaveRoleChoice,
-                  ),
+            );
+          }
+          final narrow =
+              MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
+          return U4Shell(
+            header: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (_tab == AppTab.recorder)
+                  _recallBar()
+                else if (!_sideToolbar)
+                  _workspaceToolbar(),
+              ],
+            ),
+            bottomSafeArea:
+                _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
+            child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
           );
-        }
-        final narrow =
-            MediaQuery.sizeOf(context).width < AppDesign.phoneBreakpoint;
-        return U4Shell(
-          header: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (_tab == AppTab.recorder)
-                _recallBar()
-              else if (!_sideToolbar)
-                _workspaceToolbar(),
-            ],
-          ),
-          bottomSafeArea:
-              _tab != AppTab.mixer && !(narrow && _tab == AppTab.channel),
-          overlayOpen: _tab == AppTab.mixer || _tab == AppTab.channel,
-          overlay: _SendNotice(
-            store.sendNotice,
-            banner: _tab == AppTab.mixer ? store.mixerBanner : null,
-          ),
-          child: ConsolePageReveal(token: _tab, child: _pageFor(_tab, store)),
-        );
-      },
+        },
+      ),
     );
   }
 
@@ -1522,51 +1526,6 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
             ],
           );
         },
-      );
-    },
-  );
-}
-
-class _SendNotice extends StatelessWidget {
-  final ValueListenable<String?> message;
-  final String? banner;
-  const _SendNotice(this.message, {this.banner});
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder<String?>(
-    valueListenable: message,
-    builder: (context, text, _) {
-      if (text == null || text == banner) return const SizedBox.shrink();
-      final palette = ConsolePalette.of(context);
-      return IgnorePointer(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Semantics(
-            liveRegion: true,
-            child: Container(
-              constraints: const BoxConstraints(
-                maxWidth: AppDesign.dialogMaxWidth,
-              ),
-              margin: AppDesign.panelPadding,
-              padding: AppDesign.controlPadding,
-              decoration: BoxDecoration(
-                color: palette.errorContainer,
-                borderRadius: AppDesign.radius,
-              ),
-              child: Text(
-                text,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.center,
-                style: AppDesign.type(
-                  AppDesign.body,
-                  weight: FontWeight.w600,
-                  color: palette.onErrorContainer,
-                ),
-              ),
-            ),
-          ),
-        ),
       );
     },
   );

@@ -2,6 +2,7 @@
 // The owner implements the store over the engine. Freshness comes from the
 // single shell-owned 80 ms loop; this page owns no timer.
 
+import '../core/plain_error.dart';
 import '../core/channel_name.dart';
 import '../core/destination_controls.dart';
 import '../widgets/key_listen.dart';

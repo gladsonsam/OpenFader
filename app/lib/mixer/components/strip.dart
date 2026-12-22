@@ -1,4 +1,3 @@
-import '../../widgets/inline_feedback.dart';
 import '../../widgets/channel_name_editor.dart';
 
 import 'dart:math' as math;
@@ -130,12 +129,6 @@ class _MixerStripState extends State<MixerStrip> {
   ValueChanged<MixerReadoutControl>? get onControlFocus =>
       widget.onControlFocus;
   bool get compact => widget.compact;
-  final _feedback = InlineFeedbackController();
-  @override
-  void dispose() {
-    _feedback.dispose();
-    super.dispose();
-  }
 
   void _openProcessing(ChannelTab tab) {
     final open = widget.onOpenProcessing;
@@ -143,7 +136,7 @@ class _MixerStripState extends State<MixerStrip> {
       widget.onOpen();
     } else {
       final error = open(tab);
-      if (error != null) _feedback.show(error);
+      if (error != null) showConsoleFeedback(context, error);
     }
   }
 
@@ -806,44 +799,11 @@ class _MixerStripState extends State<MixerStrip> {
               )
             : locked;
       }
-      // Feedback scrolls after the strip instead of taking fader travel.
-      return ValueListenableBuilder<String?>(
-        valueListenable: _feedback,
-        child: content,
-        builder: (context, message, content) =>
-            contentHeight > box.maxHeight || message != null
-            ? SingleChildScrollView(
-                child: Column(
-                  children: [
-                    SizedBox(height: contentHeight, child: content),
-                    if (message != null)
-                      Padding(
-                        padding: const EdgeInsets.all(AppDesign.spaceXs),
-                        child: Column(
-                          children: [
-                            Semantics(
-                              liveRegion: true,
-                              child: Text(
-                                message,
-                                style: TextStyle(
-                                  color: ConsolePalette.of(context).text,
-                                  fontSize: AppDesign.caption,
-                                ),
-                              ),
-                            ),
-                            ConsoleButton(
-                              label: 'Dismiss',
-                              variant: ConsoleButtonVariant.quiet,
-                              onPressed: _feedback.clear,
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              )
-            : content!,
-      );
+      return contentHeight > box.maxHeight
+          ? SingleChildScrollView(
+              child: SizedBox(height: contentHeight, child: content),
+            )
+          : content;
     },
   );
 
@@ -871,7 +831,8 @@ class _MixerStripState extends State<MixerStrip> {
           icons: icons,
         );
       } else {
-        _feedback.show(
+        showConsoleFeedback(
+          context,
           'This output has no channel identity controls on this connection.',
         );
       }

@@ -594,7 +594,9 @@ mixin _AppStoreStrips on _AppStoreContext {
         return true;
       }
       _reportControlNotice(
-          pan ? 'Pan changed. Edit again.' : 'Level changed. Edit again.');
+          pan
+              ? 'That pan was changed elsewhere. This is its value now.'
+              : 'That level was changed elsewhere. This is its value now.');
       return false;
     };
   }

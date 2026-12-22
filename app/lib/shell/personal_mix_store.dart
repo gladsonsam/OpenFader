@@ -64,7 +64,4 @@ class ShellPersonalMixStore implements PersonalMixStore {
 
   @override
   bool get valid => _choice != null && _current(_choice!);
-
-  @override
-  String get error => _app.visibleError;
 }

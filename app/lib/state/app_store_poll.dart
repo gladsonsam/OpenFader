@@ -25,7 +25,7 @@ mixin _AppStorePoll on _AppStoreContext {
     try {
       await _pollOnce();
     } catch (error) {
-      _stopPresetRecalls('Could not read mixer confirmations: $error');
+      _stopPresetRecalls('Could not read mixer confirmations. ${plainError(error)}');
       rethrow;
     } finally {
       _polling = false;
@@ -117,11 +117,11 @@ mixin _AppStorePoll on _AppStoreContext {
     } catch (e) {
       _cancelEqGesture();
       _interruptFxEdits();
-      _stopPresetRecalls('Could not read mixer confirmations: $e');
+      _stopPresetRecalls('Could not read mixer confirmations. ${plainError(e)}');
       _interruptAssignmentEdit(
           'Connection lost. The assignment result is uncertain.');
       _failNameEdits(
-          'Connection lost while waiting for the name confirmation: $e');
+          'Connection lost while waiting for the name confirmation. ${plainError(e)}');
       _noteTransportError(e);
       // Binary telemetry may already have arrived before the control drain
       // failed. Publish it once even on this early-return path.
@@ -333,19 +333,19 @@ mixin _AppStorePoll on _AppStoreContext {
         if (e['type'] == 'error') {
           _engineErrorAt = DateTime.now();
           _stopPresetRecalls(
-              'The mixer reported an error during recall: ${e['message'] ?? 'Unknown error'}. '
+              'The mixer reported an error during recall. ${plainError(e['message'])} '
               'The last setting may have changed; its result is uncertain.');
           final ch = (e['ch'] as num?)?.toInt();
           for (final key in _appearanceEdits.keys.toList()) {
             if (ch == null || ps.splitKey(key)?.ch == ch) {
               _finishAppearanceEdit(key,
-                  'Backend rejected the ${_appearanceEdits[key]!.field} change: ${e['message'] ?? 'Unknown error'}');
+                  'The mixer did not accept the ${_appearanceEdits[key]!.field}. ${plainError(e['message'])}');
             }
           }
           for (final key in _nameEdits.keys.toList()) {
             if (ch == null || ps.splitKey(key)?.ch == ch) {
               _finishNameEdit(key,
-                  'Backend rejected the name change: ${e['message'] ?? 'Unknown error'}');
+                  'The mixer did not accept the name. ${plainError(e['message'])}');
             }
           }
         }
@@ -372,7 +372,7 @@ mixin _AppStorePoll on _AppStoreContext {
           dirty = true;
         }
       } catch (error) {
-        _stopPresetRecalls('Could not read mixer confirmation: $error');
+        _stopPresetRecalls('Could not read mixer confirmation. ${plainError(error)}');
         _noteTransportError('Invalid engine frame: $error');
       }
     }

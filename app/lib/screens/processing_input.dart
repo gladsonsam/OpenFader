@@ -972,8 +972,7 @@ class _InsertRowState extends State<_InsertRow> {
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : Icon(verified ? Icons.power_settings_new : Icons.sync)))),
       ]),
-      if (_error != null)
-        Text(_error!, style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: palette.meterAmber)),
+      ConsoleFeedback(message: _error),
     ]);
   }
 }

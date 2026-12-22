@@ -65,7 +65,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
       _libraryQueries.remove(query);
       if (!query.done.isCompleted) {
         query.done
-            .completeError(StateError('Library status unavailable: $error'));
+            .completeError(StateError('Library status unavailable. ${plainError(error)}'));
       }
     }));
     return query.done.future;
@@ -284,7 +284,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }, onError: (Object error) {
       _checkLibraryRequest(request, _nowMs());
       if (identical(_libraryRequests[id], request)) {
-        _interruptLibrary(request, 'Library transport failed: $error.');
+        _interruptLibrary(request, 'Library transport failed. ${plainError(error)}');
         if (!_libraryDisposed) notifyListeners();
       }
     }));
@@ -389,7 +389,7 @@ mixin _AppStoreLibrary on _AppStoreContext {
     }, onError: (Object error) {
       _checkForgetSavedMixers(request, _nowMs());
       _failForgetSavedMixers(request,
-          'Remembered-address clearing transport failed: $error. Addresses may have been cleared; the result is unconfirmed.');
+          'Remembered-address clearing transport failed. ${plainError(error)} Addresses may have been cleared; the result is unconfirmed.');
     }));
     return request.done.future;
   }
@@ -497,8 +497,8 @@ mixin _AppStoreLibrary on _AppStoreContext {
       await clearAppData();
     } catch (error) {
       throw StateError(libraryCleared
-          ? 'Partial reset: local scenes and shows were cleared, but remaining app data may be only partly removed: $error'
-          : 'Reset stopped before clearing other app data: $error');
+          ? 'Partial reset: local scenes and shows were cleared, but remaining app data may be only partly removed. ${plainError(error)}'
+          : 'Reset stopped before clearing other app data. ${plainError(error)}');
     } finally {
       _libraryResetting = false;
       _libraryGeneration++;

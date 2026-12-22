@@ -135,10 +135,10 @@ mixin _AppStoreSession on _AppStoreContext {
     _interruptDestinationEdits(
         'Connection error; the destination setting may have changed.');
     _interruptForgetSavedMixers(
-        'A transport error interrupted address clearing: $e.');
+        'A transport error interrupted address clearing. ${plainError(e)}');
     _interruptAllLibrary(
-        'A transport error interrupted the library operation: $e.');
-    _stopPresetRecalls('A connection error interrupted recall: $e. '
+        'A transport error interrupted the library operation. ${plainError(e)}');
+    _stopPresetRecalls('A connection error interrupted recall. ${plainError(e)} '
         'The last setting may have changed; its result is uncertain.');
     final s = '$e';
     _errorRevision++;

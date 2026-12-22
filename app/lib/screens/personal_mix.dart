@@ -11,7 +11,6 @@ abstract interface class PersonalMixStore {
   String? get unavailableReason;
   bool get valid;
   String get name;
-  String get error;
 }
 
 class MixerEntry extends StatelessWidget {
@@ -180,13 +179,6 @@ class PersonalMixPage extends StatelessWidget {
           readout: readout,
           actions: [MixerSettingsButton(onPressed: onSettings)],
         ),
-        if (store.error.isNotEmpty)
-          ConsoleText(
-            store.error,
-            tone: ConsoleTextTone.danger,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
         Expanded(child: child),
       ],
     );

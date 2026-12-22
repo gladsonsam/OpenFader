@@ -376,7 +376,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
       await repository.save(driver, target.key, value,
           isCurrent: () => iconEditError(target) == null);
     } catch (failure) {
-      return ChannelIconEditResult(false, 'Could not save the icon: $failure');
+      return ChannelIconEditResult(false, 'Could not save the icon. ${plainError(failure)}');
     }
     _invalidateDerived();
     notifyListeners();
@@ -399,7 +399,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         true,
         failure == null
             ? 'Saved on this device. Mixer write acknowledged; readback is separate.'
-            : 'Saved on this device. Mixer result: $failure',
+            : 'Saved on this device. Mixer result: ${plainError(failure)}',
         native: failure == null
             ? ChannelIconNativeOutcome.accepted
             : ChannelIconNativeOutcome.failed);
@@ -486,7 +486,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         (_) {},
         onError: (Object e) {
           if (identical(_appearanceEdits[key]?.done, done)) {
-            _finishAppearanceEdit(key, 'Could not send channel $field: $e');
+            _finishAppearanceEdit(key, 'Could not send channel $field. ${plainError(e)}');
           }
         },
       ),
@@ -589,7 +589,7 @@ mixin _AppStoreAppearance on _AppStoreContext {
         onError: (Object e) {
           // A late transport failure must not cancel a newer edit of this channel.
           if (identical(_nameEdits[key], done)) {
-            _finishNameEdit(key, 'Could not rename channel: $e');
+            _finishNameEdit(key, 'Could not rename channel. ${plainError(e)}');
           }
         },
       ),

@@ -206,7 +206,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       });
       return null;
     } catch (e) {
-      return e.toString();
+      return plainError(e);
     }
   }
 
@@ -235,7 +235,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       });
       return null;
     } catch (e) {
-      return e.toString();
+      return plainError(e);
     }
   }
 
@@ -251,7 +251,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
       });
       return null;
     } catch (e) {
-      return e.toString();
+      return plainError(e);
     }
   }
 
@@ -292,7 +292,7 @@ mixin _AppStoreFxPresets on _AppStoreContext {
     try {
       FxPresetValues.fromJson(preset.values.toJson());
     } catch (e) {
-      return e.toString();
+      return plainError(e);
     }
     return _runFxTransaction(
       target,

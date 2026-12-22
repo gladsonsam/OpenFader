@@ -124,7 +124,7 @@ extension _ManualSolo on _AppStoreContext {
                 ) ||
             _manualAction(ch) != row ||
             detail() != scope) {
-          _reportControlNotice('Solo changed. Review again.');
+          _reportControlNotice('Solo was changed elsewhere. Nothing was sent.');
           return;
         }
         _applyManualSolo(row);
@@ -152,7 +152,7 @@ extension _ManualSolo on _AppStoreContext {
         }
         final applied = receipt;
         if (error != null || applied == null) {
-          _reportControlNotice(error ?? 'Solo unconfirmed. Check the mixer.');
+          _reportControlNotice(error ?? 'The mixer did not confirm that solo.');
         } else if (row.surface == 'solo_clear') {
           _ownedManualSolos.clear();
           _ownedSolo = null;
