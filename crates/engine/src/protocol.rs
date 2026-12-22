@@ -1049,6 +1049,10 @@ pub struct TopologyFamily {
     /// `#[serde(default)]` so old `caps` fixtures still parse.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub strip_keys: Vec<String>,
+    /// Strips with a connector on this model, counted from `first`. Absent
+    /// when all of them have one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connected: Option<usize>,
 }
 
 /// One `caps.fx` param row (R2): a design FX type's param table entry.

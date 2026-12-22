@@ -69,6 +69,10 @@ class MixerChannel {
 
   /// Per-band preview contributions (0 = high-pass), for colouring.
   final List<EqPreviewBand>? eqBands;
+
+  /// Why a saved channel cannot be used on this mixer. Its strip shows this
+  /// instead of controls.
+  final String? unavailable;
   const MixerChannel({
     required this.key,
     required this.name,
@@ -90,6 +94,7 @@ class MixerChannel {
     required this.params,
     this.eqPreview,
     this.eqBands,
+    this.unavailable,
   });
   String get levelLabel => '${fmtDb(fader)} dB';
 
@@ -314,7 +319,9 @@ class MixerController extends ChangeNotifier {
   List<Strip> _resolveKeys(Iterable<String> keys) {
     final byKey = {
       for (final s in store.engine.strips)
-        if (s.key != 'main' && store.isMixerStripVisible(s)) s.key: s,
+        if (s.key != 'main' &&
+            (store.isMixerStripVisible(s) || !store.engine.hasConnector(s.ch)))
+          s.key: s,
     };
     final picked = <Strip>[];
     for (final key in keys) {
@@ -393,6 +400,11 @@ class MixerController extends ChangeNotifier {
   LayerChannelOption? channelOptionFor(String key) {
     for (final option in layerChannels) {
       if (option.key == key) return option;
+    }
+    for (final strip in store.engine.strips) {
+      if (strip.key == key && !store.engine.hasConnector(strip.ch)) {
+        return layerChannel(store.engine, strip);
+      }
     }
     return null;
   }
@@ -596,6 +608,7 @@ class MixerController extends ChangeNotifier {
             if (store.engine.grComp.containsKey(s.ch))
               'comp_gr': store.engine.grComp[s.ch]!,
           }),
+    unavailable: store.engine.hasConnector(s.ch) ? null : noInputReason,
   );
   ResolvedChannelIcon _icon(int channel) {
     final target = store.captureNameTarget(channel);
@@ -653,7 +666,7 @@ class MixerController extends ChangeNotifier {
     for (final s in store.engine.strips) {
       if (s.key == _selectedKey) return _channel(s);
     }
-    return channels.firstOrNull;
+    return channels.where((c) => c.unavailable == null).firstOrNull;
   }
 
   /// Processing follows the store's open channel, including direct navigation.
@@ -971,6 +984,7 @@ class MixerController extends ChangeNotifier {
   bool onStripLayer(Object layer) => !_disposed && stripLayer == layer;
 
   Object? faderScope(MixerChannel ch) {
+    if (ch.unavailable != null) return null;
     final identity = store.mixerFaderIdentity(ch.master ? null : ch.channel);
     return identity == null ? null : (stripLayer, ch.key, ch.channel, identity);
   }
@@ -1192,7 +1206,9 @@ class MixerController extends ChangeNotifier {
 
   List<MixerChannel> get gainStrips => [
     for (final strip in store.engine.strips)
-      if (store.accessTargetAllowed(strip.key) && store.gainFaderApplies(strip.ch))
+      if (store.accessTargetAllowed(strip.key) &&
+          store.engine.hasConnector(strip.ch) &&
+          store.gainFaderApplies(strip.ch))
         _channel(strip),
   ];
 

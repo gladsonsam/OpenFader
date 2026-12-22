@@ -191,6 +191,7 @@ impl Engine {
             .collect();
         unsupported.sort();
         let topo_fams = self.driver_topology(&driver);
+        let connected = self.drv(&driver).connected_inputs();
         let topology = topo_fams
             .iter()
             .map(|f| crate::protocol::TopologyFamily {
@@ -205,6 +206,8 @@ impl Engine {
                 strip_keys: (f.first..f.first + f.count)
                     .filter_map(|i| openfader_core::strip_key_for_index(&topo_fams, i))
                     .collect(),
+                connected: connected
+                    .filter(|n| f.kind == openfader_core::StripKind::In && *n < f.count),
             })
             .collect();
         Event::Caps {
