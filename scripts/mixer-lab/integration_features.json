@@ -134,6 +134,7 @@
         "prio_always_armed",
         "read_rta_settings",
         "readback_confirms_writes",
+        "recall_param_guarded_checked",
         "reported_sample_rate",
         "retains_offline_edits",
         "scope_restrictions",

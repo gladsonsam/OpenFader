@@ -1098,7 +1098,7 @@ impl Engine {
                     || (drv.guarded_send_writes() && has_send_master)
                     || (drv.guarded_bus_writes() && bus_param)
                 {
-                    drv.set_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
+                    drv.recall_param_guarded_checked(StripId(*r), &id, pv, &expected, &|members| {
                         check()?;
                         self.check_send_output_scope(&driver, &send_witness, writer)?;
                         for member in members.iter().chain(std::iter::once(&StripId(*r))) {

@@ -141,6 +141,40 @@ extension XairRecall on XairProbe {
         });
       }
 
+      // The simulator does not echo a write to the client that sent it, so
+      // the engine hears this one as somebody else's change.
+      await check('A recall keeps a change another client makes', () async {
+        const path = '/ch/03/eq/3/g';
+        final mine = saved[path] as double;
+        final theirs = mine > 0.5 ? 0.2 : 0.8;
+        await _set(false);
+        await proxy.set({'delay': 0.025});
+        final result = await _recallDuring((done) async {
+          while (!done() && !same(await native.read(path), mine)) {
+            await Future<void>.delayed(const Duration(milliseconds: 20));
+          }
+          require(!done(), 'The recall ended before the other change');
+          await native.write(path, theirs);
+        }).whenComplete(proxy.clear);
+        await settles(path, theirs);
+        final wrong = [
+          for (final entry in await _wrong(saved))
+            if (!'$entry'.contains(path)) entry,
+        ];
+        require(
+          result['status'] == 'success' && wrong.isEmpty,
+          '${result['status']}: $wrong, ${result['message']}',
+        );
+        await until(
+          () => switch (values['${strip('ch', 3)}/eq3_gain']) {
+            final num db => (db > 0) == (theirs > 0.5),
+            _ => false,
+          },
+          'Engine view of the other change',
+        );
+        await settles(path, theirs);
+      });
+
       await check('A recall stops when a stereo link changes', () async {
         const link = '/config/buslink/1-2';
         await remember(link);

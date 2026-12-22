@@ -339,6 +339,18 @@ pub trait DynDriver: Send + Sync {
         check(&[strip])?;
         self.set_param_guarded(strip, param, value, expected).await
     }
+    /// The same write as part of a scene recall. A driver may send it again
+    /// once it has proved that the network lost it.
+    async fn recall_param_guarded_checked(
+        &self,
+        strip: StripId,
+        param: &str,
+        value: ParamValue,
+        expected: &BTreeMap<String, ParamValue>,
+        check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        self.set_param_guarded_checked(strip, param, value, expected, check).await
+    }
     async fn set_param(&self, strip: StripId, param: &str, value: ParamValue)
         -> anyhow::Result<()>;
     async fn get_param(&self, strip: StripId, param: &str) -> anyhow::Result<ParamValue>;
