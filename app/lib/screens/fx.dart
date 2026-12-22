@@ -15,7 +15,7 @@ import '../core/destination_controls.dart';
 import '../widgets/number_entry.dart';
 import '../widgets/compact_choice_picker.dart';
 import '../core/control_reset.dart';
-import '../core/fx_presets.dart';
+import '../core/fx_preset_store.dart';
 import '../widgets/fx_presets.dart';
 
 /// Meter label and bank layout thresholds, in logical pixels.
