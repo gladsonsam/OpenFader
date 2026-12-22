@@ -15,6 +15,7 @@ import '../surface_layout.dart' show BarItem;
 import 'bar_keys.dart';
 import 'hold_to_edit.dart';
 import 'monitor_group.dart' show showMonitorGroups;
+import 'nameplate.dart' show PageMark, mixerPageColor;
 
 class MixerToolbar extends StatelessWidget {
   final MixerController controller;
@@ -1055,6 +1056,10 @@ class _PageButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final name = controller.activeLayer.name;
+    final color = mixerPageColor(
+      ConsolePalette.of(context),
+      controller.activeLayer,
+    );
     void open() => showMixerPages(context, controller);
     return Semantics(
       button: true,
@@ -1071,6 +1076,10 @@ class _PageButton extends StatelessWidget {
             height: AppDesign.touchTarget,
             child: Row(
               children: [
+                if (color != null) ...[
+                  PageMark(color),
+                  const SizedBox(width: AppDesign.spaceXs),
+                ],
                 Expanded(
                   child: Text(
                     name,

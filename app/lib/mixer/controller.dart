@@ -106,6 +106,9 @@ class MixerChannel {
   });
   String get levelLabel => '${fmtDb(fader)} dB';
 
+  /// An empty place between strips.
+  bool get spacer => isSpace(key);
+
   bool get showsArtwork => icon.selection.kind != ChannelIconKind.none;
 }
 
@@ -401,6 +404,48 @@ class MixerController extends ChangeNotifier {
     ];
   }
 
+  /// The pages to choose from. A hidden one is there while it is open.
+  List<({String key, MixerLayer page})> get shownPages {
+    final open = selectionKey;
+    return [
+      for (final entry in pages)
+        if (!entry.page.hidden || entry.key == open) entry,
+    ];
+  }
+
+  /// [strips] with the empty places of [page] between them.
+  List<MixerChannel> _spaced(List<MixerChannel> strips, MixerLayer page) {
+    if (page.followsBank || !page.channelKeys.any(isSpace)) return strips;
+    final spaced = [...strips];
+    var at = 0;
+    for (final key in page.channelKeys) {
+      if (isSpace(key)) {
+        spaced.insert(at++, space(key));
+        continue;
+      }
+      final index = spaced.indexWhere((channel) => channel.key == key);
+      if (index >= at) at = index + 1;
+    }
+    return spaced;
+  }
+
+  static final _noMeter = ValueNotifier<double>(0);
+  MixerChannel space(String key) => MixerChannel(
+    key: key,
+    name: 'Space',
+    number: '',
+    channel: null,
+    artwork: 0,
+    fader: 0,
+    pan: 0,
+    muted: false,
+    solo: false,
+    selected: false,
+    master: false,
+    meter: _noMeter,
+    params: const {},
+  );
+
   bool get isCustomLayerActive => _spill == null && !activeLayer.builtIn;
 
   StripKind stripKind(MixerChannel ch) {
@@ -465,11 +510,14 @@ class MixerController extends ChangeNotifier {
   }
 
   /// The strips of any page, for its picture. Linked channels show once.
-  List<MixerChannel> channelsOf(MixerLayer page) => _collapseLinked(
-    _resolveKeys(page.followsBank ? store.bankKeys(page.id) : page.channelKeys)
-        .where((s) => store.accessTargetAllowed(s.key))
-        .toList(),
-  ).map(_channel).toList();
+  List<MixerChannel> channelsOf(MixerLayer page) => _spaced(
+    _collapseLinked(
+      _resolveKeys(
+        page.followsBank ? store.bankKeys(page.id) : page.channelKeys,
+      ).where((s) => store.accessTargetAllowed(s.key)).toList(),
+    ).map(_channel).toList(),
+    page,
+  );
 
   /// The strip with this key for a button, or why there is none. The main strip
   /// belongs to the selected mix.
@@ -548,6 +596,10 @@ class MixerController extends ChangeNotifier {
   ValueListenable<bool> soloNoteOf(int ch) => store.soloNoteOf(ch);
   List<MixerChannel> get channels =>
       _effectiveStrips.map(_channel).toList(growable: false);
+
+  /// What the mixer draws: the channels and the empty places between them.
+  List<MixerChannel> get placed =>
+      _spill == null ? _spaced(channels, activeLayer) : channels;
 
   /// Personal monitors follow the complete routable roster independently
   /// of the engineer's bank, layer or page. No master is part of this list.

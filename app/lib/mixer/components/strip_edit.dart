@@ -304,18 +304,25 @@ class StripEditOverlay extends StatelessWidget {
                           : null,
                     ),
                   ],
-                  tool(
-                    pinned ? 'Unpin' : 'Pin on every page',
-                    pinned ? Icons.push_pin : Icons.push_pin_outlined,
-                    () => _edit.surface(
-                      surface.copyWith(
-                        pins: pinned
-                            ? ([...surface.pins]..remove(key))
-                            : [...surface.pins, key],
+                  if (!channel.spacer)
+                    tool(
+                      pinned ? 'Unpin' : 'Pin on every page',
+                      pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                      () => _edit.surface(
+                        surface.copyWith(
+                          pins: pinned
+                              ? ([...surface.pins]..remove(key))
+                              : [...surface.pins, key],
+                        ),
                       ),
                     ),
-                  ),
-                  if (index != null)
+                  if (index case final index? when !channel.spacer)
+                    tool(
+                      'Add space before',
+                      Icons.space_bar,
+                      () => _edit.addSpace(order, index),
+                    ),
+                  if (index != null && !channel.spacer)
                     tool(
                       'Put on another page',
                       Icons.layers_outlined,
@@ -333,11 +340,12 @@ class StripEditOverlay extends StatelessWidget {
           },
           width: index == null
               ? AppDesign.touchTarget + AppDesign.spaceSm
-              : AppDesign.touchTarget * 5 + AppDesign.spaceLg,
+              : AppDesign.touchTarget * (channel.spacer ? 3 : 6) +
+                    AppDesign.spaceLg,
         );
 
   @override
-  Widget build(BuildContext context) => gestures.zoom < 1
+  Widget build(BuildContext context) => gestures.zoom < 1 || channel.spacer
       ? _small(context)
       : ValueListenableBuilder(
           valueListenable: gestures.chosen,
@@ -346,31 +354,47 @@ class StripEditOverlay extends StatelessWidget {
         );
 
   /// Beside the panel of a narrow window the rows are too small to touch, so
-  /// all of the strip is one target.
+  /// all of the strip is one target. So is an empty place.
   Widget _small(BuildContext context) => Builder(
-    builder: (anchor) => Semantics(
-      button: true,
-      label: 'Edit ${channel.name}',
-      child: Listener(
-        onPointerDown: (event) => gestures.press(
-          context,
-          event,
-          onLift,
-          axis: event.kind == PointerDeviceKind.mouse ? null : Axis.vertical,
-          patient: true,
+    builder: (whole) {
+      // The tools of a tall empty place open beside its middle.
+      var anchor = whole;
+      return Semantics(
+        button: true,
+        label: 'Edit ${channel.name}',
+        child: Listener(
+          onPointerDown: (event) => gestures.press(
+            context,
+            event,
+            onLift,
+            axis: event.kind == PointerDeviceKind.mouse ? null : Axis.vertical,
+            patient: true,
+          ),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              if (_edit.tab == EditTab.strips && !channel.spacer) {
+                _edit.target(kind: _kind);
+              } else if (!channel.master) {
+                unawaited(_channelTools(anchor));
+              }
+            },
+            child: !channel.spacer || gestures.zoom < 1
+                ? null
+                : Center(
+                    child: Builder(
+                      builder: (middle) {
+                        anchor = middle;
+                        return const SizedBox.square(
+                          dimension: AppDesign.touchTarget,
+                        );
+                      },
+                    ),
+                  ),
+          ),
         ),
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            if (_edit.tab == EditTab.strips) {
-              _edit.target(kind: _kind);
-            } else if (!channel.master) {
-              unawaited(_channelTools(anchor));
-            }
-          },
-        ),
-      ),
-    ),
+      );
+    },
   );
 
   Widget _full(BuildContext context, StripElement? chosen) {

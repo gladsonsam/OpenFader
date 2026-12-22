@@ -11,18 +11,41 @@ import '../icons.dart';
 import '../../widgets/channel_symbol.dart';
 import '../../core/channel_icon.dart';
 import '../../core/name_action.dart';
+import '../mixer_layers.dart' show MixerLayer;
 
 /// Per-channel identity colour shared by the strip's top bar and nameplate:
 /// the provider's native colour when it has one, otherwise a stable tape
 /// colour per channel. It is never derived from the selected output.
 Color mixerTapeColor(ConsolePalette palette, MixerChannel channel) =>
-    channel.master && channel.colorChoice == null
+    channel.spacer
+        ? palette.panel
+        : channel.master && channel.colorChoice == null
         ? palette.bus
         : channel.colorChoice != null
             ? channel.colorChoice!.rgb == null
                 ? palette.panel
                 : Color(0xff000000 | channel.colorChoice!.rgb!)
             : palette.tapes[(channel.channel ?? 0) % palette.tapes.length];
+
+/// The colour chosen for a page.
+Color? mixerPageColor(ConsolePalette palette, MixerLayer page) =>
+    page.color == null
+        ? null
+        : palette.tapes[page.color! % palette.tapes.length];
+
+/// A page's colour beside its name.
+class PageMark extends StatelessWidget {
+  final Color color;
+  const PageMark(this.color, {super.key});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: AppDesign.spaceXs,
+        height: AppDesign.space2xl,
+        decoration:
+            BoxDecoration(color: color, borderRadius: AppDesign.radius),
+      );
+}
 
 class MixerNameplate extends StatelessWidget {
   final MixerChannel channel;

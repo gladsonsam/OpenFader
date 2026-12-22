@@ -76,7 +76,7 @@ class _EditorState extends State<_Editor> {
     const height = 3;
     const most = MusicianLayout.columns * (MusicianLayout.maxRows ~/ height);
     if (widget.layer.arrangementFor(widget.catalog.endpoint) == null) {
-      final left = widget.layer.channelKeys.length - keys.take(most).length;
+      final left = widget.layer.channelKeys.where((key) => !isSpace(key)).length - keys.take(most).length;
       if (left > 0) {
         error = '$left ${left == 1 ? 'channel has' : 'channels have'} no level in this mix.';
       }

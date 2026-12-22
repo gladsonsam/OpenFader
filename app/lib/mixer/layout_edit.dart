@@ -526,6 +526,8 @@ class LayoutEdit {
         next.width == 0 &&
         next.strips.isEmpty &&
         next.buttons.isEmpty &&
+        !next.hidden &&
+        next.color == null &&
         !_renamed(next);
     _apply(plain ? setup.withoutPage(next) : setup.withPage(next));
   }
@@ -567,20 +569,27 @@ class LayoutEdit {
     _putKeys(on ? [...keys, ...group] : keys);
   }
 
+  /// A new empty place, to put on the page.
+  MixerChannel get newSpace => _mixer.space(freeSpace(pageKeys));
+
+  /// An empty place before [index] of the channels on screen, or at the end.
+  void addSpace(List<String> visible, [int? index]) =>
+      placeChannel(visible, newSpace.key, index ?? visible.length);
+
   MixerLayer? _pageAt(String key) =>
       _mixer.pages.where((entry) => entry.key == key).firstOrNull?.page;
 
   /// Whether the page [page] has the channel [key].
   bool isOnPage(String page, String key) {
     final at = _pageAt(page);
-    return at != null && _keysOf(at).contains(key);
+    return at != null && !isSpace(key) && _keysOf(at).contains(key);
   }
 
   /// Put a channel on another page as well. The open page keeps it.
   void putOnPage(String page, String key) {
     final at = _pageAt(page);
     if (at == null || isOnPage(page, key)) return;
-    final group = _withPeer(key);
+    final group = isSpace(key) ? [freeSpace(_keysOf(at))] : _withPeer(key);
     _putPage(
       at.copyWith(
         channelKeys: List.unmodifiable({..._keysOf(at), ...group}),
@@ -642,6 +651,17 @@ class LayoutEdit {
     ]);
   }
 
+  /// One page always stays in sight.
+  bool get canHidePage =>
+      page.hidden ||
+      _mixer.pages.where((entry) => !entry.page.hidden).length > 1;
+  void hidePage(bool hidden) {
+    if (!hidden || canHidePage) _putPage(page.copyWith(hidden: hidden));
+  }
+
+  void colorPage(int? color) =>
+      _putPage(page.copyWith(color: color, clearColor: color == null));
+
   void renamePage(String name) => _putPage(page.copyWith(name: name));
 
   String _freeName(String name) {
@@ -683,6 +703,7 @@ class LayoutEdit {
       strips: page.strips,
       buttons: page.buttons,
       arrangements: page.arrangements,
+      color: page.color,
     ),
   );
 

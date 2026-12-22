@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../ui/console.dart';
 import '../controller.dart';
 import '../custom_buttons.dart';
+import '../mixer_layers.dart' show MixerLayer;
 import '../store.dart';
 import '../surface_layout.dart';
 import 'banks.dart';
@@ -12,6 +13,7 @@ import 'bar_keys.dart';
 import 'custom_button.dart';
 import 'hold_to_edit.dart';
 import 'layout_panel.dart' show showMixerPages;
+import 'nameplate.dart' show PageMark, mixerPageColor;
 
 /// Sidebar of the mixer: Mute groups, Pages and Outputs, so a page or an
 /// output is one tap away. Everything is read from the controller (the
@@ -61,7 +63,7 @@ class _MixerRailState extends State<MixerRail> {
         child: LayoutBuilder(builder: (context, box) {
           final layout = controller.surface;
           final groups = layout.groups ? controller.muteGroupCount : 0;
-          final pages = controller.pages;
+          final pages = controller.shownPages;
           final selection = controller.selectionKey;
           // Short labels (A, B, 1, 2) pair up; real page names
           // keep a full-width row so they stay readable.
@@ -159,6 +161,7 @@ class _MixerRailState extends State<MixerRail> {
                   {bool on = false,
                   bool toggle = false,
                   ConsoleKeyTone tone = ConsoleKeyTone.accent,
+                  Color? onColor,
                   String? semanticLabel,
                   String? unavailableReason}) =>
               SizedBox(
@@ -171,6 +174,7 @@ class _MixerRailState extends State<MixerRail> {
                       on: on,
                       toggle: toggle,
                       tone: tone,
+                      onColor: onColor,
                       size: keySize,
                       expand: true,
                       horizontalPadding: AppDesign.spaceXs));
@@ -273,14 +277,18 @@ class _MixerRailState extends State<MixerRail> {
                   for (var i = 0; i < shownPages; i++)
                     HoldToEdit(controller: controller,
                         onEdit: () => controller.edit.beginAtPage(pages[i].key),
-                        child: key(pages[i].page.name,
+                        child: _marked(context, pages[i].page,
+                            on: pages[i].key == selection,
+                            key(pages[i].page.name,
                         () => pick == null
                             ? controller.openPage(pages[i].key)
                             : pick(ButtonAction(ButtonKind.page, pages[i].key,
                                 pages[i].page.name)),
                         on: pages[i].key == selection,
                         toggle: true,
-                        semanticLabel: 'Page ${pages[i].page.name}')),
+                        onColor: mixerPageColor(
+                            ConsolePalette.of(context), pages[i].page),
+                        semanticLabel: 'Page ${pages[i].page.name}'))),
                   if (morePages)
                     Builder(
                         builder: (anchor) {
@@ -374,6 +382,22 @@ class _MixerRailState extends State<MixerRail> {
                           controller: controller, button: placed.button),
                   ])),
           width: AppDesign.touchTarget * 4);
+
+  /// The colour of a page along the edge of its key. The open one is filled
+  /// with it.
+  static Widget _marked(BuildContext context, MixerLayer page, Widget key,
+      {required bool on}) {
+    final color = mixerPageColor(ConsolePalette.of(context), page);
+    if (color == null || on) return key;
+    return Stack(children: [
+      key,
+      Positioned(
+          left: AppDesign.spaceXs / 2,
+          top: 0,
+          bottom: 0,
+          child: IgnorePointer(child: Center(child: PageMark(color)))),
+    ]);
+  }
 
   /// Two columns when every label is short enough to fit a half-width key.
   static int _columns(List<String> labels) =>
