@@ -915,12 +915,12 @@ impl MixerDriver for XAirDriver {
         self.driver_poll_meters()
     }
     fn output_meter_targets(&self) -> Vec<String> {
-        if !self.known_model() {
+        let Some(facts) = self.model_facts() else {
             return Vec::new();
-        }
-        let mut targets: Vec<_> = meter_banks::OUTPUTS.targets().collect();
+        };
+        let mut targets: Vec<_> = meter_banks::OUTPUTS.targets(facts).collect();
         targets.extend(Self::dca_meter_targets());
-        targets.extend(meter_banks::INPUTS.targets());
+        targets.extend(meter_banks::INPUTS.targets(facts));
         targets.extend(self.fx_return_targets().map(|(_, key)| key));
         targets.extend(self.fx_processor_taps().map(|(target, _)| target));
         targets

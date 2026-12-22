@@ -115,7 +115,7 @@ impl XAirDriver {
         *self.receive_since.lock().unwrap() = std::time::Instant::now();
         *self.meter_banks.lock().unwrap() = meter_banks::Banks {
             generation: connection,
-            layout: meter_banks::Layout::from_info(&reply),
+            layout: meter_banks::layout(&reply),
             ..Default::default()
         };
         *self.meter_latest.lock().unwrap() = None;
@@ -744,6 +744,9 @@ impl XAirDriver {
                 session.clone(),
                 connection,
                 self.connection_generation.clone(),
+                strings
+                    .get(3)
+                    .is_some_and(|f| models::combined_rta_write(f)),
             ));
             *self.rta.lock().unwrap() = Some(stream);
             self.start_settings(&super::desk_settings::RTA, session.clone(), connection);
