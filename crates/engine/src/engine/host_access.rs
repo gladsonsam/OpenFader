@@ -154,6 +154,24 @@ impl Engine {
         self.set_client_policy(id, policy)
     }
 
+    /// The role's level limit, on the active mixer's scale.
+    pub(super) fn with_level_limit(&self, policy: Policy) -> Policy {
+        let driver = self.active_drv();
+        policy.with_level_limit(|db| driver.send_level_position(db))
+    }
+
+    /// Switch the active driver and move every client's level limit to it.
+    pub(super) fn activate_driver(&self, name: &str) {
+        *self.active.write().unwrap() = name.to_owned();
+        for (id, client) in self.clients.write().unwrap().iter_mut() {
+            let policy = self.with_level_limit(client.policy.clone());
+            if policy.max_fader != client.policy.max_fader {
+                client.policy = policy;
+                self.queue_client_policy(id, client);
+            }
+        }
+    }
+
     /// The connection barrier is held here. A fresh mixer session must
     /// have its own reviewed set of strip keys.
     pub(super) fn expire_personal_grants(&self) {

@@ -4,7 +4,7 @@
 //! (distinct types today for audit/UI gating; same enforcement), while
 //! [`Role::Musician`] is restricted to an allow-list of strips, may not
 //! touch main LR or recall scenes, may not rename, and is capped at
-//! [`MUSICIAN_MAX_FADER`] (≈ −10 dB).
+//! [`MUSICIAN_MAX_DB`] on the connected mixer's own scale.
 //!
 //! Enforcement lives in [`CheckedDriver`], which wraps any
 //! [`MixerDriver`] and rejects disallowed writes with an error. Reads are
@@ -14,9 +14,8 @@ use std::collections::HashSet;
 
 use crate::{MixerDriver, MixerInfo, MixerSnapshot, ParamValue, StripId};
 
-/// Fader ceiling for [`Role::Musician`]: ≈ −10 dB on a nominal
-/// +10..−60 dB fader scale (see [`db_to_unity_approx`]).
-pub const MUSICIAN_MAX_FADER: f32 = 0.714;
+/// Level ceiling for [`Role::Musician`], on strip faders and sends.
+pub const MUSICIAN_MAX_DB: f32 = -10.0;
 
 /// Canonical v2 sends and the v1 aux/FX ids in the shared parameter catalogue.
 pub fn send_field(field: &str) -> Option<(&str, u16, &str)> {
@@ -52,12 +51,6 @@ pub fn parameter_level(
     crate::validate_fader(position).map(Some)
 }
 
-/// Approximate dB (−60..+10) to unity-gain 0..1 mapping (linear in dB).
-/// Drivers with exact dB tables refine this; the musician cap uses it.
-pub fn db_to_unity_approx(db: f32) -> f32 {
-    ((db + 60.0) / 70.0).clamp(0.0, 1.0)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
     Admin,
@@ -77,7 +70,9 @@ pub struct Policy {
     /// Desk file upload (scenes/shows to the desk). Reads (download) are
     /// never blocked; only the mutating upload is gated.
     pub allow_files: bool,
-    pub max_fader: f32,
+    /// Highest fader position. `None` until a mixer gives the position of
+    /// the role's limit; every level change is refused meanwhile.
+    pub max_fader: Option<f32>,
 }
 
 impl Policy {
@@ -89,7 +84,7 @@ impl Policy {
             allow_rename: true,
             allow_recall: true,
             allow_files: true,
-            max_fader: 1.0,
+            max_fader: Some(1.0),
         }
     }
 
@@ -110,18 +105,33 @@ impl Policy {
             allow_rename: false,
             allow_recall: false,
             allow_files: false,
-            max_fader: MUSICIAN_MAX_FADER,
+            max_fader: None,
         }
     }
 
-    fn check_level(&self, value: f32) -> anyhow::Result<()> {
-        if value > self.max_fader {
-            anyhow::bail!(
-                "role {:?}: fader {value} exceeds cap {}",
-                self.role,
-                self.max_fader
-            );
+    /// Place the role's level limit on one mixer's scale. Strip faders and
+    /// sends share that scale in every driver.
+    pub fn with_level_limit(mut self, position: impl FnOnce(f32) -> anyhow::Result<f32>) -> Self {
+        if self.role == Role::Musician {
+            self.max_fader = position(MUSICIAN_MAX_DB)
+                .and_then(crate::validate_fader)
+                .ok();
         }
+        self
+    }
+
+    fn check_level(&self, value: f32) -> anyhow::Result<()> {
+        let Some(cap) = self.max_fader else {
+            anyhow::bail!(
+                "role {:?}: this mixer has no known level scale, so levels cannot be changed",
+                self.role
+            );
+        };
+        anyhow::ensure!(
+            value <= cap,
+            "role {:?}: fader {value} exceeds cap {cap}",
+            self.role
+        );
         Ok(())
     }
 
@@ -194,7 +204,7 @@ impl Policy {
                 && self.allow_main
                 && self.allow_recall
                 && self.allow_rename
-                && self.max_fader == 1.0,
+                && self.max_fader == Some(1.0),
             "role {:?}: shared mixer and library changes are blocked",
             self.role
         );
@@ -255,6 +265,7 @@ pub struct CheckedDriver<'a, D: MixerDriver> {
 
 impl<'a, D: MixerDriver> CheckedDriver<'a, D> {
     pub fn new(inner: &'a D, policy: Policy) -> Self {
+        let policy = policy.with_level_limit(|db| inner.send_level_position(db));
         Self { inner, policy }
     }
 
@@ -732,9 +743,15 @@ mod tests {
 
     #[test]
     fn musician_cap_matches_minus_10db() {
-        assert!((MUSICIAN_MAX_FADER - db_to_unity_approx(-10.0)).abs() < 0.01);
-        assert_eq!(db_to_unity_approx(-60.0), 0.0);
-        assert_eq!(db_to_unity_approx(10.0), 1.0);
+        let cap = |position: fn(f32) -> anyhow::Result<f32>| {
+            Policy::musician([0]).with_level_limit(position)
+        };
+        let policy = cap(|db| Ok((db + 30.0) / 40.0));
+        policy.allow_fader(StripId(0), 0.5).unwrap();
+        assert!(policy.allow_fader(StripId(0), 0.51).is_err());
+        assert!(cap(|_| anyhow::bail!("no scale"))
+            .allow_fader(StripId(0), 0.0)
+            .is_err());
     }
 
     #[test]
@@ -745,7 +762,7 @@ mod tests {
         admin.allow_master().unwrap();
         admin.allow_master_fader(1.0).unwrap();
         admin.allow_upload().unwrap();
-        assert_eq!(admin.max_fader, 1.0);
+        assert_eq!(admin.max_fader, Some(1.0));
         assert!(admin.allowed_strips.is_none());
 
         let eng = Policy::engineer();
@@ -761,7 +778,7 @@ mod tests {
         assert!(mus.allow_master_mute().is_err());
         assert!(mus.allow_assign(StripId(0)).is_err());
         assert!(mus.allow_upload().is_err());
-        assert_eq!(mus.max_fader, MUSICIAN_MAX_FADER);
+        assert_eq!(mus.max_fader, None);
         let allowed = mus.allowed_strips.unwrap();
         assert!(allowed.contains(&0) && allowed.contains(&1) && !allowed.contains(&5));
     }
