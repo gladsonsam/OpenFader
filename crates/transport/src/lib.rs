@@ -6,6 +6,7 @@
 //! codec code is duplicated per provider.
 pub mod backoff;
 pub mod discovery;
+pub mod edit;
 pub mod mackie;
 pub mod meters;
 pub mod osc;

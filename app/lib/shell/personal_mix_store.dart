@@ -12,6 +12,7 @@ class ShellPersonalMixStore implements PersonalMixStore {
   int? _previousSession;
 
   bool get active => _choice != null;
+  String get id => _choice?.id ?? '';
 
   @override
   List<MonitorChoice> get choices => [

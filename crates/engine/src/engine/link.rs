@@ -387,6 +387,7 @@ impl Engine {
             let latency = match target {
                 Ok(_) => {
                     self.health_strikes.store(0, Ordering::Release);
+                    self.read_unsent();
                     self.confirmed_session.store(generation, Ordering::Release);
                     round_trip.as_secs_f32() * 1000.0
                 }

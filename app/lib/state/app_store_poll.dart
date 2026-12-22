@@ -5,6 +5,7 @@ part of 'app_store.dart';
 // Private access stays inside the AppStore library; screens use store contracts.
 abstract interface class _AppStorePollContract {
   Future<void> pollMeters();
+  void Function(Map<String, dynamic> frame)? get onFrame;
 }
 
 mixin _AppStorePoll on _AppStoreContext {
@@ -240,6 +241,7 @@ mixin _AppStorePoll on _AppStoreContext {
           _receiveLan(e);
           continue;
         }
+        onFrame?.call(e);
         final previousSession = engine.session;
         final interrupted = e['type'] == 'link' &&
             e['state'] == 'reconnecting' &&
@@ -249,6 +251,8 @@ mixin _AppStorePoll on _AppStoreContext {
             engine.linkIp.isNotEmpty &&
             engine.linkIp == e['ip'];
         if (e['type'] == 'error') _errorRevision++;
+        final notSent = _observeNotSent(e);
+        if (notSent != null) dirty = true;
         if (_observeScopedSend(e)) continue;
         final controlOnly = _controlOnlyFrame(e);
         final previousMixerName = engine.linkName;
@@ -330,22 +334,23 @@ mixin _AppStorePoll on _AppStoreContext {
           }
         }
         _observeEqGesture(e);
-        if (e['type'] == 'error') {
-          _engineErrorAt = DateTime.now();
+        if (e['type'] == 'error' || notSent != null) {
+          final reason = notSent?.message ?? plainError(e['message']);
+          if (notSent == null) _engineErrorAt = DateTime.now();
           _stopPresetRecalls(
-              'The mixer reported an error during recall. ${plainError(e['message'])} '
+              'The mixer reported an error during recall. $reason '
               'The last setting may have changed; its result is uncertain.');
           final ch = (e['ch'] as num?)?.toInt();
           for (final key in _appearanceEdits.keys.toList()) {
             if (ch == null || ps.splitKey(key)?.ch == ch) {
               _finishAppearanceEdit(key,
-                  'The mixer did not accept the ${_appearanceEdits[key]!.field}. ${plainError(e['message'])}');
+                  'The mixer did not accept the ${_appearanceEdits[key]!.field}. $reason');
             }
           }
           for (final key in _nameEdits.keys.toList()) {
             if (ch == null || ps.splitKey(key)?.ch == ch) {
               _finishNameEdit(key,
-                  'The mixer did not accept the name. ${plainError(e['message'])}');
+                  'The mixer did not accept the name. $reason');
             }
           }
         }

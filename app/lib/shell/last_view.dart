@@ -1,0 +1,216 @@
+/// What a mixer looked like when it was last read. The app shows it while it
+/// connects. Nothing in it reaches a mixer: its store has no engine behind it.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import '../core/timings.dart';
+import '../engine.dart';
+import '../mixer/controller.dart';
+import '../settings/last_views.dart';
+import '../settings/prefs.dart';
+import '../state/app_store.dart';
+import 'personal_mix_store.dart';
+
+const _version = 1;
+
+/// Answers with the saved frames once and drops every command.
+class _LastViewEngine implements LastKnownEngine {
+  _LastViewEngine(this._frames);
+  List<String> _frames;
+
+  @override
+  Future<String> boot() async => '';
+  @override
+  Future<void> cmd(String clientId, String json) async {}
+  @override
+  Future<List<Object>> poll(String clientId, int cap) async {
+    final frames = _frames;
+    _frames = const [];
+    return frames;
+  }
+
+  @override
+  Future<Uint8List> pollBinary(String clientId, int cap) async => Uint8List(0);
+  @override
+  Future<void> resync(String clientId) async {}
+}
+
+/// The channel layout. A view of another layout is not shown.
+String _layout(Iterable<Map<String, dynamic>> topology) => jsonEncode([
+  for (final family in topology)
+    [family['kind'], family['first'], family['count'], family['strip_keys']],
+]);
+
+/// Keeps the frames that describe a mixer, to show them again later.
+class LastViewRecorder {
+  LastViewRecorder(this.app) {
+    app.onFrame = _observe;
+  }
+  final AppStore app;
+
+  static const _once = {
+    'sync_epoch', 'link', 'info', 'caps', 'state', 'main', 'fx',
+    'destination_controls', 'group_mutes',
+  };
+  static const _numbered = {'bus', 'subgroup', 'master', 'mute_group',
+    'mute_group_name'};
+
+  final _frames = <String, Map<String, dynamic>>{};
+
+  /// The view when the connection was lost.
+  String? lost;
+  bool _complete = false;
+
+  void dispose() => app.onFrame = null;
+
+  void _observe(Map<String, dynamic> e) {
+    final type = e['type'];
+    if (type is! String) return;
+    if (type == 'load_progress') {
+      if (e['stage'] == 'done') _complete = true;
+      return;
+    }
+    final link = _frames['link'];
+    if (type == 'link' && e['state'] != 'connected' && link != null ||
+        type == 'sync_epoch' && e['epoch'] != _frames['sync_epoch']?['epoch']) {
+      // The engine drops its values on this frame.
+      lost = capture() ?? lost;
+      _complete = false;
+      if (type == 'sync_epoch') _frames.clear();
+      if (type == 'link') _frames.remove('link');
+    }
+    if (type == 'link' && e['state'] != 'connected') return;
+    if (_once.contains(type)) {
+      _frames[type] = e;
+    } else if (_numbered.contains(type)) {
+      final number = e['bus'] ?? e['group'] ?? e['index'] ?? e['id'] ?? e['key'];
+      _frames['$type $number'] = e;
+    }
+  }
+
+  /// Null until the whole mixer has been read.
+  String? capture() {
+    final engine = app.engine;
+    final link = _frames['link'], caps = _frames['caps'];
+    if (!_complete || link == null || caps == null || engine.driver == 'sim' ||
+        engine.linkIp.isEmpty || engine.params.isEmpty) {
+      return null;
+    }
+    // Presets of the mixer take much room and are not part of the view.
+    final shown = Map.of(caps)..remove('factory_processor_presets');
+    final frames = {..._frames, 'caps': shown};
+    // The state names the driver, which starts a new session.
+    const first = ['sync_epoch', 'state', 'link', 'info', 'caps'];
+    return [
+      jsonEncode({
+        'version': _version,
+        'addr': engine.linkIp,
+        'driver': engine.driver,
+        'model': engine.model,
+        'layout': _layout(engine.topology),
+        'bank': app.bank,
+        'mix': app.selectedMixId,
+      }),
+      for (final type in first)
+        if (frames[type] case final frame?) jsonEncode(frame),
+      for (final MapEntry(key: ch, value: values) in engine.params.entries)
+        jsonEncode({
+          'type': 'params',
+          'ch': ch,
+          // Never taken from memory, not even to look at.
+          'values': Map.of(values)..remove('phantom'),
+        }),
+      for (final MapEntry(key: type, value: frame) in frames.entries)
+        if (!first.contains(type)) jsonEncode(frame),
+    ].join('\n');
+  }
+}
+
+/// A saved view with stores of its own, ready to be drawn.
+class LastView {
+  LastView._(this.store, this._driver, this._model, this._layoutKey)
+    : mixer = MixerController(store),
+      personal = ShellPersonalMixStore(store);
+
+  final AppStore store;
+  final MixerController mixer;
+  final ShellPersonalMixStore personal;
+  final String _driver;
+  final String _model;
+  final String _layoutKey;
+
+  /// The view to open the app with, if the last mixer is connected again.
+  static Future<LastView?> openLast() async {
+    final prefs = PrefsService.instance;
+    final addr = prefs.lastMixerAddr;
+    if (!prefs.reconnectLast || !prefs.reconnectArmed || addr.isEmpty) {
+      return null;
+    }
+    final role = prefs.lastRole(addr);
+    // Without a role the user has to choose one first.
+    if (role.isEmpty) return null;
+    final text = await LastViews.read(addr);
+    if (text == null) return null;
+    final view = await open(text, role: role);
+    Timings.mark('last-view-ready');
+    return view;
+  }
+
+  static Future<LastView?> open(
+    String text, {
+    required String role,
+    bool keepSelection = false,
+  }) async {
+    AppStore? store;
+    try {
+      final lines = const LineSplitter().convert(text);
+      final head = jsonDecode(lines.first) as Map<String, dynamic>;
+      if (head['version'] != _version) return null;
+      store = AppStore(_LastViewEngine(lines.sublist(1)), '');
+      await store.pollMeters();
+      if (store.engine.strips.isEmpty || !store.engine.capsReady) {
+        store.dispose();
+        return null;
+      }
+      if (keepSelection) {
+        store.setBank(head['bank'] as String);
+        store.selectBus(head['mix'] as String);
+      }
+      final view = LastView._(
+        store,
+        head['driver'] as String,
+        head['model'] as String,
+        head['layout'] as String,
+      );
+      if (role == 'front') return view;
+      final choice = view.personal.choices
+          .where((choice) => choice.id == role)
+          .firstOrNull;
+      if (choice != null && view.personal.enter(choice)) return view;
+      view.dispose();
+      return null;
+    } catch (_) {
+      // Written by another version, or damaged. The mixer is read as usual.
+      return null;
+    }
+  }
+
+  /// Whether the mixer that answers may be another one than this. Until one
+  /// answers, the engine describes its offline mixer.
+  bool contradicts(EngineState engine) =>
+      engine.connected &&
+      engine.driver != 'sim' &&
+      (engine.driver != _driver ||
+          engine.capsReady && _layout(engine.topology) != _layoutKey ||
+          engine.model.isNotEmpty &&
+              _model.isNotEmpty &&
+              engine.model != _model);
+
+  void dispose() {
+    mixer.dispose();
+    store.dispose();
+  }
+}
