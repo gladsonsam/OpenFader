@@ -80,14 +80,10 @@ class _GainBankState extends State<_GainBank> {
           children: [
             Row(
               children: [
-                IconButton(
-                  tooltip: 'Back to mix',
-                  onPressed: () {
+                ConsoleIconButton(label: 'Back to mix', onPressed: () {
                     widget.store.cancelGainFaders();
                     Navigator.pop(context);
-                  },
-                  icon: const Icon(Icons.close),
-                ),
+                  }, child: const Icon(Icons.close)),
                 Icon(Icons.mic_none, color: p.phantom, size: 20),
                 const SizedBox(width: 6),
                 Expanded(
@@ -97,20 +93,12 @@ class _GainBankState extends State<_GainBank> {
                   ),
                 ),
                 if (prev != null || next != null) ...[
-                  IconButton(
-                    tooltip: 'Previous inputs',
-                    onPressed: prev,
-                    icon: const Icon(Icons.chevron_left),
-                  ),
+                  ConsoleIconButton(label: 'Previous inputs', onPressed: prev, child: const Icon(Icons.chevron_left)),
                   Text(
                     '${first + 1}–$end / ${strips.length}',
                     style: mixerType(context, 14),
                   ),
-                  IconButton(
-                    tooltip: 'Next inputs',
-                    onPressed: next,
-                    icon: const Icon(Icons.chevron_right),
-                  ),
+                  ConsoleIconButton(label: 'Next inputs', onPressed: next, child: const Icon(Icons.chevron_right)),
                 ],
               ],
             ),
