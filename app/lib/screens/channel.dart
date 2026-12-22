@@ -592,7 +592,7 @@ class _ChannelPageState extends State<ChannelPage> {
               builder: (context, bounds) {
                 final stripWidth = wide
                     ? MixerGeometry.stripWidth(bounds.maxWidth, false) +
-                          MixerGeometry.railWidth(bounds.maxWidth)
+                          MixerGeometry.mixerRailWidth(bounds.maxWidth)
                     : bounds.maxWidth * 104 / 466;
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
