@@ -320,7 +320,24 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     final controller = widget.controller, steps = widget.button.actions;
     final epoch = controller.store.connectionEpoch;
     // A page step can take this button away while it runs.
-    final screen = Navigator.of(context).context;
+    final screen = ModalRoute.of(context)?.subtreeContext ?? context;
+    try {
+      await _doSteps(controller, steps, epoch, screen);
+    } finally {
+      if (mounted) {
+        setState(() => _step = null);
+      } else {
+        _step = null;
+      }
+    }
+  }
+
+  Future<void> _doSteps(
+    MixerController controller,
+    List<ButtonAction> steps,
+    Object epoch,
+    BuildContext screen,
+  ) async {
     for (final (at, step) in steps.indexed) {
       if (mounted) setState(() => _step = at);
       final problem =
@@ -339,7 +356,6 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
       }
       break;
     }
-    if (mounted) setState(() => _step = null);
   }
 
   static Future<String?> _doStep(
