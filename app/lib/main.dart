@@ -1,5 +1,7 @@
 // BootGate drives staged boot behind the launch screen, then swaps in
 // the full-port shell. Desk discovery lives in the Link tab.
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +16,7 @@ import 'desktop/desktop_integration.dart';
 import 'settings/prefs.dart';
 import 'settings/recents.dart';
 import 'shell/app_router.dart';
+import 'shell/connection_store.dart';
 import 'shell/last_view.dart';
 import 'shell/last_view_screen.dart';
 import 'theme.dart';
@@ -23,19 +26,18 @@ Future<void> main(List<String> arguments) async {
   Timings.mark('main');
   WidgetsFlutterBinding.ensureInitialized();
   Timings.watchFrames();
-  try {
-    await PrefsService.ensureInitialized();
-    RecentMixers.ensureLoaded();
-  } catch (error) {
-    debugPrint('Preferences unavailable; using defaults: $error');
-  }
+  final settings = _readSettings();
+  // The engine starts while the first page is drawn.
+  final boot = kIsWeb ? null : BootController(settings: settings);
+  unawaited(boot?.start());
+  await settings;
   final desktop = await DesktopIntegration.initialize(
     startInTray: arguments.contains('--start-in-tray'),
   );
   Timings.mark('settings-read');
   final lastView = kIsWeb ? null : await LastView.openLast();
   Timings.markFrame('first-frame');
-  runApp(OpenfaderApp(desktop: desktop, lastView: lastView));
+  runApp(OpenfaderApp(desktop: desktop, boot: boot, lastView: lastView));
   if (desktop != null) {
     // Restore visibility after native window restoration and the first Flutter
     // frame, so a previously hidden or minimized window cannot strand startup.
@@ -47,10 +49,20 @@ Future<void> main(List<String> arguments) async {
   }
 }
 
+Future<void> _readSettings() async {
+  try {
+    await PrefsService.ensureInitialized();
+    RecentMixers.ensureLoaded();
+  } catch (error) {
+    debugPrint('Preferences unavailable; using defaults: $error');
+  }
+}
+
 class OpenfaderApp extends StatelessWidget {
   final DesktopIntegration? desktop;
+  final BootController? boot;
   final LastView? lastView;
-  const OpenfaderApp({super.key, this.desktop, this.lastView});
+  const OpenfaderApp({super.key, this.desktop, this.boot, this.lastView});
 
   @override
   Widget build(BuildContext context) {
@@ -119,7 +131,7 @@ class OpenfaderApp extends StatelessWidget {
           ),
           home: kIsWeb
               ? BrowserConnectionGate(connected: (host) => BootGate(api: host))
-              : BootGate(desktop: desktop, lastView: lastView),
+              : BootGate(desktop: desktop, boot: boot, lastView: lastView),
         );
       },
     );
@@ -132,9 +144,12 @@ class BootGate extends StatefulWidget {
   final DesktopIntegration? desktop;
   final EngineApi? api;
 
+  /// Started before the first frame. Without it the gate starts its own.
+  final BootController? boot;
+
   /// Shown while the app starts, in place of the launch screen.
   final LastView? lastView;
-  const BootGate({super.key, this.desktop, this.api, this.lastView});
+  const BootGate({super.key, this.desktop, this.api, this.boot, this.lastView});
 
   @override
   State<BootGate> createState() => _BootGateState();
@@ -144,10 +159,30 @@ class _BootGateState extends State<BootGate> {
   late final BootController _boot;
   bool _navigated = false;
 
+  /// The app once it has started. It stays in this place, so that a page from
+  /// memory above it is drawn once.
+  Widget? _shell;
+  late final _note = ValueNotifier<LastViewNote?>(
+    widget.lastView == null
+        ? null
+        : LastViewNote.connecting(
+            RecentMixers.nameOf(PrefsService.instance.lastMixerAddr),
+          ),
+  );
+  final _opened = Stopwatch()..start();
+
+  /// The app did not start. The launch screen says why, also over a saved view.
+  late bool _failed = _boot.error != null;
+
+  /// One widget for as long as it is shown, so that it is built once.
+  late final _view = widget.lastView == null
+      ? null
+      : LastViewScreen(view: widget.lastView!, note: _note);
+
   @override
   void initState() {
     super.initState();
-    _boot = BootController(api: widget.api);
+    _boot = widget.boot ?? BootController(api: widget.api);
     widget.desktop?.attach(this, () async {
       if (_boot.running) {
         throw StateError(
@@ -161,39 +196,60 @@ class _BootGateState extends State<BootGate> {
     _boot.addListener(_onBoot);
     // Post-frame so the launch screen paints before the slow stages start.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _boot.start();
+      if (!mounted) return;
+      if (_boot.done) {
+        _onBoot();
+      } else if (_boot.error == null) {
+        _boot.start();
+      }
     });
   }
 
-  void _onBoot() {
-    if (_boot.done && !_navigated && mounted) {
+  Future<void> _onBoot() async {
+    final failed = _boot.error != null;
+    if (failed != _failed) setState(() => _failed = failed);
+    final api = _boot.api;
+    final store = _boot.store;
+    if (_boot.done && !_navigated && api != null && store != null) {
       _navigated = true;
-      final api = _boot.api;
-      final store = _boot.store;
-      if (api == null || store == null) {
-        _navigated = false;
-        return;
+      // The mixer answers while the app builds its first page.
+      final views = LastViewRecorder(store);
+      final connection = await ShellConnectionStore.openLast(api, store);
+      final view = widget.lastView;
+      if (view != null) {
+        // The page from memory stays as it is, for a mixer that answers soon.
+        await connection?.opened(LastViewNote.calm);
       }
-      Navigator.of(context).pushReplacement(
-        PageRouteBuilder(
-          transitionDuration: Duration.zero,
-          reverseTransitionDuration: Duration.zero,
-          pageBuilder: (_, _, _) => AppShell(
-            desktop: widget.desktop,
-            api: api,
-            store: store,
-            initialTab: AppTab.mixer,
-            isRealEngine: _boot.isRealEngine,
-            lastView: widget.lastView,
-          ),
-        ),
-      );
+      if (!mounted) {
+        connection?.dispose();
+        return views.dispose();
+      }
+      final arrived = connection?.arrived == true;
+      widget.desktop?.detach(this);
+      setState(() {
+        if (arrived) _note.value = null;
+        _shell = AppShell(
+          desktop: widget.desktop,
+          api: api,
+          store: store,
+          initialTab: AppTab.mixer,
+          isRealEngine: _boot.isRealEngine,
+          connection: connection,
+          views: views,
+          lastView: arrived ? null : view,
+          lastViewNote: view == null || arrived ? null : _note,
+        );
+      });
+      if (arrived) unawaited(view?.disposeLater());
+    } else if (_shell == null && _opened.elapsed > LastViewNote.calm) {
+      _note.value = _note.value?.at(_boot.status, _boot.progress);
     }
   }
 
   @override
   void dispose() {
-    widget.desktop?.detach(this);
+    if (_shell == null) widget.desktop?.detach(this);
+    _note.dispose();
     _boot.removeListener(_onBoot);
     _boot.dispose();
     super.dispose();
@@ -203,27 +259,27 @@ class _BootGateState extends State<BootGate> {
   Widget build(BuildContext context) {
     return Stack(
       children: [
-        ListenableBuilder(
-          listenable: _boot,
-          builder: (context, _) {
-            final view = widget.lastView;
-            if (view != null && _boot.error == null) {
-              return LastViewScreen(
-                view: view,
-                step: _boot.status,
-                progress: _boot.progress,
-              );
-            }
-            return LaunchScreen(
-              controller: _boot,
-              onRetry: () {
-                _navigated = false;
-                _boot.start();
-              },
-            );
-          },
-        ),
-        if (widget.desktop != null)
+        if (_shell case final shell?)
+          shell
+        else if (_view != null && !_failed)
+          const SizedBox.expand()
+        else
+          LaunchScreen(
+            controller: _boot,
+            onRetry: () {
+              _navigated = false;
+              _boot.start();
+            },
+          ),
+        if (_view != null && !_failed)
+          ValueListenableBuilder(
+            valueListenable: _note,
+            builder: (context, note, view) =>
+                note == null ? const SizedBox.shrink() : view!,
+            child: _view,
+          ),
+        // It would lie over the toolbar of a page from memory.
+        if (widget.desktop != null && _shell == null && (_view == null || _failed))
           Positioned(
             top: 8,
             right: 8,
