@@ -146,11 +146,11 @@ pub(super) async fn capture(
     for n in 1..=mix::AUX_SENDS {
         rows.push((format!("/bus/{n}/dyn/keysrc"), "i"));
     }
-    for port in output_routing::direct_paths() {
+    for port in output_routing::direct_paths(model) {
         rows.push((port.into(), "ii"));
     }
     if physical {
-        analog::rows(strip, &mut rows)?;
+        analog::rows(model, strip, &mut rows)?;
     }
     sample
         .query(session, rows)
@@ -164,6 +164,7 @@ pub(super) async fn capture(
 
 impl Path {
     pub(super) fn from_sample(
+        model: Option<&models::ModelFacts>,
         strip: StripId,
         sample: &Sample,
         all_monitors: bool,
@@ -208,7 +209,7 @@ impl Path {
             );
             ensure!(key != i32::from(strip.0 + 1), "Input feeds a sidechain");
         }
-        for port in output_routing::direct_paths() {
+        for port in output_routing::direct_paths(model) {
             let source = sample.int(&format!("{port}/src"))?;
             let tap = sample.int(&format!("{port}/pos"))?;
             ensure!((0..=10).contains(&tap), "Unknown output tap");

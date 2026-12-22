@@ -183,7 +183,7 @@ impl XAirDriver {
         let bus_link_cache = self.bus_link_cache.clone();
         let bus_link_observations = self.bus_link_observations.clone();
         let bus_link_pending = self.bus_link_pending.clone();
-        let return_routes = self.supports_return_routing();
+        let return_routes = self.observes_returns();
         let return_reviews = self.return_reviews.clone();
         return_reviews.lock().unwrap().reset(connection);
         let known_model = self.known_model();

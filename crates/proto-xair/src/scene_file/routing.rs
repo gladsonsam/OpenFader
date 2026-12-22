@@ -146,7 +146,7 @@ fn sources(groups: &[(&str, &str, usize)]) -> Vec<Choice> {
 }
 
 static PLANES: LazyLock<Vec<(OutputPlane, Vec<Choice>)>> = LazyLock::new(|| {
-    output_routing::planes()
+    output_routing::family_planes()
         .into_iter()
         .map(|plane| {
             let options = sources(&plane.sources);
@@ -154,7 +154,7 @@ static PLANES: LazyLock<Vec<(OutputPlane, Vec<Choice>)>> = LazyLock::new(|| {
         })
         .collect()
 });
-static STEREO: LazyLock<Vec<Choice>> = LazyLock::new(|| sources(&output_routing::stereo_sources()));
+static STEREO: LazyLock<Vec<Choice>> = LazyLock::new(|| sources(&output_routing::family_stereo_sources()));
 static TAPS: LazyLock<Vec<Choice>> = LazyLock::new(|| {
     let tokens = [
         "AIN", "AIN+M", "IN", "IN+M", "PREEQ", "PREEQ+M", "POSTEQ", "POSTEQ+M", "PRE", "PRE+M",

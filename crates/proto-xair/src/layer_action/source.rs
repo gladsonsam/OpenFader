@@ -74,7 +74,7 @@ impl XAirDriver {
             && strip_root(strip.0).is_ok_and(|(kind, _)| match kind {
                 StripKind::In => self.check_channel(strip.0).is_ok(),
                 StripKind::Ret => {
-                    self.supports_return_routing()
+                    self.observes_returns()
                         && fx_return_slot(strip.0)
                             .is_none_or(|slot| self.fx_send_revision(slot).is_ok())
                 }
