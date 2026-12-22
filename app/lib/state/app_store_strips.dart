@@ -122,7 +122,14 @@ mixin _AppStoreStrips on _AppStoreContext {
     notifyListeners();
   }
 
-  bool canEditControl(int ch, String field) {
+  bool canEditControl(int ch, String field) =>
+      (field != 'fader' ||
+          engine.clientPolicy?.allowMainFaders != false) &&
+      _controlReadable(ch, field);
+
+  /// The control is known and not held elsewhere, even if this client has no
+  /// right to move main faders.
+  bool _controlReadable(int ch, String field) {
     if (field == 'fader' || field == 'mute') {
       return _nativeInputReady(ch, field) ?? _canEditOne(ch, field);
     }
@@ -1185,6 +1192,18 @@ mixin _AppStoreStrips on _AppStoreContext {
       for (final entry in states.entries)
         (key: entry.key, peer: null, generation: null): entry.value,
     };
+  }
+
+  /// Why a strip's own fader cannot be moved, when access is the reason.
+  String? faderLockedReason(int ch) {
+    final policy = engine.clientPolicy;
+    return policy == null ||
+            policy.waiting ||
+            policy.allowMainFaders ||
+            sendsOnFaders ||
+            !policy.allowsStrip(ch)
+        ? null
+        : 'Main faders locked';
   }
 
   String soloUnavailableReason(int ch) {

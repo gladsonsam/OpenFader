@@ -104,6 +104,7 @@ impl RemoteAccess {
                     "musician"
                 };
                 json!({"id":id, "role":role, "stale":stale, "connections":actors.len(),
+                "main_faders":!stale && grant.main_faders(),
                 "strips":if stale {&[]} else {grant.selection()}})
             })
             .collect::<Vec<_>>();
@@ -156,7 +157,14 @@ impl RemoteAccess {
                             .ok_or_else(|| anyhow::anyhow!("Invalid strip key."))
                     })
                     .collect::<anyhow::Result<Vec<_>>>()?;
-                engine.personal_grant(driver, epoch, strips)?
+                // An older app does not send this right, so it is not given.
+                let main_faders = match body.get("main_faders") {
+                    None => false,
+                    Some(value) => value
+                        .as_bool()
+                        .ok_or_else(|| anyhow::anyhow!("Invalid main fader right."))?,
+                };
+                engine.personal_grant(driver, epoch, strips, main_faders)?
             }
             _ => anyhow::bail!("Invalid or unconfirmed client role."),
         };
