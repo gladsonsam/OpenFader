@@ -1303,9 +1303,14 @@ mixin _AppStoreStrips on _AppStoreContext {
   }
 
   double? _sendParamValue(int ch, String field) {
-    final context = _paramOutputContext(ch, field);
-    if (context == null) return null;
-    final canonical = _canonicalSendField(field, context);
+    // An input or return has no output to resolve for its own controls. A send
+    // always has one, so a send without it stays unknown.
+    String? canonical = field;
+    if (field.startsWith('send') || _paramOutputTarget(ch, field) != null) {
+      final context = _paramOutputContext(ch, field);
+      if (context == null) return null;
+      canonical = _canonicalSendField(field, context);
+    }
     if (canonical == null) return null;
     final value = ps.optimisticValue(_maps, ch, canonical);
     return value is num ? value.toDouble() : null;
