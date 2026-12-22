@@ -496,12 +496,10 @@ class _GroupsState extends State<_Groups> {
           children: [
             if (editing != null)
               if (deleting)
-                TextButton(
+                ConsoleButton(
+                  label: 'Delete group',
+                  variant: ConsoleButtonVariant.danger,
                   onPressed: enabled ? () => _save(remove: true) : null,
-                  child: Text(
-                    'Delete group',
-                    style: TextStyle(color: colors.mute),
-                  ),
                 )
               else
                 ConsoleIconButton(label: 'Delete group', onPressed: enabled
@@ -687,20 +685,11 @@ class _GroupsState extends State<_Groups> {
           width: 90,
           child: Tooltip(
             message: 'Fine adjustment',
-            child: TextButton(
+            child: ConsoleButton(
+              label: text,
+              variant: ConsoleButtonVariant.quiet,
+              accent: active ? colors.accent : colors.mutedText,
               onPressed: active ? () => setState(() => fine = true) : null,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  text,
-                  style: mixerType(
-                    context,
-                    14,
-                    color: active ? colors.accent : colors.mutedText,
-                    weight: FontWeight.w600,
-                  ),
-                ),
-              ),
             ),
           ),
         ),
