@@ -559,7 +559,8 @@ class _FxMeter extends StatelessWidget {
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final source = meter;
-    final style = TextStyle(fontSize: 10, color: palette.mutedText);
+    final style = consoleTextStyle(context, ConsoleTextRole.micro)
+        .copyWith(color: palette.mutedText);
     Widget unavailable() => Tooltip(
         message: '$label meter unavailable', child: Text('—', style: style));
     if (source == null) return unavailable();
@@ -635,8 +636,7 @@ class _FxSignalPath extends StatelessWidget {
               child: Text(tap.key,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppDesign.type(11,
-                      weight: FontWeight.w600, color: palette.mutedText))),
+                  style: consoleTextStyle(context, ConsoleTextRole.minor).copyWith(color: palette.mutedText, fontWeight: FontWeight.w600))),
           const SizedBox(width: 6),
           Expanded(
               flex: 3,
