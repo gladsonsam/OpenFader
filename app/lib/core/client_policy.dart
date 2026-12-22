@@ -24,6 +24,8 @@ class ClientPolicy {
   final String role;
   final Set<int>? allowedStrips;
   final bool allowMain, allowRename, allowRecall, allowFiles;
+
+  /// Highest strip fader position, in the main mix. Sends are not limited.
   final double maxFader;
 
   /// Only an explicit null allow-list means all strips. An incomplete or
@@ -102,7 +104,7 @@ class ClientPolicy {
       'Server · ${role[0].toUpperCase()}${role.substring(1)}',
       if (allowedStrips case final strips?)
         '${strips.length} ${strips.length == 1 ? 'strip' : 'strips'}',
-      if (maxFader < 1) 'Fader cap ${(maxFader * 100).toStringAsFixed(1)}%',
+      if (maxFader < 1) 'Main mix limit ${(maxFader * 100).toStringAsFixed(1)}%',
     ].join(' · ');
   }
 }

@@ -1,7 +1,7 @@
 //! Input command arms.
 
 use super::*;
-use openfader_core::access::{parameter_level, send_field};
+use openfader_core::access::{fader_level, send_field};
 
 /// Send leaves that resolve through a provider send destination.
 const SEND_LEAVES: [&str; 6] = ["level", "mute", "on", "tap", "pan", "grpon"];
@@ -615,8 +615,7 @@ impl Engine {
                     }
                 }
                 let send_topology = send.then(|| self.driver_topology(&driver));
-                let level =
-                    parameter_level(&field, &pv, |db| self.drv(&driver).send_level_position(db))?;
+                let level = fader_level(&field, &pv)?;
                 let authorize = |policy: &Policy, member: StripId| {
                     if !send || member.0 == ch {
                         policy.allow_direct_edit(member, || self.driver_topology(&driver))?;

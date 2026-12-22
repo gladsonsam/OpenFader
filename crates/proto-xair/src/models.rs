@@ -136,6 +136,15 @@ pub(crate) fn soundcheck_routing(model: &str) -> bool {
     facts(model).is_some_and(|m| m.soundcheck_routing)
 }
 
+/// Why soundcheck routing is refused, for a model where it is off.
+pub(crate) fn soundcheck_refusal(model: &str) -> &'static str {
+    if facts(model).is_some_and(ModelFacts::usb_audio) {
+        "Soundcheck routing is not tested on this model"
+    } else {
+        "This model has no configured multichannel USB audio interface"
+    }
+}
+
 /// Firmware is shared by all models, so its behaviour is keyed by version.
 /// 1.20 was measured on a desk: it truncates a fader write. The evidence for
 /// 1.26 is a simulator that was measured on a 1.26 desk: it rounds to the

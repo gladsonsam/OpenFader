@@ -161,7 +161,7 @@ class _DraftViewState extends State<_DraftView> {
         final progress = state.progress;
         final receipt = page == _DraftPage.compare && progress != null;
         final reviewing = comparing && review != null && !receipt;
-        final rows = draft?.rows ?? state.blockedRows;
+        final rows = state.listed;
         final selected = state.selected;
         final label = checking
             ? 'Review mixer'
@@ -275,7 +275,7 @@ class _DraftViewState extends State<_DraftView> {
                       ),
                       (null, _) when rows.isNotEmpty => ListView.builder(
                         itemCount: rows.length,
-                        itemBuilder: (_, i) => _blocked(rows[i], i),
+                        itemBuilder: (_, i) => _blocked(rows[i].$2, rows[i].$1),
                       ),
                       (null, _) => Center(
                         child: SingleChildScrollView(
@@ -394,7 +394,7 @@ class _DraftViewState extends State<_DraftView> {
 
   Widget _editor(MixDraftState state, MixDraft draft) {
     final p = ConsolePalette.of(context);
-    final rows = draft.rows;
+    final rows = state.listed;
     return ListView.separated(
       key: ValueKey(draft.captureId),
       padding: EdgeInsets.zero,
@@ -402,11 +402,11 @@ class _DraftViewState extends State<_DraftView> {
       separatorBuilder: (_, _) =>
           Divider(height: 1, thickness: 1, color: p.line),
       itemBuilder: (_, i) {
-        final row = rows[i];
-        if (row.blocked != null) return _blocked(row, i);
+        final (index, row) = rows[i];
+        if (row.blocked != null) return _blocked(row, index);
         final tick = row.tick!, muted = row.muted!;
         final open = active == row.key;
-        final label = _label(row, i);
+        final label = _label(row, index);
         final value = draft.labelAt(tick);
         void expand() {
           if (state.busy || current.draft?.captureId != draft.captureId) return;
