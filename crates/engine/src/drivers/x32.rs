@@ -555,6 +555,9 @@ impl_dyn_driver!(openfader_proto_x32::X32Driver {
         target.is_empty() || x32_routing::feeds_channels(target)
     }
     fn scene_reads_first(&self) -> bool { true }
+    fn scene_shared_preamp(&self, params: &std::collections::HashMap<String, serde_json::Value>) -> Option<i64> {
+        crate::engine::providers::x32_scene_fit::saved_headamp(params)
+    }
     fn scene_strips_at_once(&self) -> usize { 8 }
     async fn scene_link_state(&self) -> anyhow::Result<Option<openfader_core::link_settings::SceneLinkState>> {
         self.read_scene_link_state().await.map(Some)

@@ -52,6 +52,9 @@ struct ReadRetry {
     window: tokio::sync::Semaphore,
     /// Smoothed round trip in microseconds, 0 before the first reply.
     round_trip: AtomicU64,
+    /// The round trip without the time a request waits in a busy mixer, 0
+    /// before the first reply.
+    network_trip: AtomicU64,
     /// Microseconds since `started` when the last packet arrived.
     heard: AtomicU64,
     /// Addresses read more than once, and when their late replies are due.
@@ -104,6 +107,7 @@ impl Default for ReadRetry {
             enabled: AtomicBool::default(),
             window: tokio::sync::Semaphore::new(QUERY_WINDOW),
             round_trip: AtomicU64::default(),
+            network_trip: AtomicU64::default(),
             heard: AtomicU64::default(),
             draining: Default::default(),
             late: Default::default(),
@@ -117,12 +121,31 @@ impl ReadRetry {
     /// raise the estimate slowly.
     fn observe(&self, sample: Duration, repeated: bool) {
         let mut sample = sample.as_micros() as u64;
+        if !repeated {
+            self.observe_network(sample);
+        }
         let old = self.round_trip.load(Ordering::Relaxed);
         if repeated && old != 0 {
             sample = sample.min(old * 2);
         }
         let next = if old == 0 { sample } else { (old * 7 + sample) / 8 };
         self.round_trip.store(next.max(1), Ordering::Relaxed);
+    }
+
+    /// Any reply can show a shorter way. Only one that came while hardly
+    /// anything else was asked can show a longer one, or a mixer with a long
+    /// queue would get even more reads.
+    fn observe_network(&self, sample: u64) {
+        let old = self.network_trip.load(Ordering::Relaxed);
+        let quiet = QUERY_WINDOW - self.window.available_permits() <= QUERY_WINDOW / 8;
+        let next = if old == 0 || sample < old {
+            sample
+        } else if quiet {
+            (old * 7 + sample) / 8
+        } else {
+            return;
+        };
+        self.network_trip.store(next.max(1), Ordering::Relaxed);
     }
 
     fn maybe_late(&self, addr: &str) -> bool {
@@ -161,7 +184,7 @@ impl ReadRetry {
     /// The part of the window that one read takes.
     fn share(&self) -> u32 {
         let most = (QUERY_WINDOW / QUERY_WINDOW_NEAR) as u64;
-        let trip = self.round_trip.load(Ordering::Relaxed).max(1);
+        let trip = self.network_trip.load(Ordering::Relaxed).max(1);
         (QUERY_WINDOW_FAR / trip).clamp(1, most) as u32
     }
 
