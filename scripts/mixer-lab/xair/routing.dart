@@ -362,6 +362,21 @@ extension XairRouting on XairProbe {
           'USB return sources offered without a USB interface',
         );
         require(trim.isEmpty, 'USB return trim offered: $trim');
+        for (final key in ['aux', for (var n = 1; n <= 4; n++) 'fxret/0$n']) {
+          await until(
+            () => (latest['routing']!['destinations'] as List)
+                .cast<Map>()
+                .any(
+                  (r) =>
+                      r['key'] == key &&
+                      r['target'] == 'return_usb' &&
+                      r['destination'] == null &&
+                      r['guard']?['read_only'] == true &&
+                      r['guard']['return_bank'] == 0,
+                ),
+            'Read-only source of $key',
+          );
+        }
         final before = await native.read('/rtn/1/preamp/rtnsw');
         await command(
           _patch(

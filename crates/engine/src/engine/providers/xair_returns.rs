@@ -160,18 +160,22 @@ pub(crate) async fn read_bulk(
     driver: &XAirDriver,
     rows: &mut HashMap<(u16, String), (String, Value)>,
 ) {
-    if !driver.usb_audio() {
-        return;
-    }
+    // Without USB audio the selectors cannot be edited. One row still tells
+    // which source a return plays, for controls that depend on it.
+    let editable = driver.usb_audio();
+    let selectors = if editable { &SELECTORS[..] } else { &[USB] };
     let reads = strips().map(|strip| async move { (strip, driver.return_review(strip).await) });
     for (strip, result) in futures::future::join_all(reads).await {
         // No cached substitution. A missing route omits both display rows
         // and makes the engine's complete scene capture fail.
         let Ok(review) = result else { continue };
-        for selector in SELECTORS {
+        for selector in selectors {
             let mut guard = guard(strip, review);
             if !selector.mode {
                 guard["active"] = json!(review.route.bank != 0);
+            }
+            if !editable {
+                guard["read_only"] = json!(true);
             }
             rows.insert(
                 (strip.0, selector.target.into()),
