@@ -22,7 +22,7 @@ dependencies:
   path_provider: ^2.1.7
   path: ^1.9.1
   share_plus: ^13.3.1
-  file_picker: ^13.4.1
+  file_picker: ^13.6.3
   wakelock_plus: ^1.8.2
   url_launcher: ^6.3.3
   window_manager: 0.7.2
