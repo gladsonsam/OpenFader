@@ -155,21 +155,31 @@ extension _SoloControls on _AppStoreContext {
             _accessDestinationAllowed(r),
       );
 
-  List<MixerBusRow> get _soloBusRows => [
-        for (final row in _targetSoloRows.where((r) =>
-            !engine.strips.any((s) => _targetSolo(s.ch) == r ||
-                (_inputSoloStrip(s.ch) && s.key == r.target)) &&
-            !r.target.startsWith('bus/') &&
-            !r.target.startsWith('subgroup/')))
-          MixerBusRow(
-              id: 'solo:${row.target}:${row.id}',
-              name: row.targetLabel,
-              sub: 'Solo',
-              muted: false,
-              active: _busId == 'solo:${row.target}:${row.id}',
-              meter: _busMeters.putIfAbsent(
-                  'solo:${row.target}:${row.id}', () => ValueNotifier(double.nan))),
-      ];
+  List<MixerBusRow> get _soloBusRows {
+    final rows = _targetSoloRows;
+    if (rows.isEmpty) return const [];
+    // Looked up once per strip, not once per strip for every row.
+    final onStrips = {for (final s in engine.strips) ?_targetSolo(s.ch)};
+    final inputs = {
+      for (final s in engine.strips)
+        if (_inputSoloStrip(s.ch)) s.key,
+    };
+    return [
+      for (final row in rows.where((r) =>
+          !onStrips.contains(r) &&
+          !inputs.contains(r.target) &&
+          !r.target.startsWith('bus/') &&
+          !r.target.startsWith('subgroup/')))
+        MixerBusRow(
+            id: 'solo:${row.target}:${row.id}',
+            name: row.targetLabel,
+            sub: 'Solo',
+            muted: false,
+            active: _busId == 'solo:${row.target}:${row.id}',
+            meter: _busMeters.putIfAbsent(
+                'solo:${row.target}:${row.id}', () => ValueNotifier(double.nan))),
+    ];
+  }
 
   void _writeTargetSolo(int ch) {
     final row = _targetSolo(ch);
