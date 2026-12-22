@@ -784,8 +784,7 @@ class _ParameterChoices extends StatelessWidget {
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
                           Flexible(
                               child: Text(_choiceText(store, leaf, fallback),
-                                  style: AppDesign.type(14,
-                                      color: palette.text))),
+                                  style: consoleTextStyle(context, ConsoleTextRole.body))),
                           if (edit?.paired == true) const _LinkedEditIcon(),
                           Icon(Icons.arrow_drop_down,
                               size: 18, color: palette.mutedText),
