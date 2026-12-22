@@ -297,16 +297,12 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
         children: [
           const LinearProgressIndicator(),
           if (_applying)
-            TextButton.icon(
-              onPressed: _stopping
+            ConsoleButton(label: _stopping ? 'Stopping…' : 'Stop', variant: ConsoleButtonVariant.quiet, onPressed: _stopping
                   ? null
                   : () {
                       setState(() => _stopping = true);
                       _store.cancelChannelProcessing();
-                    },
-              icon: const Icon(Icons.stop),
-              label: Text(_stopping ? 'Stopping…' : 'Stop'),
-            ),
+                    }, icon: Icons.stop),
         ],
       );
     }
@@ -331,11 +327,7 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
           const Text('Channel changed. Reopen presets.'),
         if (valid) ...[
           if (_page == _Page.library) ...[
-            OutlinedButton.icon(
-              onPressed: () => _open(_Page.save),
-              icon: const Icon(Icons.add),
-              label: const Text('Save current'),
-            ),
+            ConsoleButton(label: 'Save current', variant: ConsoleButtonVariant.secondary, onPressed: () => _open(_Page.save), icon: Icons.add),
             for (final item in _items) _libraryEntry(item),
           ] else if (_page == _Page.rename || _page == _Page.save) ...[
             TextField(
@@ -349,12 +341,9 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
               onSubmitted: _chosen.isEmpty ? null : (_) => _save(),
             ),
             if (_page == _Page.save) _sectionPicker(),
-            FilledButton(
-              onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
+            ConsoleButton(label: _page == _Page.save ? 'Save' : 'Rename', variant: ConsoleButtonVariant.primary, onPressed: _chosen.isEmpty || _name.text.trim().isEmpty
                   ? null
-                  : _save,
-              child: Text(_page == _Page.save ? 'Save' : 'Rename'),
-            ),
+                  : _save),
           ] else if (_page == _Page.delete) ...[
             Text('Delete “${_item!.name}” from this device?'),
             const SizedBox(height: AppDesign.spaceMd),
@@ -366,23 +355,16 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
           ] else if (_page == _Page.recall) ...[
             Text(_item!.name),
             _sectionPicker(),
-            FilledButton(
-              onPressed: _chosen.isEmpty ? null : _preview,
-              child: const Text('Review'),
-            ),
+            ConsoleButton(label: 'Review', variant: ConsoleButtonVariant.primary, onPressed: _chosen.isEmpty ? null : _preview),
           ] else if (_page == _Page.review) ...[
             if (_store.channelPresetReviewCurrent(_review!)) ...[
               ChannelPasteReview(_review!),
               const SizedBox(height: AppDesign.spaceMd),
-              FilledButton(onPressed: _apply, child: const Text('Apply')),
+              ConsoleButton(label: 'Apply', variant: ConsoleButtonVariant.primary, onPressed: _apply),
             ] else ...[
               const Text('Processing changed'),
               const SizedBox(height: AppDesign.spaceMd),
-              OutlinedButton.icon(
-                onPressed: _preview,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Review again'),
-              ),
+              ConsoleButton(label: 'Review again', variant: ConsoleButtonVariant.secondary, onPressed: _preview, icon: Icons.refresh),
             ],
           ],
         ],
