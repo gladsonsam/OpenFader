@@ -122,7 +122,7 @@ class _FeedbackHintState extends State<_FeedbackHint> {
                     children: [
                       Text(
                         '$range · $db dB',
-                        style: AppDesign.type(18, weight: FontWeight.w600),
+                        style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(fontWeight: FontWeight.w600),
                       ),
                       Text('${frame.source} · ${frame.position}'),
                       const SizedBox(height: AppDesign.spaceSm),
