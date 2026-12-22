@@ -513,7 +513,6 @@
         "routing_targets",
         "scene_route_param_context",
         "selector_change",
-        "selector_pair_valid",
         "set_routing_control_guarded",
         "source_bulk"
       ],
@@ -828,7 +827,6 @@
         "fx_get_type",
         "fx_insert_supported",
         "fx_preset_write",
-        "fx_push",
         "fx_replace",
         "fx_reset_targets",
         "fx_set_bypass",

@@ -23,7 +23,7 @@ impl Engine {
 
     /// Channel-strip count of the named driver (legacy `channel_count`;
     /// poll/attach geometry now uses [`Engine::driver_strips`]).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(super) fn driver_channels(&self, driver: &str) -> usize {
         self.drv(driver).channel_count()
     }
