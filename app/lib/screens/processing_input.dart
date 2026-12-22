@@ -562,6 +562,19 @@ class _InputTab extends StatelessWidget {
       ),
     );
 
+    final polarityKey = KeyedSubtree(
+      key: ValueKey(polarity),
+      child: Tooltip(
+        message: pre.invert ? 'Polarity inverted' : 'Polarity normal',
+        child: _ProcessingButton(
+          label: 'Ø',
+          active: pre.invert,
+          semanticsLabel: 'Invert polarity',
+          onTap: store.supports('polarity') ? invert : null,
+        ),
+      ),
+    );
+
     final compensation = store.gainCompensation;
     final compensationField = compensation?.gainInputField;
     final input = (
@@ -619,15 +632,6 @@ class _InputTab extends StatelessWidget {
               final phantom = store.paramApplies('phantom')
                   ? phantomKey(context)
                   : null;
-              final polarityKey = KeyedSubtree(
-                key: ValueKey(polarity),
-                child: _ProcessingButton(
-                  label: 'Ø',
-                  active: pre.invert,
-                  semanticsLabel: 'Invert polarity',
-                  onTap: store.supports('polarity') ? invert : null,
-                ),
-              );
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -663,16 +667,6 @@ class _InputTab extends StatelessWidget {
             },
           ),
           const SizedBox(height: 8),
-        ] else if (store.paramApplies('polarity')) ...[
-          _InputToggleRow(
-            label: 'Polarity',
-            value: pre.invert ? 'Inverted' : 'Normal',
-            active: pre.invert,
-            enabled: store.supports('polarity'),
-            buttonLabel: 'Ø',
-            onTap: invert,
-          ),
-          const SizedBox(height: 8),
         ],
         if (store.paramApplies('provider:input_balance')) ...[
           _InputPreampControl(
@@ -695,19 +689,15 @@ class _InputTab extends StatelessWidget {
           ),
           const SizedBox(height: 8),
         ],
-        if (store.paramApplies('phantom') &&
-            !store.paramApplies('trim'))
-          Row(
+        // Without a trim row the keys share a row of their own.
+        if (!store.paramApplies('trim') &&
+            (store.paramApplies('polarity') || store.paramApplies('phantom')))
+          Wrap(
+            spacing: AppDesign.spaceSm,
+            runSpacing: AppDesign.spaceSm,
             children: [
-              const Expanded(
-                child: ConsoleText(
-                  'Phantom',
-                  role: ConsoleTextRole.body,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              phantomKey(context),
+              if (store.paramApplies('polarity')) polarityKey,
+              if (store.paramApplies('phantom')) phantomKey(context),
             ],
           ),
         if (preampReasons.isNotEmpty)
@@ -1069,7 +1059,7 @@ class _InputReadout extends StatelessWidget {
 }
 
 class _InputToggleRow extends StatelessWidget {
-  final String label, value, buttonLabel;
+  final String label, value;
   final bool active, enabled;
   final VoidCallback onTap;
   const _InputToggleRow({
@@ -1078,7 +1068,6 @@ class _InputToggleRow extends StatelessWidget {
     required this.active,
     required this.enabled,
     required this.onTap,
-    this.buttonLabel = 'On',
   });
 
   @override
@@ -1106,7 +1095,7 @@ class _InputToggleRow extends StatelessWidget {
         ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 64),
           child: _ProcessingButton(
-            label: buttonLabel,
+            label: 'On',
             active: active,
             semanticsLabel: label,
             onTap: enabled ? onTap : null,

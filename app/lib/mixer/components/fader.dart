@@ -762,7 +762,19 @@ class _FaderGeometry {
       math.max(endClearance, MixerMeter.scaleInset + AppDesign.spaceXs);
   double get bottom => endClearance;
   double get travel => math.max(1, size.height - top - bottom);
-  double get x => size.width * (compact ? 57 / 96.2 : 101 / 178.2);
+  double get x => math.min(
+    size.width * (compact ? 57 / 96.2 : 101 / 178.2),
+    scaleX - slotWidth / 2 - AppDesign.spaceXs / 2,
+  );
+  static const slotWidth = 6.0;
+
+  /// Left edge of the scale numbers. A narrow strip moves them, and the slot
+  /// with them, so that the widest number stays inside the well.
+  double get scaleX => math.min(
+    size.width * (compact ? 66 / 96.2 : 127 / 178.2),
+    size.width - scaleLabelWidth - AppDesign.spaceXs,
+  );
+  static const scaleLabelWidth = AppDesign.minorText * 1.7;
 
   /// Painted cap size. Width alone made the cap oversized on wide-but-short
   /// cells and its clearance ate most of the travel. Cap the paint by the cell
@@ -797,7 +809,12 @@ class _ScalePainter extends CustomPainter {
   void paint(Canvas c, Size s) {
     mixerBox(
       c,
-      Rect.fromLTWH(g.x - 3, g.top - 3, 6, g.travel + 6),
+      Rect.fromLTWH(
+        g.x - _FaderGeometry.slotWidth / 2,
+        g.top - 3,
+        _FaderGeometry.slotWidth,
+        g.travel + 6,
+      ),
       palette.faderSlot,
       radius: 3,
       border: palette.faderSlotBorder,
@@ -816,7 +833,7 @@ class _ScalePainter extends CustomPainter {
       }
       // Silence shares the meter floor and minimum cap position.
       final y = g.top + (1 - _position(mark.$1)) * g.travel;
-      final x = s.width * (g.compact ? 66 / 96.2 : 127 / 178.2);
+      final x = g.scaleX;
       final label = mark.$2;
       // Keep unity and silence legible when travel is short.
       const spacing = fontSize + AppDesign.spaceXs;
