@@ -546,9 +546,10 @@
     },
     "fx": {
       "state": "partial",
-      "reason": "Effect selection and parameter controls are implemented; a whole-slot on/bypass control is not integrated. The new complete-block native FX preset/clipboard and reset hooks are not opted in by this provider; default hooks reject them and no DL32S schemas, factory data or reset templates transfer.",
-      "public_note": "Effect selection and parameters are available. Whole-slot on/bypass is unavailable.",
+      "reason": "Effect selection, parameter controls, a guarded slot reset and presets of a complete slot are implemented with readback. A reset uses the effect defaults of the driver's own catalogue. Presets and resets leave live controls (power, freeze, solo, link) alone. A whole-slot on/bypass is not applicable: the mixer has only insert, type and par addresses for a slot, and effects that can be switched off have their own On parameter. No factory presets are offered because no source with a suitable licence is known. Simulator checks are separate from physical desk and screen acceptance, which stay open.",
+      "public_note": "Effect selection, parameters, reset and presets are available. The mixer has no whole-slot bypass.",
       "references": [
+        "crates/proto-xair/src/fx_insert/load.rs",
         "crates/proto-xair/src/lib.rs",
         "crates/engine/src/drivers/xair.rs",
         "app/lib/screens/fx.dart"

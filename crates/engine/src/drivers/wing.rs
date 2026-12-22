@@ -133,6 +133,7 @@ impl_dyn_driver!(openfader_proto_wing::WingDriver {
     fn fx_type_index_of(&self, name: &str) -> Option<u8> { openfader_proto_wing::fx::MODELS.iter().position(|m| m.id == name || m.label == name).map(|i| i as u8) }
     fn fx_type_caps(&self) -> Vec<crate::protocol::FxTypeCaps> {
         openfader_proto_wing::fx::MODELS.iter().map(|model| crate::protocol::FxTypeCaps {
+                number: None,
                     tap_target: None,
             id: model.id.into(), label: model.label.into(), slots: (1..=if model.premium { 8 } else { 16 }).collect(),
             params: model.params.iter().enumerate().map(|(index, p)| crate::protocol::FxParamCaps {

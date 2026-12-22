@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import '../../../app/lib/core/destination_controls.dart';
 import '../../../app/lib/core/fx_edit.dart';
 import '../../../app/lib/core/fx_position_scale.dart';
+import '../../../app/lib/core/fx_presets.dart';
 import '../../../app/lib/engine_protocol.dart';
 import '../osc.dart';
 import 'client.dart';
@@ -177,6 +178,51 @@ extension XairFx on XairProbe {
     name: row['type'] as String,
     revision: row['guard']['revision'] as int,
   );
+
+  /// What the app keeps when the preset menu opens.
+  FxPresetTarget _presetTarget(Map row) => FxPresetTarget.numbered(
+    row['guard']['driver'] as String,
+    0,
+    0,
+    (
+      target: row['control_target'] as String,
+      epoch: row['guard']['epoch'] as int,
+      slot: row['slot'] as int,
+      algorithm: row['type'] as String,
+      effect:
+          _types.singleWhere((t) => t['id'] == row['type'])['number'] as int,
+      guard: row['guard'] as Object,
+      params: _values(row),
+      fields: (row['guard']['preset_fields'] as List).cast<String>(),
+    ),
+  );
+
+  FxPresetValues _preset(FxPresetTarget target) => FxPresetValues(
+    target.slot!.effect,
+    {for (final id in target.slot!.fields) id: target.slot!.params[id]!},
+  );
+
+  Future<void> _load(
+    FxPresetTarget target,
+    FxPresetValues? values, {
+    bool reject = false,
+  }) {
+    final id = 'preset-$sequence';
+    return _answer(
+      'fx_preset_result',
+      id,
+      values == null
+          ? Cmds.fxReset(id, target)
+          : Cmds.fxPreset(id, target, values),
+      reject: reject,
+    );
+  }
+
+  Future<List<Object?>> _wires(int slot, Map type) async => [
+    await native.read('/fx/$slot/type'),
+    for (var n = 0; n < (type['params'] as List).length; n++)
+      await native.read(_path(slot, n)),
+  ];
 
   FxParameter _parameter(Map row, String id) => (
     algorithm: _algorithm(row),
@@ -497,6 +543,69 @@ extension XairFx on XairProbe {
         reject: true,
       );
       await settles('/fx/1/par/02', loaded);
+    });
+
+    // Freeze is a live control, so neither a preset nor a reset moves it.
+    final frozen = types.singleWhere((t) => t['code'] == 'VRM');
+    for (final type in [hall, frozen]) {
+      final code = type['code'] as String, id = type['id'] as int;
+      await check('Reset loads the defaults of $code', () async {
+        await _select(1, hall);
+        await _select(2, type);
+        final count = (type['params'] as List).length;
+        await _write(2, type, {for (var n = 0; n < count; n++) n: 1});
+        final other = await _wires(1, hall);
+        final target = _presetTarget(await _editable(2, id));
+        final stored = target.slot!.fields;
+        require(
+          (stored.length < count) == (type == frozen),
+          '$code stores $stored of $count parameters',
+        );
+        await _load(target, null);
+        for (var n = 0; n < count; n++) {
+          if (_defaults.contains('$code/${_par(n)}')) continue;
+          final keeps = !stored.contains(_par(n));
+          await settles(
+            _path(2, n),
+            keeps ? _wire(type, n, 1) : type['defaults'][n] as Object,
+          );
+        }
+        require(
+          '${await _wires(1, hall)}' == '$other',
+          'Reset of FX 2 changed FX 1',
+        );
+        await _load(target, null, reject: true);
+      });
+    }
+
+    await check('A stored preset restores its effect and values', () async {
+      await _select(1, hall);
+      final count = (hall['params'] as List).length;
+      await _write(1, hall, {for (var n = 0; n < count; n++) n: n.isEven ? 1 : 0});
+      final wanted = await _wires(1, hall);
+      final values = _preset(_presetTarget(await _editable(1, 0)));
+      await _select(1, delay);
+      await _select(2, hall);
+      final other = await _wires(2, hall);
+      final open = _presetTarget(await _editable(1, 10));
+      final before = await _wires(1, delay);
+      await _load(
+        open,
+        FxPresetValues(values.algorithm, {...values.parameters}..remove('par01')),
+        reject: true,
+      );
+      await _load(
+        open,
+        FxPresetValues(values.algorithm, {...values.parameters, 'par01': 0.5001}),
+        reject: true,
+      );
+      await _load(open, FxPresetValues(99, values.parameters), reject: true);
+      require('${await _wires(1, delay)}' == '$before', 'Refused preset wrote');
+      await _load(open, values);
+      require('${await _wires(1, hall)}' == '$wanted', 'Preset differs');
+      await _sees(1, 'HALL', values.parameters);
+      require('${await _wires(2, hall)}' == '$other', 'Preset changed FX 2');
+      await _load(open, values, reject: true);
     });
 
     await check('Tap tempo sets the time or rate of each effect', () async {

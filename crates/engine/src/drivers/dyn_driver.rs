@@ -1288,6 +1288,15 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<u64> {
         anyhow::bail!("Guarded FX replacement unavailable.")
     }
+    /// Load a stored preset into a numbered slot, or its defaults for None.
+    async fn load_fx_slot(
+        &self,
+        _seen: &openfader_core::fx::edit::Slot,
+        _values: Option<&openfader_core::fx::FxPresetValues>,
+        _check: &(dyn Fn() -> anyhow::Result<()> + Send + Sync),
+    ) -> anyhow::Result<()> {
+        anyhow::bail!("FX presets unavailable for this slot.")
+    }
     /// Whether numbered snapshots can read and restore a slot insert switch.
     fn fx_insert_supported(&self) -> bool {
         false

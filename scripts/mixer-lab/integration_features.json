@@ -850,6 +850,7 @@
         "get_fx_param_with_type",
         "guarded_fx_parameters",
         "guarded_insert_fields",
+        "load_fx_slot",
         "repair_fx_slot",
         "reset_fx_guarded",
         "set_fx_control_guarded",
