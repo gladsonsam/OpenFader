@@ -297,8 +297,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
         Expanded(
             child: shows.isEmpty
                 ? Text('No shows',
-                    style: AppDesign.type(14,
-                        color: ConsolePalette.of(context).mutedText))
+                    style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))
                 : Builder(
                     builder: (anchor) => Semantics(
                       button: choose,
@@ -353,7 +352,7 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
                   label: 'Save snapshot')))
         else if (entries.isEmpty)
           Expanded(child: Text('No local snapshots',
-              style: AppDesign.type(14, color: ConsolePalette.of(context).mutedText))),
+              style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: ConsolePalette.of(context).mutedText))),
         if (store.showLibraryActions && entries.isNotEmpty)
           Builder(
               builder: (anchor) => ConsoleIconButton(label: 'Manage snapshots', onPressed: !_ready
@@ -453,14 +452,14 @@ class _U4ScenesPageState extends State<U4ScenesPage> {
             padding: const EdgeInsets.only(top: AppDesign.spaceSm),
             child: Semantics(
                 liveRegion: true, child: Text(status,
-                    style: AppDesign.type(14, color: p.textSecondary)))),
+                    style: consoleTextStyle(context, ConsoleTextRole.body).copyWith(color: p.textSecondary)))),
       if (store.busy && store.recallNotice?.pending != true)
         const LinearProgressIndicator(minHeight: 2),
       if (!store.busy && (!store.online || status == null) && description != null)
         Padding(
             padding: const EdgeInsets.only(top: AppDesign.spaceSm),
             child: Text(description,
-                style: AppDesign.type(13, color: p.mutedText))),
+                style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: p.mutedText))),
     ]);
   }
 
