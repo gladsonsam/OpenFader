@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How often the view goes out while a mixer is being read.
+const DESTINATION_LOAD_INTERVAL: Duration = Duration::from_millis(250);
+
 impl Engine {
     // ================= R2: routing =================
 
@@ -127,6 +130,15 @@ impl Engine {
         }).collect()
     }
 
+    /// The view holds every output, and a mixer being read changes it with
+    /// each reply. Sending all of them would take more time than the values.
+    pub(super) fn destination_view_waits(&self, sync: &SyncState) -> bool {
+        self.hydrating.load(Ordering::Acquire) != 0
+            && sync
+                .destination_sent
+                .is_some_and(|at| at.elapsed() < DESTINATION_LOAD_INTERVAL)
+    }
+
     /// Defer the full view until publication. A command receipt is delivered
     /// independently, even if another path already published the new state.
     pub(super) fn request_destination_refresh(&self) {
@@ -173,6 +185,7 @@ impl Engine {
         };
         sync.destination_controls = controls;
         sync.destination_extras = Some(extras);
+        sync.destination_sent = Some(Instant::now());
         if let Some((requester, clients)) = replay {
             let shared = SharedEvent::new(event);
             for (id, entry) in clients {

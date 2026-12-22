@@ -486,8 +486,11 @@ pub(super) struct SyncState {
     pub(super) master_recovery: Option<super::master_recovery::MasterRecovery>,
     pub(super) destination_controls: Vec<openfader_core::destinations::DestinationControl>,
     pub(super) destination_sample: Option<Instant>,
+    pub(super) destination_sent: Option<Instant>,
     pub(super) destination_refresh: bool,
     pub(super) destination_extras: Option<DestinationExtras>,
+    /// Driver and labels in the catalogue that opened this session.
+    pub(super) caps_labels: Option<(String, Vec<(&'static str, String)>)>,
 }
 impl Default for SyncState {
     fn default() -> Self {
@@ -499,8 +502,10 @@ impl Default for SyncState {
             master_recovery: None,
             destination_controls: Vec::new(),
             destination_sample: None,
+            destination_sent: None,
             destination_refresh: false,
             destination_extras: None,
+            caps_labels: None,
         }
     }
 }

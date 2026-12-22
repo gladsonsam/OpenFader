@@ -593,7 +593,9 @@ impl Engine {
                             }
                             // A direct edit or client replay may have published
                             // a newer view while this sample waited on the barrier.
-                            if sync.destination_sample.is_none_or(|at| at < sampled) {
+                            if sync.destination_sample.is_none_or(|at| at < sampled)
+                                && !engine.destination_view_waits(&sync)
+                            {
                                 engine.publish_destination_controls(
                                     &mut sync,
                                     destination_controls,
@@ -608,8 +610,12 @@ impl Engine {
                                     || parameter_labels_last
                                         .as_ref()
                                         .is_some_and(|last| !last.2.is_empty());
+                                // The catalogue of a new session may hold them already.
+                                let sent = sync.caps_labels.take().is_some_and(|known| {
+                                    known.0 == labels_key.1 && known.1 == labels_key.2
+                                });
                                 parameter_labels_last = Some(labels_key);
-                                if has_labels {
+                                if has_labels && !sent {
                                     engine.broadcast(engine.caps_message());
                                 }
                             }
