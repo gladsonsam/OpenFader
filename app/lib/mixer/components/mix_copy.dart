@@ -263,13 +263,12 @@ class _CopyState extends State<_CopyDialog> {
                           ),
                         ),
                         if (applying)
-                          TextButton.icon(
+                          ConsoleButton(
+                            label: 'Stop',
+                            icon: Icons.stop_rounded,
+                            variant: ConsoleButtonVariant.quiet,
+                            accent: palette.amber,
                             onPressed: stopping ? null : () => _stop(item),
-                            icon: const Icon(Icons.stop_rounded, size: 20),
-                            label: const Text('Stop'),
-                            style: TextButton.styleFrom(
-                              foregroundColor: palette.amber,
-                            ),
                           )
                         else
                           ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
@@ -336,21 +335,9 @@ class _CopyState extends State<_CopyDialog> {
                         mainAxisExtent: 54,
                         children: [
                           for (final key in menu.destinations)
-                            TextButton(
-                              style: TextButton.styleFrom(
-                                backgroundColor: palette.well,
-                                foregroundColor: palette.text,
-                                shape: const RoundedRectangleBorder(
-                                  borderRadius: AppDesign.radius,
-                                ),
-                              ),
+                            ConsoleButton(
+                              label: menu.title(menu.mixes[key]!),
                               onPressed: () => _read(key),
-                              child: Text(
-                                menu.title(menu.mixes[key]!),
-                                maxLines: 2,
-                                textAlign: TextAlign.center,
-                                overflow: TextOverflow.ellipsis,
-                              ),
                             ),
                         ],
                       ),
