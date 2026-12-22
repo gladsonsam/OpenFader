@@ -1,6 +1,7 @@
 //! Simulator projection into the shared engine contracts.
 use super::*;
 use openfader_core::soundcheck_selectors;
+use openfader_proto_xair::input_routing::{selector_value, InputRoute};
 
 impl_dyn_driver!(openfader_sim::SimDriver {
     // ---- Identity and connection ----
@@ -77,19 +78,10 @@ impl_dyn_driver!(openfader_sim::SimDriver {
     }
     async fn patch_target_guarded(&self, strip: StripId, target: &str, source: Option<(&str, u8)>, guard: Option<&serde_json::Value>, check: &(dyn for<'a> Fn(&'a [StripId]) -> anyhow::Result<()> + Send + Sync)) -> anyhow::Result<RoutingPatch> {
         let guard = guard.ok_or_else(|| anyhow::anyhow!("missing route guard"))?;
-        let field = |name| -> anyhow::Result<i32> { Ok(i32::try_from(guard[name].as_i64().ok_or_else(|| anyhow::anyhow!("invalid route guard"))?)?) };
-        let expected = [field("analog")?, field("usb")?, field("bank")?];
-        let mut desired = expected;
-        let (index, value) = match (target, source) {
-            ("analog", None) => (0, 18),
-            ("analog", Some(("Mic", n @ 1..=16))) => (0, i32::from(n) - 1),
-            ("analog", Some(("Aux", n @ 1..=2))) => (0, i32::from(n) + 15),
-            ("usb", Some(("USB", n @ 1..=18))) => (1, i32::from(n) - 1),
-            ("bank", Some(("Bank", n @ 1..=2))) => (2, i32::from(n) - 1),
-            _ => anyhow::bail!("invalid selector"),
-        };
-        desired[index] = value;
-        self.selector_write(strip.0, expected, desired, check)?;
+        let expected = InputRoute::from_json(guard, "invalid route guard")?;
+        let value = selector_value(target, source).map_err(|_| anyhow::anyhow!("invalid selector"))?;
+        let desired = expected.with_pick(target, source)?;
+        self.selector_write(strip.0, expected.values(), desired.values(), check)?;
         Ok(RoutingPatch { label: value.to_string(), param: None })
     }
     fn source_bulk(&self) -> Option<std::collections::HashMap<u16, String>> {

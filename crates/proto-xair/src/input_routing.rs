@@ -10,6 +10,36 @@ pub struct InputRoute {
     pub bank: i32,
 }
 
+/// The stored selectors and their highest value, in wire and scene order.
+pub const SELECTORS: [(&str, i32); 3] = [("analog", 18), ("usb", 17), ("bank", 1)];
+
+/// Scene group and number of one selector value. A cleared selector has none.
+fn selector_source(target: &str, value: i64) -> anyhow::Result<Option<(&'static str, i64)>> {
+    match target {
+        "analog" => match value {
+            0..=15 => Ok(Some(("Mic", value + 1))),
+            16..=17 => Ok(Some(("Aux", value - 15))),
+            18 => Ok(None),
+            _ => anyhow::bail!("xair: invalid analog source"),
+        },
+        "usb" => Ok(Some(("USB", value + 1))),
+        "bank" => Ok(Some(("Bank", value + 1))),
+        _ => anyhow::bail!("xair: invalid input routing target"),
+    }
+}
+
+/// The selector value that picks a scene group and number.
+pub fn selector_value(target: &str, source: Option<(&str, u8)>) -> anyhow::Result<i32> {
+    match (target, source) {
+        ("analog", None) => Ok(18),
+        ("analog", Some(("Mic", n @ 1..=16))) => Ok(i32::from(n) - 1),
+        ("analog", Some(("Aux", n @ 1..=2))) => Ok(i32::from(n) + 15),
+        ("usb", Some(("USB", n @ 1..=18))) => Ok(i32::from(n) - 1),
+        ("bank", Some(("Bank", n @ 1..=2))) => Ok(i32::from(n) - 1),
+        _ => anyhow::bail!("xair: invalid input route"),
+    }
+}
+
 /// One independently stored input selector and the sources it can pick.
 pub struct InputSelector {
     pub target: &'static str,
@@ -29,8 +59,13 @@ pub struct InputSourceGroup {
 }
 
 impl InputRoute {
+    /// Values in the order of [`SELECTORS`].
+    pub fn values(self) -> [i32; 3] {
+        [self.analog, self.usb, self.bank]
+    }
+
     pub fn to_json(self) -> serde_json::Value {
-        openfader_core::soundcheck_selectors::route_json([self.analog, self.usb, self.bank])
+        openfader_core::soundcheck_selectors::route_json(self.values())
     }
 
     pub fn from_json(value: &serde_json::Value, error: &str) -> anyhow::Result<Self> {
@@ -48,19 +83,26 @@ impl InputRoute {
         })
     }
 
+    /// Scene group and number of one selector. A cleared selector has none.
+    pub fn source(self, target: &str) -> anyhow::Result<Option<(&'static str, u8)>> {
+        Ok(self.numbered(target)?.map(|(group, n)| (group, n as u8)))
+    }
+
+    fn numbered(self, target: &str) -> anyhow::Result<Option<(&'static str, i64)>> {
+        let value = match target {
+            "analog" => self.analog,
+            "usb" => self.usb,
+            _ => self.bank,
+        };
+        selector_source(target, value.into())
+    }
+
     /// Stored pick of one selector, by its scene group and number.
     pub fn pick(self, target: &str) -> anyhow::Result<String> {
-        match target {
-            "analog" => match self.analog {
-                0..=15 => Ok(format!("Mic {}", self.analog + 1)),
-                16..=17 => Ok(format!("Aux {}", self.analog - 15)),
-                18 => Ok("-".to_string()),
-                _ => anyhow::bail!("xair: invalid analog source"),
-            },
-            "usb" => Ok(format!("USB {}", self.usb + 1)),
-            "bank" => Ok(format!("Bank {}", self.bank + 1)),
-            _ => anyhow::bail!("xair: invalid input routing target"),
-        }
+        Ok(match self.numbered(target)? {
+            Some((group, n)) => format!("{group} {n}"),
+            None => "-".to_string(),
+        })
     }
 
     /// All three picks, or none when the analog source is unknown.
@@ -75,13 +117,11 @@ impl InputRoute {
     /// The route after one selector moves to the requested source.
     pub fn with_pick(self, target: &str, source: Option<(&str, u8)>) -> anyhow::Result<Self> {
         let mut route = self;
-        match (target, source) {
-            ("analog", None) => route.analog = 18,
-            ("analog", Some(("Mic", n @ 1..=16))) => route.analog = i32::from(n) - 1,
-            ("analog", Some(("Aux", n @ 1..=2))) => route.analog = i32::from(n) + 15,
-            ("usb", Some(("USB", n @ 1..=18))) => route.usb = i32::from(n) - 1,
-            ("bank", Some(("Bank", n @ 1..=2))) => route.bank = i32::from(n) - 1,
-            _ => anyhow::bail!("xair: invalid input route"),
+        let value = selector_value(target, source)?;
+        match target {
+            "analog" => route.analog = value,
+            "usb" => route.usb = value,
+            _ => route.bank = value,
         }
         Ok(route)
     }
@@ -89,27 +129,11 @@ impl InputRoute {
     /// Whether a captured guard already holds this pick. A cleared selector
     /// has an empty group and number 0.
     pub fn guard_matches(target: &str, group: &str, index: u8, guard: &serde_json::Value) -> bool {
-        let value = match target {
-            "analog" => guard
-                .get("analog")
-                .and_then(serde_json::Value::as_i64)
-                .map(|n| match n {
-                    0..=15 => ("Mic", n + 1),
-                    16..=17 => ("Aux", n - 15),
-                    18 => ("", 0),
-                    _ => ("?", -1),
-                }),
-            "usb" => guard
-                .get("usb")
-                .and_then(serde_json::Value::as_i64)
-                .map(|n| ("USB", n + 1)),
-            "bank" => guard
-                .get("bank")
-                .and_then(serde_json::Value::as_i64)
-                .map(|n| ("Bank", n + 1)),
-            _ => None,
-        };
-        value == Some((group, i64::from(index)))
+        guard
+            .get(target)
+            .and_then(serde_json::Value::as_i64)
+            .and_then(|value| selector_source(target, value).ok())
+            .is_some_and(|source| source.unwrap_or(("", 0)) == (group, i64::from(index)))
     }
 
     pub fn active_label(self, model: Option<&models::ModelFacts>) -> String {
