@@ -12,6 +12,7 @@ import '../../ui/controls/console_key.dart';
 import '../../ui/overlays/console_notice.dart';
 import '../../core/haptics.dart';
 import '../../design.dart';
+import '../../ui/text/console_fit_text.dart';
 import 'banks.dart' show mixerSoloAction;
 
 /// Which live state a [MixerToggleCell] binds to. Both kinds share the same
@@ -140,6 +141,9 @@ class MixerToggleCell extends StatelessWidget {
             label: !isMaster && controller.store.sendsOnFaders
                 ? 'Ch mute'
                 : 'Mute',
+            short: !isMaster && controller.store.sendsOnFaders
+                ? 'Ch M'
+                : null,
             initial: 'M',
             unavailableReason: ready & 2 != 0
                 ? null
@@ -198,6 +202,7 @@ class MixerToggleCell extends StatelessWidget {
 /// the strip density, and screen readers receive both name and toggle state.
 class MixerToggle extends StatelessWidget {
   final String label, channelName;
+  final String? short;
   final String? initial;
   final String? unavailableReason;
   final String? mutedBy;
@@ -212,6 +217,7 @@ class MixerToggle extends StatelessWidget {
   const MixerToggle(
       {super.key,
       required this.label,
+      this.short,
       this.initial,
       required this.channelName,
       this.unavailableReason,
@@ -311,13 +317,11 @@ class MixerToggle extends StatelessWidget {
                               ),
                               child:
                                   ExcludeSemantics(
-                                      // One letter where the word is cut off.
-                                      child: Text(
-                                          bounds.maxWidth < AppDesign.controlHeight
-                                              ? initial ?? label
-                                              : label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis))));
+                                      // One letter where the word does not fit.
+                                      child: ConsoleFitText(
+                                          [label, ?short, ?initial],
+                                          style: TextStyle(fontSize: fontSize),
+                                          leastSize: AppDesign.caption))));
                           })))))));
 
   /// Marks lie over the corners, so the key and its word stay where they are.

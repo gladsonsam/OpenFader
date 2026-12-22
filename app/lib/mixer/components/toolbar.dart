@@ -133,8 +133,12 @@ class MixerToolbar extends StatelessWidget {
       caption: channel == null
           ? null
           : focus.control == MixerReadoutControl.volume
-          ? _targetLabel(channel)
-          : '${_targetLabel(channel)} ${_controlLabel(focus.control)}',
+          ? [_targetLabel(channel), channel.number]
+          : [
+              for (final name in [_targetLabel(channel), channel.number])
+                '$name ${_controlLabel(focus.control)}',
+              _controlLabel(focus.control),
+            ],
     );
   }
 
@@ -684,8 +688,8 @@ class _SelectedLevel extends StatefulWidget {
   final MixerReadoutControl control;
   final bool compact;
 
-  /// What the value belongs to, over it.
-  final String? caption;
+  /// What the value belongs to, over it, and shorter forms of that.
+  final List<String>? caption;
   const _SelectedLevel({
     this.caption,
     required this.controller,
@@ -1009,10 +1013,9 @@ class _SelectedLevelState extends State<_SelectedLevel> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (widget.caption case final caption?)
-                  Text(
+                  ConsoleFitText(
                     caption,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+                    leastSize: AppDesign.microText,
                     style: mixerType(
                       context,
                       AppDesign.caption,

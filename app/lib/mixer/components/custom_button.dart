@@ -331,11 +331,13 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
     builder: (context, _) {
       final now = _now;
       final hold = widget.button.hold && _action.kind.switches;
+      final kind = now.label ?? _action.kind.label;
       final verb = [
-        if (hold) 'Hold',
-        now.label ?? _action.kind.label,
-        ?now.mix,
-      ].join(' · ');
+        [if (hold) 'Hold', kind, ?now.mix].join(' · '),
+        if (now.mix case final mix?) '$kind · $mix',
+        if (hold) 'Hold · $kind',
+        kind,
+      ];
       final p = ConsolePalette.of(context);
       final edit = widget.onEdit;
       final off = now.reason != null && edit == null;
@@ -345,11 +347,10 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
         if (hold) 'while held',
         if (edit == null) ?now.reason,
       ].join(', ');
-      Widget line(String text, double size, FontWeight weight) => Text(
-        text,
-        maxLines: 1,
-        softWrap: false,
-        overflow: TextOverflow.ellipsis,
+      Widget line(List<String> forms, double size, FontWeight weight) =>
+          ConsoleFitText(
+        forms,
+        leastSize: AppDesign.microText,
         style: TextStyle(fontSize: size, fontWeight: weight, height: 1.15),
       );
       final key = ConsoleKey(
@@ -372,7 +373,7 @@ class _CustomButtonKeyState extends State<CustomButtonKey> {
           mainAxisSize: MainAxisSize.min,
           children: [
             line(verb, AppDesign.minorText, FontWeight.w500),
-            line(now.place ?? now.name, AppDesign.body, FontWeight.w600),
+            line([now.place ?? now.name], AppDesign.body, FontWeight.w600),
           ],
         ),
       );
