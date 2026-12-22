@@ -4,10 +4,12 @@ use crate::drivers::{RoutingPatch, SceneRouteChange};
 use crate::engine::StoredRoute;
 use crate::protocol::{RoutingDestinationCaps, RoutingGroupCaps, RoutingPlaneCaps};
 use anyhow::{ensure, Context, Result};
-use openfader_core::{strip_key_for_index, ParamValue, StripFamily, StripId, StripKind};
+use openfader_core::{strip_key_for_index, ParamValue, StripFamily, StripId};
 use openfader_proto_xair::{
-    input::RETURN_TRIM_ID,
-    return_routing::{ReturnReview, ReturnRoute, BANK_COUNT, USB_PAIR_COUNT},
+    return_routing::{
+        self, guard, is_strip, parse_guard, strips, ReturnRoute, BANK_COUNT, BANK_TARGET,
+        USB_PAIR_COUNT, USB_TARGET,
+    },
     XAirDriver, XAIR_TOPOLOGY,
 };
 use serde_json::{json, Value};
@@ -23,14 +25,14 @@ struct Selector {
 }
 
 const USB: Selector = Selector {
-    target: openfader_proto_xair::return_routing::USB_TARGET,
+    target: USB_TARGET,
     group: "USBPair",
     label: "USB pair",
     count: USB_PAIR_COUNT,
     mode: false,
 };
 const BANK: Selector = Selector {
-    target: "return_bank",
+    target: BANK_TARGET,
     group: "ReturnBank",
     label: "Return source",
     count: BANK_COUNT,
@@ -66,18 +68,6 @@ impl Selector {
 
 pub(crate) fn is_target(target: &str) -> bool {
     Selector::find(target).is_some()
-}
-
-fn strips() -> impl Iterator<Item = StripId> {
-    XAIR_TOPOLOGY
-        .iter()
-        .filter(|family| family.kind == StripKind::Ret)
-        .flat_map(|family| family.first..family.end())
-        .map(|i| StripId(i as u16))
-}
-
-pub(crate) fn is_strip(strip: StripId) -> bool {
-    strips().any(|s| s == strip)
 }
 
 pub(crate) fn planes(driver: &XAirDriver) -> Vec<RoutingPlaneCaps> {
@@ -135,53 +125,6 @@ pub(crate) fn planes(driver: &XAirDriver) -> Vec<RoutingPlaneCaps> {
     planes
 }
 
-pub(crate) fn guard(strip: StripId, review: ReturnReview) -> Value {
-    json!({
-        "strip": strip.0, "members": [strip.0],
-        "generation": review.generation, "revision": review.revision,
-        (USB.target): review.route.usb_pair, (BANK.target): review.route.bank,
-        "trim_db": review.trim_db,
-    })
-}
-
-fn parse_guard(value: &Value) -> Result<(StripId, ReturnReview)> {
-    let fields = value
-        .as_object()
-        .context("expected a stereo return guard")?;
-    let number = |field: &str| {
-        fields
-            .get(field)
-            .and_then(Value::as_u64)
-            .context("invalid stereo return guard field")
-    };
-    let strip = StripId(u16::try_from(number("strip")?)?);
-    let route = ReturnRoute {
-        usb_pair: u8::try_from(number(USB.target)?)?,
-        bank: u8::try_from(number(BANK.target)?)?,
-    };
-    ensure!(
-        is_strip(strip) && route.valid(),
-        "invalid stereo return guard"
-    );
-    let review = ReturnReview {
-        route,
-        generation: number("generation")?,
-        revision: number("revision")?,
-        trim_db: fields
-            .get("trim_db")
-            .and_then(Value::as_f64)
-            .context("Missing return trim")? as f32,
-    };
-    let mut expected = guard(strip, review);
-    if fields.contains_key("active") {
-        expected["active"] = json!(route.bank != 0);
-    }
-    ensure!(*value == expected, "Invalid stereo return guard");
-    Ok((strip, review))
-}
-
-pub(crate) const TRIM_SCOPE: &str = "xair:return_scope";
-
 /// The revision advances only for selector writes that actually change a
 /// value. An intervening peer edit, including a reversal, invalidates trim.
 pub(crate) async fn trim_context(
@@ -203,36 +146,7 @@ pub(crate) async fn trim_context(
             review.revision = review.revision.wrapping_add(1);
         }
     }
-    Ok(BTreeMap::from([
-        (
-            TRIM_SCOPE.into(),
-            ParamValue::Text(guard(strip, review).to_string()),
-        ),
-        (RETURN_TRIM_ID.into(), ParamValue::Float(review.trim_db)),
-    ]))
-}
-
-pub(crate) async fn write_trim(
-    driver: &XAirDriver,
-    strip: StripId,
-    value: ParamValue,
-    expected: &BTreeMap<String, ParamValue>,
-    check: &(dyn Fn(&[StripId]) -> Result<()> + Send + Sync),
-) -> Result<()> {
-    let (ParamValue::Float(db), Some(ParamValue::Text(scope))) = (value, expected.get(TRIM_SCOPE))
-    else {
-        anyhow::bail!("Expected USB return trim and current source")
-    };
-    let (captured, review) = parse_guard(&serde_json::from_str(scope)?)?;
-    ensure!(
-        captured == strip
-            && expected.len() == 2
-            && expected.get(RETURN_TRIM_ID) == Some(&ParamValue::Float(review.trim_db)),
-        "USB return trim or source changed"
-    );
-    driver
-        .write_return_trim_checked(strip, review, db, check)
-        .await
+    Ok(return_routing::trim_context(strip, review))
 }
 
 pub(crate) fn guard_matches(target: &str, group: &str, index: u8, guard: &Value) -> bool {
