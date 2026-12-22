@@ -18,6 +18,7 @@ const _shared = <String, (Object, Object)>{
   '/ch/01/gate/thr': (0.6, 0.2),
   '/ch/01/dyn/ratio': (5, 2),
   '/ch/01/mix/01/level': (0.5, 0.0),
+  '/ch/01/mix/07/level': (0.5, 0.25),
   '/headamp/01/gain': (0.5, 0.25),
   '/ch/16/mix/fader': (0.5, 0.0),
   '/rtn/1/mix/fader': (0.6, 0.1),
@@ -225,6 +226,23 @@ extension XairScenes on XairProbe {
         '/fx/1/type': saved['/fx/1/type']!,
         '/fx/1/par/01': saved['/fx/1/par/01']!,
       });
+    });
+
+    await check('Recall bus sends only, then FX sends only', () async {
+      final expected = await _put(table, false);
+      for (final (group, path) in const [
+        ('sends_bus', '/ch/01/mix/01/level'),
+        ('sends_fx', '/ch/01/mix/07/level'),
+      ]) {
+        await _apply(
+          _scoped(1, {
+            'groups': [group],
+            'globals': <String>[],
+          }),
+        );
+        expected[path] = saved[path]!;
+        await _holds(expected);
+      }
     });
 
     await check(

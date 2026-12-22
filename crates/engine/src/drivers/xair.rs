@@ -900,7 +900,9 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         self.saved_param_inert(param, |tap| params.get(tap).and_then(serde_json::Value::as_f64))
     }
     fn param_recall_group(&self, param: &str) -> Option<&'static str> {
-        (param == openfader_proto_xair::input::RETURN_TRIM_ID).then_some("input")
+        use openfader_proto_xair::mix::{AUX_SENDS, FX_SENDS};
+        if param == openfader_proto_xair::input::RETURN_TRIM_ID { return Some("input"); }
+        send_destinations::legacy_recall_group(param, AUX_SENDS.into(), FX_SENDS.into())
     }
     async fn fit_scene(
         &self,

@@ -169,8 +169,9 @@ impl_dyn_driver!(openfader_sim::SimDriver {
         if openfader_sim::strip_schema::bus_send(param) || param.starts_with("aux") {
             return Some("sends_bus");
         }
+        // Slots 7 to 10 feed the effects. The bank keeps its own numbering.
         if param.starts_with("fx") { return Some("sends_fx"); }
-        None
+        send_destinations::legacy_recall_group(param, 6, 4)
     }
 
     // ---- Recording and soundcheck ----
