@@ -16,6 +16,18 @@ use anyhow::ensure;
 use openfader_core::{ParamValue, StripId};
 use std::collections::BTreeMap;
 
+/// The strip was read, and its source has no preamp to control.
+#[derive(Debug)]
+struct NoPreamp(String);
+
+impl std::fmt::Display for NoPreamp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoPreamp {}
+
 fn headamp_mapping(index: i32) -> anyhow::Result<(Mapping, Mapping)> {
     anyhow::ensure!(
         (0..=127).contains(&index),
@@ -47,20 +59,19 @@ impl X32Driver {
         );
         ensure!(
             self.source_label(strip).await? != ParamValue::Text("OFF".into()),
-            "x32: input source is off; no active headamp"
+            NoPreamp("The input source is off.".into())
         );
         let addr = ha_index_addr(strip)?;
         let index = self.read_int(&addr).await?;
         ensure!(
             (0..=127).contains(&index),
-            "x32: channel has no routed headamp (internal source)"
+            NoPreamp("This source has no mic preamp.".into())
         );
         // 0..=31 are the console's own preamps; higher ones are on AES50.
         let local = i32::from(self.model_facts().local_inputs);
         ensure!(
             index >= 32 || index < local,
-            "This model has no local input {}",
-            index + 1
+            NoPreamp(format!("This model has no local input {}.", index + 1))
         );
         Ok(index)
     }
@@ -92,7 +103,12 @@ impl X32Driver {
             ParamValue::Text(label) => label,
             _ => anyhow::bail!("x32: invalid source label"),
         };
-        let headamp = self.resolve_headamp(strip).await.ok();
+        let resolved = self.resolve_headamp(strip).await;
+        let reason = resolved
+            .as_ref()
+            .err()
+            .and_then(|error| Some(error.downcast_ref::<NoPreamp>()?.0.clone()));
+        let headamp = resolved.ok();
         ensure!(
             self.source_label(strip).await? == ParamValue::Text(source.clone()),
             "x32: input source changed during preamp context read"
@@ -106,6 +122,8 @@ impl X32Driver {
         Ok(serde_json::json!({
             "source": source,
             "headamp": headamp,
+            "gain_reason": reason,
+            "phantom_reason": reason,
             "gain_available": headamp.is_some(),
             "gain_min": headamp.map(|_| -12.0),
             "gain_max": headamp.map(|_| 60.0),
