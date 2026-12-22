@@ -783,7 +783,7 @@ class _MixerLayersWorkspaceState extends State<_MixerLayersWorkspace> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: mixerType(context, 16)),
-                  Text(option.key,
+                  Text(option.unavailable ?? option.key,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: mixerType(context, 12, color: palette.mutedText)),
@@ -1375,6 +1375,9 @@ class _LayerEditorState extends State<_LayerEditor> {
                 dense: true,
                 title: Text(_optionName(widget.channels, key),
                     style: mixerType(context, 16)),
+                subtitle: widget.channels.any((o) => o.key == key)
+                    ? null
+                    : const Text('Unavailable on this mixer'),
                 trailing: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [

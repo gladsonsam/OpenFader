@@ -28,7 +28,8 @@ class ShellRoutingStore extends ShellStoreAdapter implements RoutingStore {
               d['label'] is String &&
               d['target'] is String &&
               d['strip'] is int &&
-              (d['strip'] as int) >= 0)
+              (d['strip'] as int) >= 0 &&
+              engine.hasConnector(d['strip'] as int))
             d,
       ];
   Map? _destination(int? strip) =>
