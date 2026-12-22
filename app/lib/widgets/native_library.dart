@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/native_library.dart';
 import '../core/native_library_policy.dart';
 import '../core/native_library_store.dart';
-import '../core/scenes_store.dart' show ScenesStore;
+import '../core/scenes_store.dart';
 import '../ui/console.dart';
 import 'inline_feedback.dart';
 
@@ -276,7 +276,7 @@ mixin _SlotActions {
 
 class NativeLibrarySection extends StatelessWidget with _SlotActions {
   @override
-  final NativeLibraryStore store;
+  final ScenesStore store;
   const NativeLibrarySection({super.key, required this.store});
 
   Future<void> _confirm(
@@ -300,9 +300,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Future<void> _capture(BuildContext context) async {
     final captured = store.nativeContext;
     final name = await showConsoleNameDialog(context,
-        title: 'Capture simulated strips',
-        fieldLabel: 'Name (up to 63 UTF-8 bytes)',
-        confirmLabel: 'Capture');
+        title: 'Save snapshot',
+        fieldLabel: 'Name',
+        confirmLabel: 'Save');
     if (name != null && name.trim().isNotEmpty && context.mounted) {
       await store.nativeAction({'op': 'capture', 'name': name}, captured);
     }
@@ -530,7 +530,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     clear();
     if (!browse) return;
     final refreshed = store.nativeLibrary;
-    if (refreshed != null && refreshed.displaySlots.isNotEmpty) {
+    if (refreshed != null && refreshed.banks.isNotEmpty) {
+      await _openBanks(context);
+    } else if (refreshed != null && refreshed.displaySlots.isNotEmpty) {
       await _browse(context, refreshed);
     }
   }
@@ -705,6 +707,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
     final palette = ConsolePalette.of(context);
     final busy = store.nativeBusy;
     final hasSlots = view?.displaySlots.isNotEmpty == true;
+    final hasBanks = view?.banks.isNotEmpty == true;
     final issue = !busy && store.nativeStatus != null &&
         !store.nativeLastConfirmed;
     final summary = issue
@@ -717,7 +720,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
             enabled: !busy,
             child: InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: busy ? null : () => hasSlots
+              onTap: busy ? null : () => hasBanks
+                  ? _openBanks(context)
+                  : hasSlots
                   ? _browse(context, view!)
                   : _load(context, browse: true),
               child: ConstrainedBox(
@@ -744,12 +749,20 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                                     .copyWith(
                                         color: issue ? palette.amber : palette.mutedText)),
                         ])),
-                    if (hasSlots)
+                    if (hasSlots || hasBanks)
                       Icon(Icons.chevron_right, color: palette.mutedText, size: 20),
                   ]))))),
       if (view != null || issue)
         ConsoleIconButton(label: 'Snapshot details', onPressed: () => _details(context), child: Icon(issue ? Icons.warning_amber_rounded : Icons.info_outline,
                 size: 20, color: issue ? palette.amber : palette.mutedText)),
+      if (view != null && _actions(context, view).isNotEmpty)
+        Builder(
+          builder: (anchor) => ConsoleIconButton(
+            label: 'Snapshot actions',
+            onPressed: busy ? null : () => _more(anchor, view),
+            child: const Icon(Icons.more_horiz, size: 22),
+          ),
+        ),
       ConsoleIconButton(label: busy ? 'Cancel waiting' : 'Refresh snapshots', onPressed: busy ? store.cancelNativeAction : () => _load(context), child: Icon(busy ? Icons.close : Icons.refresh, size: 22)),
     ]);
   }
@@ -760,7 +773,6 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
   Widget _build(BuildContext context) {
     final palette = ConsolePalette.of(context);
     final view = store.nativeLibrary;
-    final enabled = !store.nativeBusy;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
@@ -772,105 +784,150 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           _header(context, view),
-          ConsoleActionGroup(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              if (view?.supports('export_file') == true)
-                ConsoleButton(
-                  label: 'Save native show ZIP',
-                  onPressed: enabled
-                      ? () => _confirm(
-                          context,
-                          {'op': 'export_file'},
-                          'Preserve native show ZIP?',
-                          'Download, validate and save the original stored-show ZIP on this device. Unknown file bytes are retained. Current unsaved edits and exact restoration are unverified; this is not a full native backup.',
-                        )
-                      : null,
-                ),
-              if (view?.supports('inspect_file') == true)
-                ConsoleButton(
-                  label: 'Import ZIP for inspection',
-                  onPressed: enabled ? store.importNativeFile : null,
-                ),
-              if (store.hasNativeFile)
-                ConsoleButton(
-                  label: 'Export preserved ZIP',
-                  onPressed: enabled ? store.exportNativeFile : null,
-                ),
-              if (view?.supports('store') == true)
-                ConsoleButton(
-                  label: 'Save native snapshot',
-                  onPressed:
-                      enabled &&
-                          store.nativeWritable &&
-                          view!.slots.length < view.capacity
-                      ? () => _confirm(
-                          context,
-                          {'op': 'store'},
-                          'Save new native snapshot?',
-                          'Store current mixer state at the next user position. Native naming is retained; use Rename after save. Current-edit coverage and safes remain unverified. No automatic retry.',
-                        )
-                      : null,
-                ),
-              if (view?.supports('capture') == true)
-                ConsoleButton(
-                  label: 'Capture simulated strips',
-                  onPressed: enabled && store.nativeWritable
-                      ? () => _capture(context)
-                      : null,
-                ),
-            ],
-          ),
           ConsoleBusyBar(busy: store.nativeBusy),
-          if (view != null) ...[
-            if (view.supports('read_show'))
-              ConsoleButton(
-                label: 'Check current show',
-                onPressed: enabled
-                    ? () => store.nativeAction({
-                        'op': 'read_show',
-                      }, store.nativeContext)
-                    : null,
-              ),
-            if (view.banks.isEmpty) ...[
-              if (view.guard['default_slot'] != null)
-                ConsoleButton(
-                  label: '0, Default - recall only',
-                  onPressed:
-                      enabled &&
-                          view.connected &&
-                          store.nativeWritable &&
-                          view.supports('recall')
-                      ? () => _confirm(
-                          context,
-                          {'op': 'recall', 'slot': view.guard['default_slot']},
-                          'Recall Default 0?',
-                          'This resets the mixer to the native default snapshot. '
-                              'It may change levels, routing and processing. Safes are not verified here. No automatic retry.',
-                        )
-                      : null,
-                ),
-            ],
-            if (view.banks.isNotEmpty)
-              _DescriptorBanks(
-                view: view,
-                enabled: enabled,
-                onAction: (action) =>
-                    store.nativeAction(action, store.nativeContext),
-                onConfirm: (action, title, message) =>
-                    _confirm(context, action, title, message),
-                onNewName: (initial) => _newName(context, initial),
-                onSlotName: (title, min, max) =>
-                    _slotName(context, title: title, min: min, max: max),
-                onCopy: (form) => _copyArgs(context, form),
-                onArchivePaste: (title) => _archivePaste(context, title),
-              ),
-          ],
         ],
       ),
     );
   }
+
+  /// What this mixer offers beside its list. The card keeps its height, so
+  /// the shows under it stay in place when the mixer answers.
+  List<({String label, VoidCallback? run})> _actions(
+    BuildContext context,
+    NativeLibraryVm view,
+  ) {
+    final writable = view.connected && store.nativeWritable;
+    VoidCallback direct(String op) =>
+        () => store.nativeAction({'op': op}, store.nativeContext);
+    return [
+      if (view.supports('store'))
+        (
+          label: 'Save snapshot',
+          run: writable && view.slots.length < view.capacity
+              ? () => _confirm(
+                  context,
+                  {'op': 'store'},
+                  'Save a new snapshot?',
+                  'The mixer saves its current settings in the next free place. Rename it afterwards. Not every edit or safe may be included.',
+                )
+              : null,
+        ),
+      if (view.supports('capture'))
+        (
+          label: 'Save snapshot',
+          run: writable ? () => _capture(context) : null,
+        ),
+      if (view.banks.isEmpty)
+        if (view.guard['default_slot'] case final Object slot)
+          (
+            label: 'Recall Default',
+            run: writable && view.supports('recall')
+                ? () => _confirm(
+                    context,
+                    {'op': 'recall', 'slot': slot},
+                    'Recall Default?',
+                    'This resets the mixer to its default snapshot. Levels, routing and processing can change, also on channels in safe.',
+                  )
+                : null,
+          ),
+      if (view.supports('read_show'))
+        (label: 'Check current show', run: direct('read_show')),
+      if (view.supports('export_file'))
+        (
+          label: 'Save show file',
+          run: () => _confirm(
+            context,
+            {'op': 'export_file'},
+            'Save the show file?',
+            'The stored show is copied from the mixer to this device. Unsaved edits are not in it, and an exact restore is not confirmed.',
+          ),
+        ),
+      if (view.supports('inspect_file'))
+        (label: 'Open show file', run: store.importNativeFile),
+      if (store.hasNativeFile)
+        (label: 'Save file copy', run: store.exportNativeFile),
+    ];
+  }
+
+  Future<void> _more(BuildContext anchor, NativeLibraryVm view) async {
+    final actions = _actions(anchor, view);
+    final index = await showAnchoredMenu<int>(anchor, [
+      for (final (index, action) in actions.indexed)
+        PopupMenuItem(
+          value: index,
+          enabled: action.run != null,
+          child: Text(action.label),
+        ),
+    ]);
+    if (index != null && anchor.mounted) actions[index].run?.call();
+  }
+
+  /// The banks of a mixer that keeps several kinds of entries.
+  Future<void> _openBanks(BuildContext context) => showConsoleDialog<void>(
+    context,
+    builder: (dialog) => ListenableBuilder(
+      listenable: store,
+      builder: (dialog, _) {
+        final view = store.nativeLibrary;
+        final issue = !store.nativeBusy && !store.nativeLastConfirmed
+            ? store.nativeNotice ?? store.nativeStatus
+            : null;
+        return ConsoleDialog(
+          title: view?.label ?? 'Mixer snapshots',
+          scrollable: false,
+          content: SizedBox(
+            width: 520,
+            height: MediaQuery.sizeOf(dialog).height * .6,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                ConsoleBusyBar(busy: store.nativeBusy),
+                ConsoleStatusLine(issue, tone: ConsoleTextTone.danger),
+                Expanded(
+                  child: view == null || view.banks.isEmpty
+                      ? const Center(
+                          child: ConsoleText(
+                            'The list is no longer available. Close and refresh.',
+                            tone: ConsoleTextTone.muted,
+                          ),
+                        )
+                      : SingleChildScrollView(
+                          child: _DescriptorBanks(
+                            view: view,
+                            enabled: !store.nativeBusy,
+                            onAction: (action) => store.nativeAction(
+                              action,
+                              store.nativeContext,
+                            ),
+                            onConfirm: (action, title, message) =>
+                                _confirm(dialog, action, title, message),
+                            onNewName: (initial) => _newName(dialog, initial),
+                            onSlotName: (title, min, max) => _slotName(
+                              dialog,
+                              title: title,
+                              min: min,
+                              max: max,
+                            ),
+                            onCopy: (form) => _copyArgs(dialog, form),
+                            onArchivePaste: (title) =>
+                                _archivePaste(dialog, title),
+                          ),
+                        ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            ConsoleButton(
+              label: 'Close',
+              size: ConsoleButtonSize.regular,
+              onPressed: () => Navigator.pop(dialog),
+            ),
+          ],
+        );
+      },
+    ),
+  );
 }
 
 typedef _SlotReceipt = ({NativeActionResult result, Map<String, dynamic> action});
@@ -1377,7 +1434,7 @@ class _DescriptorBanks extends StatelessWidget {
       children: [
         if (view.banksNote != null) Text(view.banksNote!, style: sub),
         for (final bank in view.banks) ...[
-          bankTitle(bank.title, '${bank.rows.length} observed'),
+          bankTitle(bank.title, '${bank.rows.length}'),
           if ((bank.save != null && view.supports(bank.save!.op)) ||
               (bank.add != null && view.supports(bank.add!.op)))
             Padding(
@@ -1431,7 +1488,7 @@ class _DescriptorBanks extends StatelessWidget {
             ],
           ),
         if (archive != null) ...[
-          bankTitle('Local archives (JSON)', null),
+          bankTitle('Files', null),
           ConsoleActionGroup(
             spacing: 8,
             children: [
@@ -1460,10 +1517,10 @@ class _DescriptorBanks extends StatelessWidget {
                   ),
               if (view.supports(archive.inspectOp))
                 btn(
-                  'Inspect archive JSON',
+                  'Check a file',
                   guard(() async {
                     final doc = await onArchivePaste(
-                      'Inspect local archive (no mixer write)',
+                      'Check a file',
                     );
                     if (doc == null || !context.mounted) return;
                     await onAction({'op': archive.inspectOp, 'archive': doc});
@@ -1471,10 +1528,10 @@ class _DescriptorBanks extends StatelessWidget {
                 ),
               if (view.supports(archive.importOp))
                 btn(
-                  'Import archive JSON',
+                  'Import a file',
                   guard(() async {
                     final doc = await onArchivePaste(
-                      'Import local archive (writes mixer nodes)',
+                      'Import to the mixer',
                     );
                     if (doc == null || !context.mounted) return;
                     await onConfirm(
@@ -1487,7 +1544,7 @@ class _DescriptorBanks extends StatelessWidget {
             ],
           ),
           Text(
-            'Local archives are OpenFader JSON copies, not desk USB files.',
+            'These are OpenFader files, not mixer USB files.',
             style: sub,
           ),
         ],
