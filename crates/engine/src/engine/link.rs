@@ -269,6 +269,7 @@ impl Engine {
             }
         }
         self.broadcast(self.link_message_cached());
+        self.restore_personal_grants();
         if recovered {
             self.kick_fill();
         }
@@ -343,8 +344,9 @@ impl Engine {
     /// NEVER reset it, so a dead control path always surfaces after ~6 s
     /// and cannot be masked indefinitely by live levels.
     ///
-    /// After any missed probe the second value says that another mixer now
-    /// answers at this address. The link is then held for a full connect.
+    /// After a missed probe, or in a session that is not confirmed yet, the
+    /// second value says that another mixer now answers at this address. The
+    /// link is then held for a full connect.
     pub(super) async fn measure_latency(&self) -> (f32, bool) {
         let last = self.link.read().unwrap().latency_ms;
         if self.reads_suspended.load(Ordering::Acquire) {
@@ -354,7 +356,8 @@ impl Engine {
             let generation = self.connection_gen.load(Ordering::Acquire);
             let t0 = Instant::now();
             let drv = self.active_drv();
-            let interrupted = self.health_strikes.load(Ordering::Acquire) > 0
+            let interrupted = self.confirmed_session.load(Ordering::Acquire) != generation
+                || self.health_strikes.load(Ordering::Acquire) > 0
                 || self.link.read().unwrap().state == "reconnecting";
             let mut target = drv.control_health().await;
             let round_trip = t0.elapsed();
@@ -378,6 +381,7 @@ impl Engine {
             let latency = match target {
                 Ok(_) => {
                     self.health_strikes.store(0, Ordering::Release);
+                    self.confirmed_session.store(generation, Ordering::Release);
                     round_trip.as_secs_f32() * 1000.0
                 }
                 Err(error) => {
