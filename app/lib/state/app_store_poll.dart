@@ -37,7 +37,7 @@ mixin _AppStorePoll on _AppStoreContext {
 
   /// Frames that came in faster than one poll handles.
   final List<Object> _behind = [];
-  Object? _behindSession;
+  Object? _behindSource;
 
   /// More is waiting than the last poll took. Poll again without a pause.
   bool get pollBehind => _behind.isNotEmpty;
@@ -47,13 +47,15 @@ mixin _AppStorePoll on _AppStoreContext {
   Future<List<Object>> _drain() async {
     final transport = _api;
     for (var full = true; full;) {
-      final next = await _api.poll(_clientId, _batch);
-      if (transport is SessionEngineApi) {
-        // A replaced host connection starts over with its own frames.
-        final session = transport.polledSession;
-        if (session != _behindSession) _behind.clear();
-        _behindSession = session;
-      }
+      final client = _clientId;
+      final next = await _api.poll(client, _batch);
+      // Another client or a replaced host connection starts with its own frames.
+      final source = (
+        client,
+        transport is SessionEngineApi ? transport.polledSession : null,
+      );
+      if (source != _behindSource) _behind.clear();
+      _behindSource = source;
       full = next.length >= _batch;
       if (!full && _behind.isEmpty) return next;
       _behind.addAll(next);
