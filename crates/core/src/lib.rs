@@ -1006,6 +1006,13 @@ pub trait MixerDriver: Send + Sync {
         None
     }
 
+    /// Input channels with a connector on this model, counted from the first.
+    /// The others stay in the topology because the mixer answers them. None
+    /// means every channel has one.
+    fn connected_inputs(&self) -> Option<usize> {
+        None
+    }
+
     // ---- snapshot / info ----
     async fn snapshot(&self) -> anyhow::Result<MixerSnapshot> {
         anyhow::bail!("{}: snapshot not supported", self.name())

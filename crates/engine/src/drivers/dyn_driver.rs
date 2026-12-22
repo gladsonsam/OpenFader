@@ -214,6 +214,7 @@ pub trait DynDriver: Send + Sync {
     fn channel_count(&self) -> usize;
     fn strip_count(&self) -> usize;
     fn topology(&self) -> Vec<StripFamily>;
+    fn connected_inputs(&self) -> Option<usize>;
     fn stereo_pairs(&self) -> Vec<[u16; 2]> {
         Vec::new()
     }
@@ -971,7 +972,7 @@ pub trait DynDriver: Send + Sync {
     async fn get_solo_verified(&self, strip: StripId) -> anyhow::Result<bool> {
         self.get_solo(strip).await
     }
-    /// Live solo bank in one query (xair override; default loops
+    /// Live solo bank in one query where the driver has one (default loops
     /// `get_solo`). `channels` entries, index `i` = strip `i` soloed;
     /// unreadable strips read back unsoloed, never fail the snapshot.
     async fn solo_bank(&self, channels: usize) -> anyhow::Result<Vec<bool>> {
@@ -1108,9 +1109,6 @@ pub trait DynDriver: Send + Sync {
         _desired: crate::engine::selector_session::InputRouteSelectors,
     ) -> anyhow::Result<(&'static str, Option<(&'static str, u8)>)> {
         anyhow::bail!("input selector unsupported")
-    }
-    fn selector_pair_valid(&self, _left: u16) -> bool {
-        false
     }
     /// Optional provider-owned opaque input-route state for guarded commands.
     async fn input_route_guard(
@@ -1377,16 +1375,6 @@ pub trait DynDriver: Send + Sync {
     ) -> anyhow::Result<()> {
         let _ = (slot, fx_type, on, bypass, params);
         anyhow::bail!("{}: fx recall not supported", self.name())
-    }
-    /// Apply one offline `fx/...` change (per-driver legacy messages).
-    async fn fx_push(
-        &self,
-        strip: u8,
-        param: &str,
-        value: &serde_json::Value,
-    ) -> anyhow::Result<()> {
-        let _ = (strip, param, value);
-        anyhow::bail!("{}: fx push not supported", self.name())
     }
     /// Desk-native FX type name for an effect index (Numbered racks).
     fn fx_type_name(&self, type_index: u8) -> Option<&'static str> {
@@ -1791,6 +1779,7 @@ macro_rules! impl_dyn_driver {
             channel_count() -> usize;
             strip_count() -> usize;
             topology() -> Vec<StripFamily>;
+            connected_inputs() -> Option<usize>;
             stereo_pairs() -> Vec<[u16; 2]>;
             capabilities() -> &'static [&'static str];
             param_defs() -> &'static [ParamDef];

@@ -345,7 +345,7 @@ impl XAirDriver {
         self.tasks.lock().unwrap().push(task);
     }
 
-    /// The locked cache, live generation and strip members for XR18
+    /// The locked cache, live generation and strip members for
     /// device-setup rows; `None` while no row may be served.
     pub(super) fn pref_rows<'a>(
         &self,
