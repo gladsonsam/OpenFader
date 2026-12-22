@@ -11,6 +11,11 @@ use std::time::{Duration, Instant};
 /// The longest silence after which an edit may still be sent.
 pub const EDIT_LIMIT: Duration = Duration::from_secs(1);
 
+/// The silence after which a TCP connection that still holds an edit is cut.
+/// After a gap, lost data is sent again 0.2, 0.6, 1.4 and 3 s after it first
+/// left, so a connection that survives a gap of 2 s is heard only after 3 s.
+pub(crate) const CUT_LIMIT: Duration = Duration::from_millis(3500);
+
 /// Longer than the pause between two packets of a mixer that is heard.
 const PAUSE: Duration = Duration::from_millis(150);
 
@@ -49,18 +54,31 @@ impl Silence {
         }
     }
 
-    /// Ends when the mixer has left a request unanswered for the limit.
-    pub(crate) async fn lasted(&self) {
+    /// How long the oldest request has waited without any packet since.
+    pub fn silent_for(&self) -> Duration {
+        let waiting = self.0.lock().unwrap().waiting;
+        waiting.map_or(Duration::ZERO, |at| at.elapsed())
+    }
+
+    /// Ends when no packet came for the limit after a request.
+    pub(crate) async fn lasted(&self, limit: Duration) {
         loop {
-            let waiting = self.0.lock().unwrap().waiting;
-            let left = match waiting {
-                Some(at) => EDIT_LIMIT.saturating_sub(at.elapsed()),
-                None => EDIT_LIMIT,
-            };
+            let left = limit.saturating_sub(self.silent_for());
             if left.is_zero() {
                 return;
             }
             tokio::time::sleep(left).await;
+        }
+    }
+
+    /// Whether a silence that goes on now reaches the limit.
+    pub(crate) async fn reaches(&self, limit: Duration) -> bool {
+        loop {
+            let silent = self.silent_for();
+            if silent.is_zero() || silent >= limit {
+                return !silent.is_zero();
+            }
+            tokio::time::sleep((limit - silent).min(PAUSE)).await;
         }
     }
 
