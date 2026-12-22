@@ -67,6 +67,37 @@ mixin _AppStorePoll on _AppStoreContext {
     return frames;
   }
 
+  /// Values that fill in the pages while a mixer is read. They come with every
+  /// poll then, and each notify builds all strips again, so [_gather] shows
+  /// them together. Faders, mutes and pans do not wait: they have notifiers.
+  static const _fillTypes = {
+    'param',
+    'params',
+    'solo',
+    'mute_group',
+    'mute_group_assign',
+    'subgroup_assign',
+    'fx',
+  };
+  static const _fillPauseMs = 150;
+  double _filledAt = 0;
+  bool _fillWaits = false;
+
+  /// Whether to notify now. [filled] when this poll brought such values.
+  bool _gather(double now, {required bool dirty, required bool filled}) {
+    _fillWaits |= filled;
+    if (!dirty && !_fillWaits) return false;
+    final load = engine.loadProgress;
+    final loading =
+        engine.connected && load != null && load.levelsReady && !load.finished;
+    if (!dirty && loading && (now - _filledAt).abs() < _fillPauseMs) {
+      return false;
+    }
+    _filledAt = now;
+    _fillWaits = false;
+    return true;
+  }
+
   static final _valueFrame = RegExp(
     r'^\{"type":"(?:params|solo|subgroup_assign|mute_group_assign)"',
   );
@@ -209,7 +240,7 @@ mixin _AppStorePoll on _AppStoreContext {
       _syncMeters(now);
       return; // never crash the meter loop on a transport hiccup
     }
-    var dirty = false;
+    var dirty = false, filled = false;
     // Master frames update separate output maps. Strip frames also carry a
     // channel, so repeated echoes in this drain need just one refresh each.
     final touchedStrips = <int>{};
@@ -455,7 +486,11 @@ mixin _AppStorePoll on _AppStoreContext {
             }
           }
         } else if (frameDirty) {
-          dirty = true;
+          if (_fillTypes.contains(e['type'])) {
+            filled = true;
+          } else {
+            dirty = true;
+          }
         }
       } catch (error) {
         _stopPresetRecalls('Could not read mixer confirmation. ${plainError(error)}');
@@ -491,17 +526,18 @@ mixin _AppStorePoll on _AppStoreContext {
     // Push any control traffic (local optimistic writes already did; echoes
     // land here) into the stable per-strip notifiers. ValueNotifiers only
     // wake their own strip; the shell/page ListenableBuilders stay quiet.
-    if (dirty) {
+    if (dirty || filled) {
       _invalidateDerived();
       if (_bank.startsWith('view:') && !banks.any((b) => b.key == _bank)) {
         _bank = _bankRanges.keys.firstOrNull ?? 'ch1';
         _invalidateDerived();
       }
     }
-    if (controlsTouched || dirty) {
-      _syncControlNotes(channels: dirty || allTouched ? null : touchedStrips);
+    if (controlsTouched || dirty || filled) {
+      _syncControlNotes(
+          channels: dirty || filled || allTouched ? null : touchedStrips);
     }
-    if (dirty) {
+    if (_gather(_nowMs(), dirty: dirty, filled: filled)) {
       notifyListeners();
     } else {
       if (channelRead) _notifyOpenChannel();
