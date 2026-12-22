@@ -268,16 +268,10 @@ class _GainLaneState extends State<_GainLane> {
                 ],
               ),
               actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: const Text('Cancel'),
-                ),
-                FilledButton(
-                  onPressed: valid && db != edit.db
+                ConsoleButton(label: 'Cancel', variant: ConsoleButtonVariant.quiet, size: ConsoleButtonSize.regular, onPressed: () => Navigator.pop(context)),
+                ConsoleButton(label: 'Apply', variant: ConsoleButtonVariant.primary, size: ConsoleButtonSize.regular, onPressed: valid && db != edit.db
                       ? () => Navigator.pop(context, db)
-                      : null,
-                  child: const Text('Apply'),
-                ),
+                      : null),
               ],
             );
           },
