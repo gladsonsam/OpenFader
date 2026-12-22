@@ -106,10 +106,7 @@ class RemoteClientAccess extends StatelessWidget {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                TextButton(
-                  onPressed: busy ? null : () => onRevoke(client.id),
-                  child: const Text('Revoke'),
-                ),
+                ConsoleButton(label: 'Revoke', variant: ConsoleButtonVariant.quiet, onPressed: busy ? null : () => onRevoke(client.id)),
                 Icon(Icons.chevron_right, color: p.mutedText),
               ],
             ),
