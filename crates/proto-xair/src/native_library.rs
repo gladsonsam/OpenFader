@@ -8,12 +8,12 @@ use std::time::Duration;
 
 mod save;
 
-// Mixing Station may use the last slot's name as a plaintext password and
+// Another app may use the last slot's name as a plaintext password and
 // its scope for bus access. Never enumerate it, echo its name, or copy that
-// name to the shared working snapshot. See https://mixingstation.app/ms-docs/mixers/behringer/xair/
+// name to the shared working snapshot.
 const RESERVED_SLOT: usize = 64;
 const WRITE_WARNING: &str =
-    "This slot may hold Mixing Station bus passwords. Edits can remove protection.";
+    "This slot may hold bus passwords of another app. Edits can remove protection.";
 
 // Keep only a per-review change detector, never the protected name or
 // scope. This is a freshness check, not an authentication mechanism.
@@ -123,7 +123,7 @@ impl XAirDriver {
             vec![json!({
                 "slot": RESERVED_SLOT,
                 "write_warning": WRITE_WARNING,
-                "review_warning": "Mixing Station may store bus access here. Review the scope with the name hidden.",
+                "review_warning": "Another app may store bus passwords here. Review the scope with the name hidden.",
                 "require_replacement_name": true,
             })]
         } else {
@@ -135,7 +135,7 @@ impl XAirDriver {
             "operations":if names.is_some() {vec!["inspect", "refresh", "review_slot", "recall", "replace", "rename", "delete", "set_scope"]} else {vec!["inspect", "refresh"]},
             "read_only_refresh":true, "save_unnamed_as":true,
             "unnamed_warning":"This slot may already contain a snapshot.",
-            "refresh_description":"Read names and recall scopes for slots 1–63. Slot 64 is skipped because Mixing Station may use it for bus password protection.",
+            "refresh_description":"Read names and recall scopes for slots 1–63. Slot 64 is skipped because another app may keep bus passwords there.",
             "limitations":"A slot without a name can still hold a snapshot. After a save or recall, check the result on the mixer."
         });
         if names.is_some() && cache.last_slot == Some(RESERVED_SLOT) {
