@@ -174,6 +174,8 @@ pub struct XAirDriver {
     health_session: std::sync::Mutex<(u64, std::sync::Weak<OscSession>)>,
     peer: Mutex<String>,
     fader_grid: std::sync::RwLock<Option<openfader_core::FaderGrid>>,
+    /// Model in the `/info` reply, as written there.
+    model: std::sync::RwLock<String>,
     /// Version in the `/info` reply. Empty when unknown or disconnected.
     firmware: std::sync::RwLock<String>,
     facts: std::sync::RwLock<Option<&'static models::ModelFacts>>,
@@ -280,6 +282,7 @@ impl XAirDriver {
             health_session: Default::default(),
             peer: Mutex::new(String::new()),
             fader_grid: Default::default(),
+            model: Default::default(),
             firmware: Default::default(),
             facts: std::sync::RwLock::new(Some(models::offline())),
             dyn_cache: std::sync::Arc::new(Mutex::new(None)),

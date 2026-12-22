@@ -144,6 +144,7 @@ impl Engine {
         let target = addr
             .map(str::to_string)
             .unwrap_or_else(|| self.default_addr(driver).to_string());
+        self.confirm_mixer().await;
         // Restoration is best-effort if the desk vanished; it must not
         // prevent disconnecting or selecting another driver.
         let _ = self.active_drv().set_spectrum_target("", None).await;
@@ -190,6 +191,7 @@ impl Engine {
         self.remember_desk(driver, &target);
         let scope = LockScope {
             driver: driver.to_string(),
+            identity: drv.session_identity(),
             endpoint: drv.lock_endpoint(&target).await,
             topology: drv.topology(),
         };
@@ -244,12 +246,16 @@ impl Engine {
         if previous != driver {
             let _ = self.drv(&previous).disconnect().await;
         }
+        let relabelled = self.relabel_device(drv.as_ref(), device, ip);
         let link = if drv.is_hardware() || !matches!(selection, LinkTarget::Bootstrap) {
             self.resolve_link(device, ip).await
         } else {
             LinkState::default()
         };
         let ready = self.settle_selection(generation, false, Some(link))?;
+        if relabelled {
+            self.broadcast(self.devices_message());
+        }
         // The FX cache mirrors the active driver (sim rows / xair
         // placeholders); refresh it on every switch, including boot.
         // Seeding performs no hardware queries: actual FX types/params

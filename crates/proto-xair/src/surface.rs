@@ -264,6 +264,34 @@ impl XAirDriver {
         osc::fader_value(&reply).map(|_| ())
     }
 
+    pub fn session_identity(&self) -> Option<openfader_core::MixerIdentity> {
+        self.connected
+            .load(std::sync::atomic::Ordering::Acquire)
+            .then(|| openfader_core::MixerIdentity {
+                model: self.model.read().unwrap().clone(),
+                firmware: self.firmware.read().unwrap().clone(),
+            })
+    }
+
+    pub async fn read_identity(&self) -> anyhow::Result<openfader_core::MixerIdentity> {
+        let session = self.health_session.lock().unwrap().1.upgrade();
+        let reply = session
+            .ok_or_else(|| anyhow::anyhow!("Control session changed"))?
+            .query_timeout(addrs::INFO, std::time::Duration::from_secs(1))
+            .await?;
+        let mut strings = osc::string_args(&reply).into_iter().skip(2);
+        Ok(openfader_core::MixerIdentity {
+            model: strings.next().unwrap_or_default(),
+            firmware: strings.next().unwrap_or_default(),
+        })
+    }
+
+    pub fn hold_writes(&self, hold: bool) {
+        if let Some(session) = self.health_session.lock().unwrap().1.upgrade() {
+            session.hold_writes(hold);
+        }
+    }
+
     pub(super) async fn driver_get_main_fader(&self) -> anyhow::Result<f32> {
         let guard = self.session().await?;
         let reply = guard.as_ref().unwrap().query(addrs::MAIN_FADER).await?;
