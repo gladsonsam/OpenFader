@@ -26,6 +26,16 @@ struct PreampTarget {
     phantom: bool,
 }
 
+/// The aux jacks are one stereo input. Headamp 17 sets the gain of both sides
+/// and headamp 18 answers but has no function.
+fn gain_source(analog: i32) -> i32 {
+    if analog == 17 {
+        16
+    } else {
+        analog
+    }
+}
+
 impl ActiveSource {
     fn label(&self, model: Option<&ModelFacts>) -> String {
         input::source_label(model, self.mode, self.index)
@@ -61,7 +71,7 @@ impl ActiveSource {
             "xair: active source has no controllable physical preamp"
         );
         Ok(PreampTarget {
-            headamp: self.index as u16 + 1,
+            headamp: gain_source(self.index) as u16 + 1,
             max_db: if self.index < 16 { 60.0 } else { 20.0 },
             phantom: self.index < 16,
         })

@@ -131,7 +131,8 @@ impl Bank {
         loop {
             let size = heads.len();
             for (i, [a, b]) in self.routes.as_chunks::<2>().0.iter().enumerate() {
-                if !self.links[i] || !(heads.contains(&a.analog) || heads.contains(&b.analog)) {
+                let uses = |r: &InputRoute| heads.contains(&gain_source(r.analog));
+                if !self.links[i] || !(uses(a) || uses(b)) {
                     continue;
                 }
                 if !mics.contains(&a.analog) || !mics.contains(&b.analog) {
@@ -155,7 +156,8 @@ impl Bank {
             .ok_or_else(|| anyhow::anyhow!("xair: invalid preamp channel"))?
             .active_source();
         let target = source.preamp(self.model)?;
-        let (heads, gain) = self.gain_component(source.index);
+        let (heads, gain) = self.gain_component(gain_source(source.index));
+        let uses = |route: &InputRoute| heads.contains(&gain_source(route.analog));
         let mut members = Vec::new();
         let mut consumers = Vec::new();
         let mut links = Vec::new();
@@ -164,10 +166,9 @@ impl Bank {
         for (i, route) in self.routes.iter().enumerate() {
             let ch = i as u16;
             let peer = self.routes[i ^ 1];
-            let linked = self.links[i / 2]
-                && (heads.contains(&route.analog) || heads.contains(&peer.analog));
+            let linked = self.links[i / 2] && (uses(route) || uses(&peer));
             linked_head |= linked;
-            let consumes = route.bank == 0 && heads.contains(&route.analog);
+            let consumes = route.bank == 0 && uses(route);
             if consumes {
                 consumers.push(ch);
             }
@@ -190,7 +191,7 @@ impl Bank {
         let phantom = target.phantom && !linked_head;
         let partners: Vec<_> = heads
             .iter()
-            .filter(|&&h| h != source.index)
+            .filter(|&&h| h != gain_source(source.index))
             .map(|&h| input::source_label(self.model, 0, h))
             .collect();
         // A quick gain edit must affect exactly this input. An active-only
