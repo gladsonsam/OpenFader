@@ -239,7 +239,11 @@ class _U4MetersPageState extends State<U4MetersPage> {
                         ),
                       ),
                     ),
-                    ConsoleIconButton(label: 'Close', onPressed: () => Navigator.pop(context), child: const Icon(Icons.close)),
+                    ConsoleIconButton(
+                      label: 'Close',
+                      onPressed: () => Navigator.pop(context),
+                      child: const Icon(Icons.close),
+                    ),
                   ],
                 ),
               ),
@@ -285,35 +289,50 @@ class _U4MetersPageState extends State<U4MetersPage> {
                       label: 'Monitor',
                       onPressed: _openMonitor,
                     );
-              return SingleChildScrollView(
-                padding: const EdgeInsets.all(AppDesign.spaceMd),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: AppDesign.spaceMd,
-                  children: [
-                    if (monitor != null &&
-                        (groups.isEmpty || groups.first.ladders.isEmpty))
-                      Align(alignment: Alignment.centerRight, child: monitor),
-                    for (final group in groups)
-                      if (group.ladders.isNotEmpty)
-                        _LadderGroup(
-                          group: group,
-                          action: identical(group, groups.first)
-                              ? monitor
-                              : null,
-                          online: store.online,
-                          tapOf: store.tapOf,
-                        )
-                      else
-                        _CollapsedGroup(group: group),
-                    if (groups.isEmpty && !store.online)
-                      const Text('Offline · No meter data'),
-                    _PortBanks(
-                      store: store,
-                      groups: store.physicalOutputGroups,
+              return LayoutBuilder(
+                builder: (context, view) {
+                  final outputs = _packPorts(
+                    store.physicalOutputGroups,
+                    view.maxWidth - 2 * AppDesign.spaceMd,
+                  );
+                  final height = _ladderHeight(context, view, groups, outputs);
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppDesign.spaceMd),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: AppDesign.spaceMd,
+                      children: [
+                        if (monitor != null &&
+                            (groups.isEmpty || groups.first.ladders.isEmpty))
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: monitor,
+                          ),
+                        for (final group in groups)
+                          if (group.ladders.isNotEmpty)
+                            _LadderGroup(
+                              group: group,
+                              action: identical(group, groups.first)
+                                  ? monitor
+                                  : null,
+                              online: store.online,
+                              tapOf: store.tapOf,
+                              height: height,
+                            )
+                          else
+                            _CollapsedGroup(group: group),
+                        if (groups.isEmpty && !store.online)
+                          const Text('Offline · No meter data'),
+                        if (outputs.isNotEmpty)
+                          _PortBanks(
+                            store: store,
+                            rows: outputs,
+                            height: height,
+                          ),
+                      ],
                     ),
-                  ],
-                ),
+                  );
+                },
               );
             },
           ),
@@ -323,59 +342,107 @@ class _U4MetersPageState extends State<U4MetersPage> {
   }
 }
 
+typedef _PortRow = List<({int width, BridgeOutputGroup group})>;
+
 // Pack consecutive short banks into the same row when they both fit.
 // Count lanes, not ports. Unknown stereo widths keep room for both sides.
+List<_PortRow> _packPorts(List<BridgeOutputGroup> groups, double available) {
+  const gap = AppDesign.spaceMd;
+  const gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
+  final rows = <_PortRow>[];
+  var used = 0.0;
+  for (final group in groups) {
+    if (group.meters.isEmpty) continue;
+    final lanes = group.meters.fold<int>(
+      0,
+      (total, meter) => total + (meter.stereo == false ? 1 : 2),
+    );
+    final width = math.max(162, (gutter + lanes * _MeterRow.minWidth).ceil());
+    if (rows.isEmpty || used + width > available) {
+      rows.add([]);
+      used = 0;
+    }
+    rows.last.add((width: width, group: group));
+    used += width + gap;
+  }
+  return rows;
+}
+
+/// The height at which all the meters fill the page. When that is too short
+/// to read, the page scrolls.
+double _ladderHeight(
+  BuildContext context,
+  BoxConstraints view,
+  List<BridgeGroup> groups,
+  List<_PortRow> outputs,
+) {
+  final scale = MediaQuery.textScalerOf(context);
+  final width =
+      view.maxWidth -
+      2 * AppDesign.spaceMd -
+      AppDesign.panelPadding.horizontal -
+      _MeterRow.scaleWidth;
+  final cards = [
+    for (final group in groups)
+      if (group.ladders.isNotEmpty)
+        _MeterRow.rowsOf(group.ladders.length, width),
+    for (final _ in outputs) 1,
+  ];
+  if (cards.isEmpty) return _leastLadder;
+  final rows = cards.reduce((a, b) => a + b);
+  final names =
+      AppDesign.spaceMd +
+      scale.scale(AppDesign.caption + AppDesign.minorText) * 1.3;
+  final around =
+      AppDesign.spaceMd * (cards.length + 1) +
+      cards.length *
+          (AppDesign.panelPadding.vertical +
+              scale.scale(AppDesign.smallLabel) * 1.3 +
+              AppDesign.spaceSm) +
+      // The button beside the first title.
+      AppDesign.touchTarget -
+      scale.scale(AppDesign.smallLabel) +
+      rows * names +
+      (rows - cards.length) * AppDesign.spaceSm;
+  return ((view.maxHeight - around) / rows).clamp(_leastLadder, _mostLadder);
+}
+
+const _leastLadder = 84.0;
+const _mostLadder = 340.0;
+
 class _PortBanks extends StatelessWidget {
   final MetersStore store;
-  final List<BridgeOutputGroup> groups;
-  const _PortBanks({required this.store, required this.groups});
+  final List<_PortRow> rows;
+  final double height;
+  const _PortBanks({
+    required this.store,
+    required this.rows,
+    required this.height,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        const gap = AppDesign.spaceMd;
-        const gutter = 2 * AppDesign.spaceMd + _MeterRow.scaleWidth;
-        final rows = <List<({int width, BridgeOutputGroup group})>>[];
-        var used = 0.0;
-        for (final group in groups) {
-          if (group.meters.isEmpty) continue;
-          final lanes = group.meters.fold<int>(
-            0,
-            (total, meter) => total + (meter.stereo == false ? 1 : 2),
-          );
-          final width = math.max(
-            162,
-            (gutter + lanes * _MeterRow.minWidth).ceil(),
-          );
-          if (rows.isEmpty || used + width > constraints.maxWidth) {
-            rows.add([]);
-            used = 0;
-          }
-          rows.last.add((width: width, group: group));
-          used += width + gap;
-        }
-        return Column(
-          spacing: gap,
-          children: [
-            for (final row in rows)
-              Row(
-                spacing: gap,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final bank in row)
-                    Expanded(
-                      flex: bank.width,
-                      child: _PhysicalOutputs(
-                        group: bank.group,
-                        meterOf: store.outputMeterFor,
-                      ),
-                    ),
-                ],
-              ),
-          ],
-        );
-      },
+    const gap = AppDesign.spaceMd;
+    return Column(
+      spacing: gap,
+      children: [
+        for (final row in rows)
+          Row(
+            spacing: gap,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final bank in row)
+                Expanded(
+                  flex: bank.width,
+                  child: _PhysicalOutputs(
+                    group: bank.group,
+                    meterOf: store.outputMeterFor,
+                    height: height,
+                  ),
+                ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -383,7 +450,12 @@ class _PortBanks extends StatelessWidget {
 class _PhysicalOutputs extends StatelessWidget {
   final BridgeOutputGroup group;
   final ValueListenable<OutputMeterVm> Function(String) meterOf;
-  const _PhysicalOutputs({required this.group, required this.meterOf});
+  final double height;
+  const _PhysicalOutputs({
+    required this.group,
+    required this.meterOf,
+    required this.height,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -394,7 +466,7 @@ class _PhysicalOutputs extends StatelessWidget {
     return _MeterRow(
       title: group.title,
       lanes: lanes,
-      height: 136,
+      height: height,
       buildLadders: (width, height) => [
         for (final meter in group.meters)
           _PhysicalLadder(
@@ -522,8 +594,10 @@ class _LadderGroup extends StatelessWidget {
   final bool online;
   final Widget? action;
   final BridgeTap Function(int ch) tapOf;
+  final double height;
 
   const _LadderGroup({
+    required this.height,
     required this.group,
     required this.online,
     required this.tapOf,
@@ -535,7 +609,8 @@ class _LadderGroup extends StatelessWidget {
     title: online ? group.title : '${group.title} · Offline',
     action: action,
     lanes: group.ladders.length,
-    height: 208,
+    height: height,
+    stacks: true,
     buildLadders: (width, height) => [
       for (final ladder in group.ladders)
         Tooltip(
@@ -564,17 +639,48 @@ class _MeterRow extends StatelessWidget {
   final int lanes;
   final double height;
   final List<Widget> Function(double width, double height) buildLadders;
+
+  /// Puts what does not fit in one row below it. One lane for each ladder.
+  final bool stacks;
   const _MeterRow({
     required this.title,
     required this.lanes,
     required this.height,
     required this.buildLadders,
+    this.stacks = false,
     this.action,
   });
+
+  static int rowsOf(int lanes, double width) =>
+      (lanes / math.max(1, (width / minWidth).floor())).ceil();
 
   @override
   Widget build(BuildContext context) {
     final palette = ConsolePalette.of(context);
+    final scale = SizedBox(
+      height: height,
+      width: scaleWidth,
+      child: ExcludeSemantics(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            for (final mark in _bridgeMarks)
+              Positioned(
+                top: _LadderPainter.yOf(mark, height) - 6,
+                right: 4,
+                child: Text(
+                  mark.toInt().toString(),
+                  textScaler: TextScaler.noScaling,
+                  style: AppDesign.type(
+                    AppDesign.tickLabel,
+                    color: palette.mutedText,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
     return ConsolePanel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -595,54 +701,44 @@ class _MeterRow extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppDesign.spaceSm),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: height,
-                width: scaleWidth,
-                child: ExcludeSemantics(
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      for (final mark in _bridgeMarks)
-                        Positioned(
-                          top: _LadderPainter.yOf(mark, height) - 6,
-                          right: 4,
-                          child: Text(
-                            mark.toInt().toString(),
-                            textScaler: TextScaler.noScaling,
-                            style: AppDesign.type(
-                              AppDesign.tickLabel,
-                              color: palette.mutedText,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final room = constraints.maxWidth - scaleWidth;
+              final rows = stacks ? rowsOf(lanes, room) : 1;
+              final across = (lanes / rows).ceil();
+              final visible = (room / minWidth).floor().clamp(1, across);
+              final ladders = buildLadders(
+                (room / visible).clamp(minWidth, 76.0),
+                height,
+              );
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                spacing: AppDesign.spaceSm,
+                children: [
+                  for (var row = 0; row < rows; row++)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        scale,
+                        Expanded(
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: rows == 1
+                                  ? ladders
+                                  : ladders
+                                        .skip(row * across)
+                                        .take(across)
+                                        .toList(),
                             ),
                           ),
                         ),
-                    ],
-                  ),
-                ),
-              ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final visible = (constraints.maxWidth / minWidth)
-                        .floor()
-                        .clamp(1, lanes);
-                    final width = (constraints.maxWidth / visible).clamp(
-                      minWidth,
-                      76.0,
-                    );
-                    return SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: buildLadders(width, height),
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ],
+                      ],
+                    ),
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -986,20 +1082,31 @@ class _MonitorPositionState extends State<_MonitorPosition> {
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 if (step != null)
-                  ConsoleIconButton(label: 'Decrease ${row.label}', onPressed: position > min
+                  ConsoleIconButton(
+                    label: 'Decrease ${row.label}',
+                    onPressed: position > min
                         ? () => change((position - step).clamp(min, max))
-                        : null, child: const Icon(Icons.remove)),
+                        : null,
+                    child: const Icon(Icons.remove),
+                  ),
                 Expanded(
                   child: Text(
                     label(position),
                     textAlign: TextAlign.center,
-                    style: consoleTextStyle(context, ConsoleTextRole.sheetTitle).copyWith(fontWeight: FontWeight.w600),
+                    style: consoleTextStyle(
+                      context,
+                      ConsoleTextRole.sheetTitle,
+                    ).copyWith(fontWeight: FontWeight.w600),
                   ),
                 ),
                 if (step != null)
-                  ConsoleIconButton(label: 'Increase ${row.label}', onPressed: position < max
+                  ConsoleIconButton(
+                    label: 'Increase ${row.label}',
+                    onPressed: position < max
                         ? () => change((position + step).clamp(min, max))
-                        : null, child: const Icon(Icons.add)),
+                        : null,
+                    child: const Icon(Icons.add),
+                  ),
               ],
             ),
             Slider(
