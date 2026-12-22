@@ -151,8 +151,35 @@ Future<void> shareMixerLayers(BuildContext context, String? endpoint) async {
               'controls. Those work on the same mixer model.');
 }
 
+/// Add shared layers to the ones on this device. Nothing here is replaced: a
+/// layer that differs from the one with its ID or name becomes another layer.
+({List<MixerLayer> layers, int added}) mergeMixerLayers(
+    List<MixerLayer> current, List<MixerLayer> incoming) {
+  final layers = [...current];
+  for (final (index, layer) in incoming.indexed) {
+    if (layers.any((l) => l.sameAs(layer))) {
+      continue;
+    }
+    var name = layer.name;
+    for (var n = 2; layers.any((l) => l.name == name); n++) {
+      name = '${layer.name} $n';
+    }
+    layers.add(MixerLayer(
+      id: layers.any((l) => l.id == layer.id)
+          ? '${MixerLayer.newId()}_$index'
+          : layer.id,
+      name: name,
+      channelKeys: layer.channelKeys,
+      stripsPerPage: layer.stripsPerPage,
+      deviceHint: layer.deviceHint,
+      arrangements: layer.arrangements,
+    ));
+  }
+  return (layers: layers, added: layers.length - current.length);
+}
+
 /// Pastes a layers JSON payload from a dialog text field, validates it via
-/// [MixerLayer.tryDecodeList], and persists it on success. Invalid payloads
+/// [MixerLayer.tryDecodeList], and adds it on success. Invalid payloads
 /// show inline error feedback and change nothing.
 Future<void> showMixerLayerImport(BuildContext context) async {
   final editing = TextEditingController();
@@ -191,9 +218,18 @@ Future<void> showMixerLayerImport(BuildContext context) async {
     InlineFeedbackScope.show(context, 'Invalid layers JSON - nothing imported');
     return;
   }
-  await PrefsService.instance.setMixerLayers(decoded);
+  final merged = mergeMixerLayers(PrefsService.instance.mixerLayers, decoded);
+  if (merged.added > 0) {
+    await PrefsService.instance.setMixerLayers(merged.layers);
+  }
   if (context.mounted) {
-    InlineFeedbackScope.show(context, 'Imported ${decoded.length} layers');
+    InlineFeedbackScope.show(
+        context,
+        merged.added > 0
+            ? 'Added ${_layerCount(merged.added)}'
+            : decoded.isEmpty
+                ? 'No layers in this text'
+                : 'These layers are already here');
   }
 }
 
