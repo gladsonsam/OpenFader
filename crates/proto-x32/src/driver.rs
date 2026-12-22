@@ -293,7 +293,7 @@ impl MixerDriver for X32Driver {
         self.telemetry_poll()
     }
     fn output_meter_targets(&self) -> Vec<String> {
-        crate::telemetry::output_targets()
+        crate::telemetry::output_targets(self.model_facts())
     }
     fn poll_output_meters(&self) -> Option<OutputMeterSnapshot> {
         // Supported; empty frames mean supported-but-unavailable, never
