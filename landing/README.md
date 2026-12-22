@@ -19,9 +19,9 @@ npm run build    # static output in landing/dist/
 - `src/content/docs/*.md`: one Markdown file per docs page. Frontmatter sets
   the title, sidebar group and order.
 - `src/layouts/DocsLayout.astro`, `src/styles/docs.css`: docs sidebar and page styles.
-- `public/brand/`, `public/screenshots/`, `public/fonts/`: copies of files from
-  `app/assets/`. If the logo, GIFs or fonts change there, copy them here again.
-- `public/docs/shots/`: real app screenshots used in the docs.
+- `public/brand/`, `public/fonts/`: copies of files from `app/assets/`. If the
+  logo or fonts change there, copy them here again.
+- `public/screenshots/`: real app screenshots used on the page and in the docs.
 
 ## Writing docs
 
@@ -42,16 +42,7 @@ Docs use the same framed captures, compact phone frames, and cropped dialog
 images. Clicking a framed screenshot opens the original raw capture.
 `src/lib/rehype-doc-shots.mjs` adds sizing and links at build time.
 
-## Re-taking screenshots
+## Mixer compatibility
 
-`screenshots/MANIFEST.md` documents the native simulator capture workflow,
-image dimensions, fixture build option and known limitations.
-`screenshots/capture-ipad.py --docs` captures the supporting docs views;
-`screenshots/frame-ipad.py` adds consistent bezels without stretching app pixels.
-The published mapping is `public/screenshots/ipad-2026-11-07/docs-assets.json`.
-
-Recorder has no current screenshot because the native offline iPad has no
-computer recorder host. The FX-return bank and BUS1 sends captures are retained
-as capture artifacts but omitted from docs: the bank is empty and the sends
-capture shows bus EQ rather than sends on faders. Retake these views before
-publishing them.
+`src/data/compatibility.json` holds the models, features and status shown on
+the compatibility page. Update it when support for a mixer changes.
