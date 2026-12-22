@@ -38,12 +38,15 @@ class _Section extends StatelessWidget {
             ),
           ),
         ),
-        ConsolePanel(
-          color: palette.chip,
-          padding: EdgeInsets.zero,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: _divided(palette.line, children),
+        _Findable(
+          label: title,
+          child: ConsolePanel(
+            color: palette.chip,
+            padding: EdgeInsets.zero,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _divided(palette.line, children),
+            ),
           ),
         ),
       ],
@@ -93,15 +96,17 @@ class _PrefRow extends StatelessWidget {
   const _PrefRow({required this.label, this.desc, required this.trailing});
 
   @override
-  Widget build(BuildContext context) => ConsolePreferenceRow(
+  Widget build(BuildContext context) => _Findable(
       label: label,
-      description: desc,
-      trailing: trailing,
-      minHeight: MediaQuery.sizeOf(context).width <=
-                  AppDesign.settingsSidebarBreakpoint &&
-              _SettingsLayout.isConnections(context)
-          ? AppDesign.compactSettingsRowHeight
-          : AppDesign.settingsRowHeight);
+      child: ConsolePreferenceRow(
+          label: label,
+          description: desc,
+          trailing: trailing,
+          minHeight: MediaQuery.sizeOf(context).width <=
+                      AppDesign.settingsSidebarBreakpoint &&
+                  _SettingsLayout.isConnections(context)
+              ? AppDesign.compactSettingsRowHeight
+              : AppDesign.settingsRowHeight));
 }
 
 class _ActionRow extends StatelessWidget {
@@ -123,13 +128,15 @@ class _ActionRow extends StatelessWidget {
       onTap: () => _runSettingsAction(context, onTap),
       child: InkWell(
           onTap: () => _runSettingsAction(context, onTap),
-          child: ConsolePreferenceRow(
+          child: _Findable(
               label: label,
-              description: desc,
-              foreground: danger ? ConsolePalette.of(context).mute : null,
-              trailing: _SettingsIcon(Icons.chevron_right,
-                  size: AppDesign.iconSize,
-                  color: ConsolePalette.of(context).mutedText))));
+              child: ConsolePreferenceRow(
+                  label: label,
+                  description: desc,
+                  foreground: danger ? ConsolePalette.of(context).mute : null,
+                  trailing: _SettingsIcon(Icons.chevron_right,
+                      size: AppDesign.iconSize,
+                      color: ConsolePalette.of(context).mutedText)))));
 }
 
 class _ValueText extends StatelessWidget {

@@ -1152,6 +1152,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   }
 
   SettingsSection? _settingsSection;
+  final _settingsPlace = SettingsPlace();
 
   void _openDisplaySettings() {
     Navigator.of(context).push<void>(
@@ -1824,6 +1825,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.settings => U4SettingsPage(
         desktop: widget.desktop,
         initialSection: _settingsSection,
+        place: _settingsPlace,
         embedded: !_showStart,
         store: _settings,
         onClose: () {
