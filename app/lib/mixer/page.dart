@@ -148,7 +148,11 @@ class _MixerPageState extends State<MixerPage> {
   void _resize(_StripGrid grid, double width, {double? slot, double? left}) {
     final zoom = _gestures.zoom;
     final now = (grid.width / zoom).round();
-    final next = (width / zoom).clamp(grid.least, grid.most).round();
+    final asked = width / zoom;
+    final next = asked.clamp(grid.least, grid.most).round();
+    _gestures.stop.value = asked < grid.least - 1 || asked > grid.most + 1
+        ? (kind: null, row: null)
+        : null;
     widget.controller.edit.attempt(
       next == now ? null : () => widget.controller.edit.setWidth(next),
     );

@@ -33,6 +33,8 @@ class LayoutDrag {
 /// A row that follows the pointer, on every strip of its type.
 typedef RowLift = ({StripKind kind, StripElement row, double top});
 
+typedef LayoutStop = ({StripKind? kind, StripElement? row});
+
 /// A strip or tile that follows the pointer over the whole page.
 class LayoutGhost {
   /// Which strip left its place for it.
@@ -59,6 +61,9 @@ class LayoutGestures with WidgetsBindingObserver {
   final row = ValueNotifier<RowLift?>(null);
   final ghost = ValueNotifier<LayoutGhost?>(null);
 
+  /// The edge that is held and cannot go further: a row, or null for the width.
+  final stop = ValueNotifier<LayoutStop?>(null);
+
   /// How far the strips are drawn from where the scroll position puts them,
   /// so the strip being sized stays under the pointer at either end.
   final shift = ValueNotifier<double>(0);
@@ -80,6 +85,7 @@ class LayoutGestures with WidgetsBindingObserver {
     }
     _claim.dispose();
     row.dispose();
+    stop.dispose();
     ghost.dispose();
     shift.dispose();
   }
@@ -195,6 +201,7 @@ class LayoutGestures with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     HardwareKeyboard.instance.removeHandler(_key);
     row.value = null;
+    stop.value = null;
     shift.value = 0;
     drag?.end?.call();
   }

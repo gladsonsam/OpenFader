@@ -102,6 +102,24 @@ class MixerProcessingRack extends StatefulWidget {
   static double minimumHeight(Set<StripPreview> parts) =>
       AppDesign.touchTarget * parts.length;
 
+  /// Below this each part no longer has its own target: the whole rack opens
+  /// the channel.
+  static bool isCompact(Set<StripPreview> parts, double height) =>
+      parts.length > 1 && height < minimumHeight(parts) - .5;
+
+  /// What a compact rack opens.
+  static ChannelTab entry(
+    MixerController controller,
+    MixerChannel channel,
+    Set<StripPreview> parts,
+  ) =>
+      [
+        if (parts.contains(StripPreview.eq)) ChannelTab.eq,
+        if (parts.contains(StripPreview.gate)) ChannelTab.gate,
+        if (parts.contains(StripPreview.comp)) ChannelTab.comp,
+      ].where((tab) => controller.hasProcessor(channel, tab)).firstOrNull ??
+      ChannelTab.input;
+
   final Set<StripPreview> previews;
   bool get showGain => previews.contains(StripPreview.gain);
   bool get showEq => previews.contains(StripPreview.eq);
@@ -148,6 +166,14 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
     }
   }
 
+  void _openCompact() => widget.onOpen(
+    MixerProcessingRack.entry(
+      widget.controller,
+      widget.channel,
+      widget.previews,
+    ),
+  );
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
@@ -169,10 +195,9 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
       final palette = ConsolePalette.of(context);
       bool available(ChannelTab tab) =>
           widget.controller.hasProcessor(channel, tab);
-      Widget meter(ChannelTab tab) {
-        if (!available(tab)) return const SizedBox.shrink();
+      Widget reduction(ChannelTab tab) {
         final gate = tab == ChannelTab.gate;
-        final reduction = channel.params[gate ? 'gate_gr' : 'comp_gr'];
+        final measured = channel.params[gate ? 'gate_gr' : 'comp_gr'];
         final fixture =
             widget.demo &&
                 !channel.params.containsKey('gate_gr') &&
@@ -182,8 +207,43 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
         final index = gate ? 0 : 1;
         final fraction = fixture != null && index < fixture.length
             ? fixture[index] / 100
-            : ((reduction as num?)?.abs() ?? 0) / 30;
-        final name = gate ? 'Gate' : 'Compressor';
+            : ((measured as num?)?.abs() ?? 0) / 30;
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
+          child: Row(
+            children: [
+              ExcludeSemantics(
+                child: Text(
+                  gate ? 'G' : 'C',
+                  style: mixerType(
+                    context,
+                    AppDesign.caption,
+                    color: palette.textSecondary,
+                  ).copyWith(height: 1),
+                ),
+              ),
+              const SizedBox(width: AppDesign.spaceXs),
+              Expanded(
+                child: SizedBox(
+                  height: AppDesign.spaceSm,
+                  child: CustomPaint(
+                    painter: _DynamicsPainter(
+                      palette,
+                      fraction,
+                      reduction: fixture == null ? channel.reduction : null,
+                      gate: gate,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }
+
+      Widget meter(ChannelTab tab) {
+        if (!available(tab)) return const SizedBox.shrink();
+        final name = tab == ChannelTab.gate ? 'Gate' : 'Compressor';
         return Semantics(
           button: true,
           label: '${channel.name} $name',
@@ -192,38 +252,74 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () => widget.onOpen(tab),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppDesign.spaceXs,
+              child: reduction(tab),
+            ),
+          ),
+        );
+      }
+
+      if (MixerProcessingRack.isCompact(widget.previews, box.maxHeight)) {
+        final meters = [
+          for (final (part, tab) in const [
+            (StripPreview.gate, ChannelTab.gate),
+            (StripPreview.comp, ChannelTab.comp),
+          ])
+            if (widget.previews.contains(part))
+              Expanded(
+                child: available(tab)
+                    ? reduction(tab)
+                    : const SizedBox.shrink(),
+              ),
+        ];
+        return Semantics(
+          button: true,
+          label: 'Open ${channel.name} processing',
+          excludeSemantics: true,
+          onTap: _openCompact,
+          child: Tooltip(
+            message: 'Open ${channel.name} processing',
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: _openCompact,
+              child: Container(
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: palette.well,
+                  borderRadius: AppDesign.radius,
                 ),
-                child: Row(
+                foregroundDecoration: BoxDecoration(
+                  borderRadius: AppDesign.radius,
+                  border: Border.all(color: palette.line),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    ExcludeSemantics(
-                      child: Text(
-                        gate ? 'G' : 'C',
-                        style: mixerType(
-                          context,
-                          AppDesign.caption,
-                          color: palette.textSecondary,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppDesign.spaceXs),
-                    Expanded(
-                      child: SizedBox(
-                        height: AppDesign.spaceSm,
-                        child: CustomPaint(
-                          painter: _DynamicsPainter(
-                            palette,
-                            fraction,
-                            reduction: fixture == null
-                                ? channel.reduction
-                                : null,
-                            gate: gate,
+                    if (widget.showGain)
+                      Expanded(
+                        child: Opacity(
+                          opacity: waiting ? .4 : 1,
+                          child: CustomPaint(
+                            painter: _GainPainter(
+                              palette,
+                              amount,
+                              widget.phantom,
+                              _compactPhantomLabelSize,
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    if (widget.showEq)
+                      Expanded(
+                        flex: 2,
+                        child: available(ChannelTab.eq)
+                            ? MixerEqCurve(
+                                channel: channel,
+                                controller: widget.controller,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    if (meters.isNotEmpty)
+                      Expanded(child: Row(children: meters)),
                   ],
                 ),
               ),
@@ -231,7 +327,6 @@ class _MixerProcessingRackState extends State<MixerProcessingRack> {
           ),
         );
       }
-
       return Container(
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
@@ -359,23 +454,6 @@ class MixerEqPreview extends StatelessWidget {
     required this.phantomLabelSize,
   });
 
-  Widget _curve() {
-    final ch = channel.eqStrip;
-    Widget paint(BuildContext context) => CustomPaint(
-      painter: _EqPainter(
-        ConsolePalette.of(context),
-        ch == null ? null : controller.store.eqPreviewFor(ch),
-        ch == null ? null : controller.store.eqPreviewBandsFor(ch),
-      ),
-    );
-    return ch == null
-        ? Builder(builder: paint)
-        : ListenableBuilder(
-            listenable: controller.store.eqChangesOf(ch),
-            builder: (context, _) => paint(context),
-          );
-  }
-
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
@@ -386,7 +464,7 @@ class MixerEqPreview extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            _curve(),
+            MixerEqCurve(channel: channel, controller: controller),
             if (compact && phantom != null)
               Positioned(
                 top: 3,
@@ -426,6 +504,35 @@ class MixerEqPreview extends StatelessWidget {
       ),
     ),
   );
+}
+
+/// The drawn response of a channel.
+class MixerEqCurve extends StatelessWidget {
+  final MixerChannel channel;
+  final MixerController controller;
+  const MixerEqCurve({
+    super.key,
+    required this.channel,
+    required this.controller,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ch = channel.eqStrip;
+    Widget paint(BuildContext context) => CustomPaint(
+      painter: _EqPainter(
+        ConsolePalette.of(context),
+        ch == null ? null : controller.store.eqPreviewFor(ch),
+        ch == null ? null : controller.store.eqPreviewBandsFor(ch),
+      ),
+    );
+    return ch == null
+        ? Builder(builder: paint)
+        : ListenableBuilder(
+            listenable: controller.store.eqChangesOf(ch),
+            builder: (context, _) => paint(context),
+          );
+  }
 }
 
 class _GainPainter extends CustomPainter {
