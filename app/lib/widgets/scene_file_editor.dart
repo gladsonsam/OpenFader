@@ -395,11 +395,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
           backgroundColor: p.panel,
           foregroundColor: p.text,
           titleSpacing: AppDesign.spaceXs,
-          leading: IconButton(
-            onPressed: _busy ? null : _exit,
-            tooltip: 'Close',
-            icon: const Icon(Icons.close),
-          ),
+          leading: ConsoleIconButton(label: 'Close', onPressed: _busy ? null : _exit, child: const Icon(Icons.close)),
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -427,29 +423,17 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
             if (report != null && report.format.transferFrom.isNotEmpty)
               _fileActions(report)
             else if (report != null && report.format.canCompare)
-              IconButton(
-                tooltip: 'Compare with mixer · Read only',
-                icon: const Icon(Icons.compare_arrows),
-                onPressed: _busy ? null : () => _compare(report),
-              ),
+              ConsoleIconButton(label: 'Compare with mixer · Read only', onPressed: _busy ? null : () => _compare(report), child: const Icon(Icons.compare_arrows)),
             if (report != null && _undo.isNotEmpty)
-              IconButton(
-                tooltip: 'Undo',
-                icon: const Icon(Icons.undo),
-                onPressed: _busy
+              ConsoleIconButton(label: 'Undo', onPressed: _busy
                     ? null
-                    : () => _patch(report, _undo.last, undo: true),
-              ),
+                    : () => _patch(report, _undo.last, undo: true), child: const Icon(Icons.undo)),
             if (report != null)
               Builder(
-                builder: (anchor) => IconButton(
-                  tooltip: share ? 'Share a copy' : 'Save a copy',
-                  icon: Icon(
+                builder: (anchor) => ConsoleIconButton(label: share ? 'Share a copy' : 'Save a copy', onPressed: _busy ? null : () => _export(anchor, report), child: Icon(
                     share ? Icons.ios_share : Icons.save_alt,
                     color: p.accent,
-                  ),
-                  onPressed: _busy ? null : () => _export(anchor, report),
-                ),
+                  )),
               ),
           ],
         ),
@@ -720,11 +704,7 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
               },
               suffixIcon: _search.text.isEmpty
                   ? null
-                  : IconButton(
-                      onPressed: () => setState(_search.clear),
-                      tooltip: 'Clear search',
-                      icon: const Icon(Icons.clear),
-                    ),
+                  : ConsoleIconButton(label: 'Clear search', onPressed: () => setState(_search.clear), child: const Icon(Icons.clear)),
             ),
           ),
         ),
@@ -883,13 +863,9 @@ class _SceneFileEditorState extends State<SceneFileEditor> {
         '${_value(field, change['from'])} → ${_value(field, change['to'])}',
         style: AppDesign.type(AppDesign.body, color: p.accent),
       ),
-      trailing: IconButton(
-        tooltip: 'Revert this edit',
-        icon: const Icon(Icons.restore),
-        onPressed: _busy
+      trailing: ConsoleIconButton(label: 'Revert this edit', onPressed: _busy
             ? null
-            : () => _patch(report, {id: change['from'] as Object}),
-      ),
+            : () => _patch(report, {id: change['from'] as Object}), child: const Icon(Icons.restore)),
     );
   }
 
@@ -1132,13 +1108,9 @@ class _FieldDialogState extends State<_FieldDialog> {
             Row(
               children: [
                 if (_numeric)
-                  IconButton(
-                    tooltip: 'Decrease',
-                    icon: const Icon(Icons.remove),
-                    onPressed: current != null && current <= field['min']
+                  ConsoleIconButton(label: 'Decrease', onPressed: current != null && current <= field['min']
                         ? null
-                        : () => _bump(-1),
-                  ),
+                        : () => _bump(-1), child: const Icon(Icons.remove)),
                 Expanded(
                   child: TextField(
                     controller: _input,
@@ -1160,13 +1132,9 @@ class _FieldDialogState extends State<_FieldDialog> {
                   ),
                 ),
                 if (_numeric)
-                  IconButton(
-                    tooltip: 'Increase',
-                    icon: const Icon(Icons.add),
-                    onPressed: current != null && current >= field['max']
+                  ConsoleIconButton(label: 'Increase', onPressed: current != null && current >= field['max']
                         ? null
-                        : () => _bump(1),
-                  ),
+                        : () => _bump(1), child: const Icon(Icons.add)),
               ],
             ),
             if (_numeric)
