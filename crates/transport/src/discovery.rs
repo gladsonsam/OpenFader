@@ -111,13 +111,14 @@ pub fn parse_info_reply(buf: &[u8], reply_prefix: &str) -> Option<(String, Strin
         return None;
     }
     let mut args = &tokens[1..];
-    // A model such as `XR18 V2` has a space, so read a complete reply as OSC.
-    if let Ok(packet) = crate::osc::decode_packet(buf) {
-        if let [message] = crate::osc::flatten(packet).as_slice() {
-            if let [_, _, model, _] = crate::osc::string_args(message).as_slice() {
-                return Some((model.clone(), compact));
-            }
-        }
+    // A model such as `XR18 V2` has a space, so split a complete reply where
+    // its strings end instead.
+    let strings: Vec<_> = buf
+        .split(|b| *b == 0)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if let [_, b",ssss", _, _, model, _] = strings.as_slice() {
+        return Some((String::from_utf8_lossy(model).into_owned(), compact));
     }
     // OSC type-tag token first (`ssss`): skip it, it is not an arg.
     if let Some((tag, rest)) = args.split_first() {
