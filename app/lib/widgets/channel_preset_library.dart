@@ -278,24 +278,12 @@ class ChannelPresetPanelState extends State<ChannelPresetPanel> {
         ),
       ),
       if (_managing == item) ...[
-        IconButton(
-          tooltip: 'Rename',
-          icon: const Icon(Icons.edit_outlined),
-          onPressed: () => _open(_Page.rename, item),
-        ),
-        IconButton(
-          tooltip: 'Delete',
-          icon: const Icon(Icons.delete_outline),
-          onPressed: () => _open(_Page.delete, item),
-        ),
+        ConsoleIconButton(label: 'Rename', onPressed: () => _open(_Page.rename, item), child: const Icon(Icons.edit_outlined)),
+        ConsoleIconButton(label: 'Delete', onPressed: () => _open(_Page.delete, item), child: const Icon(Icons.delete_outline)),
       ],
-      IconButton(
-        tooltip: _managing == item ? 'Hide actions' : 'Manage ${item.name}',
-        onPressed: () => setState(() {
+      ConsoleIconButton(label: _managing == item ? 'Hide actions' : 'Manage ${item.name}', onPressed: () => setState(() {
           _managing = _managing == item ? null : item;
-        }),
-        icon: Icon(_managing == item ? Icons.close : Icons.more_horiz),
-      ),
+        }), child: Icon(_managing == item ? Icons.close : Icons.more_horiz)),
     ],
   );
 
