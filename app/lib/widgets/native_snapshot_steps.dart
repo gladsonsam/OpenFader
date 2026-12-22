@@ -178,7 +178,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
         (next.guard['revision'] as int) <= (first.guard['revision'] as int) ||
         !nativeLibraryPolicy(next.guard['provider'])
             .acceptsStepInventory(next)) {
-      _finish('Read again', store.nativeStatus);
+      _finish('Not all read. Refresh to try again.', store.nativeStatus);
       return;
     }
     // The last *saved or loaded* position is an anchor, not proof of the
