@@ -97,7 +97,7 @@ class ShellScenesStore extends ShellStoreAdapter with ShellNativeLibrary impleme
       LocalLibraryHealth.uncertain => 'Read only · Changes unconfirmed',
       LocalLibraryHealth.ready when !engine.connected => 'Read only · Mixer offline',
       LocalLibraryHealth.ready =>
-        library.mode == LocalLibraryMode.memory ? 'Session only' : null,
+        library.mode == LocalLibraryMode.memory ? 'Kept until you close the app' : null,
     };
   }
 

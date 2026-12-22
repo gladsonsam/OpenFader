@@ -546,7 +546,9 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (view != null) ...[
-                        Text(view.complete ? 'Complete index' : 'Partial index'),
+                        Text(view.complete
+                            ? 'The list is complete.'
+                            : 'The list may not be complete.'),
                         for (final header in view.headers) Text(header),
                         const SizedBox(height: AppDesign.spaceSm),
                         Text(view.limitations),
@@ -696,7 +698,7 @@ class NativeLibrarySection extends StatelessWidget with _SlotActions {
         return '$label $number${name == null || name.trim().isEmpty ? '' : ' · $name'}';
       }
     }
-    return '${view.capacity} slots';
+    return view.capacity == 1 ? '1 slot' : '${view.capacity} slots';
   }
 
   Widget _header(BuildContext context, NativeLibraryVm? view) {

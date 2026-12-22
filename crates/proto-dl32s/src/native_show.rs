@@ -75,5 +75,5 @@ pub fn inspect(archive: &NativeArchive) -> Result<Value> {
         "archive_bytes":archive.bytes().len(), "archive_crc32":crc32(archive.bytes()),
         "members":archive.entries().iter().map(|(name,bytes)|json!({"name":name,"size":bytes.len(),"crc32":crc32(bytes)})).collect::<Vec<_>>(),
         "current_edits":"unverified", "restore_proven":false,
-        "limitations":"Exact original archive preserved, including unknown members and bytes. Index covers stored user snapshots only. No current unsaved edits, device/global settings, safes behavior or exact native restoration are certified. Model is inferred from geometry; no embedded model identity is asserted."}))
+        "limitations":"The original show file is kept unchanged. The list holds stored user snapshots only, without unsaved edits, device settings or safes. An exact restore is not confirmed. The mixer model is worked out from the file contents."}))
 }
