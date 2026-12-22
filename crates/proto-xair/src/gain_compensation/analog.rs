@@ -2,7 +2,11 @@
 //! both the current route and the dormant selectors before offering it.
 use super::*;
 
-pub(super) fn rows(strip: StripId, rows: &mut Vec<(String, &'static str)>) -> Result<()> {
+pub(super) fn rows(
+    model: Option<&'static models::ModelFacts>,
+    strip: StripId,
+    rows: &mut Vec<(String, &'static str)>,
+) -> Result<()> {
     rows.extend([
         ("/config/linkcfg".to_owned(), "bbbb"),
         ("/config/linkcfg/preamp".to_owned(), "b"),
@@ -25,7 +29,7 @@ pub(super) fn rows(strip: StripId, rows: &mut Vec<(String, &'static str)>) -> Re
             rows.push((format!("{root}/{leaf}"), shape));
         }
     }
-    for port in output_routing::direct_paths() {
+    for port in output_routing::direct_paths(model) {
         rows.extend([(format!("{port}/src"), "i"), (format!("{port}/pos"), "i")]);
     }
     Ok(())

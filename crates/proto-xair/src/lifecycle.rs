@@ -89,13 +89,10 @@ impl XAirDriver {
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel)
             + 1;
         *self.facts.write().unwrap() = models::facts(&model);
-        self.truncating_faders.store(
-            self.known_model()
-                && strings.len() == 4
-                && reply.args.len() == 4
-                && models::truncating_faders(&strings[3]),
-            std::sync::atomic::Ordering::Release,
-        );
+        *self.fader_grid.write().unwrap() =
+            (self.known_model() && strings.len() == 4 && reply.args.len() == 4)
+                .then(|| models::fader_grid(&strings[3]))
+                .flatten();
         if self.known_model() {
             self.native.lock().unwrap().observe(&session)?;
         }
@@ -816,8 +813,7 @@ impl XAirDriver {
         self.session.lock().await.take();
         self.peer.lock().await.clear();
         *self.meter_banks.lock().unwrap() = Default::default();
-        self.truncating_faders
-            .store(false, std::sync::atomic::Ordering::Release);
+        *self.fader_grid.write().unwrap() = None;
         *self.facts.write().unwrap() = Some(models::offline());
         *self.meter_latest.lock().unwrap() = None;
         *self.dyn_cache.lock().await = None;

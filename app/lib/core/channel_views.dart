@@ -126,7 +126,9 @@ class ParameterGrid {
 /// operations use the wire precision, including at a detent boundary.
 class FaderQuantization {
   final int intervals;
-  final double _scale;
+
+  /// Truncating f32 multiplier. Null when the mixer rounds to the nearest step.
+  final double? _scale;
   const FaderQuantization._(this.intervals, this._scale);
 
   static FaderQuantization? fromMetadata(Map<String, dynamic>? metadata) {
@@ -139,15 +141,19 @@ class FaderQuantization {
   }
 
   /// Preserve the actual provider descriptor for detached mix editing.
+  /// Zero marks nearest rounding; it is never a valid scale.
   int get truncateScaleBits =>
-      (Float32List(1)..[0] = _scale).buffer.asUint32List().single;
+      (Float32List(1)..[0] = _scale ?? 0).buffer.asUint32List().single;
 
   static FaderQuantization? fromRule(Object? rule) {
     if (rule is! Map) return null;
     final count = rule['intervals'];
     final scale = rule['truncate_scale'];
-    if (count is! int || count <= 0 || count > 65535 ||
-        scale is! num || !scale.isFinite || scale < count || scale >= count + 1) {
+    if (count is! int || count <= 0 || count > 65535) return null;
+    if (rule['nearest'] == true) {
+      return scale == null ? FaderQuantization._(count, null) : null;
+    }
+    if (scale is! num || !scale.isFinite || scale < count || scale >= count + 1) {
       return null;
     }
     return FaderQuantization._(count, scale.toDouble());
@@ -155,7 +161,11 @@ class FaderQuantization {
 
   double readback(double position) {
     final wire = Float32List(1)..[0] = position;
-    wire[0] *= _scale;
+    final scale = _scale;
+    if (scale == null) {
+      return (wire[0] * intervals).round().clamp(0, intervals) / intervals;
+    }
+    wire[0] *= scale;
     return wire[0].truncate().clamp(0, intervals) / intervals;
   }
 }
