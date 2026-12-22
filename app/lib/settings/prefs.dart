@@ -265,56 +265,162 @@ class PrefsService extends ChangeNotifier {
     return _setup = scopes.adoptUnsaved(MixerSetup.load(prefs));
   }
 
-  /// The saved text. Null until the first save by this version.
-  String? get setupText => _prefs?.getString(MixerSetup.key);
+  /// A mixer with setups has a layout of its own, and so has one on which a
+  /// whole layout was opened. All others share one: an edit on any of them
+  /// counts for the others too, and never for a mixer with its own.
+  OwnLayouts _own(String scope) {
+    final raw = _scopes?.read(MixerScopes.ownLayoutKey, scope);
+    if (raw is! String) return const OwnLayouts(null, null);
+    final cached = _owns[scope];
+    if (cached != null && cached.$1 == raw) return cached.$2;
+    final own = OwnLayouts.decode(raw, scope);
+    _owns[scope] = (raw, own);
+    return own;
+  }
 
-  Future<void> saveSetup(MixerSetup setup) =>
-      _set(MixerSetup.key, setup.encode());
+  final _owns = <String, (String, OwnLayouts)>{};
 
-  bool get hasPreviousLayout =>
-      _prefs?.containsKey(MixerSetup.previousKey) ?? false;
+  Future<void> _saveOwn(String scope, OwnLayout? now, OwnLayout? before) =>
+      _set(
+        '${MixerScopes.ownLayoutKey}.$scope',
+        OwnLayouts(now, before).encode(),
+      );
 
-  /// Keeps the layout of all mixers as it is now, to go back to, and a backup
-  /// of the one for [scope]. A setup that is only left keeps its own layout
-  /// and needs none.
-  Future<void> keepPreviousLayout(String? scope, {bool colors = false}) async {
-    await _set(
-      MixerSetup.previousKey,
-      utf8.decode(
-        LayoutFile(
-          setup,
-          appearance: colors ? appearance : null,
-          accent: colors ? accent : null,
-        ).encode(),
-      ),
-    );
-    if (autoBackup && scope != null) {
-      await _backUpLayout(scope, layoutFile(scope));
+  /// What the mixer at [scope] shows.
+  MixerSetup layoutOf(String scope) => _own(scope).layout ?? setup;
+
+  Future<void> saveLayout(MixerSetup layout, String scope) {
+    final OwnLayouts(:now, :before) = _own(scope);
+    return now == null
+        ? _set(MixerSetup.key, layout.encode())
+        : _saveOwn(
+            scope,
+            OwnLayout(now.setup, LayoutFile(layout.share(scope))),
+            before,
+          );
+  }
+
+  OwnLayout _present(String scope, {bool colors = false}) => OwnLayout(
+    layoutSetup(scope),
+    colors ? layoutFile(scope) : LayoutFile(layoutOf(scope).share(scope)),
+  );
+
+  bool hasPreviousLayout(String scope) {
+    final own = _own(scope);
+    if (own.before != null) return true;
+    final raw = _prefs?.getString(MixerSetup.previousKey);
+    return own.now == null && raw != null && _changedOn(raw, scope);
+  }
+
+  /// Whether the shared layout was last changed on this mixer, or on all.
+  bool _changedOn(String raw, String scope) {
+    try {
+      final data = jsonDecode(raw);
+      return data is Map && (data['mixer'] ?? scope) == scope;
+    } on FormatException {
+      return false;
     }
   }
 
-  LayoutFile layoutFile(String scope) =>
-      LayoutFile(setup.share(scope), appearance: appearance, accent: accent);
+  /// The shared layout, to go back to on [scope]. Null is every mixer.
+  Future<void> _keepShared(String? scope, {bool colors = false}) => _set(
+    MixerSetup.previousKey,
+    jsonEncode({
+      ...jsonDecode(
+            utf8.decode(
+              LayoutFile(
+                setup,
+                appearance: colors ? appearance : null,
+                accent: colors ? accent : null,
+              ).encode(),
+            ),
+          )
+          as Map,
+      'mixer': ?scope,
+    }),
+  );
 
+  /// Before a change by hand: something to go back to, and a backup.
+  Future<void> keepPreviousLayout(String scope) async {
+    await _backUpPresent(scope);
+    final own = _own(scope);
+    if (own.now case final now?) {
+      await _saveOwn(scope, now, _present(scope));
+    } else {
+      await _keepShared(scope);
+      if (own.before != null) await _saveOwn(scope, null, null);
+    }
+  }
+
+  LayoutFile layoutFile(String scope) => LayoutFile(
+    layoutOf(scope).share(scope),
+    appearance: appearance,
+    accent: accent,
+  );
+
+  /// Replaces the whole layout of this mixer, and of no other.
   Future<void> openLayout(LayoutFile file, String scope) async {
-    final next = setup.withShared(file.setup, scope);
-    await keepPreviousLayout(scope, colors: true);
-    await _useLayout(next, file);
+    await _backUpPresent(scope);
+    await _saveOwn(
+      scope,
+      OwnLayout(layoutSetup(scope), file),
+      _present(scope, colors: file.accent != null),
+    );
+    await _useColors(file);
   }
 
   /// Swaps, so doing it twice changes nothing.
   Future<void> restorePreviousLayout(String scope) async {
-    final file = LayoutFile.parse(
-      utf8.encode(_prefs?.getString(MixerSetup.previousKey) ?? ''),
+    final OwnLayouts(:now, :before) = _own(scope);
+    if (before == null) return _restoreShared(scope);
+    if (before.setups case final setups? when !_hasSetups(scope)) {
+      // What came after the deletion is in no setup, so only a backup has it.
+      await _backUpPresent(scope);
+      await _set('${MixerScopes.setupsKey}.$scope', setups);
+      return _saveOwn(scope, OwnLayout(before.setup, before.file), null);
+    }
+    if (now != null && now.setup != before.setup) {
+      await _saveSetups(scope, layoutSetups(scope));
+    } else {
+      await _backUpPresent(scope);
+    }
+    // Colors chosen since then stay.
+    final back =
+        before.file.accent != null &&
+        (now?.file.accent == null ||
+            now?.file.accent == accent &&
+                now?.file.appearance == appearance);
+    final present = _present(scope, colors: back);
+    // Without setups, and back at the shared layout, it is shared again.
+    final shared =
+        !_hasSetups(scope) &&
+        jsonEncode(jsonDecode(setup.share(scope).encode())) ==
+            jsonEncode(jsonDecode(before.file.setup.encode()));
+    await _saveOwn(
+      scope,
+      shared ? null : OwnLayout(before.setup, before.file),
+      present,
     );
-    final leaves = file.setup.setups[scope] != setup.setups[scope];
-    if (leaves) await _saveSetups(scope, layoutSetups(scope));
-    await keepPreviousLayout(leaves ? null : scope, colors: file.accent != null);
-    await _useLayout(file.setup, file);
+    if (back) await _useColors(before.file);
   }
 
-  Future<void> _useLayout(MixerSetup next, LayoutFile file) async {
-    await saveSetup(next);
+  Future<void> _restoreShared(String scope) async {
+    if (!hasPreviousLayout(scope)) {
+      throw StateError('There is no earlier layout for this mixer.');
+    }
+    final raw = _prefs!.getString(MixerSetup.previousKey)!;
+    final file = LayoutFile.parse(utf8.encode(raw));
+    final mixer = (jsonDecode(raw) as Map)['mixer'];
+    await _backUpPresent(scope);
+    await _keepShared(
+      mixer is String ? mixer : null,
+      colors: file.accent != null,
+    );
+    await _set(MixerSetup.key, file.setup.encode());
+    await _useColors(file);
+  }
+
+  Future<void> _useColors(LayoutFile file) async {
     if (_appearances.contains(file.appearance)) {
       await setAppearance(file.appearance!);
     }
@@ -323,7 +429,10 @@ class PrefsService extends ChangeNotifier {
 
   /// The setup in use for [scope]. Its layout is the present one.
   String layoutSetup(String scope) =>
-      setup.setups[scope] ?? LayoutSetup.firstId;
+      _own(scope).now?.setup ?? LayoutSetup.firstId;
+
+  bool _hasSetups(String scope) =>
+      _scopes?.read(MixerScopes.setupsKey, scope) != null;
 
   /// All setups of [scope], also the one in use before any was named.
   List<LayoutSetup> layoutSetups(String scope) {
@@ -339,43 +448,39 @@ class PrefsService extends ChangeNotifier {
     return [LayoutSetup(id, name), ...saved];
   }
 
-  /// Saves [setups] with the present layout in the one in use.
-  Future<void> _saveSetups(String scope, List<LayoutSetup> setups) {
-    final id = layoutSetup(scope);
-    return _set(
-      '${MixerScopes.setupsKey}.$scope',
-      jsonEncode([
-        for (final setup in setups)
-          setup.id == id
-              ? LayoutSetup(id, setup.name, layoutFile(scope))
-              : setup,
-      ]),
-    );
+  String _setupsText(String scope, List<LayoutSetup> setups) {
+    final now = _present(scope);
+    return jsonEncode([
+      for (final setup in setups)
+        setup.id == now.setup
+            ? LayoutSetup(setup.id, setup.name, now.file)
+            : setup,
+    ]);
   }
+
+  /// Saves [setups] with the present layout in the one in use.
+  Future<void> _saveSetups(String scope, List<LayoutSetup> setups) =>
+      _set('${MixerScopes.setupsKey}.$scope', _setupsText(scope, setups));
 
   /// A copy of the present layout, in use from now on.
   Future<void> addLayoutSetup(String scope, String name) async {
     final id = MixerLayer.newId();
+    final present = _present(scope);
     await _saveSetups(scope, [
       ...layoutSetups(scope),
-      LayoutSetup(id, name, layoutFile(scope)),
+      LayoutSetup(id, name, present.file),
     ]);
-    await keepPreviousLayout(null, colors: true);
-    await saveSetup(setup.inSetup(scope, id));
+    await _saveOwn(scope, OwnLayout(id, present.file), present);
   }
 
   /// The setup that was in use keeps its layout first.
   Future<void> useLayoutSetup(String scope, String id) async {
+    if (id == layoutSetup(scope)) return;
     final setups = layoutSetups(scope);
     final file = setups.where((setup) => setup.id == id).firstOrNull?.file;
-    if (id == layoutSetup(scope)) return;
     if (file == null) throw StateError('This setup could not be read.');
     await _saveSetups(scope, setups);
-    await keepPreviousLayout(null, colors: true);
-    await _useLayout(
-      setup.withShared(file.setup, scope).inSetup(scope, id),
-      file,
-    );
+    await _saveOwn(scope, OwnLayout(id, file), _present(scope));
   }
 
   Future<void> renameLayoutSetup(String scope, String id, String name) =>
@@ -405,6 +510,10 @@ class PrefsService extends ChangeNotifier {
   List<LayoutBackup> layoutBackups(String scope) => LayoutBackup.decodeAll(
     _scopes?.read(MixerScopes.backupsKey, scope),
   );
+
+  Future<void> _backUpPresent(String scope) async {
+    if (autoBackup) await _backUpLayout(scope, _present(scope).file);
+  }
 
   Future<void> _backUpLayout(String scope, LayoutFile file, {String? name}) {
     final id = layoutSetup(scope);
@@ -642,24 +751,40 @@ class PrefsService extends ChangeNotifier {
   /// The previous layout stays, to go back to.
   Future<void> deleteLayouts() async {
     final p = await _store();
-    if (autoBackup) {
-      const setups = '${MixerScopes.setupsKey}.';
-      for (final scope in {
-        ...setup.surfaces.keys,
-        ...setup.setups.keys,
-        ...setup.pages.map((page) => page.scope).nonNulls,
-        for (final key in p.getKeys())
-          if (key.startsWith(setups)) key.substring(setups.length),
-      }) {
-        final used = layoutSetup(scope);
-        for (final setup in layoutSetups(scope)) {
-          final file = setup.id == used ? layoutFile(scope) : setup.file;
+    Iterable<String> scopes(String key) => [
+      for (final stored in p.getKeys())
+        if (stored.startsWith('$key.')) stored.substring(key.length + 1),
+    ];
+    for (final scope in {
+      ...setup.surfaces.keys,
+      ...setup.pages.map((page) => page.scope).nonNulls,
+      ...scopes(MixerScopes.setupsKey),
+      ...scopes(MixerScopes.ownLayoutKey),
+    }) {
+      final present = _present(scope);
+      final setups = layoutSetups(scope);
+      if (autoBackup) {
+        for (final setup in setups) {
+          final file = setup.id == present.setup ? present.file : setup.file;
           if (file == null) continue;
           await _backUpLayout(scope, file, name: setup.name);
         }
       }
+      if (_own(scope).now != null) {
+        await _saveOwn(
+          scope,
+          null,
+          OwnLayout(
+            present.setup,
+            present.file,
+            setups: _hasSetups(scope) ? _setupsText(scope, setups) : null,
+          ),
+        );
+      } else if (_own(scope).before != null) {
+        await _saveOwn(scope, null, null);
+      }
     }
-    await keepPreviousLayout(null);
+    await _keepShared(null);
     for (final key in p.getKeys().where((key) =>
         key == MixerSetup.key ||
         key == MixerSetup.layersKey ||

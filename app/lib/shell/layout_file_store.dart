@@ -32,7 +32,7 @@ class ShellLayoutFileStore implements LayoutFileStore {
       : null;
 
   @override
-  bool get hasPrevious => _prefs.hasPreviousLayout;
+  bool get hasPrevious => _prefs.hasPreviousLayout(_mixer.mixerScope);
 
   @override
   bool get canShare => Platform.isAndroid || Platform.isIOS || Platform.isMacOS;

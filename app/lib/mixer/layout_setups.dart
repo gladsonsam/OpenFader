@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'layout_file.dart';
+import 'mixer_setup.dart';
 
 /// A whole layout under a name, for one person or one venue.
 class LayoutSetup {
@@ -26,6 +27,70 @@ class LayoutSetup {
   ];
 }
 
+/// A whole layout of one mixer. Like a layout file it names no mixer.
+class OwnLayout {
+  /// The id of the setup it is.
+  final String setup;
+
+  /// Colors are only here when opening it changed those of the app.
+  final LayoutFile file;
+
+  /// The saved setups, when they were deleted together with it.
+  final String? setups;
+  const OwnLayout(this.setup, this.file, {this.setups});
+
+  Map<String, Object?> toJson() => {
+    'setup': setup,
+    'layout': _encoded(file),
+    'setups': ?setups,
+  };
+
+  static OwnLayout? _read(Object? row) {
+    if (row is! Map) return null;
+    final file = _file(row['layout']);
+    if (file == null) return null;
+    final id = row['setup'], setups = row['setups'];
+    return OwnLayout(
+      id is String ? id : LayoutSetup.firstId,
+      file,
+      setups: setups is String ? setups : null,
+    );
+  }
+}
+
+/// What a mixer has for itself, saved as one so the two never part.
+class OwnLayouts {
+  /// Null while the mixer shows the layout all mixers share.
+  final OwnLayout? now;
+
+  /// To go back to.
+  final OwnLayout? before;
+
+  /// [now] for the mixer it was read for.
+  final MixerSetup? layout;
+  const OwnLayouts(this.now, this.before, [this.layout]);
+
+  String encode() => jsonEncode({'now': now, 'before': before});
+
+  static OwnLayouts decode(String? raw, String scope) {
+    Object? data;
+    try {
+      data = jsonDecode(raw ?? 'null');
+    } on FormatException {
+      data = null;
+    }
+    if (data is! Map) return const OwnLayouts(null, null);
+    final now = OwnLayout._read(data['now']);
+    return OwnLayouts(
+      now,
+      OwnLayout._read(data['before']),
+      now == null
+          ? null
+          : const MixerSetup().withShared(now.file.setup, scope),
+    );
+  }
+}
+
 /// A layout as it was before a change.
 class LayoutBackup {
   final DateTime at;
@@ -36,7 +101,7 @@ class LayoutBackup {
   const LayoutBackup(this.at, this.setup, this.file);
 
   /// All of the last changes, then the last one of each day before.
-  static const _recent = 5, _most = 15;
+  static const _recent = 10, _most = 20;
 
   Map<String, Object?> toJson() => {
     'at': at.toUtc().toIso8601String(),

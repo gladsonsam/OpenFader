@@ -21,6 +21,8 @@ class MixerScopes {
 
   static const muteLocksKey = 'openfader.muteLocks';
 
+  /// The layout of a mixer that no longer shares the common one.
+  static const ownLayoutKey = 'openfader.layout.own';
   static const setupsKey = 'openfader.layout.setups';
   static const backupsKey = 'openfader.layout.backups';
 
@@ -28,6 +30,7 @@ class MixerScopes {
     selectionKey,
     exclusiveSoloKey,
     muteLocksKey,
+    ownLayoutKey,
     setupsKey,
     backupsKey,
   ];
