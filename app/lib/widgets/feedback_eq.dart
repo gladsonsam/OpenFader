@@ -107,16 +107,12 @@ class _FeedbackDialog extends StatelessWidget {
       variant: primary ? ConsoleButtonVariant.primary : ConsoleButtonVariant.secondary,
       onPressed: () => store.feedbackAction(view, action),
     );
-    return AlertDialog(
-      backgroundColor: ConsolePalette.of(context).panel,
-      scrollable: true,
-      title: Row(
+    return ConsoleDialog(
+      title: title,
+      titleWidget: Row(
         children: [
           Expanded(
-            child: Text(
-              title,
-              style: AppDesign.type(18, weight: FontWeight.w600),
-            ),
+            child: ConsoleText(title, role: ConsoleTextRole.sectionTitle),
           ),
           if (view.pending || working)
             ConsoleIconButton(
@@ -206,9 +202,6 @@ class _FeedbackDialog extends StatelessWidget {
               }.contains(view.phase))
                 action('Dismiss', FeedbackEqAction.dismiss),
             ],
-      shape: const RoundedRectangleBorder(borderRadius: AppDesign.radius),
-      actionsOverflowButtonSpacing: AppDesign.spaceSm,
-      buttonPadding: const EdgeInsets.symmetric(horizontal: AppDesign.spaceXs),
     );
   }
 }
