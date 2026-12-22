@@ -12,6 +12,8 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
     RegExp(r'^(Exception|Bad state|StateError|Error): '),
     '',
   );
+  // Holds the name that the mixer sent, whatever that is.
+  if (_unsupported.hasMatch(text)) return text;
   final low = text.toLowerCase();
   bool has(List<String> words) => words.any(low.contains);
   if (has(const ['network is unreachable', 'errno = 101', 'network is down'])) {
@@ -53,6 +55,8 @@ String plainError(Object? error, {String fallback = 'That did not work.'}) {
   }
   return _readable(text) ? text : fallback;
 }
+
+final _unsupported = RegExp(r'^.{1,120} is not a supported .{1,30} model\.$');
 
 /// A change was sent and the mixer still shows another value.
 const notConfirmed = 'The mixer did not confirm that change.';
