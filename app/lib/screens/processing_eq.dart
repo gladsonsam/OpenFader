@@ -269,7 +269,7 @@ class _EqTabState extends State<_EqTab> {
                   color: active ? palette.accent : palette.mutedText,
                   size: 19),
               const SizedBox(width: 5),
-              Text(label, style: AppDesign.type(14, color: palette.text)),
+              Text(label, style: consoleTextStyle(context, ConsoleTextRole.body)),
               Icon(Icons.arrow_drop_down, color: palette.mutedText, size: 18),
             ])));
   }
