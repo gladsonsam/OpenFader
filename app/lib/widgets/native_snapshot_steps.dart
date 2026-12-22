@@ -256,10 +256,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
         if (row != null && _position == view.guard['last_slot'])
           Text(
             'Last reported',
-            style: AppDesign.type(
-              13,
-              color: ConsolePalette.of(context).mutedText,
-            ),
+            style: consoleTextStyle(context, ConsoleTextRole.smallLabel).copyWith(color: ConsolePalette.of(context).mutedText),
           ),
         Row(
           children: [
@@ -270,7 +267,7 @@ class _SnapshotStepsState extends State<_SnapshotSteps>
                 child: Text(
                   row == null ? 'Choose a slot' : '$_position · ${row["name"]}',
                   textAlign: TextAlign.center,
-                  style: AppDesign.type(18, weight: FontWeight.w600),
+                  style: consoleTextStyle(context, ConsoleTextRole.sectionTitle).copyWith(fontWeight: FontWeight.w600),
                 ),
               ),
             ),
