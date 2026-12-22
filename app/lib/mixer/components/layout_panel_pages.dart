@@ -327,11 +327,28 @@ class _PagesTab extends StatelessWidget {
           height: AppDesign.touchTarget * 2,
           keys: pages.keys.toList(),
           place: edit.placePage,
-          tile: (key) => _PageTile(
-            controller,
-            pages[key]!,
-            selected: key == controller.selectionKey,
-            onTap: () => controller.openPage(key),
+          tile: (key) => MetaData(
+            metaData: PageDrop(key),
+            behavior: HitTestBehavior.opaque,
+            child: ValueListenableBuilder(
+              valueListenable: gestures.page,
+              builder: (context, over, tile) => DecoratedBox(
+                position: DecorationPosition.foreground,
+                decoration: BoxDecoration(
+                  borderRadius: AppDesign.actionCorners,
+                  border: over == key
+                      ? Border.all(color: palette.accent, width: 3)
+                      : null,
+                ),
+                child: tile,
+              ),
+              child: _PageTile(
+                controller,
+                pages[key]!,
+                selected: key == controller.selectionKey,
+                onTap: () => controller.openPage(key),
+              ),
+            ),
           ),
           last: Builder(
             builder: (anchor) => _Tile(
@@ -415,6 +432,35 @@ Future<bool> showMixerPages(
       ),
     ) ??
     false;
+
+/// Puts a channel on the page that is tapped. The ones that have it already
+/// are marked.
+Future<void> showPutOnPage(
+  BuildContext anchor,
+  MixerController controller,
+  String channel,
+) => showAnchoredPopover<void>(
+  anchor,
+  (popup) => SingleChildScrollView(
+    primary: false,
+    padding: const EdgeInsets.all(AppDesign.spaceSm),
+    child: _Tiles(
+      least: AppDesign.touchTarget * 2,
+      children: [
+        for (final (:key, :page) in controller.pages)
+          _PageTile(
+            controller,
+            page,
+            selected: controller.edit.isOnPage(key, channel),
+            onTap: () {
+              controller.edit.putOnPage(key, channel);
+              Navigator.pop(popup);
+            },
+          ),
+      ],
+    ),
+  ),
+);
 
 /// What stays around the strips on this mixer.
 class _BarsTab extends StatelessWidget {

@@ -1,7 +1,8 @@
 part of 'app_store.dart';
 
 /// A mix a strip can show its send level for. [key] is the provider's own.
-typedef StripSend = ({String key, int slot, String name});
+/// [short] is what the mixer calls the mix, for where [name] does not fit.
+typedef StripSend = ({String key, int slot, String name, String short});
 
 /// A control group or mute group a strip belongs to. [number] counts from 1.
 typedef StripGroup = ({int number, String name, bool mutes});
@@ -20,6 +21,7 @@ extension StripParts on AppStore {
             key: entry.key,
             slot: entry.value.slot,
             name: _stripSendName(entry.key, entry.value),
+            short: entry.value.label,
           ),
   ];
 

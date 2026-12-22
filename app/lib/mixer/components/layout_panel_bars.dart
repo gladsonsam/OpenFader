@@ -237,7 +237,9 @@ class _BarZonesState extends State<_BarZones> {
                     : Axis.horizontal,
                 patient: true,
               ),
-              child: held ? LiftedCard(child: tile) : tile,
+              child: held
+                  ? LiftedCard(by: widget.gestures.raise, child: tile)
+                  : tile,
             ),
           );
         }
@@ -291,6 +293,14 @@ class _BarZonesState extends State<_BarZones> {
                       height: _height,
                       child: const EmptySlot(),
                     ),
+                if (_held case final held?)
+                  Positioned(
+                    left: _place(_placeOf(held)).dx,
+                    top: _place(_placeOf(held)).dy,
+                    width: _width,
+                    height: _height,
+                    child: const EmptySlot(),
+                  ),
                 for (final item in BarItem.values)
                   if (item != _held) slot(item),
                 if (_held case final held?) slot(held),

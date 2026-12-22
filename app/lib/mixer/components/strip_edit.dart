@@ -11,6 +11,7 @@ import '../controller.dart';
 import '../custom_buttons.dart';
 import '../strip_layout.dart';
 import 'layout_gestures.dart';
+import 'layout_panel.dart' show showPutOnPage;
 import 'strip.dart';
 
 /// Edit targets on top of a strip. The strip below takes no input.
@@ -71,6 +72,7 @@ class StripEditOverlay extends StatelessWidget {
   LayoutDrag? _liftRow(StripElement row, Offset at) {
     _aim();
     final kind = _kind;
+    gestures.chosen.value = (kind: kind, row: row);
     final start = {
       for (final entry in rows.entries) entry.key: entry.value.rect,
     };
@@ -245,6 +247,7 @@ class StripEditOverlay extends StatelessWidget {
       if (!gestures.dragging) _edit.point(_buttonPlace);
       return;
     }
+    gestures.chosen.value = (kind: _kind, row: row);
     unawaited(_tools(anchor, row));
   }
 
@@ -301,6 +304,12 @@ class StripEditOverlay extends StatelessWidget {
                   ),
                   if (index != null)
                     tool(
+                      'Put on another page',
+                      Icons.layers_outlined,
+                      () => showPutOnPage(anchor, controller, key),
+                    ),
+                  if (index != null)
+                    tool(
                       'Remove from page',
                       Icons.visibility_off_outlined,
                       () => _edit.showChannel(key, false),
@@ -311,11 +320,47 @@ class StripEditOverlay extends StatelessWidget {
           },
           width: index == null
               ? AppDesign.touchTarget + AppDesign.spaceSm
-              : AppDesign.touchTarget * 4 + AppDesign.spaceLg,
+              : AppDesign.touchTarget * 5 + AppDesign.spaceLg,
         );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => gestures.zoom < 1
+      ? _small(context)
+      : ValueListenableBuilder(
+          valueListenable: gestures.chosen,
+          builder: (context, chosen, _) =>
+              _full(context, chosen?.kind == _kind ? chosen?.row : null),
+        );
+
+  /// Beside the panel of a narrow window the rows are too small to touch, so
+  /// all of the strip is one target.
+  Widget _small(BuildContext context) => Builder(
+    builder: (anchor) => Semantics(
+      button: true,
+      label: 'Edit ${channel.name}',
+      child: Listener(
+        onPointerDown: (event) => gestures.press(
+          context,
+          event,
+          onLift,
+          axis: event.kind == PointerDeviceKind.mouse ? null : Axis.vertical,
+          patient: true,
+        ),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (_edit.tab == EditTab.strips) {
+              _edit.target(kind: _kind);
+            } else if (!channel.master) {
+              unawaited(_channelTools(anchor));
+            }
+          },
+        ),
+      ),
+    ),
+  );
+
+  Widget _full(BuildContext context, StripElement? chosen) {
     final palette = ConsolePalette.of(context);
     final shown = rows.keys.toList();
     final faderAt = shown.indexOf(StripElement.fader);
@@ -334,15 +379,20 @@ class StripEditOverlay extends StatelessWidget {
       ),
       child: row == StripElement.nameplate
           ? _name(context, palette)
-          : _row(context, palette, row),
+          : _row(context, palette, row, chosen: row == chosen),
     );
     return Stack(
       children: [
+        // Where the held row will land.
+        if (held != null && held.kind == _kind)
+          if (rows[held.row]?.rect case final rect?)
+            Positioned.fromRect(rect: rect, child: const EmptySlot()),
         for (final row in shown)
           if (row != held?.row && _edit.hasRow(channel, row)) slot(row),
         if (held == null)
           for (final (at, row) in shown.indexed)
-            if (at != faderAt &&
+            if (row == chosen &&
+                at != faderAt &&
                 rows[row]!.most > rows[row]!.least &&
                 _edit.hasRow(channel, row))
               _heightGrip(context, palette, shown, at, above: at < faderAt),
@@ -366,6 +416,7 @@ class StripEditOverlay extends StatelessWidget {
                 event,
                 onWidth,
                 axis: Axis.horizontal,
+                handle: true,
               ),
             ),
           ),
@@ -374,8 +425,8 @@ class StripEditOverlay extends StatelessWidget {
     );
   }
 
-  /// Reaches into the rows on both sides as far as they can spare it, so a
-  /// small row can still be picked up.
+  /// Half in the row and half in the one beside it. Only the chosen row has
+  /// one, so the rest of both can still be picked up.
   Widget _heightGrip(
     BuildContext context,
     ConsolePalette palette,
@@ -385,44 +436,39 @@ class StripEditOverlay extends StatelessWidget {
   }) {
     final row = shown[at];
     final rect = rows[row]!.rect;
-    final beside = rows[shown[at + (above ? 1 : -1)]]!.rect;
-    const least = AppDesign.spaceSm;
-    double spare(Rect rect) => (rect.height - AppDesign.touchTarget).clamp(
-      least,
-      AppDesign.touchTarget - least,
-    );
-    final outer = spare(beside);
-    final inner = math.min(spare(rect), AppDesign.touchTarget - outer);
+    const half = AppDesign.touchTarget / 2;
     final edge = above ? rect.bottom : rect.top;
     return Positioned(
       key: ValueKey(('height', row)),
       left: 0,
       right: 0,
-      top: edge - (above ? inner : outer),
-      height: inner + outer,
+      top: edge - half,
+      height: AppDesign.touchTarget,
       child: _Grip(
         label: '${_label(row)} height',
         stop: gestures.stop,
         stopped: (kind: _kind, row: row),
         cursor: SystemMouseCursors.resizeRow,
-        // On the edge itself, wherever that is in the target.
-        alignment: Alignment(
-          0,
-          ((above ? inner : outer) / (inner + outer)) * 2 - 1,
-        ),
+        alignment: Alignment.center,
         flat: true,
         onPress: (event) => gestures.press(
           context,
           event,
           (at) => _sizeRow(row, above, at),
           axis: Axis.vertical,
+          handle: true,
         ),
       ),
     );
   }
 
   /// Only what can be edited gets a line, inside the gaps between the rows.
-  Widget _face(ConsolePalette palette, StripElement row, {Widget? child}) {
+  Widget _face(
+    ConsolePalette palette,
+    StripElement row, {
+    bool chosen = false,
+    Widget? child,
+  }) {
     final held =
         gestures.row.value?.row == row && gestures.row.value?.kind == _kind;
     final tight =
@@ -437,7 +483,7 @@ class StripEditOverlay extends StatelessWidget {
         decoration: BoxDecoration(
           borderRadius: AppDesign.radius,
           border: Border.all(
-            color: held
+            color: held || chosen
                 ? palette.accent
                 : palette.mutedText.withValues(alpha: .3),
             width: held ? 2 : 1,
@@ -448,8 +494,12 @@ class StripEditOverlay extends StatelessWidget {
     );
   }
 
-  Widget _row(BuildContext context, ConsolePalette palette, StripElement row) =>
-      Builder(
+  Widget _row(
+    BuildContext context,
+    ConsolePalette palette,
+    StripElement row, {
+    required bool chosen,
+  }) => Builder(
         builder: (anchor) => Semantics(
           button: true,
           label: 'Edit ${_label(row)} row',
@@ -468,7 +518,7 @@ class StripEditOverlay extends StatelessWidget {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () => _tap(anchor, row),
-                child: _face(palette, row),
+                child: _face(palette, row, chosen: chosen),
               ),
             ),
           ),
@@ -551,12 +601,12 @@ class _Grip extends StatelessWidget {
                 width: at == stopped && flat
                     ? double.infinity
                     : flat
-                    ? AppDesign.spaceXl
+                    ? AppDesign.touchTarget
                     : AppDesign.spaceXs,
                 height: at == stopped && !flat
                     ? double.infinity
                     : flat
-                    ? AppDesign.keyEdgeBand
+                    ? AppDesign.spaceSm
                     : AppDesign.touchTarget,
                 margin: flat
                     ? null
@@ -564,6 +614,8 @@ class _Grip extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: at == stopped
                       ? ConsolePalette.of(context).text
+                      : flat
+                      ? ConsolePalette.of(context).accent
                       : ConsolePalette.of(context).mutedText,
                   borderRadius: AppDesign.radius,
                 ),

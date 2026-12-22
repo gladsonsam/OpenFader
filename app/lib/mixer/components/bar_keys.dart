@@ -88,7 +88,14 @@ class BarItemIcon extends StatelessWidget {
   const BarItemIcon(this.item, {super.key, this.color, this.on = false});
 
   @override
-  Widget build(BuildContext context) => switch (item) {
+  Widget build(BuildContext context) => draw(context, item, color, on);
+
+  static Widget draw(
+    BuildContext context,
+    BarItem item,
+    Color? color,
+    bool on,
+  ) => switch (item) {
     BarItem.effects => const EffectsIcon(),
     _ => Icon(
       switch (item) {
@@ -249,19 +256,18 @@ class BarKey extends StatelessWidget {
         horizontalPadding: AppDesign.spaceXs,
       );
     }
-    final icon = Opacity(
-      // The key itself dims when it cannot be tapped at all.
-      opacity: reason == null || tap == null ? 1 : .4,
-      child: BarItemIcon(
-        item,
-        on: on,
-        color: soloed
-            ? p.solo
-            : on
-            ? p.mute
-            : null,
-      ),
+    Widget icon = BarItemIcon.draw(
+      context,
+      item,
+      soloed
+          ? p.solo
+          : on
+          ? p.mute
+          : null,
+      on,
     );
+    // The key itself dims when it cannot be tapped at all.
+    if (reason != null && tap != null) icon = ConsoleDimmed(child: icon);
     final key = ConsoleIconButton(
       label: reason == null ? label : '$label. $reason',
       selected: open || on,

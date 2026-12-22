@@ -7,7 +7,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/mix_draft.dart';
 import '../mixer/components/mix_draft.dart';
@@ -587,14 +586,7 @@ class _Brand extends StatelessWidget {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      SizedBox(
-        width: wide ? 76 : 50,
-        height: wide ? 76 : 50,
-        child: SvgPicture.asset(
-          'assets/brand/open-fader-logo.svg',
-          semanticsLabel: 'OpenFader logo',
-        ),
-      ),
+      BrandLogo(size: wide ? 76 : 50, semanticsLabel: 'OpenFader logo'),
       SizedBox(width: wide ? 24 : 16),
       Text(
         'OpenFader',
