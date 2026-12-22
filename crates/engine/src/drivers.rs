@@ -3117,7 +3117,10 @@ impl_dyn_driver!(openfader_proto_xair::XAirDriver {
         if self.input_stage_guard(param).is_some() {
             return self.write_input_stage_checked(strip, param, value, expected, check).await;
         }
-        if !self.linked_edit_fields(param).is_empty() {
+        // A scene has no reviewed view of a bus pair. Its write below still
+        // checks every member.
+        let recalled = expected.is_empty() && self.current_bus_control_members(strip)?.is_some();
+        if !recalled && !self.linked_edit_fields(param).is_empty() {
             return self.write_linked_edit_checked(strip, param, value, expected, check).await;
         }
         if matches!(param, "fader" | "mute") && (self.current_bus_control_members(strip)?.is_some()
