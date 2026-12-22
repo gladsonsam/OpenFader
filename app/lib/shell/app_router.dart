@@ -1425,6 +1425,16 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
   void _toggleLock() =>
       widget.store.locked ? widget.store.cmdUnlock() : widget.store.cmdLock();
 
+  VoidCallback? Function(int) _openMeter() {
+    final shown = {for (final lane in _mixer.meterLanes) lane.channel};
+    return (ch) => !shown.contains(ch)
+        ? null
+        : () {
+            _mixer.goTo(ch);
+            _go(AppTab.mixer);
+          };
+  }
+
   void _navigateMixer(MixerDestination destination) =>
       _go(switch (destination) {
         MixerDestination.meters => AppTab.meters,
@@ -1732,6 +1742,7 @@ class _AppShellState extends State<AppShell> with WidgetsBindingObserver {
       AppTab.meters => U4MetersPage(
         store: store,
         onClose: () => _go(AppTab.mixer),
+        openChannel: _openMeter(),
       ),
       AppTab.names => ChannelNamesPage(
         key: ValueKey((store.engine.driver, store.connectionEpoch)),

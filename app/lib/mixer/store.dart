@@ -6,6 +6,7 @@ import 'dart:ui' show Color;
 import 'package:flutter/foundation.dart';
 
 import '../engine.dart';
+import '../screens/meters.dart' show BridgeGroup, BridgeTap;
 
 typedef MixerActionReview = ({
   String title,
@@ -102,6 +103,10 @@ abstract class MixerStore extends ChangeNotifier implements ChannelNameStore {
   bool get hasSolo;
   int get soloCount;
   ValueNotifier<double> meterOf(int ch);
+
+  /// The meters of every channel, as on the Meters page.
+  List<BridgeGroup> get groups;
+  BridgeTap tapOf(int ch);
   ValueNotifier<double> get masterMeter;
   double get masterFader;
   bool get masterMuted;

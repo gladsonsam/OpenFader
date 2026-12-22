@@ -20,6 +20,7 @@ import 'components/banks.dart';
 import 'components/bar_keys.dart';
 import 'components/layout_gestures.dart';
 import 'components/layout_panel.dart';
+import 'components/meter_bar.dart';
 import 'components/rail.dart';
 import 'components/midi_sheet.dart';
 import 'components/musician_surface.dart';
@@ -97,7 +98,9 @@ class _MixerPageState extends State<MixerPage> {
     // page that should reset its horizontal position.
     _shownPage = widget.controller.selectionKey;
     _spillId = widget.controller.spill?.group.id;
-    _followRevision = widget.controller.followRevision;
+    _followRevision =
+        widget.controller.followRevision -
+        (widget.controller.revealPending ? 1 : 0);
     _gestures = LayoutGestures(widget.controller)
       ..stopScroll = _stopScroll
       ..onPinch = _pinch;
@@ -678,6 +681,12 @@ class _MixerPageState extends State<MixerPage> {
               ];
               // Height is what a phone on its side has least of.
               final column = buttons.isNotEmpty && widget.sideToolbar != null;
+              final meters = widget.personalMix
+                  ? MeterBarPlace.off
+                  : layout.meters;
+              final meterRow = meters == MeterBarPlace.off
+                  ? 0.0
+                  : MeterBar.height;
               final buttonRow = buttons.isNotEmpty && !column
                   ? CustomButtonMetrics.rowHeight
                   : 0.0;
@@ -731,7 +740,7 @@ class _MixerPageState extends State<MixerPage> {
                       widget.sideToolbar != null);
               final bottomInset = MediaQuery.paddingOf(context).bottom;
               final bodyHeight =
-                  constraints.maxHeight - bottomInset - buttonRow;
+                  constraints.maxHeight - bottomInset - buttonRow - meterRow;
               _gestures.zoom = !panel || sidePanel
                   ? 1
                   : 1 -
@@ -770,6 +779,7 @@ class _MixerPageState extends State<MixerPage> {
               if (!widget.personalMix &&
                   _followRevision != controller.followRevision) {
                 final revision = _followRevision = controller.followRevision;
+                controller.revealPending = false;
                 final index = channels.indexWhere((ch) => ch.selected);
                 if (index >= 0) {
                   final key = channels[index].key;
@@ -1121,6 +1131,8 @@ class _MixerPageState extends State<MixerPage> {
                                 constraints.maxWidth <
                                 AppDesign.compactToolbarBreakpoint,
                           ),
+                        if (meters == MeterBarPlace.top)
+                          MeterBar(controller: controller),
                         if (buttonRow > 0) buttonStrip(Axis.horizontal),
                         if (arrangement != null && !editing)
                           _ArrangementBar(controller: controller),
@@ -1232,6 +1244,8 @@ class _MixerPageState extends State<MixerPage> {
                                   ),
                           ),
                         ),
+                        if (meters == MeterBarPlace.bottom)
+                          MeterBar(controller: controller),
                         // The system gesture area belongs to no channel.
                         if (bottomInset > 0)
                           SizedBox(

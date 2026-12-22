@@ -739,6 +739,9 @@ class MixerController extends ChangeNotifier {
       const {};
   int _followRevision = 0;
   int get followRevision => _followRevision;
+
+  /// A strip was chosen from another screen and is not in view yet.
+  bool revealPending = false;
   bool _gridAttached = false;
 
   // A custom musician view and processing pages have no strip list to
@@ -1512,6 +1515,46 @@ class MixerController extends ChangeNotifier {
       _selectFirst();
     }
     await saving;
+  }
+
+  List<String> _pageKeys(MixerLayer page) =>
+      page.followsBank ? store.bankKeys(page.id) : page.channelKeys;
+
+  /// The channels with a meter that [goTo] can show, in the mixer's order.
+  List<MixerChannel> get meterLanes {
+    final paged = {for (final entry in pages) ..._pageKeys(entry.page)};
+    final strips = {for (final strip in store.engine.strips) strip.ch: strip};
+    return [
+      for (final group in store.groups)
+        for (final ladder in group.ladders)
+          if (strips[ladder.ch] case final strip?
+              when paged.contains(strip.key) &&
+                  store.accessTargetAllowed(strip.key))
+            _channel(strip),
+    ];
+  }
+
+  /// Select a channel and bring its strip into view, on the page with all
+  /// channels when this one is without it.
+  void goTo(int channel) {
+    if (edit.active) return;
+    final strip = store.engine.strips.where((s) => s.ch == channel).firstOrNull;
+    if (strip == null || !store.accessTargetAllowed(strip.key)) return;
+    bool shown() =>
+        musicianLayout == null && _viewMembers.any((s) => s.key == strip.key);
+    if (!shown()) {
+      final having = pages.where((e) => _pageKeys(e.page).contains(strip.key));
+      final page =
+          having.where((e) => e.key == 'view:all').firstOrNull ??
+          having.firstOrNull;
+      if (page == null) return;
+      unawaited(openPage(page.key));
+      if (!shown()) return;
+    }
+    select(_channel(strip));
+    _followRevision++;
+    revealPending = true;
+    notifyListeners();
   }
 
   void _selectFirst() {

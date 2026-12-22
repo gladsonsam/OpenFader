@@ -108,7 +108,15 @@ class U4MetersPage extends StatefulWidget {
   final MetersStore store;
   final VoidCallback? onClose;
 
-  const U4MetersPage({super.key, required this.store, this.onClose});
+  /// Shows a channel on the mixer, or null for one that has no strip there.
+  final VoidCallback? Function(int ch)? openChannel;
+
+  const U4MetersPage({
+    super.key,
+    required this.store,
+    this.onClose,
+    this.openChannel,
+  });
 
   @override
   State<U4MetersPage> createState() => _U4MetersPageState();
@@ -317,6 +325,7 @@ class _U4MetersPageState extends State<U4MetersPage> {
                                   : null,
                               online: store.online,
                               tapOf: store.tapOf,
+                              openChannel: widget.openChannel,
                               height: height,
                             )
                           else
@@ -594,6 +603,7 @@ class _LadderGroup extends StatelessWidget {
   final bool online;
   final Widget? action;
   final BridgeTap Function(int ch) tapOf;
+  final VoidCallback? Function(int ch)? openChannel;
   final double height;
 
   const _LadderGroup({
@@ -601,6 +611,7 @@ class _LadderGroup extends StatelessWidget {
     required this.group,
     required this.online,
     required this.tapOf,
+    this.openChannel,
     this.action,
   });
 
@@ -618,15 +629,33 @@ class _LadderGroup extends StatelessWidget {
             ladder.sub,
             if (ladder.label != null) ladder.label,
           ].join(' '),
-          child: _Ladder(
-            ladder: ladder,
-            tap: tapOf(ladder.ch),
-            width: width,
-            height: height,
+          child: _opens(
+            ladder,
+            _Ladder(
+              ladder: ladder,
+              tap: tapOf(ladder.ch),
+              width: width,
+              height: height,
+            ),
           ),
         ),
     ],
   );
+
+  Widget _opens(BridgeLadder ladder, Widget child) =>
+      switch (openChannel?.call(ladder.ch)) {
+        final open? => Semantics(
+          button: true,
+          onTap: open,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            excludeFromSemantics: true,
+            onTap: open,
+            child: MouseRegion(cursor: SystemMouseCursors.click, child: child),
+          ),
+        ),
+        null => child,
+      };
 }
 
 class _MeterRow extends StatelessWidget {
