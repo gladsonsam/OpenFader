@@ -236,9 +236,10 @@ class XairProbe extends LabClient {
     }
   }
 
-  Future<void> attach() async {
+  /// Connect the engine. [address] can be a proxy in front of the simulator.
+  Future<void> attach([String address = '127.0.0.1']) async {
     socket.add(Cmds.hello(false, true));
-    socket.add(Cmds.connect('xair', '127.0.0.1'));
+    socket.add(Cmds.connect('xair', address));
     await until(
       () =>
           caps != null &&

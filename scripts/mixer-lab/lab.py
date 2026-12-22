@@ -329,9 +329,13 @@ def run(models, output, quick=False, scenario=None):
                         for name, script, extra, timeout in stages(fixture, quick, scenario):
                             stage = {'name': name, 'status': 'fail'}
                             result['stages'].append(stage)
+                            command, env, _ = emulator_command(model)
+                            # A probe may start a second emulator, for example to restart it.
+                            second = json.dumps({'command': list(map(str, command)), 'env': env})
                             probe = call([dart(), script, '--ws', f'ws://127.0.0.1:{port}/ws',
                                           '--report', directory / f'{name}.json', *extra],
-                                         stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False)
+                                         stdout=log, stderr=subprocess.STDOUT, timeout=timeout, check=False,
+                                         env={**os.environ, 'OPENFADER_LAB_EMULATOR': second})
                             stage.update(exit_code=probe.returncode,
                                          status={0: 'pass', 2: 'blocked'}.get(probe.returncode, 'fail'))
                             if probe.returncode == 2:
